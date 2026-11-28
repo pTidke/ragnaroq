@@ -269,6 +269,60 @@ def split_paragraph(
     return _cut_pieces(context, para, found, parent)
 
 
+def room_for(paras: list[Para], max_chars: int, room: int) -> bool:
+    """True when cutting `paras` in `room` rather than `max_chars` cuts no sentence that `max_chars`
+    would keep whole: every sentence that fits in `max_chars` fits in `room` (one that holds a
+    reference, each stretched by half, as `pack` stretches it)."""
+    stretched = int(max_chars * (1 + REFERENCE_OVERRUN)), int(room * (1 + REFERENCE_OVERRUN))
+    for para in paras:
+        if para.kind not in ("heading", "body"):
+            continue
+        text = para.text
+        ranges = sentences(text, para.breaks)
+        protected = _protected(text, ranges)
+        for i, (start, stop) in enumerate(ranges):
+            top, limit = stretched if i in protected else (max_chars, room)
+            if limit < len(text[start:stop].rstrip()) <= top:
+                return False
+    return True
+
+
+def lead_split(context: StrategyContext, head: list[Para], para: Para, parent: Parent) -> list[Piece]:
+    """`para`, too long to sit whole beside `head` (whole paragraphs that must not be a piece alone: a
+    question, a heading), cut between sentences with `head` in front of its first piece, that piece
+    cut to the room the head leaves in `max_chars`. When not even its first sentence fits there, the
+    first piece holds the head and that sentence (a long one's first part) and runs over `max_chars`."""
+    limit, least = context.max_chars, context.min_chars
+    room = limit - sum(len(p.text) + len(BETWEEN_PARAGRAPHS) for p in head)
+    found = cuts(para, limit, least=least, room=room) if room > 0 else None
+    if found is None:
+        ranges = sentences(para.text, para.breaks)
+        first = len(para.text[ranges[0][0] : ranges[0][1]].rstrip()) if ranges else 0
+        found = cuts(para, limit, least=least, room=first) if 0 < first <= limit else None
+        found = found or cuts(para, limit, least=least)
+    if not found:
+        return [text_piece(context, [(p, 0, len(p.text)) for p in [*head, para]], parent)]
+    return _cut_pieces(context, para, found, parent, lead=head)
+
+
+def with_head(context: StrategyContext, piece: Piece, head: list[Para], path: tuple[str, ...]) -> Piece:
+    """The piece with `head` (whole paragraphs) in front of it, in its text and its parts, so the
+    head's lines are cited with it, under heading path `path`. A table's or a figure's piece keeps its
+    kind: the head is the first line of its text."""
+    lead = BETWEEN_PARAGRAPHS.join(p.text for p in head) + BETWEEN_PARAGRAPHS
+    figure = (
+        next((unit.figure for unit in piece.units if unit.figure), None) if piece.kind == "image" else None
+    )
+    body = _figure_embedding(figure) if figure else piece.text
+    return replace(
+        piece,
+        parts=[*((p, 0, len(p.text)) for p in head), *piece.parts],
+        text=lead + piece.text,
+        embedding_text=embedding(context.document, path, lead + body),
+        heading_path=path,
+    )
+
+
 def _joined_split(
     context: StrategyContext, pending: list[Para], size: int, para: Para, parent: Parent, limit: int
 ) -> list[Piece] | None:
@@ -384,17 +438,20 @@ def join_small(
     return kept
 
 
-def table_pieces(context: StrategyContext, para: Para, parent: Parent) -> list[Piece]:
+def table_pieces(
+    context: StrategyContext, para: Para, parent: Parent, *, max_chars: int | None = None
+) -> list[Piece]:
     """A table as 0.3 cut it: a table of a file that is not a PDF in groups of rows under its header
-    row, each decided alone (`include`); a PDF table whole, its lines not being matched to its cells;
-    a table the reader gave no grid for, as its lines' text."""
+    row (each group in `max_chars`, the plan's unless given), each decided alone (`include`); a PDF
+    table whole, its lines not being matched to its cells; a table the reader gave no grid for, as its
+    lines' text."""
     if para.table is None:
         return [text_piece(context, [(para, 0, len(para.text))], parent, kind="table")] if para.spans else []
     unit = context.table_unit(para)
     if unit is None or not unit.text:
         return []
     pdf = context.document.source.format == "pdf"
-    groups = [unit] if pdf else _table_groups(unit, context.max_chars)
+    groups = [unit] if pdf else _table_groups(unit, max_chars or context.max_chars)
     return [
         Piece(
             "table",

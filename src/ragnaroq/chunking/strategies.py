@@ -4,7 +4,11 @@ registered by name in `STRATEGY_FUNCTIONS`. A table in a document of any strateg
 
 A unit that `numbered-paragraphs`, `sections` or `question-answer` splits repeats its anchor (the
 paragraph's number, the section's heading, the question) at the start of every piece after the
-first, room being left for it; the anchor is in the piece's `text` only, not in its `parts`."""
+first, room being left for it; the anchor is in the piece's `text` only, not in its `parts`. The
+one sentence of overlap is for a single paragraph split between sentences, as in `sentences`; where a
+unit is split between paragraphs, the next piece repeats the unit's anchor instead (ruling R19). An
+anchor whose room would cut a sentence that a chunk could hold whole is not repeated, and a heading or
+a question is never a piece alone."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -23,10 +27,13 @@ from .pieces import (
     embedding,
     image_pieces,
     join_small,
+    lead_split,
     merged,
     pack_paras,
+    room_for,
     table_pieces,
     text_piece,
+    with_head,
 )
 
 TEXT_KINDS = ("heading", "body")
@@ -125,8 +132,8 @@ def _lines(context: StrategyContext, paras: list[Para]) -> list[Line]:
 def _packed(
     context: StrategyContext, paras: list[Para], parent: Parent, max_chars: int | None = None
 ) -> list[Piece]:
-    """Runs of text packed by `pack_paras` (in `max_chars`, the plan's unless given), each table cut
-    by `table_pieces` and each figure by `image_pieces`, in order."""
+    """Runs of text packed by `pack_paras` and tables cut by `table_pieces` (both in `max_chars`, the
+    plan's unless given), and each figure by `image_pieces`, in order."""
     made: list[Piece] = []
     run: list[Para] = []
 
@@ -139,7 +146,7 @@ def _packed(
             run.append(para)
         elif para.kind == "table":
             flush()
-            made.extend(table_pieces(context, para, parent))
+            made.extend(table_pieces(context, para, parent, max_chars=max_chars))
         elif found := image_pieces(context, para, parent):
             flush()
             made.extend(found)
@@ -164,27 +171,51 @@ def _counted(made: list[Piece]) -> list[Piece]:
 def _headed(
     context: StrategyContext, head: list[Para], body: list[Para], parent: Parent, path: tuple[str, ...]
 ) -> list[Piece]:
-    """A unit too long for one piece: `body` packed between paragraphs, then sentences, with `head`
-    (whole paragraphs: a question, or a heading with any headings above it that hold nothing of their
-    own) in front of its first piece, and the last of `head` repeated at the start of every other text
-    piece, room being left for both. A head over half of `max_chars` is not repeated; it goes in front
-    of the first piece when it fits there, else it is a piece of its own (R17 c)."""
+    """A unit too long for one piece: `body` cut between paragraphs, then sentences, with `head` (whole
+    paragraphs: a question, or a heading with any empty headings before it) in front of its first text
+    piece, so that the head is never a piece alone, and the last of `head` repeated at the start of
+    every other text piece; room is left for both. Between paragraphs the repeated head takes the
+    place of a repeated sentence (R19). When that room would cut a sentence that a chunk could hold
+    whole, the head is not repeated, and leads only the first piece (`_lead_in`). A body with no text
+    gets the head as the first line of its first table or figure piece."""
     limit = context.max_chars
     width = _size(head) + len(BETWEEN_PARAGRAPHS)
-    repeat = width <= limit // 2
-    room = limit - width if repeat else limit
+    room = limit - width
+    if width > limit:  # a head over max_chars cannot lead anything: it is packed like any paragraph
+        return _counted(join_small(context, _packed(context, [*head, *body], parent)))
+    if not any(para.kind in TEXT_KINDS for para in body):
+        made = _packed(context, body, parent, room)
+        if not made:
+            return [replace(p, heading_path=path) for p in pack_paras(context, head, parent)]
+        return _counted([with_head(context, made[0], head, path), *made[1:]])
+    if not room_for(body, limit, room):
+        return _counted(_lead_in(context, head, body, parent, path))
     made = join_small(context, _packed(context, body, parent, room), max_chars=room)
-    first = made[0] if made and made[0].kind == "text" else None
-    if first and (repeat or width + len(first.text) <= limit):
-        made[0] = text_piece(
-            context, [*_whole(head), *first.parts], parent, heading_path=path, rules=first.rules
-        )
-    else:  # a table or a figure first, or a head too long to sit beside the first piece
-        made[:0] = [replace(p, heading_path=path) for p in pack_paras(context, head, parent)]
-    if repeat:
-        again = head[-1].text + BETWEEN_PARAGRAPHS
-        made[1:] = [_prefixed(context, p, again) if p.kind == "text" else p for p in made[1:]]
+    k = next(i for i, piece in enumerate(made) if piece.kind == "text")
+    made[k] = with_head(context, made[k], head, path)
+    again = head[-1].text + BETWEEN_PARAGRAPHS
+    made = [_prefixed(context, p, again) if i > k and p.kind == "text" else p for i, p in enumerate(made)]
     return _counted(made)
+
+
+def _lead_in(
+    context: StrategyContext, head: list[Para], body: list[Para], parent: Parent, path: tuple[str, ...]
+) -> list[Piece]:
+    """`body` cut in `max_chars` with `head` in front of its first text piece only: the first
+    paragraph after any table or figure, packed beside the head when it fits there, else cut to the
+    room the head leaves (`lead_split`)."""
+    i = next(k for k, para in enumerate(body) if para.kind in TEXT_KINDS)
+    j = next((k for k in range(i, len(body)) if body[k].kind not in TEXT_KINDS), len(body))
+    run = body[i:j]
+    if _size([*head, run[0]]) <= context.max_chars:
+        texts = pack_paras(context, [*head, *run], parent)
+    else:
+        texts = lead_split(context, head, run[0], parent) + pack_paras(context, run[1:], parent)
+    texts = join_small(context, texts)
+    texts[0] = replace(
+        texts[0], heading_path=path, embedding_text=embedding(context.document, path, texts[0].text)
+    )
+    return [*_packed(context, body[:i], parent), *texts, *_packed(context, body[j:], parent)]
 
 
 @dataclass
@@ -275,9 +306,13 @@ def _numbered_group(
     context: StrategyContext, group: list[list[Para]], parent: Parent, numbered: set[int]
 ) -> list[Piece]:
     """One group of units: whole when it fits, else packed between paragraphs, then sentences, every
-    text piece that does not start with its paragraph's number given it ("4. "), and the pieces that
-    hold one numbered paragraph's unit numbered `part_of` (n, m). Pieces of the text before the first
-    numbered paragraph keep the numbering `pack_paras` gives them, as in `sentences`."""
+    text piece that does not start with its paragraph's number given it ("4. "), room being left for
+    it, and the pieces that hold one numbered paragraph's unit numbered `part_of` (n, m). A piece of a
+    split paragraph also starts with the last sentence of the piece before it; a piece that starts a
+    paragraph of the unit (a proviso, an explanation) has the number in place of that sentence (R19).
+    When the number's room would cut a sentence that a chunk could hold whole, it is not repeated.
+    Pieces of the text before the first numbered paragraph keep the numbering `pack_paras` gives
+    them, as in `sentences`."""
     paras = [para for unit in group for para in unit]
     text = _text_only(paras)
     if text is not None and _size(text) <= context.max_chars:
@@ -288,8 +323,8 @@ def _numbered_group(
         if token := numbering(unit[0].text):
             tokens.update((id(para), token) for para in unit)
     width = max((len(token) + 1 for token in tokens.values()), default=0)
-    if width > context.max_chars // 2:  # a number too long to repeat
-        tokens, width = {}, 0
+    if not room_for(paras, context.max_chars, context.max_chars - width):
+        tokens, width = {}, 0  # the number's room would cut a sentence a chunk can hold: not repeated
     room = context.max_chars - width
     made = join_small(context, _packed(context, paras, parent, room), max_chars=room)
     heads = {id(unit[0]) for unit in units}
@@ -320,7 +355,7 @@ def numbered_paragraphs(context: StrategyContext) -> list[Piece]:
     explanations), under its section (its innermost heading) as parent; what comes before a section's
     first numbered paragraph is packed like `sentences`. A paragraph under `min_chars` joins the next
     one in its section (the last one, the one before it, when the two fit); a long one is split
-    between sentences, every piece starting with the paragraph's number."""
+    between sentences, every piece starting with the paragraph's number (`_numbered_group`)."""
     numbered = {id(para) for para in context.shape.numbered}
     made: list[Piece] = []
     for section in _walk(_outline(context.paras)):
@@ -351,29 +386,26 @@ class _Held:
     units: frozenset[int]
 
 
-def _common(first: tuple[str, ...], second: tuple[str, ...]) -> tuple[str, ...]:
-    n = 0
-    while n < min(len(first), len(second)) and first[n] == second[n]:
-        n += 1
-    return first[:n]
-
-
 def _joined_sections(context: StrategyContext, held: list[_Held]) -> list[Piece]:
-    """A text piece under `min_chars` joins the next piece, else the one before, when the two fit in
-    `max_chars` and that one is a text piece of another unit, with the same parent or lying in the
-    small piece's parent section; the piece made has the small piece's parent and the heading path
-    the two share. One of several pieces of a split section takes in nothing from outside its parent,
-    so that its pieces keep one parent. A piece that holds nothing but headings (a section with nothing
-    under its heading) may still join such a piece when it lies in its parent section: the piece made
-    keeps that piece's parent, heading path and `part_of`, the headings holding no text of their own."""
+    """Small pieces joined to a neighbour, the next before the one before, when the two fit in
+    `max_chars` and are text pieces of different units. Text before the first heading never joins a
+    section, nor a section it: a heading starts a new piece, as in `sentences`.
+
+    A piece that holds nothing but headings (a section with nothing under its heading) joins a
+    neighbour that lies in its parent section, whatever `min_chars` is; the piece made is that
+    neighbour's, with its parent, heading path and `part_of`, the headings holding no text of their
+    own. Any other piece under `min_chars` joins a neighbour with the same parent, or one that lies in
+    its parent section and is not one of several pieces of a split section (those keep one parent).
+    The piece made has the small piece's parent and the heading path of the piece it starts with, so
+    that it is never emptied by two sections having no heading in common."""
     index = {id(para): i for i, para in enumerate(context.paras)}
     least, limit = context.min_chars, context.max_chars
 
     def small(one: _Held) -> bool:
         return one.piece.kind == "text" and len(one.piece.text) < least
 
-    def bare(one: _Held) -> bool:
-        return small(one) and all(para.kind == "heading" for para, _, _ in one.piece.parts)
+    def bare(one: _Held) -> bool:  # whatever min_chars is: a heading is never a piece alone
+        return one.piece.kind == "text" and all(para.kind == "heading" for para, _, _ in one.piece.parts)
 
     def inside(one: _Held, other: _Held) -> bool:
         at = [index[id(para)] for para, _, _ in other.piece.parts]
@@ -383,6 +415,7 @@ def _joined_sections(context: StrategyContext, held: list[_Held]) -> list[Piece]
         return (
             other.piece.kind == "text"
             and not one.units & other.units
+            and bool(one.piece.heading_path) == bool(other.piece.heading_path)
             and len(one.piece.text) + len(BETWEEN_PARAGRAPHS) + len(other.piece.text) <= limit
         )
 
@@ -394,20 +427,17 @@ def _joined_sections(context: StrategyContext, held: list[_Held]) -> list[Piece]
     def attaches(one: _Held, other: _Held) -> bool:
         return room(one, other) and inside(one, other)
 
-    def join(first: _Held, second: _Held, under: _Held, small_one: _Held) -> _Held:
-        """The two as one piece under `under`'s parent: with the heading path they share when that is
-        the small one, else with `under`'s heading path and `part_of`."""
+    def join(first: _Held, second: _Held, under: _Held, *, keeps: bool = False) -> _Held:
+        """The two as one piece with `under`'s parent: the small piece's, and the heading path of
+        `first`; or (`keeps`) the piece a bare heading joins, with its heading path and `part_of`."""
         piece = merged(context, first.piece, second.piece)
-        if under is small_one:
-            path, part_of = _common(first.piece.heading_path, second.piece.heading_path), piece.part_of
-        else:
-            path, part_of = under.piece.heading_path, under.piece.part_of
+        path = under.piece.heading_path if keeps else first.piece.heading_path
         piece = replace(
             piece,
             parent=under.piece.parent,
             parent_cite=under.piece.parent_cite,
             heading_path=path,
-            part_of=part_of,
+            part_of=under.piece.part_of if keeps else piece.part_of,
             embedding_text=embedding(context.document, path, piece.text),
         )
         return _Held(piece, under.scope, first.units | second.units)
@@ -416,14 +446,14 @@ def _joined_sections(context: StrategyContext, held: list[_Held]) -> list[Piece]
     for i, one in enumerate(waiting):
         after = waiting[i + 1] if i + 1 < len(waiting) else None
         before = kept[-1] if kept else None
-        if small(one) and after and fits(one, after):
-            waiting[i + 1] = join(one, after, one, one)
-        elif small(one) and before and fits(one, before):
-            kept[-1] = join(before, one, one, one)
-        elif bare(one) and after and attaches(one, after):
-            waiting[i + 1] = join(one, after, after, one)
+        if bare(one) and after and attaches(one, after):
+            waiting[i + 1] = join(one, after, after, keeps=True)
         elif bare(one) and before and attaches(one, before):
-            kept[-1] = join(before, one, before, one)
+            kept[-1] = join(before, one, before, keeps=True)
+        elif small(one) and after and fits(one, after):
+            waiting[i + 1] = join(one, after, one)
+        elif small(one) and before and fits(one, before):
+            kept[-1] = join(before, one, one)
         else:
             kept.append(one)
     return [one.piece for one in kept]
@@ -432,12 +462,13 @@ def _joined_sections(context: StrategyContext, held: list[_Held]) -> list[Piece]
 def sections(context: StrategyContext) -> list[Piece]:
     """One piece per section (a heading and what follows until a heading of the same or a higher
     level), its heading at the start of its text and its heading path with it, under the section it
-    was cut from as parent. A section too long for one piece is cut into its own text (split between
-    paragraphs, then sentences, every piece starting with its heading) and its subsections, each a
-    section in turn. A heading with nothing of its own leads into the next section under the same
-    parent: its first subsection (where it stays in the heading path), else the section after it, whose
-    first piece it goes in front of. A piece under `min_chars` joins its neighbour under its parent
-    (`_joined_sections`)."""
+    was cut from as parent; text before the first heading is packed like `sentences`. A section too
+    long for one piece is cut into its own text (split between paragraphs, then sentences, every piece
+    starting with its heading, which between paragraphs takes the place of a repeated sentence: R19)
+    and its subsections, each a section in turn. A heading with nothing of its own leads into the next
+    section under the same parent: its first subsection (where it stays in the heading path), else the
+    section after it, whose first piece it goes in front of. A piece under `min_chars` joins its
+    neighbour under its parent (`_joined_sections`)."""
     limit = context.max_chars
     units = count()
     held: list[_Held] = []
@@ -446,7 +477,7 @@ def sections(context: StrategyContext) -> list[Piece]:
     while waiting:
         section, parent, scope, lead = waiting.pop()
         text = _text_only(context.paras[section.start : section.end])
-        if text and _size([*lead, *text]) <= limit:
+        if section.heading and text and _size([*lead, *text]) <= limit:  # the document is not a section
             piece = text_piece(context, _whole([*lead, *text]), parent, heading_path=section.path)
             held.append(_Held(piece, scope, frozenset([next(units)])))
             continue
@@ -488,8 +519,11 @@ def _pair(context: StrategyContext, question: Para, answers: list[Para]) -> list
 
 
 def question_answer(context: StrategyContext) -> list[Piece]:
-    """One piece per question with its answer (`_pair`); a pair never joins another. Text outside the
-    pairs is packed like `sentences`, under the document."""
+    """One piece per question with its answer (`_pair`); a pair never joins another. A long answer is
+    split between paragraphs, then sentences, every piece starting with the question: a piece of a
+    split paragraph also repeats the last sentence of the piece before it, one that starts a paragraph
+    has the question in place of that sentence (R19). Text outside the pairs is packed like
+    `sentences`, under the document."""
     document = document_parent(context)
     kept = {id(para) for para in context.paras}
     pairs: dict[int, list[Para]] = {}
