@@ -1,4 +1,52 @@
-# Chunking reference set: held-out public documents
+# Chunking reference set
+
+The set has two halves, used differently. The tuning half is generated documents that the chunking rules were tuned on; the held-out half is real public documents that the release gate scores once. The tuning half comes first, then the held-out half.
+
+# Tuning half: generated documents
+
+`generated/` holds ten invented documents, one for each feature a strategy depends on: `notice.pdf` (numbered paragraphs, provisos and an explanation), `contract.docx` (definitions), `faq.docx` (questions and answers), `manual.md` and `manual.html` (sections), `deck.pptx` (slides), `rates.xlsx` (a 300-row sheet), `table.json` and `records.json` (a table and records as JSON), and `essay.md` (long plain prose). `make_generated.py` builds them: run `python references/chunking/make_generated.py` and every file comes out byte for byte as committed (dates are fixed, zip entries carry a fixed date, PDFs are built with reportlab's `invariant=1`; a test makes them again and compares the bytes).
+
+`generated.questions.jsonl` holds 61 hand-written questions over them (faq 12, notice 10, deck 7, contract 6, records 5, table 5, essay 5, manual.md 4, manual.html 4, rates 3). It has the same format as the held-out file, and a test checks that each answer is a passage copied from the document as `ragnaroq convert` reads it, occurring exactly once.
+
+```
+ragnaroq evaluate references/chunking/generated --chunking references/chunking/generated.questions.jsonl --out DIR
+```
+
+exits 0 (no answer is missing from every 0.4 chunk). Its report is `../results/2026-11-27-chunking-generated.md`: 0.4 reaches MRR 0.830 and 44 of 61 questions at rank 1 against 0.3's 0.764 and 40; top 3 is 57 against 51, top 10 is 60 against 58, with 86 chunks of 614 characters on average against 117 of 429.
+
+### Question fixes made while tuning
+
+Four questions of the tuning half could not be answered by any chunk of 0.3 or 0.4, and the evaluator was not changed to suit them (`is_hit` stays a whitespace-normalised substring of a chunk's `text`, BM25 and the 0.3 baseline are as they were):
+
+- Lines 42 to 44 (`rates.xlsx`) had answers such as `R017 Cedar post Grade C 2.4 metres East depot 64`, which run across the cells of a row. A table chunk's `text` is a Markdown grid (`| R017 | Cedar post Grade C | 2.4 metres | East depot | 64 |`), so no chunk holds that phrase, in 0.3 or in 0.4. Each now asks for the item code of one row, described by its other cells, and its answer is the code cell (`R017`, `R120`, `R300`), which occurs once and which the grid holds whole.
+- Line 11 asked `How long is a library membership card valid and who may join?`, two things, and its answer covered one. It now asks `Who may join the library?`; the answer is unchanged.
+
+The length rule of the answers test (at least 40 characters) now exempts a spreadsheet's answers, which are one cell.
+
+### Thresholds
+
+None changed. Each generated document gets the kind and the strategy Task 10's tests name (table below), so `src/ragnaroq/semantic/rules.py` is as the design set it, and 0.4's MRR and top 3 on the tuning half are above 0.3's, so there was no cause to look for.
+
+| File | Kind | Strategy |
+| --- | --- | --- |
+| `notice.pdf`, `contract.docx` | numbered | numbered-paragraphs |
+| `faq.docx` | faq | question-answer |
+| `manual.md`, `manual.html` | sectioned | sections |
+| `deck.pptx` | slides | slides |
+| `rates.xlsx` | spreadsheet | table-rows |
+| `table.json` | data | table-rows |
+| `records.json` | data | records |
+| `essay.md` | prose | sentences |
+
+### The gate tests found one defect
+
+`tests/test_gates.py` checks, on every document of the demo folder, the generated set and the public set, that no chunk cuts a word or a sentence, that provisos stay with their paragraph, that no question is apart from its answer, that every metadata value is grounded, and that two runs give identical files (structure only: nothing there ranks or scores a chunk). It found one defect, on a public document: a definition chunk began at the quoted term (`“dependent” means ...`) and so cut its sentence. It is now the whole sentence that holds the definition.
+
+### How the halves are used
+
+The rules were tuned on the generated half only. The public half below was committed before any of the new strategies were written, was not read while tuning, and is scored once, by the release gate (0.4's MRR and top 3 each at least 0.3's); the structural gates above read its documents but never its questions.
+
+# Held-out half: public documents
 
 Real public documents with hand-written questions, used to judge the chunking strategies of release 0.4 with `ragnaroq evaluate FOLDER --chunking QUESTIONS`. The questions in `public.questions.jsonl` were committed before any of the new chunking strategies were written, so the chunker could not be fitted to them. The release gate scores this set once.
 

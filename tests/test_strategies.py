@@ -2422,3 +2422,28 @@ def test_a_table_with_a_caption_is_labelled_and_summarised_by_it_fix3_f():
     tables = [c for c in chunks if c["metadata"]["kind"] == "table"]
     assert any("Fees by tier › Fee: 10" in c["embedding_text"] for c in tables)
     assert any("Fees by region › Fee: 12" in c["embedding_text"] for c in tables)
+
+
+def test_a_definition_chunk_is_the_whole_sentence_that_defines_gate_fix():
+    # Task 17 gate: a definition chunk started at the quoted term ("“parent” means ...") and so cut its
+    # sentence; it is now the sentence or sentences that hold the definition, from first word to last.
+    text = (
+        "An adopted child is always treated as your own child. The term “adopted child” includes a child "
+        "who was lawfully placed with you for legal adoption. It also covers a foster child.\n\n"
+        "For purposes of these rules, the term “parent” means a biological or adoptive parent of a person. "
+        "The term “dependent” means someone you support."
+    )
+    chunks = chunks_of_md(text, "sentences", min_chars=0)
+    definitions = sorted(c["text"] for c in of_kind(chunks, "definition"))
+    assert definitions == [
+        "For purposes of these rules, the term “parent” means a biological or adoptive parent of a person.",
+        "The term “adopted child” includes a child who was lawfully placed with you for legal adoption.",
+        "The term “dependent” means someone you support.",
+    ]
+    assert len({c["id"] for c in chunks}) == len(chunks)
+    # two terms defined in one sentence make one chunk that lists both
+    both = chunks_of_md(
+        'The terms "Fee" means the sum due and "Tax" means the levy. Other text follows.', "sentences"
+    )
+    only = of_kind(both, "definition")
+    assert len(only) == 1 and only[0]["metadata"]["terms"] == ["Fee", "Tax"]

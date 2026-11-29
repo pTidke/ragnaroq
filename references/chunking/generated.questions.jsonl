@@ -8,7 +8,7 @@
 {"question": "Can I appeal if a permit is refused?", "path": "notice.pdf", "answer": "the applicant may appeal to the Licensing Committee within fourteen days"}
 {"question": "When does a trading period start and end?", "path": "notice.pdf", "answer": "A trading period begins on the first Saturday of April and ends on the last Saturday of the following March"}
 {"question": "How quickly will I get an answer to my application?", "path": "notice.pdf", "answer": "every applicant will receive a written answer within ten working days"}
-{"question": "How long is a library membership card valid and who may join?", "path": "faq.docx", "answer": "Membership is free for everyone who lives, works or studies in the county."}
+{"question": "Who may join the library?", "path": "faq.docx", "answer": "Membership is free for everyone who lives, works or studies in the county."}
 {"question": "How many items can a child borrow?", "path": "faq.docx", "answer": "Adults may borrow up to twenty items at a time, and children may borrow up to twelve."}
 {"question": "How do I renew a loan?", "path": "faq.docx", "answer": "You can renew online by signing in with your card number and PIN, by phone, by email or at any desk in the building."}
 {"question": "Why can't I renew a reserved item?", "path": "faq.docx", "answer": "items that have been reserved cannot be renewed at all because the next reader is waiting for them"}
@@ -39,9 +39,9 @@
 {"question": "How long does the training session last?", "path": "deck.pptx", "answer": "the session lasts ninety minutes with a break in the middle"}
 {"question": "When is the next training session?", "path": "deck.pptx", "answer": "the next session is on the first Thursday of next month"}
 {"question": "What should a caller be told at the end of a call?", "path": "deck.pptx", "answer": "Always end by telling the caller what you will do, when you will do it and how they will hear about it."}
-{"question": "What does product R017 cost and where is it kept?", "path": "rates.xlsx", "answer": "R017 Cedar post Grade C 2.4 metres East depot 64"}
-{"question": "Which depot holds the rough maple block of 4.2 metres and at what price?", "path": "rates.xlsx", "answer": "R120 Maple block Rough 4.2 metres West depot 95.75"}
-{"question": "What is the price of the 4.8 metre rough maple block, item R300?", "path": "rates.xlsx", "answer": "R300 Maple block Rough 4.8 metres West depot 95.75"}
+{"question": "Which item code is the Cedar post Grade C of 2.4 metres kept at the East depot at 64?", "path": "rates.xlsx", "answer": "R017"}
+{"question": "Which item code is the rough maple block of 4.2 metres kept at the West depot at 95.75?", "path": "rates.xlsx", "answer": "R120"}
+{"question": "Which item code is the rough maple block of 4.8 metres kept at the West depot at 95.75?", "path": "rates.xlsx", "answer": "R300"}
 {"question": "Which machine powers the site office?", "path": "records.json", "answer": "Quiet diesel generator that powers the site office"}
 {"question": "What work was done to the excavator at its last service?", "path": "records.json", "answer": "Hydraulic hose replaced after a small leak"}
 {"question": "Which machine was serviced with its drum paddles welded?", "path": "records.json", "answer": "Portable concrete mixer with a one hundred and fifty litre drum"}

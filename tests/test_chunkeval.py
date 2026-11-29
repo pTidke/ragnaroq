@@ -11,7 +11,7 @@ from ragnaroq.chunkeval import Question, is_hit, load_questions, run_chunking
 from ragnaroq.chunkeval.baseline import baseline_chunks
 from ragnaroq.chunkeval.bm25 import BM25
 from ragnaroq.cli import main
-from ragnaroq.export.chunks import to_jsonl
+from ragnaroq.export.chunks import to_chunks, to_jsonl
 from ragnaroq.readers import read_bytes
 
 ROOT = Path(__file__).parent.parent
@@ -141,6 +141,31 @@ def test_every_generated_answer_is_in_its_document_once():
         per_file[q.path] = per_file.get(q.path, 0) + 1
         text = " ".join(" ".join(line.text for line in read_generated(q.path).lines()).split())
         assert text.count(" ".join(q.answer.split())) == 1, q.question
-        assert len(q.answer) >= 40, q.question
+        if not q.path.endswith((".xlsx", ".csv")):  # a sheet answer is one cell, which is short
+            assert len(q.answer) >= 40, q.question
     assert len(per_file) == len(list(GENERATED.iterdir()))
     assert min(per_file.values()) >= 3
+
+
+def test_every_generated_answer_is_whole_in_a_0_4_chunk():
+    questions = load_questions(GENERATED / "../generated.questions.jsonl")
+    held = set()
+    for name in sorted({q.path for q in questions}):
+        document = read_generated(name)
+        held |= {(name, " ".join(c["text"].split())) for c in to_chunks(document, Config(), path=name)}
+    for q in questions:
+        answer = " ".join(q.answer.split())
+        assert any(path == q.path and answer in text for path, text in held), q.question
+
+
+def test_a_sheet_question_asks_one_thing_and_its_answer_is_one_cell():
+    sheet = [q for q in load_questions(GENERATED / "../generated.questions.jsonl") if q.path == "rates.xlsx"]
+    cells = {line.text for line in read_generated("rates.xlsx").lines()}
+    for q in sheet:
+        assert q.answer in cells, q.question
+        assert " and " not in q.question, q.question
+
+
+def test_no_generated_question_asks_two_things():
+    for q in load_questions(GENERATED / "../generated.questions.jsonl"):
+        assert " and who " not in q.question and " and what " not in q.question, q.question

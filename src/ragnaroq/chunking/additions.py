@@ -14,6 +14,7 @@ from ..semantic.paragraphs import Para
 from ..semantic.rules import CHUNK_LIST_LIMIT
 from .pieces import Piece, StrategyContext, document_parent, embedding, joined
 from .scripts import script_runs, split_scripts, split_unit, unit_keys
+from .sentences import sentences
 from .tables import summary_text
 
 
@@ -149,6 +150,19 @@ def _by_script(context: StrategyContext, piece: Piece) -> list[Piece]:
     return [piece]
 
 
+def _whole_sentences(para: Para, start: int, end: int) -> tuple[int, int]:
+    """`start:end` of the paragraph's text widened to the sentences (`sentences()`) that hold it, without
+    their outer whitespace: a definition chunk never begins or ends inside a sentence (spec section 5)."""
+    text = para.text
+    first, last = start, end
+    for a, b in sentences(text, para.breaks):
+        if a <= start < b:
+            first = a + len(text[a:b]) - len(text[a:b].lstrip())
+        if a < end <= b:
+            last = b - (len(text[a:b]) - len(text[a:b].rstrip()))
+    return min(first, start), max(last, end)
+
+
 def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int, list[Piece]], list[Piece]]:
     """The definition pieces of the document's metadata: each after the piece that holds its sentence (or
     its row of cells), and any whose sentence no piece holds at the end."""
@@ -166,7 +180,7 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
         for para, start, end in piece.parts:
             holders.setdefault(id(para), []).append((start, end, i))
     cursor: dict[int, int] = {}
-    seen: set[tuple[int, int, int]] = set()
+    seen: dict[tuple[int, int, int], list[str]] = {}  # a sentence defining two terms is one piece
     after: dict[int, list[Piece]] = {}
     loose: list[Piece] = []
     for definition in definitions:
@@ -184,7 +198,7 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
             if para is None:
                 continue
             parts, units, start = [], [Unit("table", para.page, held)], 0
-            text = definition.text
+            text, terms = definition.text, [definition.term]
             at = holders[id(para)][-1][2] if id(para) in holders else None
         else:
             para = owner.get(held[0].id)
@@ -196,12 +210,15 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
             if start < 0:
                 continue
             end = start + len(definition.text)
-            if (id(para), start, end) in seen:
-                continue
-            seen.add((id(para), start, end))
             cursor[id(para)] = end
-            parts, units, text = [(para, start, end)], [], definition.text
             at = next((i for s, e, i in holders.get(id(para), []) if s <= start < e), None)
+            first, last = _whole_sentences(para, start, end)
+            if (id(para), first, last) in seen:
+                if definition.term not in seen[id(para), first, last]:
+                    seen[id(para), first, last].append(definition.term)
+                continue
+            terms = seen[id(para), first, last] = [definition.term]
+            parts, units, text = [(para, first, last)], [], para.text[first:last]
         holder = made[at] if at is not None else None
         fallback = document_parent(context)
         piece = Piece(
@@ -212,7 +229,7 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
             holder.parent if holder else fallback.key,
             holder.parent_cite if holder else fallback.cite,
             para.heading_path,
-            terms=[definition.term],
+            terms=terms,
             units=units,
             what_prefix="definition:",
         )
