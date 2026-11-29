@@ -210,7 +210,8 @@ def test_the_changelog_names_the_limits_and_changes_of_the_fix_wave():
         "5th of January 2026",
         "`A$`",
         "does not OCR or describe",
-        "about 80 pieces",
+        "without a bound",
+        "Give that file a larger `max_chars`",
     ):
         assert phrase in limits, phrase
     changed = section(version, "Changed")
