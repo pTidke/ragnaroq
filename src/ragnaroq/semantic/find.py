@@ -171,10 +171,15 @@ _NUMBER = r"(?<![\d,])(?<!\d\.)(?P<num>\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{
 _SYMBOL = r"₹|€|£|(?<![A-Za-z])\$|(?i:(?<=\bUS))\$|(?<![A-Za-z])(?i:rs\.?|inr|usd|eur|gbp)(?![A-Za-z])"
 _CODE = r"(?i:rs|inr|usd|eur|gbp)(?![A-Za-z\d])"
 _SCALE_WORD = r"lakhs?|lacs?|crores?|thousand|million|billion|trillion"
+# A letter scale (k, m, mn, bn, cr) set apart from the figure ("$50 K") is not a scale when a joiner and a
+# letter or figure follow it ("K-12", "M&A", "K/M"); one attached to the figure ("$1.5m") is only refused
+# before "&".
+_LETTER_SCALE = r"(?:cr\.?|mn|bn|[km])(?(gap)(?![&/_\-–][A-Za-z\d])|(?!&[A-Za-z\d]))"
 _AMOUNT = re.compile(
     rf"(?:(?P<pre>{_SYMBOL})\s*)?{_NUMBER}"
-    rf"(?:\s*(?P<scale>(?i:(?:{_SCALE_WORD}|cr\.?|mn|bn|[km])(?:\s*(?:{_SCALE_WORD}))?))(?![A-Za-z\d]))?"
-    rf"(?:\s*(?P<post>{_CODE}))?"
+    rf"(?:(?P<gap>\s+)?(?P<scale>(?i:(?:{_SCALE_WORD}|{_LETTER_SCALE})(?:\s*(?:{_SCALE_WORD}))?))(?![A-Za-z\d]))?"
+    # A code followed by a figure ("Rs 5 cr. Rs 6 cr.") starts the next amount; it is not this one's code.
+    rf"(?:\s*(?P<post>{_CODE})(?!\.?\s*[\d₹€£$]))?"
 )
 _PERCENT = re.compile(rf"{_NUMBER}\s*(?:%|(?i:per\s*cent\b|percent\b))")
 _SCALE_PART = re.compile(rf"(?i:{_SCALE_WORD}|cr\.?|mn|bn|[km])")
@@ -182,7 +187,9 @@ _SCALE_PART = re.compile(rf"(?i:{_SCALE_WORD}|cr\.?|mn|bn|[km])")
 _MAX_DIGITS = 30
 # "1.000,50" and "1.000.000" group with the dot: read as a decimal they would be wrong.
 _DOT_GROUPED = re.compile(r"(?:,\d|\.\d{3})")
-_RANGE = re.compile(r"[-–]\d")
+# A dash straight after the figure, spaced or not, before another figure or currency: "5-10", "5 - 10",
+# "$5-$10", "Rs 5 – Rs 10". The first figure of such a range gets no value.
+_RANGE = re.compile(rf"\s*[-–]\s*(?:\d|{_SYMBOL})")
 
 
 def _decimal(text: str) -> Decimal:

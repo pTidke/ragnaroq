@@ -324,3 +324,78 @@ def test_dotted_and_hyphenated_unit_numbers_are_kept_whole(text, text_found, val
 def test_a_full_stop_after_a_unit_number_is_not_part_of_it(text):
     (m,) = references(text)
     assert not m.text.endswith(".")
+
+
+def _amount_values(text):
+    return [(m.text, m.value["amount"]) for m in amounts(text) if "amount" in m.value]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Rs 5 cr. Rs 6 cr. were paid.", [("Rs 5 cr.", 50_000_000), ("Rs 6 cr.", 60_000_000)]),
+        ("Rs. 5 cr. Rs. 7,000 followed", [("Rs. 5 cr.", 50_000_000), ("Rs. 7,000", 7_000)]),
+        ("Rs 5 lakh Rs 6 lakh", [("Rs 5 lakh", 500_000), ("Rs 6 lakh", 600_000)]),
+        ("100 USD and 5 EUR", [("100 USD", 100), ("5 EUR", 5)]),
+    ],
+)
+def test_a_currency_word_before_a_figure_starts_the_next_amount(text, expected):
+    assert _amount_values(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("USD 20 M&A deals", 20),
+        ("$50 K-12 schools", 50),
+        ("Rs 5 M-1 visa", 5),
+        ("Rs 5 K/M ratio", 5),
+        ("Rs 5 mn_x", 5),
+    ],
+)
+def test_a_letter_scale_joined_to_a_word_or_figure_is_not_a_scale(text, expected):
+    assert [m.value["amount"] for m in amounts(text)] == [expected]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("$1.5m", 1_500_000),
+        ("5k USD", 5_000),
+        ("Rs 1.5 Cr", 15_000_000),
+        ("Rs 5 cr.", 50_000_000),
+        ("$20 M budget", 20_000_000),
+        ("$3 bn", 3_000_000_000),
+        ("Rs 2 mn", 2_000_000),
+        ("$1.5m-$2m", 1_500_000),
+        ("$20 M, then more", 20_000_000),
+        ("$20 M.", 20_000_000),
+    ],
+)
+def test_a_plain_letter_scale_still_scales(text, expected):
+    assert _amount_values(text)[0][1] == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Rs 5 - 10 lakh",
+        "Rs 5 – 10 lakh",
+        "Rs 5 -10 lakh",
+        "Rs 5- 10 lakh",
+        "Rs 5 - Rs 10 lakh",
+        "Rs 5 –Rs. 10 lakh",
+    ],
+)
+def test_a_range_gives_no_value_for_its_first_figure(text):
+    assert all(v != 5 for _, v in _amount_values(text))
+
+
+def test_a_range_with_a_second_currency_keeps_the_second_amount():
+    assert _amount_values("$5-$10 million") == [("$10 million", 10_000_000)]
+    assert _amount_values("Rs 5 - Rs 10 lakh") == [("Rs 10 lakh", 1_000_000)]
+
+
+def test_a_to_range_and_a_hyphenated_word_are_not_guarded():
+    assert _amount_values("Rs 5 to 10 lakh") == [("Rs 5", 5)]
+    assert _amount_values("$5-off coupon") == [("$5", 5)]
