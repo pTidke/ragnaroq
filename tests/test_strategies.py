@@ -1821,12 +1821,14 @@ def test_1000_definitions_against_2000_pieces_is_fast_and_linear():
             )
         return md(text)
 
-    small, made = timed(lambda: terms_doc(250, 500), "sections", max_chars=300, min_chars=0)
-    big, made = timed(lambda: terms_doc(1000, 2000), "sections", max_chars=300, min_chars=0)
+    # The fastest of several runs of each size, and a bound of 8: linear code gives 3.5 to 5.2 (a lone
+    # run of the small size was once disturbed to 6.6), quadratic code about 16.
+    small, made = timed(lambda: terms_doc(250, 500), "sections", best=5, max_chars=300, min_chars=0)
+    big, made = timed(lambda: terms_doc(1000, 2000), "sections", best=3, max_chars=300, min_chars=0)
     users = [c for c in made if c["metadata"]["kind"] == "text" and c["text"].startswith("Paragraph 1999 ")]
     assert users and users[0]["metadata"]["terms"] == ["Zed0999", "Zed0993"]
     assert len(of_kind(made, "definition")) == 1000
-    assert big < 20 and big / small < 5.5, (small, big)
+    assert big < 20 and big / small < 8, (small, big)
 
 
 def test_part_of_counts_the_pieces_again_after_a_script_split():

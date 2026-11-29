@@ -559,11 +559,17 @@ def test_a_non_pdf_file_is_read_in_the_worker_within_the_file_timeout(tmp_path, 
 
 
 def test_a_non_pdf_file_stopped_for_memory_is_an_error(tmp_path, capsys):
-    code = main(
-        ["convert", str(GENERATED / "records.json"), "--out", str(tmp_path / "o"), "--page-memory-mb", "1"]
-    )
+    # The limit caps the worker's address space, which is already over 1 MB when it starts: a small
+    # file may or may not be read from memory the worker already holds (it was, without bytecode
+    # caches). A file of several MB cannot fit whatever the heap holds, so the outcome is fixed.
+    big = tmp_path / "big.json"
+    big.write_text(json.dumps([{"id": i, "note": "word " * 20} for i in range(40_000)]), encoding="utf8")
+    assert big.stat().st_size > 4_000_000
+    code = main(["convert", str(big), "--out", str(tmp_path / "o"), "--page-memory-mb", "1"])
     assert code == 1
-    assert "error" in json.loads(capsys.readouterr().err)
+    # the worker's own traceback may come first on stderr; the CLI's answer is its last line
+    assert "error" in json.loads(capsys.readouterr().err.strip().splitlines()[-1])
+    assert not (tmp_path / "o" / "chunks.jsonl").exists()
 
 
 def test_no_isolation_reads_a_non_pdf_file_in_this_process(tmp_path):
