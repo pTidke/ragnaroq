@@ -379,6 +379,34 @@ def test_no_chunk_cuts_a_sentence(corpus):
         assert sentence_cuts(s.pieces) == [], s.label
 
 
+def oversize_definitions(context, pieces: list[Piece]) -> list[str]:
+    """Definition pieces cut from a paragraph that are longer than max_chars (only a cut long sentence or
+    a reference stretch may be; a definition is neither)."""
+    return [
+        piece.text[:60]
+        for piece in pieces
+        if piece.kind == "definition" and piece.parts and len(piece.text) > context.max_chars
+    ]
+
+
+def test_no_definition_chunk_is_over_max_chars(corpus):
+    for s in corpus:
+        assert oversize_definitions(s.context, s.pieces) == [], s.label
+
+
+def test_the_size_gate_rejects_a_definition_over_max_chars(tmp_path):
+    long = (
+        "A sentence that goes on. "
+        + "and so on with more words here, " * 60
+        + "the term “stall holder” means a person."
+    )
+    document = read_text(tmp_path, "r.md", f"# R\n\n{long}\n")
+    subject = make_subject("long", document, "r.md")
+    assert oversize_definitions(subject.context, subject.pieces) == []
+    wide = replace(subject.pieces[0], kind="definition", text="x" * (subject.context.max_chars + 1))
+    assert oversize_definitions(subject.context, [wide]) == ["x" * 60]
+
+
 def test_provisos_stay_with_their_paragraph(corpus):
     for s in corpus:
         assert proviso_cuts(s.context, s.pieces) == [], s.label

@@ -2447,3 +2447,40 @@ def test_a_definition_chunk_is_the_whole_sentence_that_defines_gate_fix():
     )
     only = of_kind(both, "definition")
     assert len(only) == 1 and only[0]["metadata"]["terms"] == ["Fee", "Tax"]
+
+
+def test_a_definition_in_a_long_sentence_keeps_its_own_clause_fix_round_1():
+    # Task 17 fix round 1: widening to the whole sentence made a definition chunk above max_chars, with
+    # no chunk.long-sentence rule, when the sentence is long. It is widened only when the sentence fits.
+    long = (
+        "The Council, having regard to the many representations received, "
+        + "and having considered each of them in turn with great care, " * 30
+        + "resolves that the term “stall holder” means a person who holds a permit under these rules, "
+        "and that every such person shall comply."
+    )
+    assert len(long) > 1200
+    chunks = to_chunks(md(f"# Rules\n\nShort intro sentence here.\n\n{long}\n"), Config(), path="r.md")
+    definitions = of_kind(chunks, "definition")
+    assert definitions and all(len(c["text"]) <= 1200 for c in definitions)
+    assert "“stall holder” means a person who holds a permit under these rules" in definitions[0]["text"]
+    # a sentence that fits is still widened to its first word
+    short = to_chunks(
+        md("# R\n\nThe term “stall holder” means a person with a permit. More text.\n"), Config(), path="r.md"
+    )
+    assert of_kind(short, "definition")[0]["text"] == "The term “stall holder” means a person with a permit."
+
+
+def test_many_definitions_in_one_paragraph_cost_linear_time_fix_round_1():
+    # Task 17 fix round 1: sentences() was run again over the paragraph for every definition.
+    import time
+
+    def took(k):
+        text = "# T\n\n" + " ".join(f"“term{i}” means item number {i} of the set." for i in range(k)) + "\n"
+        document = md(text)
+        start = time.perf_counter()
+        chunks = to_chunks(document, Config(), path="t.md")
+        assert len(of_kind(chunks, "definition")) == k
+        return time.perf_counter() - start
+
+    small, large = took(250), took(1000)
+    assert large < 8 * max(small, 0.02)  # linear is about 4x; the quadratic work was about 16x

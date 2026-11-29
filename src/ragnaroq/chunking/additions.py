@@ -5,6 +5,7 @@ each chunk lists the defined terms it uses. Done once, after the strategy, so th
 
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from dataclasses import replace
 
 from ..export import Unit, layout
@@ -150,17 +151,24 @@ def _by_script(context: StrategyContext, piece: Piece) -> list[Piece]:
     return [piece]
 
 
-def _whole_sentences(para: Para, start: int, end: int) -> tuple[int, int]:
-    """`start:end` of the paragraph's text widened to the sentences (`sentences()`) that hold it, without
-    their outer whitespace: a definition chunk never begins or ends inside a sentence (spec section 5)."""
-    text = para.text
+def _whole_sentences(
+    ranges: list[tuple[int, int]], starts: list[int], text: str, start: int, end: int, room: int
+) -> tuple[int, int]:
+    """`start:end` of the paragraph's text widened to the sentences (`ranges`, cut at `starts`) that hold
+    it, without their outer whitespace: a definition chunk never begins or ends inside a sentence (spec
+    section 5). It is widened only when the result fits `room`; a longer sentence is cut by the text
+    chunks (`chunk.long-sentence`), and the definition keeps its own range."""
+    i = bisect_right(starts, start) - 1
+    j = bisect_left(starts, end) - 1  # the sentence with a < end <= b
     first, last = start, end
-    for a, b in sentences(text, para.breaks):
-        if a <= start < b:
-            first = a + len(text[a:b]) - len(text[a:b].lstrip())
-        if a < end <= b:
-            last = b - (len(text[a:b]) - len(text[a:b].rstrip()))
-    return min(first, start), max(last, end)
+    if i >= 0:
+        a, b = ranges[i]
+        first = a + len(text[a:b]) - len(text[a:b].lstrip())
+    if 0 <= j < len(ranges):
+        a, b = ranges[j]
+        last = b - (len(text[a:b]) - len(text[a:b].rstrip()))
+    first, last = min(first, start), max(last, end)
+    return (first, last) if last - first <= room else (start, end)
 
 
 def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int, list[Piece]], list[Piece]]:
@@ -180,6 +188,7 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
         for para, start, end in piece.parts:
             holders.setdefault(id(para), []).append((start, end, i))
     cursor: dict[int, int] = {}
+    cut: dict[int, tuple[list[tuple[int, int]], list[int]]] = {}  # each paragraph's sentences, once
     seen: dict[tuple[int, int, int], list[str]] = {}  # a sentence defining two terms is one piece
     after: dict[int, list[Piece]] = {}
     loose: list[Piece] = []
@@ -212,7 +221,11 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
             end = start + len(definition.text)
             cursor[id(para)] = end
             at = next((i for s, e, i in holders.get(id(para), []) if s <= start < e), None)
-            first, last = _whole_sentences(para, start, end)
+            if id(para) not in cut:
+                found = sentences(para.text, para.breaks)
+                cut[id(para)] = (found, [a for a, _ in found])
+            ranges, starts = cut[id(para)]
+            first, last = _whole_sentences(ranges, starts, para.text, start, end, context.max_chars)
             if (id(para), first, last) in seen:
                 if definition.term not in seen[id(para), first, last]:
                     seen[id(para), first, last].append(definition.term)
