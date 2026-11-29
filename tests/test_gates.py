@@ -8,9 +8,10 @@ checker a hand-built or monkeypatched bad result and expects it to reject it.
 """
 
 import json
+import os
 import shutil
+import subprocess
 import sys
-import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest import mock
@@ -160,23 +161,33 @@ def read_text(tmp_path: Path, name: str, text: str) -> Document:
 
 
 def _is_boundary(text: str, at: int) -> bool:
-    """True when a cut at `at` falls between words: whitespace or punctuation on either side."""
+    """True when a cut at `at` falls between words: at an end of the text, or with whitespace on a side.
+    A cut with a non-space on both sides is inside a token, whatever it is ('1,200', 'e-mail', '12.5')."""
     if at <= 0 or at >= len(text):
         return True
-    left, right = text[at - 1], text[at]
-    return (
-        left.isspace()
-        or right.isspace()
-        or unicodedata.category(left).startswith("P")
-        or unicodedata.category(right).startswith("P")
-    )
+    return text[at - 1].isspace() or text[at].isspace()
+
+
+def _hard_cuts(pieces: list[Piece]) -> set[tuple[int, int]]:
+    """The cuts that fall inside a token because the token is too wide to cut elsewhere: the end of a
+    part of a `chunk.long-sentence` piece whose text holds no whitespace at all (its window had none)."""
+    found = set()
+    for piece in pieces:
+        if LONG_SENTENCE not in piece.rules:
+            continue
+        for para, start, end in piece.parts:
+            if para.kind not in ("table", "image") and not any(c.isspace() for c in para.text[start:end]):
+                found.add((id(para), end))
+    return found
 
 
 def word_cuts(pieces: list[Piece]) -> list[str]:
-    """Each text part of a piece starts and ends at a word boundary of the paragraph it came from, and
-    the piece's text holds it. A piece of a sentence longer than the limit (`chunk.long-sentence`) is cut
-    at the last space before the limit, so it is held to this too; a table or a figure is held whole."""
+    """Each text part of a piece starts and ends at a word boundary of the paragraph it came from (a cut
+    inside a token is a cut word, whatever punctuation is beside it), and the piece's text holds it.
+    The one exception is a hard cut of a `chunk.long-sentence` piece whose window had no whitespace,
+    which cuts a token wider than max_chars; a table or a figure is held whole."""
     problems = []
+    hard = _hard_cuts(pieces)
     for piece in pieces:
         if piece.kind in ("table", "image", "summary"):
             continue
@@ -185,7 +196,7 @@ def word_cuts(pieces: list[Piece]) -> list[str]:
                 continue
             if not (0 <= start < end <= len(para.text)):
                 problems.append(f"part {start}:{end} is outside its paragraph of {len(para.text)}")
-            elif not _is_boundary(para.text, start) or not _is_boundary(para.text, end):
+            elif any(not _is_boundary(para.text, at) and (id(para), at) not in hard for at in (start, end)):
                 problems.append(
                     f"a part cuts a word: {para.text[max(start - 12, 0) : end + 12]!r} at {start}:{end}"
                 )
@@ -365,9 +376,25 @@ def differing_files(first: Path, second: Path) -> list[str]:
     ]
 
 
-def index_copy(source: Path, target: Path) -> Path:
+def python_with_seed(code: str, seed: int, *args: str) -> subprocess.CompletedProcess:
+    """Run `code` in a fresh interpreter whose string hashing is seeded by `seed`."""
+    env = {**os.environ, "PYTHONHASHSEED": str(seed)}
+    return subprocess.run(
+        [sys.executable, "-c", code, *args], env=env, capture_output=True, text=True, check=True
+    )
+
+
+_INDEX = "import sys; from ragnaroq import Config, folder; folder.index(sys.argv[1], Config(), engines=[])"
+
+
+def index_copy(source: Path, target: Path, seed: int | None = None) -> Path:
+    """Index a copy of `source`: in this process, or with `seed` in a fresh interpreter whose set and
+    dict orders of strings follow that PYTHONHASHSEED."""
     shutil.copytree(source, target)
-    folder.index(target, CONFIG, engines=[])
+    if seed is None:
+        folder.index(target, CONFIG, engines=[])
+    else:
+        python_with_seed(_INDEX, seed, str(target))
     return target
 
 
@@ -453,8 +480,9 @@ def test_every_metadata_value_is_grounded(corpus):
 @pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
 @pytest.mark.parametrize("name", list(FOLDERS))
 def test_two_runs_are_identical(name, tmp_path):
-    first = index_copy(FOLDERS[name], tmp_path / "one" / name)
-    second = index_copy(FOLDERS[name], tmp_path / "two" / name)
+    # two interpreters with different hash seeds, so a set or dict order that varies by process shows
+    first = index_copy(FOLDERS[name], tmp_path / "one" / name, seed=1)
+    second = index_copy(FOLDERS[name], tmp_path / "two" / name, seed=2)
     assert differing_files(first, second) == []
     assert (first / folder.STATE / "chunks.jsonl").stat().st_size > 0
 
@@ -1015,3 +1043,109 @@ def test_an_anchor_that_leaves_little_room_never_cuts_a_word_or_multiplies_the_c
         # room 13 (the least R34 repeats the anchor in) gives about 80 small pieces, a known limit;
         # under the floor the anchor is dropped and the unit is a few chunks
         assert len(subject.chunks) <= (16 if length >= max_chars - 8 else 90), (length, len(subject.chunks))
+
+
+def test_the_word_gate_rejects_a_cut_inside_a_token_with_punctuation_in_it(tmp_path):
+    para = _paras(
+        tmp_path, "The fee is 1,200 dollars for e-mail notices of 12.5 percent from the U.S. office.\n"
+    )[0]
+    for token in ("1,200", "e-mail", "12.5", "U.S."):
+        inside = para.text.index(token) + token.index(next(c for c in token if not c.isalnum())) + 1
+        assert word_cuts([_piece([(para, 0, inside)], text=para.text[:inside])]), token
+        assert word_cuts([_piece([(para, inside, len(para.text))], text=para.text[inside:])]), token
+    # a cut beside whitespace is still a boundary
+    at = para.text.index("1,200")
+    assert word_cuts([_piece([(para, 0, at)], text=para.text[:at])]) == []
+
+
+def test_the_word_gate_lets_a_token_wider_than_the_limit_be_hard_cut_but_only_in_a_long_sentence_piece(
+    tmp_path,
+):
+    document = read_text(tmp_path, "t.md", "A line with a run " + "x" * 700 + " in it.\n")
+    subject = make_subject("t", document, "t.md", "sentences", max_chars=300)
+    assert any(LONG_SENTENCE in p.rules for p in subject.pieces)
+    assert word_cuts(subject.pieces) == []
+    # the same cuts without the flag are cut words
+    plain = [replace(p, rules=[]) for p in subject.pieces]
+    assert word_cuts(plain)
+
+
+def test_the_two_runs_gate_gives_each_run_its_own_hash_seed():
+    code = "print(hash('a string whose hash depends on the seed'))"
+    assert (
+        python_with_seed(
+            code,
+            1,
+        ).stdout
+        == python_with_seed(code, 1).stdout
+    )
+    assert python_with_seed(code, 1).stdout != python_with_seed(code, 2).stdout
+
+
+# --- gate: no text is lost -----------------------------------------------------------------------------
+
+
+def lost_text(subject: Subject) -> list[str]:
+    """Every non-space character of every kept heading and body paragraph lies in a part of some piece;
+    a heading may instead be in a chunk's heading_path or embedding_text (it leads its section)."""
+    problems = []
+    covered: dict[int, list[bool]] = {}
+    for piece in subject.pieces:
+        for para, start, end in piece.parts:
+            marks = covered.setdefault(id(para), [False] * len(para.text))
+            marks[start:end] = [True] * (min(end, len(para.text)) - start)
+    for para in subject.context.paras:
+        if para.kind not in ("heading", "body"):
+            continue
+        marks = covered.get(id(para), [False] * len(para.text))
+        missing = [i for i, c in enumerate(para.text) if not marks[i] and not c.isspace()]
+        if missing and para.kind == "heading":
+            heading = _norm(para.text)
+            if any(
+                heading in _norm(chunk["metadata"]["heading_path"])
+                or heading in _norm(chunk["embedding_text"])
+                for chunk in subject.chunks
+            ):
+                missing = []
+        if missing:
+            at = missing[0]
+            problems.append(f"{para.kind} text lost at {at}: {para.text[max(at - 20, 0) : at + 30]!r}")
+    return problems
+
+
+def _every_plan(size: int):
+    from ragnaroq.semantic.rules import STRATEGIES
+
+    config = Config(chunk_chars=size)
+    for label, base, rel in DOCUMENTS:
+        data = (base / rel).read_bytes()
+        if detect(rel, data) is None:
+            continue
+        try:
+            document = read_bytes(data, rel, config, engines=[], base=base).document
+        except ReaderRefused:
+            continue
+        for strategy in (None, *sorted(STRATEGIES)):
+            yield make_subject(f"{label} {strategy}", document, rel, strategy, config=config)
+
+
+@pytest.mark.parametrize("size", [1200, 300])
+def test_no_text_is_lost_and_no_word_is_cut_by_any_plan_on_the_four_sets(size):
+    for subject in _every_plan(size):
+        assert lost_text(subject) == [], subject.label
+        assert word_cuts(subject.pieces) == [], subject.label
+
+
+def test_the_lost_text_gate_rejects_a_dropped_part_and_a_dropped_heading(tmp_path):
+    document = read_text(tmp_path, "m.md", ESSAY)
+    subject = make_subject("m", document, "m.md", "sentences", max_chars=300)
+    assert len(subject.pieces) >= 2 and lost_text(subject) == []
+    body = next(i for i, p in enumerate(subject.pieces) if p.kind == "text")
+    dropped = replace(subject.pieces[body], parts=subject.pieces[body].parts[:-1] or [])
+    lost = replace(subject, pieces=[*subject.pieces[:body], dropped, *subject.pieces[body + 1 :]])
+    assert lost_text(lost)
+    half = replace(subject.pieces[body], parts=[(p, s, e - 5) for p, s, e in subject.pieces[body].parts[-1:]])
+    short = replace(subject, pieces=[*subject.pieces[:body], half, *subject.pieces[body + 1 :]])
+    assert lost_text(short)
+    headless = replace(subject, chunks=[{"metadata": {"heading_path": ""}, "embedding_text": ""}])
+    assert lost_text(headless)
