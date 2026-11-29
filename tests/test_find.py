@@ -337,6 +337,7 @@ def _amount_values(text):
         ("Rs. 5 cr. Rs. 7,000 followed", [("Rs. 5 cr.", 50_000_000), ("Rs. 7,000", 7_000)]),
         ("Rs 5 lakh Rs 6 lakh", [("Rs 5 lakh", 500_000), ("Rs 6 lakh", 600_000)]),
         ("100 USD and 5 EUR", [("100 USD", 100), ("5 EUR", 5)]),
+        ("Rs 5 cr. INR 6 lakh", [("Rs 5 cr.", 50_000_000), ("INR 6 lakh", 600_000)]),
     ],
 )
 def test_a_currency_word_before_a_figure_starts_the_next_amount(text, expected):
@@ -346,14 +347,62 @@ def test_a_currency_word_before_a_figure_starts_the_next_amount(text, expected):
 @pytest.mark.parametrize(
     "text, expected",
     [
+        ("He paid 100 USD. 200 USD was due.", [("100 USD", 100), ("200 USD", 200)]),
+        ("It cost 5 USD. 6 USD more.", [("5 USD", 5), ("6 USD", 6)]),
+        ("100 USD 200 USD", [("100 USD", 100), ("200 USD", 200)]),
+        ("5 lakh INR. 6 lakh INR.", [("5 lakh INR", 500_000), ("6 lakh INR", 600_000)]),
+        ("10 USD. 5 items", [("10 USD", 10)]),
+        ("10 USD. $5", [("10 USD", 10), ("$5", 5)]),
+        ("5 Rs. 7,000 later", [("5 Rs", 5)]),
+    ],
+)
+def test_a_figure_without_a_currency_before_it_keeps_the_code_after_it(text, expected):
+    assert _amount_values(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
         ("USD 20 M&A deals", 20),
         ("$50 K-12 schools", 50),
         ("Rs 5 M-1 visa", 5),
-        ("Rs 5 K/M ratio", 5),
+        ("$50 K–12 schools", 50),
         ("Rs 5 mn_x", 5),
     ],
 )
 def test_a_letter_scale_joined_to_a_word_or_figure_is_not_a_scale(text, expected):
+    assert [m.value["amount"] for m in amounts(text)] == [expected]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("$3 M/yr", 3_000_000),
+        ("$3 K/yr", 3_000),
+        ("£3 m/year", 3_000_000),
+        ("€5 bn/year", 5_000_000_000),
+        ("$3 k/month", 3_000),
+        ("$3m/year", 3_000_000),
+        ("Rs 5 K/month", 5_000),
+    ],
+)
+def test_a_letter_scale_before_a_per_period_slash_still_scales(text, expected):
+    assert [m.value["amount"] for m in amounts(text)] == [expected]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("a $5 bn-plus deal", 5_000_000_000),
+        ("$5 bn-ish", 5_000_000_000),
+        ("Rs 5 cr-odd", 50_000_000),
+        ("$2 mn-a-year", 2_000_000),
+        ("$50 K-pop albums", 50),
+        ("$5 M-Pesa transfers", 5),
+        ("$5 bn-6", 5),
+    ],
+)
+def test_a_hyphen_after_a_scale_word_keeps_it_but_not_after_a_single_letter(text, expected):
     assert [m.value["amount"] for m in amounts(text)] == [expected]
 
 

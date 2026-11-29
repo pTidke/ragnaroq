@@ -576,7 +576,12 @@ def test_chunk_chars_outside_200_to_4000_is_refused_before_a_file_is_read(value,
 
 @pytest.mark.parametrize("value", ["200", "4000"])
 def test_chunk_chars_takes_the_ends_of_its_range(value, tmp_path):
-    assert run_convert(GENERATED / "essay.md", tmp_path / "o", "--chunk-chars", value) in (0, 2)
+    from ragnaroq.cli import _chunk_chars
+
+    assert _chunk_chars(value) == int(value)
+    assert run_convert(GENERATED / "essay.md", tmp_path / "o", "--chunk-chars", value) == 0
+    chunks = [json.loads(line) for line in (tmp_path / "o" / "chunks.jsonl").read_text().splitlines()]
+    assert chunks and max(len(chunk["text"]) for chunk in chunks) <= int(value)
 
 
 def test_the_library_refuses_a_chunk_size_below_one(native_pdf):

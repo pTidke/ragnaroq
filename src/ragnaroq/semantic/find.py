@@ -171,15 +171,21 @@ _NUMBER = r"(?<![\d,])(?<!\d\.)(?P<num>\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{
 _SYMBOL = r"₹|€|£|(?<![A-Za-z])\$|(?i:(?<=\bUS))\$|(?<![A-Za-z])(?i:rs\.?|inr|usd|eur|gbp)(?![A-Za-z])"
 _CODE = r"(?i:rs|inr|usd|eur|gbp)(?![A-Za-z\d])"
 _SCALE_WORD = r"lakhs?|lacs?|crores?|thousand|million|billion|trillion"
-# A letter scale (k, m, mn, bn, cr) set apart from the figure ("$50 K") is not a scale when a joiner and a
-# letter or figure follow it ("K-12", "M&A", "K/M"); one attached to the figure ("$1.5m") is only refused
-# before "&".
-_LETTER_SCALE = r"(?:cr\.?|mn|bn|[km])(?(gap)(?![&/_\-–][A-Za-z\d])|(?!&[A-Za-z\d]))"
+# A letter scale set apart from the figure ("$50 K") is not a scale when "&" or "_" and a letter or figure
+# follow it ("M&A"), nor a single k or m before a hyphen or en dash and a letter or figure ("K-12", "M-1",
+# "K-pop"), nor mn, bn or cr before a hyphen or en dash and a figure ("$5 bn-6"); "$5 bn-plus" keeps its
+# scale. One attached to the figure ("$1.5m") is only refused before "&". A slash keeps the scale: "$3 M/yr"
+# is three million a year.
+_LETTER_SCALE = (
+    r"(?:(?:cr\.?|mn|bn)(?(gap)(?![&_][A-Za-z\d]|[\-–]\d)|(?!&[A-Za-z\d]))"
+    r"|[km](?(gap)(?![&_\-–][A-Za-z\d])|(?!&[A-Za-z\d])))"
+)
 _AMOUNT = re.compile(
     rf"(?:(?P<pre>{_SYMBOL})\s*)?{_NUMBER}"
     rf"(?:(?P<gap>\s+)?(?P<scale>(?i:(?:{_SCALE_WORD}|{_LETTER_SCALE})(?:\s*(?:{_SCALE_WORD}))?))(?![A-Za-z\d]))?"
-    # A code followed by a figure ("Rs 5 cr. Rs 6 cr.") starts the next amount; it is not this one's code.
-    rf"(?:\s*(?P<post>{_CODE})(?!\.?\s*[\d₹€£$]))?"
+    # A code after the figure is its currency only when no currency comes before it: in "Rs 5 cr. Rs 6 cr."
+    # the second "Rs" starts the next amount, while "100 USD. 200 USD" is two amounts in dollars.
+    rf"(?(pre)|(?:\s*(?P<post>{_CODE}))?)"
 )
 _PERCENT = re.compile(rf"{_NUMBER}\s*(?:%|(?i:per\s*cent\b|percent\b))")
 _SCALE_PART = re.compile(rf"(?i:{_SCALE_WORD}|cr\.?|mn|bn|[km])")
