@@ -397,13 +397,22 @@ def test_a_letter_scale_before_a_per_period_slash_still_scales(text, expected):
         ("$5 bn-ish", 5_000_000_000),
         ("Rs 5 cr-odd", 50_000_000),
         ("$2 mn-a-year", 2_000_000),
-        ("$50 K-pop albums", 50),
         ("$5 M-Pesa transfers", 5),
+        ("$50 K-Pop albums", 50),
         ("$5 bn-6", 5),
+        ("$5 M-plus", 5_000_000),
+        ("$10 M-led round", 10_000_000),
+        ("$5 k-plus", 5_000),
+        ("$5M-plus", 5_000_000),
     ],
 )
-def test_a_hyphen_after_a_scale_word_keeps_it_but_not_after_a_single_letter(text, expected):
+def test_a_hyphen_after_a_scale_keeps_it_unless_a_figure_or_a_capital_follows_a_single_letter(text, expected):
     assert [m.value["amount"] for m in amounts(text)] == [expected]
+
+
+@pytest.mark.parametrize("text", ["Rs 5 cr.-6", "Rs 5 cr-6", "Rs 5 cr.&A", "Rs 5 cr._x"])
+def test_a_dot_after_cr_does_not_get_round_the_joiner_rule(text):
+    assert [m.value["amount"] for m in amounts(text)] == [5]
 
 
 @pytest.mark.parametrize(

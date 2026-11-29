@@ -172,13 +172,14 @@ _SYMBOL = r"₹|€|£|(?<![A-Za-z])\$|(?i:(?<=\bUS))\$|(?<![A-Za-z])(?i:rs\.?|i
 _CODE = r"(?i:rs|inr|usd|eur|gbp)(?![A-Za-z\d])"
 _SCALE_WORD = r"lakhs?|lacs?|crores?|thousand|million|billion|trillion"
 # A letter scale set apart from the figure ("$50 K") is not a scale when "&" or "_" and a letter or figure
-# follow it ("M&A"), nor a single k or m before a hyphen or en dash and a letter or figure ("K-12", "M-1",
-# "K-pop"), nor mn, bn or cr before a hyphen or en dash and a figure ("$5 bn-6"); "$5 bn-plus" keeps its
-# scale. One attached to the figure ("$1.5m") is only refused before "&". A slash keeps the scale: "$3 M/yr"
-# is three million a year.
+# follow it ("M&A"), nor a single k or m before a hyphen or en dash and a figure or a capital ("K-12", "M-1",
+# "M-Pesa"), nor mn, bn or cr before a hyphen or en dash and a figure ("$5 bn-6"). "$5 M-plus", "$10 M-led"
+# and "$5 bn-plus" keep their scale. One attached to the figure ("$1.5m") is only refused before "&". A slash
+# keeps the scale: "$3 M/yr" is three million a year. The dot of "cr." is possessive, so "cr.-6" cannot
+# fall back to "cr" and get round the rule.
 _LETTER_SCALE = (
-    r"(?:(?:cr\.?|mn|bn)(?(gap)(?![&_][A-Za-z\d]|[\-–]\d)|(?!&[A-Za-z\d]))"
-    r"|[km](?(gap)(?![&_\-–][A-Za-z\d])|(?!&[A-Za-z\d])))"
+    r"(?:(?:cr\.?+|mn|bn)(?(gap)(?![&_][A-Za-z\d]|[\-–]\d)|(?!&[A-Za-z\d]))"
+    r"|[km](?(gap)(?![&_][A-Za-z\d]|[\-–](?-i:[A-Z\d]))|(?!&[A-Za-z\d])))"
 )
 _AMOUNT = re.compile(
     rf"(?:(?P<pre>{_SYMBOL})\s*)?{_NUMBER}"
