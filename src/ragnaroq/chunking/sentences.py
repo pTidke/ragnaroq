@@ -91,6 +91,7 @@ def pack(
     *,
     protected: frozenset[int] = frozenset(),
     overlap: bool = True,
+    alone: frozenset[int] = frozenset(),
 ) -> list[Cut]:
     """Greedy cuts of whole sentences, each at most `max_chars` (trailing whitespace not counted).
 
@@ -99,7 +100,8 @@ def pack(
     after a long sentence's parts has none either. A sentence over `max_chars` is cut at the last
     space before the limit (at the limit when there is none) into `Cut(long=True)` parts. A sentence
     whose index is in `protected` may make its cut run to `max_chars * (1 + REFERENCE_OVERRUN)`
-    before it counts as long.
+    before it counts as long. A sentence whose index is in `alone` is a cut of its own, whole, whatever
+    its length (the caller has seen that it fits where it goes), with no overlap before or after it.
     """
     count = len(ranges)
     stretched = int(max_chars * (1 + REFERENCE_OVERRUN))
@@ -109,7 +111,7 @@ def pack(
         return stretched if index in protected else max_chars
 
     def is_long(index: int) -> bool:
-        return ends[index] - ranges[index][0] > limit(index)
+        return index not in alone and ends[index] - ranges[index][0] > limit(index)
 
     cuts: list[Cut] = []
     previous: int | None = None
@@ -121,12 +123,22 @@ def pack(
             previous = None
             i += 1
             continue
+        if i in alone:
+            cuts.append(Cut(start, stop, False))
+            previous = None
+            i += 1
+            continue
         first = i
         if overlap and previous is not None and ends[i] - ranges[previous][0] <= limit(i):
             first = previous
         last = i
         origin = ranges[first][0]
-        while last + 1 < count and not is_long(last + 1) and ends[last + 1] - origin <= limit(last + 1):
+        while (
+            last + 1 < count
+            and last + 1 not in alone
+            and not is_long(last + 1)
+            and ends[last + 1] - origin <= limit(last + 1)
+        ):
             last += 1
         cuts.append(Cut(origin, ranges[last][1], False))
         previous = last

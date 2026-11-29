@@ -191,33 +191,75 @@ def _rebalanced(
     return found
 
 
+def _stretched(limit: int) -> int:
+    return int(limit * (1 + REFERENCE_OVERRUN))
+
+
+def _alone(
+    text: str, ranges: list[tuple[int, int]], protected: frozenset[int], limit: int, top: int
+) -> frozenset[int]:
+    """The sentences too wide for `limit` that `top` would keep whole (each stretched by half when it
+    holds a reference, as `pack` stretches it): cut alone, rather than cut by words."""
+    held = set()
+    for i, (start, stop) in enumerate(ranges):
+        size = len(text[start:stop].rstrip())
+        low, high = (_stretched(limit), _stretched(top)) if i in protected else (limit, top)
+        if low < size <= high:
+            held.add(i)
+    return frozenset(held)
+
+
+def wide_starts(paras: list[Para], limit: int, top: int) -> frozenset[tuple[int, int]]:
+    """`(id(para), start)` of each sentence of the paragraphs that `cuts` with `wide=top` makes a cut of
+    its own: wider than `limit`, at most `top`."""
+    found = set()
+    for para in paras:
+        if para.kind not in ("heading", "body"):
+            continue
+        text = para.text
+        ranges = sentences(text, para.breaks)
+        for i in _alone(text, ranges, _protected(text, ranges), limit, top):
+            start, stop = ranges[i]
+            found.add((id(para), start + len(text[start:stop]) - len(text[start:stop].lstrip())))
+    return frozenset(found)
+
+
 def cuts(
-    para: Para, max_chars: int, *, least: int = 0, room: int | None = None
+    para: Para, max_chars: int, *, least: int = 0, room: int | None = None, wide: int | None = None
 ) -> list[tuple[int, int, bool]] | None:
     """`para.text` cut between sentences into `(start, end, long)` ranges without their outer
     whitespace, each starting with the last sentence of the one before (`pack`); a sentence that holds
     a reference is not split until it runs over by half (`REFERENCE_OVERRUN`). With `least`, a last
     cut under it takes sentences from the cut before (`_rebalanced`). With `room`, the first cut holds
     at most `room` characters, for what goes in front of it; None when its first sentence does not
-    fit there."""
+    fit there. With `wide`, a sentence over `max_chars` that `wide` would keep whole is a cut of its
+    own, not split by words: `max_chars` is the room a cut leaves for text put in front of it, `wide`
+    the limit where that text is left off."""
     text = para.text
     ranges = sentences(text, para.breaks)
     if not ranges:
         return []
     protected = _protected(text, ranges)
+    alone = _alone(text, ranges, protected, max_chars, wide) if wide else frozenset()
     lead = 0
     if room is None:
-        found = pack(text, ranges, max_chars, protected=protected)
+        found = pack(text, ranges, max_chars, protected=protected, alone=alone)
     else:
         first = ranges[0][0] + len(text[ranges[0][0] : ranges[0][1]].rstrip())
         if first - ranges[0][0] > room:
             return None
-        head = pack(text, ranges, room)[0]  # not stretched: it must fit beside what goes before it
+        head = pack(text, ranges, room, alone=alone)[
+            0
+        ]  # not stretched: it must fit beside what goes before it
         found, lead = [head], max_chars - room
         last = next(i for i, (_, stop) in enumerate(ranges) if stop == head.end)
         if last + 1 < len(ranges):
             rest = pack(
-                text, ranges[last:], max_chars, protected=frozenset(i - last for i in protected if i >= last)
+                text,
+                ranges[last:],
+                max_chars,
+                protected=frozenset(i - last for i in protected if i >= last),
+                alone=frozenset(i - last for i in alone if i >= last),
             )
             if rest[0] == Cut(*ranges[last], False):  # only the repeated sentence: it and the next do not fit
                 rest = rest[1:]
@@ -261,48 +303,17 @@ def _cut_pieces(
 
 
 def split_paragraph(
-    context: StrategyContext, para: Para, parent: Parent, *, max_chars: int | None = None
+    context: StrategyContext,
+    para: Para,
+    parent: Parent,
+    *,
+    max_chars: int | None = None,
+    wide: int | None = None,
 ) -> list[Piece]:
     """A paragraph over the limit as pieces of whole sentences, its last piece rebalanced to reach
     `min_chars` where that fits (`cuts`)."""
-    found = cuts(para, max_chars or context.max_chars, least=context.min_chars) or []
+    found = cuts(para, max_chars or context.max_chars, least=context.min_chars, wide=wide) or []
     return _cut_pieces(context, para, found, parent)
-
-
-def room_for(paras: list[Para], max_chars: int, room: int) -> bool:
-    """True when cutting `paras` in `room` rather than `max_chars` cuts no sentence that `max_chars`
-    would keep whole: every sentence that fits in `max_chars` fits in `room` (one that holds a
-    reference, each stretched by half, as `pack` stretches it)."""
-    stretched = int(max_chars * (1 + REFERENCE_OVERRUN)), int(room * (1 + REFERENCE_OVERRUN))
-    for para in paras:
-        if para.kind not in ("heading", "body"):
-            continue
-        text = para.text
-        ranges = sentences(text, para.breaks)
-        protected = _protected(text, ranges)
-        for i, (start, stop) in enumerate(ranges):
-            top, limit = stretched if i in protected else (max_chars, room)
-            if limit < len(text[start:stop].rstrip()) <= top:
-                return False
-    return True
-
-
-def lead_split(context: StrategyContext, head: list[Para], para: Para, parent: Parent) -> list[Piece]:
-    """`para`, too long to sit whole beside `head` (whole paragraphs that must not be a piece alone: a
-    question, a heading), cut between sentences with `head` in front of its first piece, that piece
-    cut to the room the head leaves in `max_chars`. When not even its first sentence fits there, the
-    first piece holds the head and that sentence (a long one's first part) and runs over `max_chars`."""
-    limit, least = context.max_chars, context.min_chars
-    room = limit - sum(len(p.text) + len(BETWEEN_PARAGRAPHS) for p in head)
-    found = cuts(para, limit, least=least, room=room) if room > 0 else None
-    if found is None:
-        ranges = sentences(para.text, para.breaks)
-        first = len(para.text[ranges[0][0] : ranges[0][1]].rstrip()) if ranges else 0
-        found = cuts(para, limit, least=least, room=first) if 0 < first <= limit else None
-        found = found or cuts(para, limit, least=least)
-    if not found:
-        return [text_piece(context, [(p, 0, len(p.text)) for p in [*head, para]], parent)]
-    return _cut_pieces(context, para, found, parent, lead=head)
 
 
 def with_head(context: StrategyContext, piece: Piece, head: list[Para], path: tuple[str, ...]) -> Piece:
@@ -323,15 +334,37 @@ def with_head(context: StrategyContext, piece: Piece, head: list[Para], path: tu
     )
 
 
+def with_tail(context: StrategyContext, piece: Piece, tail: list[Para]) -> Piece:
+    """The piece with `tail` (whole paragraphs) after it, in its text and its parts, so the tail's lines
+    are cited with it; a table's or a figure's piece keeps its kind."""
+    trail = BETWEEN_PARAGRAPHS + BETWEEN_PARAGRAPHS.join(p.text for p in tail)
+    figure = (
+        next((unit.figure for unit in piece.units if unit.figure), None) if piece.kind == "image" else None
+    )
+    body = _figure_embedding(figure) if figure else piece.text
+    return replace(
+        piece,
+        parts=[*piece.parts, *((p, 0, len(p.text)) for p in tail)],
+        text=piece.text + trail,
+        embedding_text=embedding(context.document, piece.heading_path, body + trail),
+    )
+
+
 def _joined_split(
-    context: StrategyContext, pending: list[Para], size: int, para: Para, parent: Parent, limit: int
+    context: StrategyContext,
+    pending: list[Para],
+    size: int,
+    para: Para,
+    parent: Parent,
+    limit: int,
+    wide: int | None,
 ) -> list[Piece] | None:
     """Short paragraphs (`size` under `min_chars`) in front of the first piece of `para`, cut to the
     room they leave in `limit` (R17 a). A paragraph that would fit a chunk of its own is cut so only
     when no piece is then left under `min_chars`. None when it cannot be done."""
     least = context.min_chars
     room = limit - size - len(BETWEEN_PARAGRAPHS)
-    found = cuts(para, limit, least=least, room=room) if room > 0 else None
+    found = cuts(para, limit, least=least, room=room, wide=wide) if room > 0 else None
     if not found or len(found) < 2:
         return None
     sizes = [size + len(BETWEEN_PARAGRAPHS) + found[0][1] - found[0][0]]
@@ -342,13 +375,20 @@ def _joined_split(
 
 
 def pack_paras(
-    context: StrategyContext, paras: list[Para], parent: Parent, *, max_chars: int | None = None
+    context: StrategyContext,
+    paras: list[Para],
+    parent: Parent,
+    *,
+    max_chars: int | None = None,
+    wide: int | None = None,
 ) -> list[Piece]:
     """Whole paragraphs joined, in order, into pieces of at most `max_chars` (blank lines counted;
     the plan's unless given, as when a strategy repeats text in front of each piece); a paragraph
     over it is split between sentences. Short paragraphs (under `min_chars`) that the next paragraph
     does not fit beside go in front of its first piece, cut to the room left (`_joined_split`); when
-    that cannot be done they stay a small piece, for `join_small`, and `max_chars` wins (R17)."""
+    that cannot be done they stay a small piece, for `join_small`, and `max_chars` wins (R17). With
+    `wide` (the plan's limit, when `max_chars` leaves room for text to be put in front of each piece),
+    a sentence too wide for `max_chars` that `wide` holds is a piece of its own (`cuts`)."""
     limit, least = max_chars or context.max_chars, context.min_chars
     made: list[Piece] = []
     pending: list[Para] = []
@@ -368,7 +408,7 @@ def pack_paras(
         if (
             pending
             and size < least
-            and (joined := _joined_split(context, pending, size, para, parent, limit))
+            and (joined := _joined_split(context, pending, size, para, parent, limit, wide))
         ):
             made.extend(joined)
             pending.clear()
@@ -376,7 +416,7 @@ def pack_paras(
             continue
         flush()
         if len(para.text) > limit:
-            made.extend(split_paragraph(context, para, parent, max_chars=limit))
+            made.extend(split_paragraph(context, para, parent, max_chars=limit, wide=wide))
             size = 0
         else:
             pending.append(para)

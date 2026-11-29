@@ -605,9 +605,13 @@ def test_sections_carry_their_heading_path():
         assert [c["metadata"]["heading_path"] for c in wide] == [c["metadata"]["heading_path"] for c in whole]
         small = chunks_of(manual, "sections", max_chars=400)
         for chunk in small:
-            first = chunk["text"].split("\n\n")[0]
+            lead = []  # the headings it starts with: those with nothing under them, then its own
+            for block in chunk["text"].split("\n\n"):
+                if block not in headings:
+                    break
+                lead.append(block)
             path = tuple(chunk["metadata"]["heading_path"].split(" › "))
-            assert first in headings and headings[first][: len(path)] == path  # it reads on its own
+            assert lead and headings[lead[-1]][: len(path)] == path  # it reads on its own
         schedule = next(c for c in small if c["text"].startswith("Setting a schedule\n\n"))
         assert schedule["metadata"]["heading_path"] == "Making backups › Setting a schedule"
         assert schedule["metadata"]["heading"] == "Setting a schedule"
@@ -670,22 +674,27 @@ def test_a_heading_with_nothing_under_it_joins_the_next_section():
     assert [c["metadata"]["heading_path"] for c in titled] == ["Chapter 1", "Chapter 1", "Chapter 2"]
     assert all(200 <= c["metadata"]["chars"] <= 1200 for c in titled)
 
-    # manual.md's "First start" has nothing under it and no section after it in its part: no tiny chunk
+    # manual.md's "First start" has nothing under it and no section after it in its part: it leads the
+    # next piece, whatever its parent (R22), and is no tiny chunk
     manual = read(GENERATED, "manual.md")
     small = chunks_of(manual, "sections", max_chars=400)
     (holder,) = [c for c in small if "First start" in c["text"]]
-    assert holder["text"] != "First start" and holder["text"].endswith("\n\nFirst start")
-    assert holder["metadata"]["heading_path"].startswith("Installing Pennant")
+    assert holder["text"].startswith("First start\n\nMaking backups\n\n")
+    assert holder["metadata"]["heading_path"] == "Making backups"
     unjoined = chunks_of(manual, "sections", max_chars=300, min_chars=0)  # even with no joining
     assert [c["text"] for c in unjoined if "First start" in c["text"]] != ["First start"]
 
-    # an empty last subsection after a split one goes at the end of its last piece, which keeps its
-    # parent and its part_of
+    # an empty last subsection after a split one leads the next piece, not the split one's last piece,
+    # which keeps its parent and its part_of
     text = f"# Part 1\n\n{fourth}\n\n## Rates\n\n{rate_sentences(25)}\n\n## Empty\n\n# Part 2\n\n{fourth}"
     chunks = chunks_of_md(text, "sections")
     rates = [c for c in chunks if c["metadata"]["heading_path"] == "Part 1 › Rates"]
     assert [c["metadata"]["part_of"] for c in rates] == ["1/2", "2/2"]
-    assert rates[-1]["text"].endswith("\n\nEmpty") and len({c["metadata"]["parent_id"] for c in rates}) == 1
+    assert (
+        not rates[-1]["text"].endswith("\n\nEmpty") and len({c["metadata"]["parent_id"] for c in rates}) == 1
+    )
+    assert chunks[-1]["text"].startswith("Empty\n\nPart 2\n\n")
+    assert chunks[-1]["metadata"]["heading_path"] == "Part 2"
     assert all(c["metadata"]["chars"] >= 200 for c in chunks)
 
 
@@ -798,3 +807,189 @@ def test_a_number_is_not_repeated_when_its_room_would_cut_a_sentence():
     assert any(c["text"].endswith(wide) or wide in c["text"] for c in chunks)
     assert all("chunk.long-sentence" not in c["metadata"]["rules"] for c in chunks)
     assert_clean(chunks, document, 300)
+
+
+# --- fix round 2: the anchor per piece; no answerless or heading-only chunks --------------------------------
+
+WIDE_ANSWER = (
+    "Alpha one two. Beta " + "word " * 22 + "end. Gamma three four."
+)  # 152 characters; "Beta ..." is 119
+
+
+def question_of(words):
+    return "Q. " + " ".join(["why"] * words) + "?"
+
+
+def assert_anchor_per_piece(chunks, anchor, max_chars, wide_start):
+    """Every piece starts with the anchor, but those that are a sentence too wide to sit beside it."""
+    bare = [c for c in chunks if not c["text"].startswith(anchor + "\n\n")]
+    assert bare, "the repro has a sentence too wide to sit beside the anchor"
+    for chunk in bare:
+        assert chunk["text"].startswith(wide_start), chunk["text"][:60]
+        assert len(anchor) + 2 + len(chunk["text"]) > max_chars  # the anchor could not fit there
+    for chunk in chunks:
+        assert chunk["metadata"]["chars"] <= max_chars, chunk["text"][:60]
+    return bare
+
+
+@pytest.mark.parametrize("words", [49, 61])  # questions of 199 and 247 characters
+def test_the_question_is_repeated_on_every_piece_it_fits_beside_though_one_sentence_is_too_wide(words):
+    question = question_of(words)
+    assert 190 <= len(question) <= 250
+    document = md(f"{question}\n\n{WIDE_ANSWER}\n\n{WIDE_ANSWER}\n\n{WIDE_ANSWER}\n")
+    chunks = chunks_of(document, "question-answer", max_chars=300, min_chars=0)
+    bare = assert_anchor_per_piece(chunks, question, 300, "Beta word")
+    assert len(bare) == 3 and len(chunks) > 6
+    assert chunks[0]["text"].startswith(question + "\n\nAlpha one two.")
+    assert_clean(chunks, document, 300)
+
+
+def test_a_heading_is_repeated_on_every_piece_it_fits_beside_though_one_sentence_is_too_wide():
+    heading = "Heading " + "word " * 43 + "end"
+    assert 220 <= len(heading) <= 230
+    document = md(f"# {heading}\n\n{WIDE_ANSWER}\n\n{WIDE_ANSWER}\n\n{WIDE_ANSWER}\n")
+    chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
+    bare = assert_anchor_per_piece(chunks, heading, 300, "Beta word")
+    assert len(bare) == 3 and len(chunks) > 6
+    assert_clean(chunks, document, 300)
+
+
+def test_a_number_is_repeated_on_every_piece_it_fits_beside_though_one_sentence_is_too_wide():
+    wide = "The " + "long " * 58 + "end."
+    assert len(wide) == 298
+    document = pdf_document(
+        [
+            f"(a) Short first. {wide} Short last one here. Then one more. And yet one more.",
+            "(b) The second item.",
+        ]
+    )
+    chunks = chunks_of(document, "numbered-paragraphs", max_chars=300, min_chars=0)
+    unit = [c for c in chunks if "(b)" not in c["text"]]
+    assert [c["text"] for c in unit if wide in c["text"]] == [wide]  # whole, alone, without the number
+    assert all(c["text"].startswith("(a)") for c in unit if wide not in c["text"])
+    assert len(unit) == 3
+    assert all("chunk.long-sentence" not in c["metadata"]["rules"] for c in chunks)
+    assert_clean(chunks, document, 300)
+
+
+PAIRS = "\n\nQ. Second thing?\n\nA. Yes it is so.\n\nQ. Third one?\n\nA. No it is not so.\n"
+
+
+def test_a_question_followed_only_by_a_table_or_a_figure_leads_that_piece():
+    chunks = chunks_of_md(
+        "Q. What are the fees?\n\n| a | b |\n|---|---|\n| 1 | 2 |" + PAIRS, "question-answer"
+    )
+    assert [c["metadata"]["kind"] for c in chunks] == ["table", "text", "text"]
+    assert chunks[0]["text"] == "Q. What are the fees?\n\n| a | b |\n| --- | --- |\n| 1 | 2 |"
+    assert chunks[1]["text"] == "Q. Second thing?\n\nA. Yes it is so."
+
+    chunks = chunks_of_md(
+        "Q. What are the fees?\n\n![diagram of the flow](logo.png)" + PAIRS, "question-answer"
+    )
+    assert [c["metadata"]["kind"] for c in chunks] == ["image", "text", "text"]
+    assert chunks[0]["text"] == "Q. What are the fees?\n\ndiagram of the flow"
+    assert not [c for c in chunks if c["text"] == "Q. What are the fees?"]
+
+    # a question followed directly by another question is a short piece of its own
+    chunks = chunks_of_md("Q. What is it?\n\nQ. Second thing?\n\nA. Yes it is so.\n", "question-answer")
+    assert [c["text"] for c in chunks] == ["Q. What is it?", "Q. Second thing?\n\nA. Yes it is so."]
+
+
+def test_a_question_before_a_wide_table_leads_its_first_group():
+    rows = "\n".join(f"| item {i} | " + "x" * 40 + " |" for i in range(12))
+    text = f"Q. What are the fees?\n\n| a | b |\n|---|---|\n{rows}\n\nQ. Next?\n\nA. Yes it is so.\n"
+    chunks = chunks_of_md(text, "question-answer", max_chars=300, min_chars=100)
+    assert chunks[0]["metadata"]["kind"] == "table" and chunks[0]["text"].startswith(
+        "Q. What are the fees?\n\n| a"
+    )
+    assert [c["metadata"]["kind"] for c in chunks] == ["table"] * 3 + ["text"]
+    assert not [c for c in chunks if c["text"] == "Q. What are the fees?"]
+    assert all(c["metadata"]["chars"] <= 300 for c in chunks)
+    assert chunks[0]["metadata"]["parent_id"] == chunks[1]["metadata"]["parent_id"]
+
+
+SENTENCES_OF_40 = " ".join(f"Sentence number {i} is here and has some text." for i in range(12))
+
+
+def headings_alone(chunks, document):
+    headings = {p.text for p in paragraphs(document) if p.kind == "heading"}
+    return [c["text"] for c in chunks if set(c["text"].split("\n\n")) <= headings]
+
+
+def test_a_heading_with_nothing_under_it_leads_the_next_piece_whatever_its_parent():
+    # after a figure, in another parent scope than what follows
+    document = md(
+        f"# A\n\nOne.\n\n![diagram of the flow](logo.png)\n\n## Notes\n\n# C\n\n{SENTENCES_OF_40}\n"
+    )
+    chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
+    assert not headings_alone(chunks, document)
+    assert [c["metadata"]["kind"] for c in chunks[:2]] == ["text", "image"]
+    assert chunks[2]["text"].startswith("Notes\n\nC\n\nSentence number 0 ")
+    assert all(c["text"].startswith("C\n\nSentence") for c in chunks[3:])
+    assert all(c["metadata"]["chars"] <= 300 for c in chunks)
+    assert_clean(chunks, document, 300)
+
+    # after a table; the next section is short
+    document = md("# A\n\nText one.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n## B\n\n# C\n\nMore text.\n")
+    chunks = chunks_of(document, "sections", max_chars=1200, min_chars=0)
+    assert [c["text"] for c in chunks] == [
+        "A\n\nText one.",
+        "| a | b |\n| --- | --- |\n| 1 | 2 |",
+        "B\n\nC\n\nMore text.",
+    ]
+    assert chunks[2]["metadata"]["heading_path"] == "C"
+
+
+def test_a_heading_with_nothing_under_it_leads_a_table_or_a_figure_and_may_overrun_it():
+    text = (
+        "# A\n\nText one.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n## B\n\n"
+        "# C\n\n| c | d |\n|---|---|\n| 3 | 4 |\n\n## E\n\n# D\n\n![a flow](logo.png)\n"
+    )
+    document = md(text)
+    chunks = chunks_of(document, "sections", max_chars=1200, min_chars=0)
+    assert not headings_alone(chunks, document)
+    assert [c["metadata"]["kind"] for c in chunks] == ["text", "table", "table", "image"]
+    assert chunks[2]["text"] == "B\n\nC\n\n| c | d |\n| --- | --- |\n| 3 | 4 |"
+    assert chunks[3]["text"] == "E\n\nD\n\na flow"
+    # the heading is cited with the piece, and may take it past max_chars by its own length
+    chunks = chunks_of(document, "sections", max_chars=200, min_chars=0)
+    assert [c["metadata"]["kind"] for c in chunks] == ["text", "table", "table", "image"]
+    assert chunks[2]["text"].startswith("B\n\nC\n\n| c | d |")
+
+
+def test_a_heading_at_the_end_trails_the_piece_before_it():
+    chunks = chunks_of_md("Read this first.\n\n# Appendix\n", "sections", max_chars=200, min_chars=0)
+    assert [c["text"] for c in chunks] == ["Read this first.\n\nAppendix"]
+
+    # a table's or a figure's piece takes it as its last line, over max_chars if need be
+    chunks = chunks_of_md(
+        "# A\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n## Last\n", "sections", max_chars=200, min_chars=0
+    )
+    assert [c["metadata"]["kind"] for c in chunks] == ["table"]
+    assert chunks[0]["text"] == "A\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nLast"
+
+    # a text piece that is full: its last sentence goes with the heading, in a piece of their own
+    full = "First sentence of it here. " + "Another one of them. " * 3 + "Last one of the text."
+    document = md(f"# A\n\n{full}\n\n## Last\n")
+    chunks = chunks_of(document, "sections", max_chars=len(full) + 4, min_chars=0)
+    assert [c["text"] for c in chunks] == [f"A\n\n{full}", "Last one of the text.\n\nLast"]
+    assert [c["metadata"]["part_of"] for c in chunks] == ["1/2", "2/2"]
+    assert not headings_alone(chunks, document)
+
+    # nothing else in the document: the headings are the one chunk
+    assert [c["text"] for c in chunks_of_md("# A\n\n## B\n", "sections")] == ["A\n\nB"]
+
+
+def test_headings_with_only_headings_under_them_and_a_heading_wider_than_max_chars_are_never_alone():
+    # a heading and its empty subsection, at the end after a table: both trail it
+    document = md("Word.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n# Pays\n\n## Beta\n")
+    chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
+    assert [c["metadata"]["kind"] for c in chunks] == ["text", "table"]
+    assert chunks[1]["text"].endswith("| 1 | 2 |\n\nPays\n\nBeta")
+
+    # two headings that leave no room for a sentence beside them lead the first piece, over max_chars
+    long = " ".join(["word"] * 40)
+    sentence = "Stall pays the rate. " * 3
+    document = md(f"# H1 {long}\n\n## H2 {long}\n\n{sentence}\n")
+    chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
+    assert [c["text"] for c in chunks] == [f"H1 {long}\n\nH2 {long}\n\n{sentence.strip()}"]
