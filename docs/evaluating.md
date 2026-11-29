@@ -108,6 +108,42 @@ A folder with `*.expected.jsonl` files is scored in this mode. Each expected lin
 
 A file is `ok` when nothing is wrong, missing or unflagged. The command prints the counts (`"exact": {"files": 10, "ok": 10, "failed": []}`) and exits with code `1` when any file is not `ok`, so a CI job can fail on it. The bar for 0.3.0 is `ok` on every exact-format file in the demo folder, and it holds. The PDF scoring above is unchanged: a folder with `*.truth.json` files is scored as before.
 
+## Evaluating the chunking
+
+The chunks have a number too: where the passage that answers a question lands when the chunks are searched. `ragnaroq evaluate --chunking` measures it.
+
+```bash
+ragnaroq evaluate FOLDER --chunking QUESTIONS --out results/chunking
+```
+
+`QUESTIONS` is a JSON Lines file, one question a line, naming the document (`path`, relative to the folder) and a short passage copied from it, a phrase or one sentence, that answers the question:
+
+```json
+{ "question": "When do applications for stall permits open?", "path": "notice.pdf", "answer": "applications for temporary stall permits at the Riverside Market will be accepted from the 5th January, 2026" }
+```
+
+The command reads every supported file in the folder (hidden files and folders are left out; a PDF is read from its text layer, with no OCR), and makes the chunks twice: with 0.4's strategies and with 0.3's chunker, which is kept inside the evaluation as the baseline and is not an option. Then, for each question:
+
+- **Search.** The chunks of the whole folder are ranked by BM25 (k1 1.2, b 0.75) over `embedding_text`. Words are lower-cased runs of letters and digits; there is no stemming and no stop-word list. Equal scores keep the chunks' order.
+- **The hit rule.** A chunk is a hit when it comes from the question's `path` and its `text` holds the answer passage, with runs of whitespace counted as one space. The same test is used for both chunkers, so a chunk that holds a whole long paragraph and a piece that holds only the right sentence are judged alike. The rank of the first hit is the question's rank.
+
+The report, `chunking.md` and `chunking.json` in `--out`, has one row for each chunker: hits in the top 1, 3 and 10, the mean reciprocal rank (MRR; a question with no hit counts 0), the mean length of a chunk's `text`, and the number of chunks. It lists each question with its rank under both chunkers. The command prints the same scores as JSON and exits `1` when a passage is held whole by no 0.4 chunk, because such a question cannot be answered whatever the search. It also exits `1`, without scoring, with `{"error": "<path> is not a folder."}` when `FOLDER` is missing or not a folder, and refuses a question line whose question, path or answer is empty, naming the line. A file whose reader is missing or that is corrupt is named on stderr (with the `pip install 'ragnaroq[formats]'` hint where that helps), its questions count as missing, the printed JSON and `chunking.json` have an `unread` list, `chunking.md` has a "Files not read" section, and the exit code is `1`.
+
+Write the questions before the chunking is tuned, and keep the passages short enough to occur once in the document. A passage that runs across table cells cannot be a hit: a table chunk's `text` is a Markdown grid (`| R017 | Cedar post |`), so the cells of a row are never in one run of words.
+
+### The two halves of the reference set
+
+`references/chunking/` holds two sets, used differently:
+
+- **The tuning half**: ten generated documents (a notice, a FAQ, a manual in two formats, a contract, a deck, a sheet, two JSON files and an essay) with 61 questions. The thresholds of the rules were tuned on this half only.
+- **The held-out half**: five public documents from irs.gov, which are in the public domain, with 64 questions, written and committed before any strategy existed. It is scored once, after the rules are frozen, and its questions are not changed afterwards. The release gate: 0.4's MRR and top-3 hits are each at least 0.3's.
+
+Both reports are in `references/results/`. Held out, 0.4's MRR is 0.760 against 0.3's 0.701, and 53 questions are in the top 3 against 51. The documents are committed, not fetched, and `references/chunking/README.md` lists what differs from the design. Two held-out questions are hit by neither chunker, because their answers are rows of a table written as running text.
+
+## Timing tests
+
+A few tests of the suite measure time, to catch code that has become slower than linear. Some compare ratios, not seconds: the time for a large input over the time for a small one, each input timed as the fastest of three or more runs and several with Python's garbage collector off, with a bound well above what linear code measures and well below quadratic. Two HTML tests compare one read with twice the time to parse a plain page plus half a second. The others have an absolute ceiling of one to ten seconds, set at several times what the test takes on an idle machine. A slow machine alone seldom fails the ratio tests (two of them also have a ceiling of 10 or 20 seconds), and a machine that is heavily loaded while they run can still make one fail by chance; run that test again by itself before looking for a cause.
+
 ## Limits of synthetic references
 
 A page rendered from a born-digital PDF is cleaner than real paper in several ways:

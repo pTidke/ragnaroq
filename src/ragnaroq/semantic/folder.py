@@ -1,0 +1,280 @@
+"""What a folder adds to its documents' entries (spec sections 2 and 4): the catalogue, the links
+between documents, the glossary, and the chunking plan.
+
+Everything here is a function of the documents' entries and file mentions, made again on every
+run. Links are found by lookup (a dict of the paths, one of the base names, one of the normalised
+references in titles), so the time is linear in the files and their mentions."""
+
+from collections import defaultdict
+from typing import Literal
+
+from pydantic import ConfigDict, Field
+
+from ..model import Flag
+from . import find
+from .model import METADATA_VERSION, DocumentMetadata, Grounded, Model
+from .rules import DOC_LIST_LIMIT, STRATEGIES
+
+_INSTRUMENTS = ("notification", "circular", "order")
+
+
+class CatalogueEntry(Model):
+    """Every file the walk found, with the status of its reading. A failed or skipped file has no
+    title or kind."""
+
+    path: str
+    title: str
+    kind: str
+    status: str
+
+
+class Link(Model):
+    """A mention or a reference in `from` that names the document `to`."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    from_: str = Field(alias="from")
+    to: str
+    text: str
+    line_ids: list[str]
+    cite: str
+
+
+class GlossaryEntry(Model):
+    term: str
+    path: str
+    line_ids: list[str]
+    cite: str
+    status: str
+
+
+class FolderMetadata(Model):
+    schema_version: str = METADATA_VERSION
+    catalogue: list[CatalogueEntry]
+    documents: list[DocumentMetadata]
+    links: list[Link]
+    glossary: list[GlossaryEntry]
+
+
+class PlanEntry(Model):
+    path: str
+    strategy: str
+    chosen_by: Literal["rules", "override"]
+    parameters: dict
+    reasons: list[str]
+    filters: list[str]
+
+
+LINK_TARGET_LIMIT = 5  # a name held by more files links to this many, the nearest directories first
+
+
+class _Holders:
+    """The paths (sorted) that a name or an instrument reference points to, and a lookup of the
+    `LINK_TARGET_LIMIT` nearest to a source path without scanning all of them: the paths are kept
+    under every directory prefix they sit below, and a query walks from the source's own directory
+    up to the root, taking paths in order until it has enough."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self.paths = paths
+        self._members = frozenset(paths)
+        self._under: dict[tuple[str, ...], list[str]] | None = None
+
+    def _index(self) -> dict[tuple[str, ...], list[str]]:
+        if self._under is None:
+            under: dict[tuple[str, ...], list[str]] = defaultdict(list)
+            for path in self.paths:
+                parts = tuple(path.split("/")[:-1])
+                for depth in range(len(parts) + 1):
+                    under[parts[:depth]].append(path)
+            self._under = under
+        return self._under
+
+    def count_without(self, source: str) -> int:
+        """How many paths there are other than `source`."""
+        return len(self.paths) - (source in self._members)
+
+    def nearest(self, source: str, limit: int) -> list[str]:
+        """Up to `limit` paths other than `source`: the longest shared directory prefix first, then path."""
+        if len(self.paths) <= limit + 1:
+            near = [path for path in self.paths if path != source]
+            return sorted(near, key=lambda target: _nearness(source, target))[:limit]
+        under = self._index()
+        directory = tuple(source.split("/")[:-1])
+        found: list[str] = []
+        for depth in range(len(directory), -1, -1):
+            deeper = "/".join(directory[: depth + 1]) + "/" if depth < len(directory) else None
+            for path in under.get(directory[:depth], ()):
+                if path == source or (deeper is not None and path.startswith(deeper)):
+                    continue
+                found.append(path)
+                if len(found) == limit:
+                    return found
+        return found
+
+
+def _nearness(source: str, target: str) -> tuple[int, str]:
+    """Sort key: the target sharing the longest directory prefix with `source` first, then by path."""
+    near = 0
+    for mine, theirs in zip(source.split("/")[:-1], target.split("/")[:-1], strict=False):
+        if mine != theirs:
+            break
+        near += 1
+    return (-near, target)
+
+
+def _is_instrument(value: str) -> bool:
+    """A normalised reference to a numbered instrument: `circular 7/2026`, or an Act with its year
+    (`income-tax act, 1961`). A unit (`section 3`) or a web address is not one."""
+    first, _, rest = value.partition(" ")
+    if first in _INSTRUMENTS and "/" in rest:
+        return True
+    return " act, " in value and value[-4:].isdigit()
+
+
+def _title_references(documents: list[DocumentMetadata]) -> dict[str, list[str]]:
+    """Normalised instrument reference to the paths of the documents whose title holds it."""
+    found: dict[str, list[str]] = defaultdict(list)
+    for document in documents:
+        values = {
+            match.value
+            for match in find.references(document.title.text)
+            if isinstance(match.value, str) and _is_instrument(match.value)
+        }
+        for value in values:
+            found[value].append(document.path)
+    return found
+
+
+def folder_metadata(
+    entries: list[DocumentMetadata], mentions: dict[str, list[Grounded]], catalogue: list[CatalogueEntry]
+) -> FolderMetadata:
+    """The master file. `entries` are the ok and review documents, `mentions` each one's file-name
+    candidates (by path), `catalogue` every file. A mention whose name equals another document's
+    path or base name is a link, and goes in that document's `files`; a reference to a numbered
+    instrument links to the documents whose title holds the same normalised reference."""
+    documents = sorted(entries, key=lambda document: document.path)
+    by_path = {document.path for document in documents}
+    base_paths: dict[str, list[str]] = defaultdict(list)
+    for document in documents:
+        base_paths[document.path.rsplit("/", 1)[-1]].append(document.path)
+    by_base = {name: _Holders(paths) for name, paths in base_paths.items()}
+    by_reference = {value: _Holders(paths) for value, paths in _title_references(documents).items()}
+
+    links: list[Link] = []
+    seen: set[tuple] = set()
+    made: list[DocumentMetadata] = []
+    glossary: list[GlossaryEntry] = []
+
+    def link(source: str, target: str, found: Grounded) -> None:
+        key = (source, target, found.text, tuple(found.line_ids))
+        if key not in seen:
+            seen.add(key)
+            links.append(
+                Link(**{"from": source}, to=target, text=found.text, line_ids=found.line_ids, cite=found.cite)
+            )
+
+    for document in documents:
+        files: list[Grounded] = []
+        capped: set[str] = set()
+        for mention in mentions.get(document.path, ()):
+            name = mention.text
+            if "/" in name:  # a path from the root names one file
+                holders = _Holders([name] if name in by_path else [])
+            else:
+                holders = by_base.get(name)
+            if holders is None:
+                continue
+            total = holders.count_without(document.path)
+            if not total:
+                continue
+            if total > LINK_TARGET_LIMIT:
+                capped.add(name)
+            ordered = holders.nearest(document.path, LINK_TARGET_LIMIT)
+            files.append(mention.model_copy(update={"value": ordered[0] if total == 1 else ""}))
+            for target in ordered:
+                link(document.path, target, mention)
+        for reference in document.references:
+            if isinstance(reference.value, str) and _is_instrument(reference.value):
+                holders = by_reference.get(reference.value)
+                if holders is None:
+                    continue
+                if holders.count_without(document.path) > LINK_TARGET_LIMIT:
+                    capped.add(reference.value)
+                for target in holders.nearest(document.path, LINK_TARGET_LIMIT):
+                    link(document.path, target, reference)
+        flags = list(document.flags)
+        if capped:
+            flags.append(
+                Flag(
+                    rule="metadata.link-limit",
+                    severity="review",
+                    message=f"{len(capped)} names or references match more than {LINK_TARGET_LIMIT} files; "
+                    f"each links to the {LINK_TARGET_LIMIT} nearest.",
+                )
+            )
+        if len(files) > DOC_LIST_LIMIT:
+            flags.append(
+                Flag(
+                    rule="metadata.list-limit",
+                    severity="review",
+                    message=f"files holds {len(files)} values; the first {DOC_LIST_LIMIT} are kept.",
+                )
+            )
+            files = files[:DOC_LIST_LIMIT]
+        made.append(document.model_copy(update={"files": files, "flags": flags}))
+        glossary.extend(
+            GlossaryEntry(
+                term=definition.term,
+                path=document.path,
+                line_ids=definition.line_ids,
+                cite=definition.cite,
+                status=definition.status,
+            )
+            for definition in document.structure.definitions
+        )
+    links.sort(key=lambda found: (found.from_, found.to))  # stable: a document's own order stays
+    glossary.sort(key=lambda found: (found.term, found.path))
+    return FolderMetadata(
+        catalogue=sorted(catalogue, key=lambda found: found.path),
+        documents=made,
+        links=links,
+        glossary=glossary,
+    )
+
+
+def plan_entries(entries: list[DocumentMetadata]) -> list[PlanEntry]:
+    """One plan entry per document that has a chunking, in path order (spec section 4)."""
+    return [
+        PlanEntry(
+            path=document.path,
+            strategy=document.chunking.strategy,
+            chosen_by=document.chunking.chosen_by,
+            parameters=document.chunking.parameters,
+            reasons=document.chunking.reasons,
+            filters=document.chunking.filters,
+        )
+        for document in sorted(entries, key=lambda document: document.path)
+        if document.chunking is not None
+    ]
+
+
+def plan_markdown(entries: list[DocumentMetadata]) -> str:
+    """The plan for a person: a table of how many documents took each strategy, then one short
+    section for each document."""
+    plan = plan_entries(entries)
+    lines = ["# Chunking plan", ""]
+    if not plan:
+        return "\n".join([*lines, "No document was chunked.", ""])
+    counts = {name: sum(entry.strategy == name for entry in plan) for name in STRATEGIES}
+    lines += ["How many documents took each strategy:", "", "| Strategy | Documents |", "| --- | --- |"]
+    lines += [f"| {name} | {count} |" for name, count in counts.items() if count]
+    for entry in plan:
+        parameters = entry.parameters
+        lines += ["", f"## {entry.path}", ""]
+        lines.append(f"- Strategy: {entry.strategy}, chosen by {entry.chosen_by}.")
+        lines.append(f"- Chunks: {parameters.get('min_chars')} to {parameters.get('max_chars')} characters.")
+        keep = ", ".join(parameters.get("keep_with_parent", [])) or "nothing"
+        lines.append(f"- Parent: {parameters.get('parent')}; kept with it: {keep}.")
+        lines.append(f"- Why: {'; '.join(entry.reasons)}.")
+        lines.append(f"- Filters: {', '.join(entry.filters) or 'none'}.")
+    return "\n".join([*lines, ""])

@@ -83,7 +83,7 @@ def test_index_writes_the_folder_layout(demo):
         assert (folder_ / "images").is_dir()
     assert entry.file_id == file_id(entry.path)
     stored = Manifest.model_validate_json((state / "manifest.json").read_text())
-    assert stored == report.manifest and stored.schema_version == "0.3.0"
+    assert stored == report.manifest and stored.schema_version == "0.4.0"
     assert snapshot(demo) == before  # the originals are byte-identical, and nothing else is new
     assert sorted(p.name for p in demo.iterdir() if p.name != STATE) == sorted(before)
 
@@ -302,6 +302,40 @@ def test_index_command_exit_codes(tmp_path, capsys):
     assert main(["index", str(failing), "--ocr", "none"]) == 1
     assert main(["index", str(tmp_path / "nowhere"), "--ocr", "none"]) == 1
     capsys.readouterr()
+
+
+def test_a_failed_file_has_no_metadata_json_of_its_own(demo):
+    report = run(demo)
+    bomb = entries(report)["bomb.xml"]
+    assert bomb.status == "failed"
+    own = demo / STATE / "files" / bomb.file_id
+    assert (own / "document.json").exists() and not (own / "metadata.json").exists()
+    master = json.loads((demo / STATE / "metadata.json").read_text(encoding="utf8"))
+    assert "bomb.xml" not in json.dumps(master["documents"])
+    ok = entries(report)["notice.xml"]
+    assert (demo / STATE / "files" / ok.file_id / "metadata.json").exists()
+
+
+def test_a_file_that_goes_from_ok_to_failed_loses_its_metadata_json(tmp_path):
+    root = tmp_path / "f"
+    root.mkdir()
+    (root / "a.json").write_text('{"a": 1}', encoding="utf8")
+    first = entries(run(root))["a.json"]
+    own = root / STATE / "files" / first.file_id
+    assert first.status == "ok" and (own / "metadata.json").exists()
+    (root / "a.json").write_bytes(b'{"a": ' + b"[" * 100_000)  # not valid, so the file fails
+    second = entries(run(root))["a.json"]
+    assert second.status == "failed" and second.file_id == first.file_id
+    assert not (own / "metadata.json").exists()
+
+
+def test_a_failed_file_stays_without_metadata_json_when_rechunked(demo):
+    run(demo)
+    bomb = entries(run(demo, replace(Config(), chunk_chars=600)))[
+        "bomb.xml"
+    ]  # re-chunks from the stored output
+    assert bomb.status == "failed"
+    assert not (demo / STATE / "files" / bomb.file_id / "metadata.json").exists()
 
 
 # ---------------------------------------------------------------- R21
@@ -1165,7 +1199,14 @@ def test_the_manifest_is_written_last_and_an_interrupted_run_leaves_the_old_one(
     monkeypatch.setattr(folder, "_write_file", writing)
     with pytest.raises(KeyboardInterrupt):
         run(demo)
-    assert order == ["chunks.jsonl", "changes.json", "manifest.json"]
+    assert order == [
+        "chunks.jsonl",
+        "changes.json",
+        "metadata.json",
+        "chunking-plan.json",
+        "chunking-plan.md",
+        "manifest.json",
+    ]
     assert (demo / STATE / "manifest.json").read_bytes() == old
     monkeypatch.undo()
     report = run(demo)  # the next run is judged against the last whole run
@@ -1308,8 +1349,9 @@ def test_every_option_that_changes_output_changes_the_settings_hash():
         return folder._hash(folder._settings(config, [], None), fmt)
 
     base = {fmt: digest(fmt) for fmt in ("pdf", "csv", "docx")}
+    # chunk_chars moved to the chunking key: changing it never reads a file again.
+    assert all(digest(fmt, chunk_chars=300) == base[fmt] for fmt in base)
     for change in (
-        {"chunk_chars": 300},
         {"max_cells": 5000},
         {"policy": replace(Config().policy, accept_native_without_crosscheck=True)},
         {"policy": replace(Config().policy, same_letters=True)},
@@ -1321,3 +1363,874 @@ def test_every_option_that_changes_output_changes_the_settings_hash():
         assert digest("pdf", **change) != base["pdf"], change
         assert digest("csv", **change) == base["csv"] and digest("docx", **change) == base["docx"], change
     assert digest("csv", file_timeout_seconds=9.0) == base["csv"]
+
+
+# --- Task 16: the chunking key, re-chunking, the 0.3 upgrade and the folder's files ---------------
+
+GENERATED = Path(__file__).parents[1] / "references" / "chunking" / "generated"
+FIXTURE_0_3 = Path(__file__).parent / "fixtures" / "index_0_3"
+GENERATED_SUBSET = {name: (GENERATED / name).read_text(encoding="utf8") for name in ("essay.md", "manual.md")}
+
+
+class Reads:
+    """What `_make` was asked to read."""
+
+    def __init__(self):
+        self.paths: list[str] = []
+
+    def __call__(self) -> int:
+        return len(self.paths)
+
+
+def count_reads(monkeypatch) -> Reads:
+    reads, real = Reads(), folder._make
+
+    def counting(context, found, read, out, *args, **kwargs):
+        reads.paths.append(found.path)
+        return real(context, found, read, out, *args, **kwargs)
+
+    monkeypatch.setattr(folder, "_make", counting)
+    return reads
+
+
+def changes(root):
+    return json.loads((root / STATE / "changes.json").read_text(encoding="utf8"))
+
+
+def master(root):
+    return json.loads((root / STATE / "metadata.json").read_text(encoding="utf8"))
+
+
+def file_folder(root, entry):
+    return root / STATE / "files" / entry.file_id
+
+
+def test_a_run_writes_the_master_metadata_and_the_plan(tmp_path):
+    from ragnaroq.semantic.folder import FolderMetadata, PlanEntry
+
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    (root / "notes.txt").write_text("not a supported file", encoding="utf8")
+    (root / "broken.pdf").write_bytes(b"%PDF-1.4 this is not a pdf")
+    report = run(root)
+    state = root / STATE
+    for name in ("metadata.json", "chunking-plan.json", "chunking-plan.md", "manifest.json"):
+        assert (state / name).is_file(), name
+    folder_metadata = FolderMetadata.model_validate_json((state / "metadata.json").read_text(encoding="utf8"))
+    assert folder_metadata.schema_version == "0.4.0"
+    found = entries(report)
+    live = sorted(path for path, entry in found.items() if entry.status in ("ok", "review"))
+    assert live == ["essay.md", "manual.md"]
+    assert [d.path for d in folder_metadata.documents] == live
+    # Failed and skipped files are in the catalogue only.
+    assert [c.path for c in folder_metadata.catalogue] == sorted(found)
+    by_path = {c.path: c for c in folder_metadata.catalogue}
+    assert by_path["broken.pdf"].status == "failed" and by_path["notes.txt"].status == "skipped"
+    assert by_path["essay.md"].kind and by_path["essay.md"].title and by_path["broken.pdf"].kind == ""
+    assert "broken.pdf" not in {d.path for d in folder_metadata.documents}
+    raw = json.loads((state / "chunking-plan.json").read_text(encoding="utf8"))
+    plan = [PlanEntry.model_validate(item) for item in raw]
+    assert [p.path for p in plan] == live  # one plan entry per ok/review file, in path order
+    assert set(raw[0]) == {"path", "strategy", "chosen_by", "parameters", "reasons", "filters"}
+    for item in plan:
+        assert item.strategy == found[item.path].strategy and item.chosen_by == "rules"
+    text = (state / "chunking-plan.md").read_text(encoding="utf8")
+    assert "## essay.md" in text and "## manual.md" in text and "broken.pdf" not in text
+    for strategy in {p.strategy for p in plan}:
+        count = sum(p.strategy == strategy for p in plan)
+        assert f"| {strategy} | {count} |" in text
+    for path in live:
+        own = json.loads((file_folder(root, found[path]) / "metadata.json").read_text(encoding="utf8"))
+        assert own["path"] == path and own["chunking"]["strategy"] == found[path].strategy
+
+
+def test_changing_chunk_chars_rechunks_without_reading_again(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    first = run(root)
+    calls = count_reads(monkeypatch)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a file was read again")
+
+    monkeypatch.setattr(isolation, "read_file", refuse)
+    monkeypatch.setattr(folder, "convert", refuse)
+    second = run(root, replace(Config(), chunk_chars=600))
+    assert calls() == 0  # nothing read again
+    moved = changes(root)
+    assert moved["chunks_added"] and moved["chunks_removed"]  # new chunks replace the old ones
+    assert sorted(moved["changed"]) == sorted(e.file_id for e in first.manifest.files)
+    for path, entry in entries(second).items():
+        before = entries(first)[path]
+        assert entry.settings == before.settings and entry.chunking != before.chunking
+        assert entry.chunk_ids != before.chunk_ids
+        stored = chunks_of(root)
+        assert {c["id"] for c in stored if c["metadata"]["path"] == path} == set(entry.chunk_ids)
+        assert max(len(c["text"]) for c in stored if c["metadata"]["path"] == path) <= 650
+    before_ids = {c for e in first.manifest.files for c in e.chunk_ids}
+    after_ids = {c for e in second.manifest.files for c in e.chunk_ids}
+    assert set(moved["chunks_removed"]) == before_ids - after_ids
+    assert set(moved["chunks_added"]) == after_ids - before_ids
+    # And back again: still no reading.
+    run(root)
+    assert calls() == 0 and changes(root)["chunks_added"]
+
+
+def test_an_override_rechunks_only_the_files_it_matches(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    first = run(root)
+    calls = count_reads(monkeypatch)
+    small(root, **{"ragnaroq.toml": '[chunking]\n"manual.*" = "single"\n"*.md" = "sentences"\n'})
+    second = run(root)
+    assert calls() == 0
+    found = entries(second)
+    assert found["manual.md"].strategy == "single"  # the first match in file order wins
+    assert found["essay.md"].strategy == "sentences"
+    assert found["ragnaroq.toml"].status == "skipped" and found["ragnaroq.toml"].skipped == "unsupported"
+    plan = {
+        p["path"]: p for p in json.loads((root / STATE / "chunking-plan.json").read_text(encoding="utf8"))
+    }
+    assert plan["manual.md"]["chosen_by"] == "override" and plan["manual.md"]["strategy"] == "single"
+    # Only a file whose own override changed is made again.
+    small(root, **{"ragnaroq.toml": '[chunking]\n"manual.*" = "single"\n"*.md" = "sentences"\n# a comment\n'})
+    third = run(root)
+    assert third.changes.changed == [] and entries(third) == found
+    small(root, **{"ragnaroq.toml": '[chunking]\n"manual.*" = "single"\n'})
+    fourth = run(root)
+    assert fourth.changes.changed == [found["essay.md"].file_id]
+    assert entries(fourth)["manual.md"] == found["manual.md"]
+    assert entries(fourth)["essay.md"].chunking == entries(first)["essay.md"].chunking
+    assert calls() == 0
+
+
+def test_an_override_that_sets_max_chars_changes_only_its_files_chunks(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    first = run(root)
+    small(root, **{"ragnaroq.toml": '[chunking]\n"essay.md" = { strategy = "sentences", max_chars = 400 }\n'})
+    second = run(root)
+    assert second.changes.changed == [entries(first)["essay.md"].file_id]
+    lengths = [len(c["text"]) for c in chunks_of(root) if c["metadata"]["path"] == "essay.md"]
+    assert max(lengths) <= 450 and len(lengths) > len(entries(first)["essay.md"].chunk_ids)
+
+
+def test_the_run_passes_chunk_chars_to_the_overrides(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    small(root, **{"ragnaroq.toml": '[chunking]\n"*.md" = { strategy = "sentences", min_chars = 500 }\n'})
+    run(root)  # 500 is at most half of 1200
+    with pytest.raises(FolderError, match="line 2.*min_chars"):
+        run(root, replace(Config(), chunk_chars=800))  # half of 800 is 400
+
+
+def test_a_bad_ragnaroq_toml_stops_the_run_with_its_line(tmp_path, capsys):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    small(root, **{"ragnaroq.toml": '[chunking]\n"a.md" = "sentences"\n"b.md" = "nonsense"\n'})
+    with pytest.raises(FolderError, match=r"line 3.*nonsense"):
+        run(root)
+    assert not (root / STATE / "manifest.json").exists()  # stopped before any file was read
+    assert main(["index", str(root), "--ocr", "none"]) == 1
+    assert "line 3" in capsys.readouterr().err
+    small(root, **{"ragnaroq.toml": "[chunking\n"})
+    with pytest.raises(FolderError, match="line 1"):
+        run(root)
+    (root / "ragnaroq.toml").write_bytes(b"\xff\xfe\x00 not utf-8 \xff")
+    with pytest.raises(FolderError, match="ragnaroq.toml"):
+        run(root)
+
+
+def test_a_symlinked_ragnaroq_toml_is_refused(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    outside = tmp_path / "outside.toml"
+    outside.write_text('[chunking]\n"*.md" = "single"\n', encoding="utf8")
+    os.symlink(outside, root / "ragnaroq.toml")
+    with pytest.raises(FolderError, match="symbolic link"):
+        run(root)
+    assert not (root / STATE / "manifest.json").exists()
+    (root / "ragnaroq.toml").unlink()
+    (root / "ragnaroq.toml").mkdir()  # not a file either
+    with pytest.raises(FolderError, match=r"^ragnaroq.toml is not a plain file, so it was not read\.$"):
+        run(root)
+
+
+def test_a_ragnaroq_toml_with_a_byte_order_mark_is_read(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    (root / "ragnaroq.toml").write_bytes(b"\xef\xbb\xbf" + b'[chunking]\n"*.md" = "single"\n')
+    run(root)
+    manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    strategies = {entry["path"]: entry["strategy"] for entry in manifest["files"]}
+    assert {strategies[path] for path in strategies if path.endswith(".md")} == {"single"}
+
+
+def test_the_chunking_key_holds_chunk_chars_the_override_and_the_version(monkeypatch):
+    from ragnaroq.semantic import overrides, rules
+
+    override = overrides.load('[chunking]\n"a.md" = "single"\n')[0]
+
+    def key(chunk_chars, override, version=rules.CHUNKING_VERSION):
+        body = {
+            "chunk_chars": chunk_chars,
+            "override": override.key() if override else "",
+            "version": version,
+        }
+        return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+    assert folder._chunking_key(Config(), None) == key(1200, None)
+    assert folder._chunking_key(Config(), override) == key(1200, override)
+    assert folder._chunking_key(replace(Config(), chunk_chars=300), None) == key(300, None)
+    assert len({key(1200, None), key(1200, override), key(300, None), key(1200, None, "2")}) == 4
+    monkeypatch.setattr(rules, "CHUNKING_VERSION", "2")
+    monkeypatch.setattr(folder, "CHUNKING_VERSION", "2")
+    assert folder._chunking_key(Config(), None) == key(1200, None, "2")
+
+
+def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_reading_version(monkeypatch):
+    config = Config()
+    assert replace(config, chunk_chars=300).folder_reading_sha256() == config.folder_reading_sha256()
+    assert replace(config, chunk_chars=300).reading_sha256() != config.reading_sha256()  # evaluate's key
+    assert replace(config, dpi=300).folder_reading_sha256() != config.folder_reading_sha256()
+    settings = folder._settings(config, [], None)
+    assert "ragnaroq" not in settings and settings["reading"] == config.folder_reading_sha256()
+    assert {fmt: readers.READING_VERSIONS[fmt] for fmt in ("pdf", "xlsx", "csv")} == dict.fromkeys(
+        ("pdf", "xlsx", "csv"), "1"
+    )
+    assert all(readers.READING_VERSIONS[f] == "2" for f in ("docx", "html", "md", "pptx", "json", "xml"))
+    before = folder._hash(settings, "docx")
+    monkeypatch.setitem(readers.READING_VERSIONS, "docx", "3")
+    assert folder._hash(settings, "docx") != before
+    assert folder._hash(settings, "csv") == folder._hash(folder._settings(config, [], None), "csv")
+
+
+# ---- the 0.3 upgrade
+
+
+def legacy_hash(config, fmt):
+    """The settings hash 0.3.0 stored, written out from its `folder.py`."""
+    from dataclasses import asdict
+
+    limits = (
+        "max_depth",
+        "max_cells",
+        "max_unzipped_bytes",
+        "max_zip_entries",
+        "max_image_bytes",
+        "max_figure_ocr_lines",
+        "max_render_pixels",
+    )
+    settings = {
+        "reading": config.reading_sha256(),
+        "policy": asdict(config.policy),
+        "ragnaroq": "0.3.0",
+        "limits": {name: getattr(config, name) for name in limits},
+        "pages": {name: getattr(config, name) for name in ("page_timeout_seconds", "page_memory_mb")},
+        "ocr": [],
+        "third": None,
+        "describe": None,
+    }
+    if fmt in {"pdf", "csv", "json", "xml"}:
+        del settings["describe"]
+    if fmt != "pdf":
+        del settings["pages"]
+    body = json.dumps({**settings, "reader": folder._reader_name(fmt), "format": fmt}, sort_keys=True)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def a_0_3_folder(tmp_path):
+    """The folder of tests/fixtures/index_0_3: made by 0.3.0's own `index`, with its settings hashes
+    written again for the readers installed here."""
+    root = tmp_path / "root"
+    shutil.copytree(FIXTURE_0_3 / "source", root)
+    shutil.copytree(FIXTURE_0_3 / "state", root / STATE)
+    manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    for item in manifest["files"]:
+        item["settings"] = legacy_hash(Config(), item["format"])
+        own = root / STATE / "files" / item["file_id"] / "entry.json"
+        stored = json.loads(own.read_text(encoding="utf8"))
+        stored["settings"] = item["settings"]
+        own.write_text(json.dumps(stored), encoding="utf8")
+    (root / STATE / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
+    return root
+
+
+def test_the_0_3_formula_is_the_one_0_3_used(tmp_path):
+    """Run against the real 0.3.0 source (git tag v0.3.0), when this checkout has it."""
+    archive = tmp_path / "v0.3.0"
+    archive.mkdir()
+    try:
+        packed = subprocess.run(
+            ["git", "archive", "v0.3.0", "src"],
+            cwd=Path(__file__).parents[1],
+            capture_output=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("the tag v0.3.0 is not in this checkout")
+    subprocess.run(["tar", "-x", "-C", str(archive)], input=packed, check=True)
+    script = (
+        "import json, sys\n"
+        "from ragnaroq import Config, folder\n"
+        "s = folder._settings(Config(), [], None)\n"
+        "print(json.dumps({f: folder._hash(s, f) for f in ('pdf', 'csv', 'xlsx')}))\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(archive / "src")}
+    out = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, check=True)
+    real = json.loads(out.stdout)
+    config = Config()
+    for fmt, digest in real.items():
+        settings = folder._settings(config, [], None)
+        assert folder._hash_0_3(settings, config, fmt) == digest == legacy_hash(config, fmt)
+
+
+def test_a_0_3_index_keeps_its_pdf_readings(tmp_path, monkeypatch):
+    root = a_0_3_folder(tmp_path)
+    old = Manifest.model_validate_json((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    assert old.schema_version == "0.3.0" and all(e.chunking == "" for e in old.files)
+    calls = count_reads(monkeypatch)
+    real_convert = folder.convert
+
+    def no_pdf(data, *args, **kwargs):
+        raise AssertionError("a carried PDF was read again")
+
+    monkeypatch.setattr(folder, "convert", no_pdf)
+    report = run(root)
+    monkeypatch.setattr(folder, "convert", real_convert)
+    assert calls.paths == ["memo.docx"]  # the docx is read again, once; the PDFs are not
+    found = entries(report)
+    assert report.manifest.schema_version == "0.4.0"
+    settings = folder._settings(Config(), [], None)
+    assert found["circular.pdf"].settings == folder._hash(settings, "pdf")
+    assert found["memo.docx"].settings == folder._hash(settings, "docx")
+    key = folder._chunking_key(Config(), None)
+    assert {e.chunking for e in found.values()} == {key}
+    assert found["circular.pdf"].sha256 == entries(report)["circular.pdf"].sha256
+    assert found["circular.pdf"].strategy and found["circular.pdf"].chunk_ids
+    assert found["broken.pdf"].status == "failed" and found["broken.pdf"].rule == "pdf.unreadable"
+    # Every per-file folder holds metadata.json and mentions.json now; a failed file has no metadata.json.
+    for entry in found.values():
+        names = ("document.json", "mentions.json", "chunks.jsonl")
+        for name in names if entry.status == "failed" else (*names, "metadata.json"):
+            assert (file_folder(root, entry) / name).is_file(), (entry.path, name)
+        assert (file_folder(root, entry) / "metadata.json").exists() == (entry.status != "failed")
+    mentions = json.loads((file_folder(root, found["circular.pdf"]) / "mentions.json").read_text("utf8"))
+    assert [m["text"] for m in mentions] == ["memo.docx"]
+    # The index is whole, and a second run changes nothing.
+    assert {c["id"] for c in chunks_of(root)} == {i for e in found.values() for i in e.chunk_ids}
+    calls.paths.clear()
+    again = run(root)
+    assert calls() == 0 and again.changes.changed == [] and again.manifest == report.manifest
+
+
+def test_a_carried_0_3_pdf_gains_heading_levels_from_its_font_sizes(tmp_path):
+    root = a_0_3_folder(tmp_path)
+    stored = file_folder(
+        root, Manifest.model_validate_json((root / STATE / "manifest.json").read_text()).files[1]
+    )
+    before = json.loads((stored / "document.json").read_text(encoding="utf8"))
+    assert before["schema_version"] == "0.3.0" and all(
+        "level" not in ln for p in before["pages"] for ln in p["lines"]
+    )
+    report = run(root)
+    entry = entries(report)["circular.pdf"]
+    after = json.loads((file_folder(root, entry) / "document.json").read_text(encoding="utf8"))
+    assert after["schema_version"] == "0.4.0"
+    heads = [
+        (ln["font_size"], ln["level"]) for p in after["pages"] for ln in p["lines"] if ln["role"] == "heading"
+    ]
+    assert heads == [(20.0, 1), (14.0, 2), (14.0, 2)]  # the largest size is level 1
+    assert all(ln["level"] == 0 for p in after["pages"] for ln in p["lines"] if ln["role"] != "heading")
+    own = json.loads((file_folder(root, entry) / "metadata.json").read_text(encoding="utf8"))
+    assert own["structure"]["heading_depth"] == 2
+    assert own["structure"]["headings"] == 3 and own["chunking"]["strategy"] == "single"
+
+
+def test_a_rechunk_that_fails_falls_back_to_reading_the_file_again(tmp_path, monkeypatch):
+    root = a_0_3_folder(tmp_path)
+    ids = {e["path"]: e["file_id"] for e in json.loads((root / STATE / "manifest.json").read_text())["files"]}
+    (root / STATE / "files" / ids["circular.pdf"] / "document.json").write_text("{ not json", encoding="utf8")
+    calls = count_reads(monkeypatch)
+    report = run(root)  # no exception
+    assert sorted(calls.paths) == [
+        "circular.pdf",
+        "memo.docx",
+    ]  # the PDF is read again, the broken PDF is not
+    found = entries(report)
+    assert found["circular.pdf"].status in ("ok", "review") and found["circular.pdf"].chunk_ids
+    assert {c["id"] for c in chunks_of(root)} == {i for e in found.values() for i in e.chunk_ids}
+    # A document that is valid JSON but not a document, and one that is missing, do the same.
+    for damage in ("[]", None):
+        run(root, replace(Config(), chunk_chars=500 + len(damage or "")))
+        target = root / STATE / "files" / ids["circular.pdf"] / "document.json"
+        target.write_text(damage, encoding="utf8") if damage else target.unlink()
+        calls.paths.clear()
+        again = run(root, replace(Config(), chunk_chars=900 + len(damage or "")))
+        assert "circular.pdf" in calls.paths or damage is None
+        assert entries(again)["circular.pdf"].status in ("ok", "review")
+
+
+def test_a_rechunk_is_installed_whole_or_not_at_all(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    first = run(root)
+    real_write, failed = folder.write, []
+
+    def flaky(document, out, config=None, *args, **kwargs):
+        if kwargs.get("path") == "essay.md" and not failed:
+            failed.append(1)
+            (Path(out) / "chunks.jsonl").write_text("half", encoding="utf8")
+            raise RuntimeError("the disk is full")
+        return real_write(document, out, config, *args, **kwargs)
+
+    monkeypatch.setattr(folder, "write", flaky)
+    reads = count_reads(monkeypatch)
+    second = run(root, replace(Config(), chunk_chars=500))
+    assert failed and reads.paths == ["essay.md"]  # it was read again instead; manual.md was rechunked
+    assert {c["id"] for c in chunks_of(root)} == {i for e in second.manifest.files for i in e.chunk_ids}
+    assert all(
+        e.chunking == folder._chunking_key(replace(Config(), chunk_chars=500), None)
+        for e in second.manifest.files
+    )
+    assert first.manifest.files
+
+
+def test_rechunk_returns_the_entry_with_its_new_chunking(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    first = run(root)
+    entry = entries(first)["essay.md"]
+    config = replace(Config(), chunk_chars=500)
+    state = root / STATE
+    (state / "tmp").mkdir(exist_ok=True)
+    descriptors = [os.open(root, os.O_RDONLY), os.open(state, os.O_RDONLY)]
+    descriptors += [os.open(state / "files", os.O_RDONLY), os.open(state / "tmp", os.O_RDONLY)]
+    try:
+        held = folder._State(*descriptors)
+        new = folder._rechunk(held, entry, None, config)
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+    assert new.chunking == folder._chunking_key(config, None) and new.strategy == "sentences"
+    assert new.chunk_ids != entry.chunk_ids and new.counts["chunks"] == len(new.chunk_ids)
+    assert (new.path, new.sha256, new.settings, new.status) == (
+        entry.path,
+        entry.sha256,
+        entry.settings,
+        entry.status,
+    )
+    stored = [
+        json.loads(line) for line in (file_folder(root, entry) / "chunks.jsonl").read_text().splitlines()
+    ]
+    assert [c["id"] for c in stored] == new.chunk_ids
+    assert folder.FileEntry.model_validate_json((file_folder(root, entry) / "entry.json").read_text()) == new
+
+
+# ---- links, glossary, plan: the master files
+
+
+def test_links_and_glossary(tmp_path):
+    root = tmp_path / "root"
+    (root / "docs").mkdir(parents=True)
+    shutil.copy(GENERATED / "contract.docx", root / "contract.docx")
+    small(
+        root,
+        **{
+            "a.md": "# Alpha\n\nThe rules are in b.md.\n",
+            "b.md": "# Beta\n\nNothing here.\n",
+        },
+    )
+    report = run(root)
+    data = master(root)
+    assert [(k["from"], k["to"], k["text"]) for k in data["links"]] == [("a.md", "b.md", "b.md")]
+    assert set(data["links"][0]) == {"from", "to", "text", "line_ids", "cite"}
+    assert data["links"][0]["line_ids"] and data["links"][0]["cite"]
+    contract = next(d for d in data["documents"] if d["path"] == "contract.docx")
+    terms = [(g["term"], g["path"]) for g in data["glossary"]]
+    assert terms and terms == sorted(terms)
+    assert {g["term"] for g in data["glossary"]} == {d["term"] for d in contract["structure"]["definitions"]}
+    assert set(data["glossary"][0]) == {"term", "path", "line_ids", "cite", "status"}
+    # The file mention is in a.md's entry of the master file, and in no per-file metadata.json.
+    a = next(d for d in data["documents"] if d["path"] == "a.md")
+    assert [f["text"] for f in a["files"]] == ["b.md"]
+    own = json.loads(
+        (file_folder(root, entries(report)["a.md"]) / "metadata.json").read_text(encoding="utf8")
+    )
+    assert own["files"] == []
+
+
+def test_a_mention_links_by_path_or_base_name_and_only_to_files_the_index_holds(tmp_path):
+    root = tmp_path / "root"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "c.md").write_text("# Gamma\n\nText.\n", encoding="utf8")
+    (root / "docs" / "d.md").write_text("# Delta\n\nText.\n", encoding="utf8")
+    (root / "e.md").write_text("# Epsilon\n\nText.\n", encoding="utf8")
+    (root / "broken.pdf").write_bytes(b"%PDF-1.4 this is not a pdf")
+    (root / "a.md").write_text(
+        "# Alpha\n\nSee docs/c.md and also e.md. See d.md, nothing.md, broken.pdf and a.md.\n",
+        encoding="utf8",
+    )
+    run(root)
+    links = sorted((k["from"], k["to"], k["text"]) for k in master(root)["links"])
+    assert links == [
+        ("a.md", "docs/c.md", "docs/c.md"),
+        ("a.md", "docs/d.md", "d.md"),
+        ("a.md", "e.md", "e.md"),
+    ]
+
+
+def test_a_numbered_instrument_links_only_to_a_document_whose_title_holds_it(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(
+        root,
+        **{
+            "circular.md": "# Circular 7/2026 on filing\n\nFiling is due by 31st July, 2026.\n",
+            "other.md": "# Rules for 2026\n\nThe body says Circular 7/2026 too, but that is no title.\n",
+            "cites.md": "# Citations\n\nSee Circular No. 7/2026 and Circular 8/2026 and section 139.\n",
+        },
+    )
+    run(root)
+    links = [(k["from"], k["to"], k["text"]) for k in master(root)["links"]]
+    assert links == [
+        ("cites.md", "circular.md", "Circular No. 7/2026"),
+        ("other.md", "circular.md", "Circular 7/2026"),
+    ]
+
+
+def _meta(path, *, title="Title", mentions=(), references=(), definitions=(), strategy="sentences"):
+    from ragnaroq.semantic.model import (
+        Chunking,
+        DocumentMetadata,
+        Grounded,
+        GroundedDefinition,
+        Kind,
+        Length,
+        StructureCounts,
+        Trust,
+    )
+
+    def g(text, value=""):
+        return Grounded(value=value, text=text, line_ids=["p1-l1"], cite="p. 1", status="accepted")
+
+    document = DocumentMetadata(
+        path=path,
+        format="md",
+        sha256="0" * 64,
+        title=g(title, title),
+        kind=Kind(value="prose", because=["qa_pairs = 0"]),
+        dates=[],
+        periods=[],
+        amounts=[],
+        references=[g(text, value) for text, value in references],
+        structure=StructureCounts(
+            definitions=[
+                GroundedDefinition(
+                    term=t, value="", text=t, line_ids=["p1-l2"], cite="p. 1", status="accepted"
+                )
+                for t in definitions
+            ]
+        ),
+        length=Length(chars=2000, parts=1),
+        scripts=[],
+        trust=Trust(accepted=1.0, flagged=0.0, blocked=0.0),
+        chunking=Chunking(
+            strategy=strategy,
+            chosen_by="rules",
+            parameters={"max_chars": 1200, "min_chars": 200, "parent": "none", "keep_with_parent": []},
+            reasons=["length.chars = 2000 > 1500"],
+            filters=[],
+        ),
+    )
+    return document, [g(name) for name in mentions]
+
+
+def test_folder_metadata_makes_links_glossary_and_catalogue_from_lookups():
+    from ragnaroq.semantic.folder import CatalogueEntry, folder_metadata
+
+    pairs = [
+        _meta("a/one.md", mentions=["two.md", "a/one.md", "ghost.md"], definitions=["zebra", "apple"]),
+        _meta("b/two.md", title="Circular 7/2026", definitions=["apple"]),
+        _meta(
+            "c/two.md",
+            mentions=["one.md"],
+            references=[("Circular 7/2026", "circular 7/2026"), ("section 3", "section 3")],
+        ),
+    ]
+    catalogue = [
+        CatalogueEntry(path=d.path, title=d.title.value, kind=d.kind.value, status="ok") for d, _ in pairs
+    ]
+    catalogue.append(CatalogueEntry(path="z.pdf", title="", kind="", status="failed"))
+    result = folder_metadata([d for d, _ in pairs], {d.path: m for d, m in pairs}, catalogue)
+    links = [(k.from_, k.to, k.text) for k in result.links]
+    assert links == [
+        ("a/one.md", "b/two.md", "two.md"),  # a base name held by two files links to both
+        ("a/one.md", "c/two.md", "two.md"),
+        ("c/two.md", "a/one.md", "one.md"),
+        ("c/two.md", "b/two.md", "Circular 7/2026"),
+    ]
+    assert [(g.term, g.path) for g in result.glossary] == [
+        ("apple", "a/one.md"),
+        ("apple", "b/two.md"),
+        ("zebra", "a/one.md"),
+    ]
+    assert [d.path for d in result.documents] == ["a/one.md", "b/two.md", "c/two.md"]
+    assert [f.text for f in result.documents[0].files] == ["two.md"]
+    assert result.catalogue == catalogue and result.schema_version == "0.4.0"
+    dumped = json.loads(result.model_dump_json(by_alias=True))
+    assert "from" in dumped["links"][0] and "from_" not in dumped["links"][0]
+
+
+def test_plan_entries_and_markdown():
+    from ragnaroq.semantic.folder import plan_entries, plan_markdown
+
+    documents = [_meta("b.md", strategy="sections")[0], _meta("a.md")[0], _meta("c.md")[0]]
+    plan = plan_entries(documents)
+    assert [p.path for p in plan] == ["a.md", "b.md", "c.md"]
+    assert plan[0].model_dump() == {
+        "path": "a.md",
+        "strategy": "sentences",
+        "chosen_by": "rules",
+        "parameters": {"max_chars": 1200, "min_chars": 200, "parent": "none", "keep_with_parent": []},
+        "reasons": ["length.chars = 2000 > 1500"],
+        "filters": [],
+    }
+    text = plan_markdown(documents)
+    assert text == plan_markdown(list(reversed(documents)))  # the order of the input does not matter
+    assert text.index("## a.md") < text.index("## b.md") < text.index("## c.md")
+    assert "| sentences | 2 |" in text and "| sections | 1 |" in text
+    assert text.count("\n## ") == 3 and "length.chars = 2000 > 1500" in text
+
+
+def test_links_and_glossary_take_linear_time():
+    import gc
+    import time
+
+    from ragnaroq.semantic.folder import folder_metadata
+
+    def build(count):
+        names = [f"dir{i % 40}/file{i}.md" for i in range(count)]
+        pairs = []
+        for i, name in enumerate(names):
+            others = [names[(i * 7 + k * 13) % count].rsplit("/", 1)[-1] for k in range(60)]
+            pairs.append(
+                _meta(
+                    name,
+                    title=f"Circular {i}/2026" if i % 3 == 0 else f"Title {i}",
+                    mentions=others + [f"ghost{k}.md" for k in range(20)],
+                    references=[
+                        (f"Circular {(i + 3 * k) % count}/2026", f"circular {(i + 3 * k) % count}/2026")
+                        for k in range(5)
+                    ],
+                    definitions=[f"term{i}-{k}" for k in range(5)],
+                )
+            )
+        return [d for d, _ in pairs], {d.path: m for d, m in pairs}
+
+    def best(count):
+        documents, mentions = build(count)
+        times = []
+        gc.disable()  # the collector's cost grows with everything alive, not with these loops
+        try:
+            for _ in range(3):
+                start = time.perf_counter()
+                result = folder_metadata(documents, mentions, [])
+                times.append(time.perf_counter() - start)
+        finally:
+            gc.enable()
+        assert result.links and result.glossary
+        return min(times)
+
+    small_time, large_time = best(500), best(2000)  # 4 times the files, each with 80 mentions
+    assert large_time / small_time < 8, (small_time, large_time)  # linear measures 4.5-5.2, quadratic 16
+
+
+def test_two_runs_give_identical_folder_files(tmp_path, demo):
+    names = ("metadata.json", "chunking-plan.json", "chunking-plan.md", "chunks.jsonl")
+
+    def files_of(root, report):
+        found = {name: (root / STATE / name).read_bytes() for name in names}
+        for entry in report.manifest.files:
+            if entry.status in ("ok", "review"):
+                for name in ("metadata.json", "mentions.json", "chunks.jsonl"):
+                    found[f"{entry.path}/{name}"] = (file_folder(root, entry) / name).read_bytes()
+        return found
+
+    first = files_of(demo, run(demo))
+    assert first["metadata.json"] and b"createdAt" not in first["metadata.json"]
+    other = tmp_path / "other"
+    shutil.copytree(DEMO, other)
+    assert files_of(other, run(other)) == first  # another folder, same files
+    assert files_of(demo, run(demo)) == first  # a run that carries everything
+    assert files_of(demo, run(demo, fresh=True)) == first  # a run that reads everything again
+    assert files_of(demo, run(demo, replace(Config(), chunk_chars=600))) != first
+    assert files_of(demo, run(demo)) == first  # and back
+    data = json.loads(first["metadata.json"])
+    assert [d["path"] for d in data["documents"]] == sorted(d["path"] for d in data["documents"])
+    assert set(data) == {"schema_version", "catalogue", "documents", "links", "glossary"}
+
+
+# ---------------------------------------------------------------- fix round 1 (task 16)
+
+
+def an_interrupt_after_installing(monkeypatch, paths):
+    """Make `_rechunk` raise KeyboardInterrupt once the file in `paths` has been installed."""
+    real = folder._rechunk
+
+    def interrupted(held, entry, override, config):
+        renewed = real(held, entry, override, config)
+        if entry.path in paths:
+            raise KeyboardInterrupt
+        return renewed
+
+    monkeypatch.setattr(folder, "_rechunk", interrupted)
+    return real
+
+
+def test_an_interrupted_rechunk_costs_no_reading_on_the_next_run(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    run(root)
+    config = replace(Config(), chunk_chars=600)
+    real = an_interrupt_after_installing(monkeypatch, {"manual.md"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, config)  # essay.md was installed first, then manual.md, then the interrupt
+    monkeypatch.setattr(folder, "_rechunk", real)
+    reads = count_reads(monkeypatch)
+    report = run(root, config)
+    assert reads.paths == []  # the installed files are not read again
+    key = folder._chunking_key(config, None)
+    assert {e.chunking for e in report.manifest.files} == {key}
+    assert {c["id"] for c in chunks_of(root)} == {i for e in report.manifest.files for i in e.chunk_ids}
+    assert not (root / STATE / "tmp").exists()
+
+
+def test_an_interrupted_0_3_upgrade_reads_no_pdf_on_the_next_run(tmp_path, monkeypatch):
+    root = a_0_3_folder(tmp_path)
+    real = an_interrupt_after_installing(monkeypatch, {"circular.pdf"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root)
+    monkeypatch.setattr(folder, "_rechunk", real)
+    reads = count_reads(monkeypatch)
+    report = run(root)
+    assert "circular.pdf" not in reads.paths and "broken.pdf" not in reads.paths
+    found = entries(report)
+    assert found["circular.pdf"].chunk_ids and found["broken.pdf"].status == "failed"
+    assert {c["id"] for c in chunks_of(root)} == {i for e in found.values() for i in e.chunk_ids}
+
+
+def test_a_name_held_by_many_files_makes_a_bounded_number_of_links(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    for i in range(40):
+        (root / f"pkg{i}").mkdir()
+        small(
+            root / f"pkg{i}", **{"README.md": f"# Package {i}\n\nSee README.md for details of package {i}.\n"}
+        )
+    run(root)
+    data = master(root)
+    per_source = {}
+    for found in data["links"]:
+        per_source[found["from"]] = per_source.get(found["from"], 0) + 1
+    assert per_source and max(per_source.values()) <= 5
+    assert len(data["links"]) <= 5 * 40
+    flagged = [d for d in data["documents"] if any(f["rule"] == "metadata.link-limit" for f in d["flags"])]
+    assert len(flagged) == 40
+
+
+def test_instrument_links_for_many_documents_with_one_title_are_bounded():
+    from ragnaroq.semantic.folder import folder_metadata
+
+    pairs = [
+        _meta(
+            f"d{i}/note.md",
+            title="Circular 7/2026 (copy)",
+            references=[("Circular 7/2026", "circular 7/2026")],
+        )
+        for i in range(60)
+    ]
+    result = folder_metadata([d for d, _ in pairs], {d.path: m for d, m in pairs}, [])
+    per_source = {}
+    for found in result.links:
+        per_source[found.from_] = per_source.get(found.from_, 0) + 1
+    assert per_source and max(per_source.values()) <= 5
+    assert len(result.links) <= 5 * 60
+    assert all(any(f.rule == "metadata.link-limit" for f in d.flags) for d in result.documents)
+    first = [k.to for k in result.links if k.from_ == "d10/note.md"]
+    assert first == sorted(first) and "d10/note.md" not in first  # none to itself
+
+
+def test_nearest_links_do_not_scan_every_holder_of_a_name(monkeypatch):
+    from ragnaroq.semantic import folder as semantic
+    from ragnaroq.semantic.folder import folder_metadata
+
+    calls = [0]
+    real = semantic._nearness
+
+    def counted(source, target):
+        calls[0] += 1
+        return real(source, target)
+
+    monkeypatch.setattr(semantic, "_nearness", counted)
+    count = 1500
+    pairs = [_meta(f"p{i}/README.md", mentions=["README.md"]) for i in range(count)]
+    result = folder_metadata([d for d, _ in pairs], {d.path: m for d, m in pairs}, [])
+    assert len(result.links) == 5 * count
+    assert calls[0] <= 10 * count, calls[0]  # it was count * count
+
+
+def test_the_nearest_five_are_the_same_as_sorting_every_holder():
+    import random
+
+    from ragnaroq.semantic.folder import _Holders, _nearness
+
+    rng = random.Random(7)
+    dirs = ["/".join(rng.choice("abc") for _ in range(rng.randint(0, 4))) for _ in range(120)]
+    paths = sorted({f"{d}/x.md" if d else "x.md" for d in dirs})
+    holders = _Holders(paths)
+    for source in rng.sample(paths, 40) + ["a/b/other.md", "other.md", "z/q/other.md"]:
+        expected = sorted((p for p in paths if p != source), key=lambda t: _nearness(source, t))[:5]
+        assert holders.nearest(source, 5) == expected, source
+
+
+def test_a_stale_interrupted_folder_is_not_kept_when_the_settings_go_back(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    shutil.copy(GENERATED / "deck.pptx", root / "deck.pptx")  # its chunk ids do not change with the size
+    run(root)
+    before = {
+        n: (root / STATE / n).read_bytes() for n in ("metadata.json", "chunking-plan.json", "chunks.jsonl")
+    }
+    config = replace(Config(), chunk_chars=500)
+    real = an_interrupt_after_installing(monkeypatch, {"deck.pptx"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, config)
+    monkeypatch.setattr(folder, "_rechunk", real)
+    reads = count_reads(monkeypatch)
+    run(root)  # back to the settings of the first run
+    assert reads.paths == []
+    after = {n: (root / STATE / n).read_bytes() for n in before}
+    assert after == before
+    for found in entries(run(root)).values():
+        assert found.chunking == folder._chunking_key(Config(), None)
+
+
+def test_a_file_with_a_5000_digit_amount_is_indexed_and_its_metadata_reads_back(tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "big.md").write_text("# T\n\nThe fee is $" + "9" * 5000 + " and " + "9" * 5000 + "%\n")
+    assert main(["index", str(folder), "--ocr", "none"]) == 0
+    (metadata,) = (folder / ".ragnaroq" / "files").glob("*/metadata.json")
+    assert json.loads(metadata.read_text())["amounts"] == []

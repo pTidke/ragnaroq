@@ -1,0 +1,19 @@
+# Notice of Street Trading Rules
+
+1\. The Borough Council gives notice that a person who wishes to trade from a stall on any street named in the schedule must hold a street trading permit for that street. A permit is given for one street and one trading period. The holder must show the permit to the market officer on request.
+
+2\. A permit is given only to a person who has paid the fee, has shown the certificate of insurance and has given the name and address of one other person who may run the stall when the holder is away. The fee for a full-day pitch is twenty-two pounds and the fee for a half-day pitch is fourteen pounds. The market officer will send a receipt within five working days of the payment.
+
+Provided that a charity registered in the Borough shall pay half of the fee for a full-day pitch on not more than six days in a trading period, and shall not be asked to pay the fee in advance. A charity that wishes to use this arrangement must give the market officer its registration number in writing at least seven days before the first day on which it wishes to trade, and must say on which days it will be present. The market officer will answer in writing within five working days. A charity that sells goods bought only to be sold again, and not made or given by its own members or friends, does not qualify for the lower fee, and the officer may ask for the receipts that show where the goods came from. A charity that does not qualify keeps the right to trade at the full fee, and the officer will say in the same letter which of the conditions was not met.
+
+3\. A stall holder who sells food must register the stall with the environmental health team, keep the stall clean throughout the day and display the hygiene rating given at the last inspection. The market officer may inspect any stall at any time during opening hours without giving notice. Where a stall is found to be unclean the officer will first ask the holder to clean it at once and will record the request in the stall register. A second finding of the same fault within a month is recorded as a warning, and the holder receives the warning in writing before the next market day.
+
+Provided that the market officer may allow a holder who has had a warning to go on trading for up to fourteen days while the fault is put right, if the fault does not put the health of customers at risk. The holder must ask for this in writing, must say what will be done and by what date, and must show the officer the work when it is finished. If the work is not finished by the date given, the permission ends on that date and the holder may not trade again until the officer has inspected the stall and found the fault put right.
+
+Explanation.—A warning is a finding recorded in the stall register and sent to the holder in writing, and a fault is put right when the market officer has inspected the stall and has written the date of the inspection in the register. A request to clean the stall at once is not a warning.
+
+4\. A holder who wishes to give up a permit before the end of the trading period must tell the market officer in writing. The officer will give back the part of the fee that covers the whole weeks which remain, less an administration charge of five pounds. No part of the fee is given back to a holder whose permit has been withdrawn under paragraph 3.
+
+Explanation.—A whole week is a period of seven days that begins on a Monday, and a week that begins before the holder's notice is received is not counted as one which remains. The administration charge is taken once for each permit, whatever the number of weeks.
+
+5\. Applications and enquiries should be sent to the Market Office, Town Hall Annexe, or by email to the address on the Council website, and every applicant will receive a written answer within ten working days.

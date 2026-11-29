@@ -1,0 +1,33 @@
+{
+  "path": "memo.docx",
+  "file_id": "5a2905c4-5c2f-590a-a90d-1278d3a4f2dd",
+  "sha256": "3b799f68fb491e34a4f069c499f89e40c5f6a88f94d993308fa29cf07257f52c",
+  "bytes": 36641,
+  "format": "docx",
+  "reader": "python-docx 1.2.0",
+  "settings": "3619149634749bee78b8ce2882bad951a0f568f838e5af4a00a4a018b5185608",
+  "status": "ok",
+  "counts": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 2,
+    "accepted": 2,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0,
+    "chunks": 1
+  },
+  "chunk_ids": [
+    "84cbe9ce-2ea3-5afc-b9d3-9a681929f948"
+  ],
+  "error": "",
+  "skipped": "",
+  "rule": "",
+  "attempts": 0,
+  "limit": 0.0
+}

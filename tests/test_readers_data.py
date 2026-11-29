@@ -215,22 +215,29 @@ def test_evaluate_run_scores_a_folder_of_answer_keys(tmp_path):
 
 
 def _timed(data, name):
+    """The fastest of three reads."""
     import time
 
-    start = time.perf_counter()
-    read_bytes(data, name, Config())
-    return time.perf_counter() - start
+    took = []
+    for _ in range(3):
+        start = time.perf_counter()
+        read_bytes(data, name, Config())
+        took.append(time.perf_counter() - start)
+    return min(took)
 
 
 def test_a_wide_file_reads_in_linear_time():
-    xml = ("<r>" + "<a>x</a>" * 20_000 + "</r>").encode()
-    csv_data = ("a,b\n" + "1,2\n" * 20_000).encode()
-    assert _timed(xml, "w.xml") < 3
-    assert _timed(csv_data, "w.csv") < 3
-    records = ("[" + ",".join('{"k": 1}' for _ in range(20_000)) + "]").encode()
-    assert _timed(records, "w.json") < 3
-    flat = ('{"k": [' + ",".join(["1"] * 20_000) + "]}").encode()
-    assert _timed(flat, "f.json") < 3
+    shapes = {
+        "w.xml": lambda n: ("<r>" + "<a>x</a>" * n + "</r>").encode(),
+        "w.csv": lambda n: ("a,b\n" + "1,2\n" * n).encode(),
+        "w.json": lambda n: ("[" + ",".join('{"k": 1}' for _ in range(n)) + "]").encode(),
+        "f.json": lambda n: ('{"k": [' + ",".join(["1"] * n) + "]}").encode(),
+    }
+    for name, make in shapes.items():
+        small, big = _timed(make(5_000), name), _timed(make(20_000), name)
+        # 4 times the data takes 4 to 5 times as long; quadratic code takes 16 times. The ceiling is
+        # generous (idle: 0.2-1 s).
+        assert big < 10 and big / max(small, 0.01) < 9, (name, small, big)
 
 
 def test_a_crafted_unterminated_string_does_not_stall_the_depth_check():

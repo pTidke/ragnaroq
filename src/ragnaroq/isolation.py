@@ -36,8 +36,7 @@ from .model import Page
 # `if __name__ == "__main__":` guard.) `sys.argv[1]` carries the caller's import path,
 # so the worker imports the same ragnaroq.
 _BOOTSTRAP = (
-    "import json, sys; sys.path[:] = json.loads(sys.argv[1]); "
-    "from ragnaroq.isolation import _serve; _serve()"
+    "import json, sys; sys.path[:] = json.loads(sys.argv[1]); from ragnaroq.isolation import _serve; _serve()"
 )
 
 # The same, for the worker that reads whole files (everything but PDF).
@@ -200,7 +199,14 @@ def _answer_files(requests, replies) -> None:
     config = _receive(requests)
     _limit_memory(config.page_memory_mb)
     _send(replies, ("ready", None))
-    while (request := _receive(requests)) is not None:
+    while True:
+        try:
+            request = _receive(requests)
+        except MemoryError:  # the request itself does not fit: say so, with no traceback in front
+            _send(replies, ("budget", _memory(config)))
+            return
+        if request is None:
+            break
         data, name, base = request
         reply = _read_file(data, name, config, base)
         del data, request

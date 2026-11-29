@@ -58,8 +58,18 @@ class TesseractCli:
         buffer = io.BytesIO()
         image.save(buffer, format="PNG")
         result = subprocess.run(
-            [self.binary, "stdin", "stdout", "-l", "+".join(languages), "--psm", str(self.psm),
-             "--dpi", str(int(image.info.get("dpi", (300, 300))[0])), "tsv"],
+            [
+                self.binary,
+                "stdin",
+                "stdout",
+                "-l",
+                "+".join(languages),
+                "--psm",
+                str(self.psm),
+                "--dpi",
+                str(int(image.info.get("dpi", (300, 300))[0])),
+                "tsv",
+            ],
             input=buffer.getvalue(),
             capture_output=True,
             timeout=self.timeout,

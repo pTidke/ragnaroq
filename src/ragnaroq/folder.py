@@ -2,12 +2,17 @@
 
 Everything is written under `<folder>/.ragnaroq/`; the originals are only ever opened for
 reading. A run reads each supported file, writes `files/<file_id>/` for it, and ends with
-three files: `chunks.jsonl` (every file's chunks, by path), `changes.json` (what differs from
-the last run, for a vector database to follow) and `manifest.json` (written last, so a run
-that is interrupted only costs the next run some reading).
+the folder's files: `chunks.jsonl` (every file's chunks, by path), `changes.json` (what differs
+from the last run, for a vector database to follow), `metadata.json` (the catalogue, every
+document's entry, the links between documents and the glossary), `chunking-plan.json` and
+`chunking-plan.md`, and last `manifest.json` (so a run that is interrupted only costs the next
+run some reading).
 
 One file's failure never stops the run. A file that is unchanged since the last run, read
-with the same settings, is not read again.
+with the same reading key, is not read again; when only its chunking key changed (the chunk
+size, the override that applies to it, a new chunking rule) its metadata and chunks are made again
+from the `document.json` it already has. A 0.3 index is upgraded this way: its PDFs, xlsx and csv
+readings are kept. `ragnaroq.toml` at the folder's root may name a strategy for files.
 
 Someone may be writing into the folder while it is indexed, so nothing here works by path
 after a first open: `.ragnaroq` is opened once and its descriptor held; `files/` and `tmp/`
@@ -31,20 +36,37 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from . import __version__, figures, isolation
+from . import __version__, figures, isolation, structure
 from .config import Config
 from .export.chunks import NAMESPACE
 from .isolation import BudgetExceeded, FileReader
-from .model import Model
+from .model import Document, Model
 from .ocr import LineReader, OcrEngine, available
 from .pipeline import ConversionError, convert, write
 from .policy import needs_review
-from .readers import READER_VERSIONS, ReaderRefused, ReaderUnavailable, detect, refused_document
+from .readers import (
+    READER_VERSIONS,
+    READING_VERSIONS,
+    ReaderRefused,
+    ReaderUnavailable,
+    detect,
+    refused_document,
+)
+from .semantic import overrides
+from .semantic.describe import mentions as describe_mentions
+from .semantic.folder import CatalogueEntry, PlanEntry, folder_metadata, plan_entries, plan_markdown
+from .semantic.model import DocumentMetadata, Grounded
+from .semantic.overrides import Override, OverrideError
+from .semantic.rules import CHUNKING_VERSION
 
-MANIFEST_VERSION = "0.3.0"
+MANIFEST_VERSION = "0.4.0"
+READABLE_MANIFESTS = ("0.3.0", MANIFEST_VERSION)  # a 0.3 manifest is upgraded, not read again
 STATE = ".ragnaroq"
+OVERRIDES = "ragnaroq.toml"
+OVERRIDES_LIMIT = 1 << 20  # a ragnaroq.toml larger than this is not a settings file
+LEGACY_VERSION = "0.3.0"  # the package version 0.3's reading key held
 READ_TRIES = 3  # a file that keeps changing while it is read is given up on
 HEAD = 64 * 1024  # what is read to tell what a file is
 TIMEOUT_TRIES = 2  # a file that timed out is tried once more, then left until it or the settings change
@@ -73,7 +95,9 @@ class FileEntry(Model):
     bytes: int = 0
     format: str = ""
     reader: str = ""
-    settings: str = ""
+    settings: str = ""  # the reading key: what a file's reading depends on
+    chunking: str = ""  # the chunking key: what its metadata and chunks depend on; "" for a 0.3 entry
+    strategy: str = ""  # the strategy that cut its chunks
     status: str  # ok, review, failed or skipped
     counts: dict[str, int] = {}
     chunk_ids: list[str] = []
@@ -252,7 +276,7 @@ def _load_manifest(held: _State, notes: list[str]) -> Manifest | None:
             f"The last manifest could not be read ({type(error).__name__}); reading every file again."
         )
         return None
-    if manifest.schema_version != MANIFEST_VERSION:
+    if manifest.schema_version not in READABLE_MANIFESTS:
         notes.append(
             f"The last manifest has schema {manifest.schema_version}, not {MANIFEST_VERSION}; "
             "reading every file again."
@@ -536,9 +560,8 @@ def _settings(
         "max_render_pixels",
     )
     return {
-        "reading": config.reading_sha256(),
+        "reading": config.folder_reading_sha256(),
         "policy": asdict(config.policy),
-        "ragnaroq": __version__,
         "limits": {name: getattr(config, name) for name in limits},
         # A PDF's pages are read under these, so a page may fail under one and not another. Any
         # other file is read whole under file_timeout_seconds and page_memory_mb, and a failure
@@ -553,13 +576,38 @@ def _settings(
 NO_FIGURES = {"pdf", "csv", "json", "xml"}
 
 
-def _hash(settings: dict, fmt: str) -> str:
+def _digest(settings: dict, fmt: str, extra: dict) -> str:
     if fmt in NO_FIGURES:  # nothing to describe: the describer is not part of how they are read
         settings = {key: value for key, value in settings.items() if key != "describe"}
     if fmt != "pdf":
         settings = {key: value for key, value in settings.items() if key != "pages"}
-    body = json.dumps({**settings, "reader": _reader_name(fmt), "format": fmt}, sort_keys=True)
+    body = json.dumps({**settings, "reader": _reader_name(fmt), "format": fmt, **extra}, sort_keys=True)
     return hashlib.sha256(body.encode()).hexdigest()
+
+
+def _hash(settings: dict, fmt: str) -> str:
+    """The reading key of a file of format `fmt`: the settings that change how it is read, and the
+    reading version of its format, which a release raises only when that format's reading changes."""
+    return _digest(settings, fmt, {"reading_version": READING_VERSIONS.get(fmt, "")})
+
+
+def _hash_0_3(settings: dict, config: Config, fmt: str) -> str:
+    """The key 0.3.0 stored for the same settings (its `_hash`: the package version and
+    `reading_sha256()`, which holds `chunk_chars`, and no reading version). Used only to recognise
+    a 0.3 entry whose reading 0.4 keeps."""
+    legacy = {**settings, "reading": config.reading_sha256(), "ragnaroq": LEGACY_VERSION}
+    return _digest(legacy, fmt, {})
+
+
+def _chunking_key(config: Config, override: Override | None) -> str:
+    """What a file's metadata and chunks are a function of, besides its document: the chunk size,
+    the override that applies to it, and the version of the chunking rules."""
+    body = {
+        "chunk_chars": config.chunk_chars,
+        "override": (override.key() if override else "") or "",
+        "version": CHUNKING_VERSION,
+    }
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass
@@ -573,9 +621,15 @@ class _Context:
     described_failed: int = 0  # images it failed on, for the run's notes
 
 
-def _make(context: _Context, found: Found, read: Read, out: Path) -> tuple:
-    """Read one file into `out` (a private folder). Returns the document, or the (rule, message)
-    it failed with."""
+def _write_mentions(document: Document, out: Path) -> None:
+    """`mentions.json`: the file names a document names, for the folder to link at the end of a run."""
+    found = TypeAdapter(list[Grounded]).dump_json(describe_mentions(document), indent=2)
+    (out / "mentions.json").write_bytes(found)
+
+
+def _make(context: _Context, found: Found, read: Read, out: Path, override: Override | None = None) -> tuple:
+    """Read one file into `out` (a private folder), chunked as `override` (the one that matches its
+    path, or None) says. Returns the document, or the (rule, message) it failed with."""
     config = context.config
     started = time.monotonic()
     try:
@@ -594,7 +648,8 @@ def _make(context: _Context, found: Found, read: Read, out: Path) -> tuple:
             context.described_failed += result.cache.get(figures.DESCRIBE_FAILED, 0)
             figures.save(result, out, config, deadline=deadline)
             document = result.document
-        write(document, out, config)
+        write(document, out, config, override=override, path=found.path)
+        _write_mentions(document, out)
         (out / "images").mkdir(exist_ok=True)
         return document, None
     except ReaderRefused as error:
@@ -613,7 +668,19 @@ def _make(context: _Context, found: Found, read: Read, out: Path) -> tuple:
         return None, ("file.failed", f"{type(error).__name__} while reading the file.")
 
 
-def _entry_of(found: Found, data: bytes, fmt: str, settings: str, document, failure, out: Path) -> FileEntry:
+def _chunk_ids_in(out: Path) -> list[str]:
+    with open(out / "chunks.jsonl", "rb") as handle:  # in a private folder made by this run
+        return _ids_in(handle) or []
+
+
+def _strategy_in(out: Path) -> str:
+    chunking = DocumentMetadata.model_validate_json((out / "metadata.json").read_bytes()).chunking
+    return chunking.strategy if chunking else ""
+
+
+def _entry_of(
+    found: Found, data: bytes, fmt: str, settings: str, document, failure, out: Path, chunking: str
+) -> FileEntry:
     entry = FileEntry(
         path=found.path,
         file_id=file_id(found.path),
@@ -622,14 +689,15 @@ def _entry_of(found: Found, data: bytes, fmt: str, settings: str, document, fail
         format=fmt,
         reader=_reader_name(fmt),
         settings=settings,
+        chunking=chunking,
         status="ok",
     )
     if failure is not None:
         rule, message = failure
         entry.status, entry.error, entry.rule = "failed", message, rule
         return entry
-    with open(out / "chunks.jsonl", "rb") as handle:  # in a private folder made by this run
-        entry.chunk_ids = _ids_in(handle) or []
+    entry.chunk_ids = _chunk_ids_in(out)
+    entry.strategy = _strategy_in(out)
     entry.counts = {**document.summary, "chunks": len(entry.chunk_ids)}
     entry.status = "review" if needs_review(document) else "ok"
     return entry
@@ -649,7 +717,9 @@ def _fail_output(
         fmt or source.format,
     )
     shutil.rmtree(out, ignore_errors=True)
-    write(document, out, config)
+    write(document, out, config, path=found.path)
+    (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
+    _write_mentions(document, out)
     (out / "images").mkdir(exist_ok=True)
 
 
@@ -657,11 +727,22 @@ def _fail_output(
 
 
 def _carry(
-    held: _State, old: FileEntry | None, found: Found, sha: str, settings: str, config: Config
+    held: _State,
+    old: FileEntry | None,
+    found: Found,
+    sha: str,
+    settings: str,
+    config: Config,
+    legacy: str = "",
 ) -> FileEntry | None:
-    """The last run's entry, if this file need not be read again: same bytes, same settings,
-    and its output is still there, is the output of those bytes, and is what the manifest says."""
-    if old is None or old.status == "skipped" or old.sha256 != sha or old.settings != settings:
+    """The last run's entry, if this file need not be read again: same bytes, same reading key
+    (or, for a 0.3 entry, the key 0.3 made of the same settings: `legacy`), and its output is still
+    there, is the output of those bytes, and is what the manifest says. The entry returned holds the
+    reading key of this run; its chunking key is the last run's, for the caller to compare. A folder
+    that an interrupted run re-chunked (its `entry.json` agrees with its own chunks, whatever the
+    chunking key) is carried as it stands, to be re-chunked again if need be: the file is not read again."""
+    keys = {settings, legacy} - {""}
+    if old is None or old.status == "skipped" or old.sha256 != sha or old.settings not in keys:
         return None
     if old.status == "failed" and (
         old.rule in TRANSIENT or (old.rule == "file.timeout" and old.attempts < TIMEOUT_TRIES)
@@ -682,11 +763,103 @@ def _carry(
         return None
     finally:
         os.close(folder)
-    if ids is None or ids != old.chunk_ids:
+    if ids is None:
         return None
-    if (stored.path, stored.sha256, stored.settings) != (found.path, sha, settings):
+    if (stored.path, stored.sha256) != (found.path, sha):
         return None
-    return old.model_copy(deep=True)
+    if ids == old.chunk_ids and stored.settings == old.settings and stored.chunking == old.chunking:
+        carried = old.model_copy(deep=True)
+    elif (
+        stored.settings in keys
+        and stored.file_id == old.file_id
+        and stored.status == old.status
+        and ids == stored.chunk_ids
+    ):  # installed by a run that was interrupted before it wrote the manifest
+        carried = stored.model_copy(deep=True)
+    else:
+        return None
+    carried.settings = settings
+    return carried
+
+
+def _copy_down(source: int, target: Path) -> None:
+    """Copy the files and folders inside the folder `source` (a descriptor) into the folder
+    `target`. A link is never followed."""
+    with os.scandir(source) as listing:
+        items = list(listing)
+    for item in items:
+        if item.is_symlink():
+            continue
+        if item.is_dir(follow_symlinks=False):
+            inner = os.open(item.name, os.O_RDONLY | _DIRECTORY | _NOFOLLOW, dir_fd=source)
+            try:
+                (target / item.name).mkdir()
+                _copy_down(inner, target / item.name)
+            finally:
+                os.close(inner)
+        elif item.is_file(follow_symlinks=False):
+            with os.fdopen(_open_file(item.name, source), "rb") as origin:
+                with open(target / item.name, "wb") as copy:
+                    shutil.copyfileobj(origin, copy)
+
+
+def _rechunk(held: _State, entry: FileEntry, override: Override | None, config: Config) -> FileEntry:
+    """Make a file's metadata and chunks again from its stored `document.json`, without reading
+    the file. The new output is built in a private folder (the document and its images are copied
+    in, the document is loaded, given the heading levels a 0.3 PDF lacks, and written) and then
+    installed like any other, so the folder of the file is whole or as it was. Raises if the stored
+    document is missing or not valid: the caller reads the file again. Returns the entry with its
+    new chunking key, strategy, chunk ids and counts."""
+    folder = _existing_dir(entry.file_id, held.files)
+    if folder is None:
+        raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
+    private = tempfile.mkdtemp(prefix="ragnaroq-")
+    try:
+        out = Path(private) / "out"
+        out.mkdir()
+        try:
+            data = _read_at("document.json", folder)
+            images = _existing_dir("images", folder)
+            if images is not None:
+                try:
+                    (out / "images").mkdir()
+                    _copy_down(images, out / "images")
+                finally:
+                    os.close(images)
+        finally:
+            os.close(folder)
+        document = Document.model_validate_json(data)
+        structure.levels(document)  # a 0.3 PDF's headings gain their levels from their font sizes
+        write(document, out, config, override=override, path=entry.path)
+        if entry.status == "failed":
+            (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
+        _write_mentions(document, out)
+        (out / "images").mkdir(exist_ok=True)
+        renewed = entry.model_copy(deep=True)
+        renewed.chunking = _chunking_key(config, override)
+        renewed.chunk_ids = _chunk_ids_in(out)
+        if entry.status != "failed":
+            renewed.strategy = _strategy_in(out)
+            renewed.counts = {**document.summary, "chunks": len(renewed.chunk_ids)}
+        _install(held, out, renewed)
+        return renewed
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
+
+
+def _load_outputs(held: _State, entry: FileEntry) -> tuple[DocumentMetadata, list[Grounded]] | None:
+    """A file's metadata and file mentions, from its folder; None if either is missing or not valid."""
+    folder = _existing_dir(entry.file_id, held.files)
+    if folder is None:
+        return None
+    try:
+        meta = DocumentMetadata.model_validate_json(_read_at("metadata.json", folder, 1 << 28))
+        found = TypeAdapter(list[Grounded]).validate_json(_read_at("mentions.json", folder, 1 << 28))
+    except (OSError, ValidationError, ValueError):
+        return None
+    finally:
+        os.close(folder)
+    return meta, found
 
 
 def _copy_into(source: str, destination: int) -> None:
@@ -750,8 +923,14 @@ def compare(old: Manifest | None, new: Manifest, leftover: set[str] = frozenset(
         for key, entry in after.items()
         if key in before
         and (
-            (before[key].sha256, before[key].settings, before[key].status, before[key].chunk_ids)
-            != (entry.sha256, entry.settings, entry.status, entry.chunk_ids)
+            (
+                before[key].sha256,
+                before[key].settings,
+                before[key].chunking,
+                before[key].status,
+                before[key].chunk_ids,
+            )
+            != (entry.sha256, entry.settings, entry.chunking, entry.status, entry.chunk_ids)
         )
     ]
     old_ids = {c for e in before.values() for c in e.chunk_ids} if old else set(leftover)
@@ -785,6 +964,34 @@ def _copy_chunks(held: _State, entries: list[FileEntry]):
     return write_to
 
 
+def _load_overrides(root: int, config: Config) -> list[Override]:
+    """The overrides in `ragnaroq.toml` at the folder's root, opened from the folder's descriptor
+    and never through a link. No file means no overrides; a link, anything that is not a plain
+    file, text that is not UTF-8 or TOML, or a bad override stops the run, naming the line."""
+    try:
+        fd = _open_file(OVERRIDES, root)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.EMLINK):
+            raise FolderError(
+                f"{OVERRIDES} is a symbolic link, so it was not read. Replace it with the file itself."
+            ) from None
+        raise FolderError(f"{OVERRIDES} is not a plain file, so it was not read.") from None
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(OVERRIDES_LIMIT + 1)
+    if len(data) > OVERRIDES_LIMIT:
+        raise FolderError(f"{OVERRIDES} is larger than {OVERRIDES_LIMIT} bytes.")
+    try:
+        text = data.decode("utf-8-sig")  # a byte-order mark, as some editors write, is not text
+    except UnicodeDecodeError:
+        raise FolderError(f"{OVERRIDES} is not UTF-8 text.") from None
+    try:
+        return overrides.load(text, chunk_chars=config.chunk_chars)
+    except OverrideError as error:
+        raise FolderError(f"{OVERRIDES}: {error}") from None
+
+
 def index(
     root: Path | str,
     config: Config,
@@ -807,6 +1014,7 @@ def index(
         except OSError:
             raise FolderError(f"{root} is not a folder.") from None
         stack.callback(os.close, root_fd)
+        chosen = _load_overrides(root_fd, config)  # a mistake stops the run before anything is written
         state = _open_state(root_fd)
         stack.callback(os.close, state)
         stack.callback(os.close, _lock(state))  # the lock goes with it
@@ -816,10 +1024,38 @@ def index(
         tmp = _open_dir("tmp", state)
         stack.callback(os.close, tmp)
         held = _State(root_fd, state, files, tmp)
-        return _run(held, os.path.realpath(root), config, engines, third_reader, describer, fresh, progress)
+        return _run(
+            held, os.path.realpath(root), config, engines, third_reader, describer, fresh, progress, chosen
+        )
 
 
-def _run(held: _State, real_root, config, engines, third_reader, describer, fresh, progress) -> IndexReport:
+def _write_folder_files(
+    held: _State, entries: list[FileEntry], outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]]
+) -> None:
+    """`metadata.json`, `chunking-plan.json` and `chunking-plan.md`, from every ok and review file's
+    entry and file mentions. A failed or skipped file is in the catalogue only."""
+    documents, mentions, catalogue = [], {}, []
+    for entry in entries:  # in path order
+        loaded = outputs.get(entry.file_id)
+        title, kind = "", ""
+        if loaded is not None:
+            meta, found = loaded
+            documents.append(meta)
+            mentions[meta.path] = found
+            title, kind = meta.title.text, meta.kind.value
+        catalogue.append(CatalogueEntry(path=entry.path, title=title, kind=kind, status=entry.status))
+    master = folder_metadata(documents, mentions, catalogue)
+    _write_file(
+        held, "metadata.json", lambda h: h.write(master.model_dump_json(indent=2, by_alias=True).encode())
+    )
+    plan = TypeAdapter(list[PlanEntry]).dump_json(plan_entries(documents), indent=2)
+    _write_file(held, "chunking-plan.json", lambda h: h.write(plan))
+    _write_file(held, "chunking-plan.md", lambda h: h.write(plan_markdown(documents).encode()))
+
+
+def _run(
+    held: _State, real_root, config, engines, third_reader, describer, fresh, progress, chosen=()
+) -> IndexReport:
     notes: list[str] = []
     if engines is None:
         engines = available(config.languages)
@@ -829,6 +1065,7 @@ def _run(held: _State, real_root, config, engines, third_reader, describer, fres
     before = {entry.file_id: entry for entry in old.files} if old else {}
     settings = _settings(config, engines, third_reader, describer)
     entries: list[FileEntry] = []
+    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
 
     def done(entry: FileEntry) -> None:
         entries.append(entry)
@@ -841,17 +1078,28 @@ def _run(held: _State, real_root, config, engines, third_reader, describer, fres
     with FileReader(config) as worker:
         context = _Context(config, engines, third_reader, worker, held, describer)
 
-        def process(found: Found, read: Read, hashed: str, previous: FileEntry | None) -> FileEntry:
+        def process(
+            found: Found, read: Read, hashed: str, previous: FileEntry | None, override: Override | None
+        ) -> FileEntry:
             private = tempfile.mkdtemp(prefix="ragnaroq-")  # private, and never inside the folder
             try:
                 out = Path(private) / "out"
                 if read.failure is not None:
                     document, failure = None, read.failure
                 else:
-                    document, failure = _make(context, found, read, out)
+                    document, failure = _make(context, found, read, out, override)
                 if failure is not None:
                     _fail_output(found, read.data or b"", read.fmt, failure, config, out)
-                entry = _entry_of(found, read.data or b"", read.fmt, hashed, document, failure, out)
+                entry = _entry_of(
+                    found,
+                    read.data or b"",
+                    read.fmt,
+                    hashed,
+                    document,
+                    failure,
+                    out,
+                    _chunking_key(config, override),
+                )
                 if read.data is None:
                     entry.sha256 = ""  # nothing was read, so nothing can match it
                 if document is not None:  # what the reader that read it says it was, not its name
@@ -873,9 +1121,27 @@ def _run(held: _State, real_root, config, engines, third_reader, describer, fres
             finally:
                 shutil.rmtree(private, ignore_errors=True)
 
+        def settled(entry: FileEntry, *, required: bool) -> FileEntry:
+            """Keep the metadata of an ok or review file for the folder's files. A file carried
+            from the last run whose output cannot be read back (`required`) is read again by the
+            caller; one just made is left out of them, with a note."""
+            if entry.status in ("ok", "review"):
+                loaded = _load_outputs(held, entry)
+                if loaded is not None:
+                    outputs[entry.file_id] = loaded
+                elif required:
+                    raise OSError(errno.EIO, f"the metadata of {entry.path} cannot be read")
+                else:
+                    notes.append(
+                        f"The metadata of {entry.path} could not be read; it is not in metadata.json."
+                    )
+            return entry
+
         for found in walk(held.root):
             identity = file_id(found.path)
-            if found.skipped:
+            if found.path == OVERRIDES:  # the settings file is not a document
+                read = Read(skip="unsupported")
+            elif found.skipped:
                 read = Read(skip=found.skipped)
             else:
                 read = _read_file(found, held.root, real_root, config)
@@ -884,16 +1150,33 @@ def _run(held: _State, real_root, config, engines, third_reader, describer, fres
                 skipped.skipped = read.skip
                 done(skipped)
                 continue
+            override = overrides.match(chosen, found.path)
             if read.data is None:  # it changed under every attempt
-                done(process(found, read, "", None))
+                done(settled(process(found, read, "", None, override), required=False))
                 continue
             sha = hashlib.sha256(read.data).hexdigest()
             hashed = _hash(settings, read.fmt)
             previous = before.get(identity)
             # What was recorded is settled for the format the reader found, which a name may not tell.
             recorded = _hash(settings, previous.format) if previous and previous.format else hashed
-            carried = None if fresh else _carry(held, previous, found, sha, recorded, config)
-            done(carried if carried is not None else process(found, read, hashed, previous))
+            legacy = (
+                ""  # a 0.3 entry (no chunking key) keeps its reading if its format's reading is unchanged
+            )
+            if previous and not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
+                legacy = _hash_0_3(settings, config, previous.format)
+            chunking = _chunking_key(config, override)
+            carried = None if fresh else _carry(held, previous, found, sha, recorded, config, legacy)
+            entry = None
+            if carried is not None:
+                try:
+                    if carried.chunking != chunking:
+                        carried = _rechunk(held, carried, override, config)
+                    entry = settled(carried, required=True)
+                except Exception:  # its stored output cannot be used: the file is read again
+                    entry = None
+            if entry is None:
+                entry = settled(process(found, read, hashed, previous, override), required=False)
+            done(entry)
             read = None
 
     if context.described_failed:
@@ -903,6 +1186,7 @@ def _run(held: _State, real_root, config, engines, third_reader, describer, fres
     changes = compare(old, manifest, leftover)
     _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))
     _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
+    _write_folder_files(held, entries, outputs)
     _write_file(held, "manifest.json", lambda h: h.write(manifest.model_dump_json(indent=2).encode()))
     _sweep(held, {entry.file_id for entry in entries if entry.status != "skipped"})
     _remove_at("tmp", held.state)

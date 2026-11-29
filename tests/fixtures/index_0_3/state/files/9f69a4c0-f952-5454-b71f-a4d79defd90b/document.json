@@ -1,0 +1,44 @@
+{
+  "schema_version": "0.3.0",
+  "source": {
+    "sha256": "7a42ff857e914e5c41b2f71fb7e1e8c771216b8166e204486bb721acc483e6a0",
+    "bytes": 26,
+    "filename": "broken.pdf",
+    "pages": 1,
+    "format": "pdf"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.3.0",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "python": "3.13.18"
+    }
+  },
+  "created_at": "2026-11-29T07:20:56+00:00",
+  "title": null,
+  "pages": [
+    {
+      "number": 1,
+      "width": null,
+      "height": null,
+      "rotation": 0,
+      "kind": "body",
+      "name": "broken.pdf",
+      "lines": [],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {}
+    }
+  ],
+  "flags": [
+    {
+      "rule": "pdf.unreadable",
+      "severity": "blocking",
+      "message": "The PDF could not be parsed."
+    }
+  ],
+  "summary": {}
+}

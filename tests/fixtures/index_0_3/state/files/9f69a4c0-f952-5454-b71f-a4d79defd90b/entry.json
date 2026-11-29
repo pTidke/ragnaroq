@@ -1,0 +1,17 @@
+{
+  "path": "broken.pdf",
+  "file_id": "9f69a4c0-f952-5454-b71f-a4d79defd90b",
+  "sha256": "7a42ff857e914e5c41b2f71fb7e1e8c771216b8166e204486bb721acc483e6a0",
+  "bytes": 26,
+  "format": "pdf",
+  "reader": "pdfplumber 0.11.11, pypdf 6.21.4, pypdfium2 5.15.2",
+  "settings": "92a53120e389264806bbd7ec40117fca4a1a8637383ba2cbb7a1023dd0f52b88",
+  "status": "failed",
+  "counts": {},
+  "chunk_ids": [],
+  "error": "The PDF could not be parsed.",
+  "skipped": "",
+  "rule": "pdf.unreadable",
+  "attempts": 0,
+  "limit": 0.0
+}

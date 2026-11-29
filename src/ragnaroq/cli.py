@@ -12,22 +12,62 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from . import __version__, evaluate, folder, reference
+from . import __version__, evaluate, folder, isolation, reference
 from .config import Config
+from .isolation import BudgetExceeded
 from .model import Document
 from .ocr import EngineUnavailable, available
 from .pipeline import ConversionError, convert, write
 from .policy import needs_review
+from .readers import ReaderRefused, ReaderUnavailable, detect
 from .reference import PROFILES
+from .semantic.overrides import Override
+from .semantic.rules import MAX_CHARS_LIMITS, STRATEGIES
+
+# Every extension a reader takes, as the formats message lists them (detect() decides by content first).
+_EXTENSIONS = (
+    "pdf",
+    "docx",
+    "xlsx",
+    "pptx",
+    "html",
+    "htm",
+    "xhtml",
+    "md",
+    "markdown",
+    "json",
+    "xml",
+    "csv",
+    "tsv",
+)
+# Names that say a file is meant for one of the readers other than the PDF one.
+_READ_SUFFIXES = set(_EXTENSIONS) - {"pdf"}
+
+
+def _chunk_chars(text: str) -> int:
+    """`--chunk-chars`: a whole number in the range ragnaroq.toml allows for max_chars."""
+    low, high = MAX_CHARS_LIMITS
+    value = int(text) if text.isascii() and text.isdigit() else None
+    if value is None or not low <= value <= high:
+        raise argparse.ArgumentTypeError(f"must be a whole number from {low} to {high}")
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ragnaroq", description=__doc__.splitlines()[0])
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("convert", help="Convert a PDF into document.json, document.md and chunks.jsonl")
-    run.add_argument("pdf")
+    run = sub.add_parser(
+        "convert", help="Convert a file into document.json, document.md, chunks.jsonl and metadata.json"
+    )
+    run.add_argument("pdf", metavar="FILE")
     run.add_argument("--out", required=True)
+    run.add_argument(
+        "--strategy",
+        choices=STRATEGIES,
+        default=None,
+        help="Cut the chunks with this strategy instead of the one the rules choose",
+    )
     run.add_argument("--ocr", choices=["auto", "none"], default="auto")
     run.add_argument("--lang", default="eng", help="OCR languages joined by +, for example eng+hin")
     run.add_argument("--dpi", type=int, default=200)
@@ -46,14 +86,20 @@ def main(argv: list[str] | None = None) -> int:
     idx.add_argument("--lang", default="eng", help="OCR languages joined by +, for example eng+hin")
     idx.add_argument("--dpi", type=int, default=200)
     idx.add_argument("--exclude-script", action="append", default=[], help="For example Deva")
-    idx.add_argument("--file-timeout", type=float, help="Seconds a file may take to read (default 120)")
+    for command in (run, idx):
+        command.add_argument(
+            "--file-timeout",
+            type=float,
+            help="Seconds a file that is not a PDF may take to read (default 120)",
+        )
     idx.add_argument(
         "--max-cells",
         type=int,
         help="Most cells or lines read from one file that is not a PDF; the rest is cut and flagged "
         "(default 200000)",
     )
-    sub.add_parser("schema", help="Print the JSON schema of document.json")
+    schema = sub.add_parser("schema", help="Print the JSON schema of document.json")
+    schema.add_argument("--metadata", action="store_true", help="Print the schema of metadata.json instead")
     listing = sub.add_parser("engines", help="List the OCR engines that can run here")
     ref = sub.add_parser("reference", help="Make reference PDFs whose correct text is known")
     ref_sub = ref.add_subparsers(dest="action", required=True)
@@ -72,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("evaluate", help="Run the engine on references and measure how often it is wrong")
     check.add_argument("folder", help="Folder of references: *.pdf with *.truth.json beside each")
     check.add_argument("--out", required=True, help="Where evaluation.md and evaluation.json go")
+    check.add_argument(
+        "--chunking",
+        metavar="QUESTIONS",
+        help="A JSON Lines file of questions: compare 0.3's chunker with the current one instead",
+    )
     check.add_argument("--lang", default="eng")
     check.add_argument("--dpi", type=int, default=200)
     check.add_argument("--exclude-script", action="append", default=[])
@@ -104,7 +155,12 @@ def main(argv: list[str] | None = None) -> int:
             "--third-reader-budget", type=float, help="Seconds the third reader may spend on each document"
         )
     for command in (run, idx):
-        command.add_argument("--chunk-chars", type=int, default=1200, help="Longest chunk (default 1200)")
+        command.add_argument(
+            "--chunk-chars",
+            type=_chunk_chars,
+            default=1200,
+            help="Longest chunk, 200 to 4000 (default 1200)",
+        )
         command.add_argument(
             "--trust-native",
             action="store_true",
@@ -150,7 +206,12 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.command == "schema":
-        print(json.dumps(Document.model_json_schema(), indent=2))
+        if args.metadata:
+            from .semantic.model import DocumentMetadata
+
+            print(json.dumps(DocumentMetadata.model_json_schema(), indent=2))
+        else:
+            print(json.dumps(Document.model_json_schema(), indent=2))
         return 0
     if args.command == "engines":
         for engine in engines_here():
@@ -209,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.same_letters:
             config = replace(config, policy=replace(config.policy, same_letters=True))
         config = with_budget(config)
+        if args.chunking:
+            return _chunking(args, config)
         try:
             report = evaluate.run(
                 args.folder,
@@ -250,13 +313,48 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_isolation:
         config = replace(config, isolate_pages=False)
     config = with_budget(config)
+    name = Path(args.pdf).name
     try:
-        engines = engines_here(config.languages) if args.ocr == "auto" else []
-        document = convert(args.pdf, config=config, engines=engines, third_reader=third_reader)
-    except (ConversionError, EngineUnavailable, OSError) as error:
-        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        data = Path(args.pdf).read_bytes()
+        fmt = detect(name, data)
+        suffix = Path(name).suffix.lower().lstrip(".")
+        if fmt is None and suffix not in _READ_SUFFIXES and suffix != "pdf":
+            print(
+                json.dumps({"error": f"{name} is not a format RAGnaroq reads: {', '.join(_EXTENSIONS)}."}),
+                file=sys.stderr,
+            )
+            return 1
+        images = None
+        if fmt == "pdf" or (fmt is None and suffix == "pdf"):  # the latter: convert says why it is not
+            engines = engines_here(config.languages) if args.ocr == "auto" else []
+            document = convert(data, config=config, engines=engines, filename=name, third_reader=third_reader)
+        else:  # a name that says a supported format goes to its reader, which may refuse the bytes
+            result = isolation.read_file(data, name, config, base=None)
+            document, images = result.document, result.images
+    except (
+        BudgetExceeded,
+        ConversionError,
+        EngineUnavailable,
+        ReaderRefused,
+        ReaderUnavailable,
+        OSError,
+    ) as error:
+        print(json.dumps({"error": getattr(error, "message", None) or str(error)}), file=sys.stderr)
         return 1
-    files = write(document, args.out, config)
+    except MemoryError:
+        print(json.dumps({"error": "Reading the file ran out of memory."}), file=sys.stderr)
+        return 1
+    override = (
+        Override(pattern=f"--strategy {args.strategy}", strategy=args.strategy) if args.strategy else None
+    )
+    try:
+        files = write(document, args.out, config, images, override=override)
+    except OSError as error:
+        print(
+            json.dumps({"error": f"{args.out} cannot be written ({error.strerror or error})."}),
+            file=sys.stderr,
+        )
+        return 1
     print(json.dumps({"summary": document.summary, "files": {k: str(v) for k, v in files.items()}}))
     return 2 if needs_review(document) else 0
 
@@ -272,6 +370,8 @@ def _output_options(args, config: Config) -> Config:
         config = replace(config, page_timeout_seconds=args.page_timeout)
     if args.page_memory_mb is not None:
         config = replace(config, page_memory_mb=args.page_memory_mb)
+    if args.file_timeout is not None:
+        config = replace(config, file_timeout_seconds=args.file_timeout)
     return config
 
 
@@ -285,8 +385,6 @@ def _index(args, with_budget, engines_here, third_reader, describer=None) -> int
         dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
     )
     config = _output_options(args, config)
-    if args.file_timeout is not None:
-        config = replace(config, file_timeout_seconds=args.file_timeout)
     if args.max_cells is not None:
         config = replace(config, max_cells=args.max_cells)
     config = with_budget(config)
@@ -339,6 +437,34 @@ def _summary(report, root) -> None:
             }
         )
     )
+
+
+def _chunking(args, config) -> int:
+    from . import chunkeval
+
+    try:
+        report = chunkeval.run_chunking(Path(args.folder), Path(args.chunking), config)
+    except (OSError, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    for name, why in report.unread.items():
+        print(json.dumps({"error": f"{name} was not read: {why}"}), file=sys.stderr)
+    files = chunkeval.write_chunking(report, Path(args.out))
+    scores = {
+        name: {"top1": s.top1, "top3": s.top3, "top10": s.top10, "mrr": round(s.mrr, 3)}
+        for name, s in report.scores.items()
+    }
+    print(
+        json.dumps(
+            {
+                "scores": scores,
+                "missing": report.missing,
+                **({"unread": list(report.unread)} if report.unread else {}),
+                "files": {k: str(v) for k, v in files.items()},
+            }
+        )
+    )
+    return 1 if report.missing or report.unread else 0
 
 
 if __name__ == "__main__":

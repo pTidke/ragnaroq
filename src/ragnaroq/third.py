@@ -34,8 +34,7 @@ def candidates(document: Document) -> dict[int, list[Line]]:
         lines = [
             line
             for line in sorted(page.lines, key=lambda line: line.order)
-            if not line.excluded
-            and settleable(line)
+            if not line.excluded and settleable(line)
         ]
         if lines:
             found[page.number] = lines

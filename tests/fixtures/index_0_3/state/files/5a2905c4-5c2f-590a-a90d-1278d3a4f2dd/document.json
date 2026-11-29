@@ -1,0 +1,113 @@
+{
+  "schema_version": "0.3.0",
+  "source": {
+    "sha256": "3b799f68fb491e34a4f069c499f89e40c5f6a88f94d993308fa29cf07257f52c",
+    "bytes": 36641,
+    "filename": "memo.docx",
+    "pages": 1,
+    "format": "docx"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.3.0",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "python": "3.13.18",
+      "reader:docx": "python-docx 1.2.0"
+    }
+  },
+  "created_at": "2026-11-29T07:20:57+00:00",
+  "title": "Filing memo",
+  "pages": [
+    {
+      "number": 1,
+      "width": null,
+      "height": null,
+      "rotation": 0,
+      "kind": "body",
+      "name": "memo.docx",
+      "lines": [
+        {
+          "id": "p1-l1",
+          "page": 1,
+          "order": 0,
+          "box": null,
+          "anchor": {
+            "type": "docx",
+            "paragraph": 1,
+            "table": null,
+            "cell": null,
+            "note": null
+          },
+          "value": null,
+          "raw": "Filing memo",
+          "text": "Filing memo",
+          "source": "docx",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "paragraph": 1,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l2",
+          "page": 1,
+          "order": 1,
+          "box": null,
+          "anchor": {
+            "type": "docx",
+            "paragraph": 2,
+            "table": null,
+            "cell": null,
+            "note": null
+          },
+          "value": null,
+          "raw": "Use the form named in circular.pdf.",
+          "text": "Use the form named in circular.pdf.",
+          "source": "docx",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "paragraph": 2,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        }
+      ],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {}
+    }
+  ],
+  "flags": [],
+  "summary": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 2,
+    "accepted": 2,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0
+  }
+}

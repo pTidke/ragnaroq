@@ -1,0 +1,1981 @@
+{
+ "flags": [],
+ "pages": [
+  {
+   "figures": [],
+   "flags": [],
+   "height": 841.8898,
+   "kind": "native",
+   "lines": [
+    {
+     "anchor": {
+      "box": [
+       121.59,
+       81.73,
+       473.69,
+       99.73
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": true,
+     "box": {
+      "bottom": 99.726,
+      "top": 81.726,
+      "x0": 121.58879999999999,
+      "x1": 473.6868000000002
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 18.0,
+     "id": "p1-l1",
+     "level": 0,
+     "order": 0,
+     "page": 1,
+     "paragraph": 0,
+     "raw": "Notice of Temporary Market Stall Permits",
+     "readings": [],
+     "resolution": null,
+     "role": "heading",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "Notice of Temporary Market Stall Permits",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       126.07,
+       504.28,
+       136.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 136.07000000000005,
+      "top": 126.07000000000005,
+      "x0": 78.0,
+      "x1": 504.2799999999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l2",
+     "level": 0,
+     "order": 1,
+     "page": 1,
+     "paragraph": 1,
+     "raw": "1. The Borough Council gives notice that applications for temporary stall permits at the Riverside",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "1. The Borough Council gives notice that applications for temporary stall permits at the Riverside",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       138.07,
+       509.3,
+       148.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 148.07000000000005,
+      "top": 138.07000000000005,
+      "x0": 78.0,
+      "x1": 509.29999999999995
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l3",
+     "level": 0,
+     "order": 2,
+     "page": 1,
+     "paragraph": 1,
+     "raw": "Market will be accepted from the 5th January, 2026 and will close when every pitch for the trading",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "Market will be accepted from the 5th January, 2026 and will close when every pitch for the trading",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       150.07,
+       226.98,
+       160.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 160.07000000000005,
+      "top": 150.07000000000005,
+      "x0": 78.0,
+      "x1": 226.98000000000005
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l4",
+     "level": 0,
+     "order": 3,
+     "page": 1,
+     "paragraph": 1,
+     "raw": "period 2026-27 has been allotted.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "period 2026-27 has been allotted.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       174.07,
+       500.4,
+       184.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 184.07000000000005,
+      "top": 174.07000000000005,
+      "x0": 78.0,
+      "x1": 500.3999999999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l5",
+     "level": 0,
+     "order": 4,
+     "page": 1,
+     "paragraph": 2,
+     "raw": "2. A stall holder must hold public liability insurance of not less than two million pounds and must",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "2. A stall holder must hold public liability insurance of not less than two million pounds and must",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       186.07,
+       517.28,
+       196.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 196.07000000000005,
+      "top": 186.07000000000005,
+      "x0": 78.0,
+      "x1": 517.2755999999998
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l6",
+     "level": 0,
+     "order": 5,
+     "page": 1,
+     "paragraph": 2,
+     "raw": "show the certificate to the market officer on the first day of trading, as required by section 4(2) of the",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "show the certificate to the market officer on the first day of trading, as required by section 4(2) of the",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       198.07,
+       166.92,
+       208.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 208.07000000000005,
+      "top": 198.07000000000005,
+      "x0": 78.0,
+      "x1": 166.92000000000002
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l7",
+     "level": 0,
+     "order": 6,
+     "page": 1,
+     "paragraph": 2,
+     "raw": "Market Regulations.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "Market Regulations.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       222.07,
+       501.52,
+       232.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 232.07000000000005,
+      "top": 222.07000000000005,
+      "x0": 78.0,
+      "x1": 501.52000000000004
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l8",
+     "level": 0,
+     "order": 7,
+     "page": 1,
+     "paragraph": 3,
+     "raw": "3. Pitches are allotted in the order in which complete applications are received. An application is",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "3. Pitches are allotted in the order in which complete applications are received. An application is",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       234.07,
+       498.78,
+       244.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 244.07000000000005,
+      "top": 234.07000000000005,
+      "x0": 78.0,
+      "x1": 498.77999999999986
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l9",
+     "level": 0,
+     "order": 8,
+     "page": 1,
+     "paragraph": 3,
+     "raw": "complete when the form, the insurance certificate, a photograph of the stall and the fee have all",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "complete when the form, the insurance certificate, a photograph of the stall and the fee have all",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       246.07,
+       193.61,
+       256.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 256.07000000000005,
+      "top": 246.07000000000005,
+      "x0": 78.0,
+      "x1": 193.61000000000004
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l10",
+     "level": 0,
+     "order": 9,
+     "page": 1,
+     "paragraph": 3,
+     "raw": "reached the market office.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "reached the market office.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       270.07,
+       488.21,
+       280.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 280.07000000000005,
+      "top": 270.07000000000005,
+      "x0": 78.0,
+      "x1": 488.20999999999975
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l11",
+     "level": 0,
+     "order": 10,
+     "page": 1,
+     "paragraph": 4,
+     "raw": "4. The fee for a full-day pitch is twenty-two pounds and the fee for a half-day pitch is fourteen",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "4. The fee for a full-day pitch is twenty-two pounds and the fee for a half-day pitch is fourteen",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       282.07,
+       517.28,
+       292.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 292.07000000000005,
+      "top": 282.07000000000005,
+      "x0": 78.0,
+      "x1": 517.2755859999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l12",
+     "level": 0,
+     "order": 11,
+     "page": 1,
+     "paragraph": 4,
+     "raw": "pounds. Provided that a charity registered in the Borough shall pay half of the fee for a full-day pitch",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "pounds. Provided that a charity registered in the Borough shall pay half of the fee for a full-day pitch",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       294.07,
+       286.44,
+       304.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 304.07000000000005,
+      "top": 294.07000000000005,
+      "x0": 78.0,
+      "x1": 286.44000000000005
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l13",
+     "level": 0,
+     "order": 12,
+     "page": 1,
+     "paragraph": 4,
+     "raw": "on not more than six days in the trading period.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "on not more than six days in the trading period.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       318.07,
+       512.64,
+       328.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 328.07000000000016,
+      "top": 318.07000000000016,
+      "x0": 78.0,
+      "x1": 512.6399999999998
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l14",
+     "level": 0,
+     "order": 13,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "5. A stall holder who sells food must register the stall with the environmental health team, keep the",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "5. A stall holder who sells food must register the stall with the environmental health team, keep the",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       330.07,
+       487.67,
+       340.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 340.07000000000005,
+      "top": 330.07000000000005,
+      "x0": 78.0,
+      "x1": 487.66999999999996
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l15",
+     "level": 0,
+     "order": 14,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "stall clean throughout the day and display the hygiene rating given at the last inspection. The",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "stall clean throughout the day and display the hygiene rating given at the last inspection. The",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       342.07,
+       517.28,
+       352.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 352.07000000000005,
+      "top": 342.07000000000005,
+      "x0": 78.0,
+      "x1": 517.2755840000001
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l16",
+     "level": 0,
+     "order": 15,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "market officer may inspect any stall at any time during opening hours without giving notice. Where a",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "market officer may inspect any stall at any time during opening hours without giving notice. Where a",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       354.07,
+       512.09,
+       364.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 364.07000000000005,
+      "top": 354.07000000000005,
+      "x0": 78.0,
+      "x1": 512.0899999999998
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l17",
+     "level": 0,
+     "order": 16,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "stall is found to be unclean the officer will first ask the holder to clean it at once, and will record the",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "stall is found to be unclean the officer will first ask the holder to clean it at once, and will record the",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       366.07,
+       492.64,
+       376.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 376.07000000000005,
+      "top": 366.07000000000005,
+      "x0": 78.0,
+      "x1": 492.6399999999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l18",
+     "level": 0,
+     "order": 17,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "request in the stall register. A second finding of the same fault within a month is recorded as a",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "request in the stall register. A second finding of the same fault within a month is recorded as a",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       378.07,
+       507.64,
+       388.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 388.07000000000005,
+      "top": 378.07000000000005,
+      "x0": 78.0,
+      "x1": 507.6399999999998
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l19",
+     "level": 0,
+     "order": 18,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "warning, and the holder receives the warning in writing before the next market day. A third finding",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "warning, and the holder receives the warning in writing before the next market day. A third finding",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       390.07,
+       508.77,
+       400.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 400.07000000000005,
+      "top": 390.07000000000005,
+      "x0": 78.0,
+      "x1": 508.7699999999997
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l20",
+     "level": 0,
+     "order": 19,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "within the trading period may lead to the permit being withdrawn for the rest of that period, though",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "within the trading period may lead to the permit being withdrawn for the rest of that period, though",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       402.07,
+       517.28,
+       412.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 412.07000000000005,
+      "top": 402.07000000000005,
+      "x0": 78.0,
+      "x1": 517.275594
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l21",
+     "level": 0,
+     "order": 20,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "the holder may ask for the decision to be reviewed within seven days. The review is carried out by a",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "the holder may ask for the decision to be reviewed within seven days. The review is carried out by a",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       414.07,
+       493.2,
+       424.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 424.07000000000005,
+      "top": 414.07000000000005,
+      "x0": 78.0,
+      "x1": 493.1999999999998
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l22",
+     "level": 0,
+     "order": 21,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "senior officer who was not involved in the inspections, and the holder may bring one person to",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "senior officer who was not involved in the inspections, and the holder may bring one person to",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       426.07,
+       512.11,
+       436.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 436.07000000000005,
+      "top": 426.07000000000005,
+      "x0": 78.0,
+      "x1": 512.1099999999998
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l23",
+     "level": 0,
+     "order": 22,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "speak for them at the review meeting. Food that is kept at the wrong temperature, food that is past",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "speak for them at the review meeting. Food that is kept at the wrong temperature, food that is past",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       438.07,
+       511.54,
+       448.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 448.07000000000005,
+      "top": 438.07000000000005,
+      "x0": 78.0,
+      "x1": 511.53999999999996
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l24",
+     "level": 0,
+     "order": 23,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "its date and food that is stored on the ground must be removed from sale immediately and may be",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "its date and food that is stored on the ground must be removed from sale immediately and may be",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       450.07,
+       517.28,
+       460.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 460.07000000000005,
+      "top": 450.07000000000005,
+      "x0": 78.0,
+      "x1": 517.2755869999997
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l25",
+     "level": 0,
+     "order": 24,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "taken away by the officer for disposal. Raw meat and fish must be kept apart from food that is ready",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "taken away by the officer for disposal. Raw meat and fish must be kept apart from food that is ready",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       462.07,
+       496.56,
+       472.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 472.07000000000005,
+      "top": 462.07000000000005,
+      "x0": 78.0,
+      "x1": 496.55999999999983
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l26",
+     "level": 0,
+     "order": 25,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "to eat, in covered containers, and the holder must provide a separate knife and board for each.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "to eat, in covered containers, and the holder must provide a separate knife and board for each.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       474.07,
+       498.75,
+       484.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 484.07000000000005,
+      "top": 474.07000000000005,
+      "x0": 78.0,
+      "x1": 498.74999999999994
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l27",
+     "level": 0,
+     "order": 26,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "Every stall that cooks on site must keep a fire blanket and a fire extinguisher within reach of the",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "Every stall that cooks on site must keep a fire blanket and a fire extinguisher within reach of the",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       486.07,
+       497.11,
+       496.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 496.07000000000005,
+      "top": 486.07000000000005,
+      "x0": 78.0,
+      "x1": 497.1099999999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l28",
+     "level": 0,
+     "order": 27,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "cook, and gas bottles must stand upright and be fixed so that they cannot fall. Cooking oil must",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "cook, and gas bottles must stand upright and be fixed so that they cannot fall. Cooking oil must",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       498.07,
+       511.02,
+       508.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 508.07000000000005,
+      "top": 498.07000000000005,
+      "x0": 78.0,
+      "x1": 511.0199999999998
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l29",
+     "level": 0,
+     "order": 28,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "never be poured onto the ground or into the drains of the market square, and the holder must take",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "never be poured onto the ground or into the drains of the market square, and the holder must take",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       510.07,
+       505.99,
+       520.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 520.07,
+      "top": 510.07000000000005,
+      "x0": 78.0,
+      "x1": 505.99
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l30",
+     "level": 0,
+     "order": 29,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "used oil away in a sealed container at the end of each day. Stall holders who play music or use a",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "used oil away in a sealed container at the end of each day. Stall holders who play music or use a",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       522.07,
+       517.28,
+       532.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 532.07,
+      "top": 522.07,
+      "x0": 78.0,
+      "x1": 517.2755959999997
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l31",
+     "level": 0,
+     "order": 30,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "generator must keep the noise low enough that a customer can speak to the person at the next stall",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "generator must keep the noise low enough that a customer can speak to the person at the next stall",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       534.07,
+       498.18,
+       544.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 544.07,
+      "top": 534.07,
+      "x0": 78.0,
+      "x1": 498.18
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l32",
+     "level": 0,
+     "order": 31,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "without raising their voice. Waste from the stall, including packaging, boxes and cooking waste,",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "without raising their voice. Waste from the stall, including packaging, boxes and cooking waste,",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       546.07,
+       517.28,
+       556.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 556.07,
+      "top": 546.07,
+      "x0": 78.0,
+      "x1": 517.2755849999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l33",
+     "level": 0,
+     "order": 32,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "must be bagged and placed in the bins at the east gate before the holder leaves, and the pitch must",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "must be bagged and placed in the bins at the east gate before the holder leaves, and the pitch must",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       558.07,
+       247.52,
+       568.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 568.07,
+      "top": 558.07,
+      "x0": 78.0,
+      "x1": 247.52000000000004
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l34",
+     "level": 0,
+     "order": 33,
+     "page": 1,
+     "paragraph": 5,
+     "raw": "be left clear of litter, grease and straw.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "be left clear of litter, grease and straw.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       582.07,
+       485.41,
+       592.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 592.07,
+      "top": 582.07,
+      "x0": 78.0,
+      "x1": 485.40999999999997
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l35",
+     "level": 0,
+     "order": 34,
+     "page": 1,
+     "paragraph": 6,
+     "raw": "6. Provided that the market officer may refuse a permit to an applicant who has had a permit",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "6. Provided that the market officer may refuse a permit to an applicant who has had a permit",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       594.07,
+       517.28,
+       604.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 604.07,
+      "top": 594.07,
+      "x0": 78.0,
+      "x1": 517.2755899999997
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l36",
+     "level": 0,
+     "order": 35,
+     "page": 1,
+     "paragraph": 6,
+     "raw": "withdrawn in the previous two trading periods, the applicant may appeal to the Licensing Committee",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "withdrawn in the previous two trading periods, the applicant may appeal to the Licensing Committee",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       606.07,
+       169.71,
+       616.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 616.07,
+      "top": 606.07,
+      "x0": 78.0,
+      "x1": 169.71
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l37",
+     "level": 0,
+     "order": 36,
+     "page": 1,
+     "paragraph": 6,
+     "raw": "within fourteen days.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "within fourteen days.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       630.07,
+       517.28,
+       640.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 640.07,
+      "top": 630.07,
+      "x0": 78.0,
+      "x1": 517.2755839999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l38",
+     "level": 0,
+     "order": 37,
+     "page": 1,
+     "paragraph": 7,
+     "raw": "7. Explanation.—A trading period begins on the first Saturday of April and ends on the last Saturday",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "7. Explanation.—A trading period begins on the first Saturday of April and ends on the last Saturday",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       642.07,
+       508.22,
+       652.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 652.07,
+      "top": 642.07,
+      "x0": 78.0,
+      "x1": 508.2199999999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l39",
+     "level": 0,
+     "order": 38,
+     "page": 1,
+     "paragraph": 7,
+     "raw": "of the following March, and a day pitch is a pitch used between eight in the morning and six in the",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "of the following March, and a day pitch is a pitch used between eight in the morning and six in the",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       654.07,
+       115.8,
+       664.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 664.07,
+      "top": 654.07,
+      "x0": 78.0,
+      "x1": 115.80000000000001
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l40",
+     "level": 0,
+     "order": 39,
+     "page": 1,
+     "paragraph": 7,
+     "raw": "evening.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "evening.",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       678.07,
+       515.98,
+       688.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 688.07,
+      "top": 678.07,
+      "x0": 78.0,
+      "x1": 515.9799999999999
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l41",
+     "level": 0,
+     "order": 40,
+     "page": 1,
+     "paragraph": 8,
+     "raw": "8. Applications and enquiries should be sent to the Market Office, Town Hall Annexe, or by email to",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "8. Applications and enquiries should be sent to the Market Office, Town Hall Annexe, or by email to",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       690.07,
+       498.17,
+       700.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 700.07,
+      "top": 690.07,
+      "x0": 78.0,
+      "x1": 498.1700000000001
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l42",
+     "level": 0,
+     "order": 41,
+     "page": 1,
+     "paragraph": 8,
+     "raw": "the address on the Council website, and every applicant will receive a written answer within ten",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "the address on the Council website, and every applicant will receive a written answer within ten",
+     "value": null
+    },
+    {
+     "anchor": {
+      "box": [
+       78.0,
+       702.07,
+       139.13,
+       712.07
+      ],
+      "page": 1,
+      "type": "pdf"
+     },
+     "bold": false,
+     "box": {
+      "bottom": 712.07,
+      "top": 702.07,
+      "x0": 78.0,
+      "x1": 139.13000000000002
+     },
+     "excluded": null,
+     "flags": [
+      {
+       "message": "No independent reading was available to confirm it.",
+       "rule": "crosscheck.not-run",
+       "severity": "review"
+      }
+     ],
+     "font_size": 10.0,
+     "id": "p1-l43",
+     "level": 0,
+     "order": 42,
+     "page": 1,
+     "paragraph": 8,
+     "raw": "working days.",
+     "readings": [],
+     "resolution": null,
+     "role": "body",
+     "scripts": [
+      "Latn"
+     ],
+     "source": "native",
+     "status": "flagged",
+     "table_id": null,
+     "text": "working days.",
+     "value": null
+    }
+   ],
+   "metrics": {
+    "image_fraction": 0.0,
+    "native_characters": 3596.0,
+    "tables": 0.0
+   },
+   "name": null,
+   "number": 1,
+   "rotation": 0,
+   "tables": [],
+   "width": 595.2756
+  }
+ ],
+ "schema_version": "0.4.0",
+ "source": {
+  "bytes": 3941,
+  "filename": "notice.pdf",
+  "format": "pdf",
+  "pages": 1,
+  "sha256": "079f7bef643f18b5f0ec1000d169db4681bed23a8f2c91b8987b8883263e425d"
+ },
+ "summary": {
+  "accepted": 0,
+  "blocked": 0,
+  "excluded": 0,
+  "figures": 0,
+  "figures_blocked": 0,
+  "figures_flagged": 0,
+  "flagged": 43,
+  "lines": 43,
+  "pages": 1,
+  "pages_failed": 0,
+  "pages_scanned": 0,
+  "tables": 0
+ },
+ "title": "Notice of Temporary Market Stall Permits"
+}

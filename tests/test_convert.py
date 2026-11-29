@@ -158,16 +158,29 @@ def test_markdown_carries_structure_and_status_and_the_chunk_file_matches(native
     assert rows == chunks
 
 
-def test_small_chunk_size_splits_paragraphs_but_never_a_paragraph(native_pdf):
+def test_small_chunk_size_splits_a_paragraph_between_its_sentences(native_pdf):
+    from ragnaroq.semantic.describe import describe
+    from ragnaroq.semantic.overrides import Override
+    from ragnaroq.semantic.rules import choose
+
     config = replace(TRUSTING, chunk_chars=100)
-    texts = [c["text"] for c in to_chunks(convert(native_pdf, config=config, engines=[]), config)]
-    assert f"{BODY[0]} {BODY[1]}" in texts and BAD_DATE in texts
+    document = convert(native_pdf, config=config, engines=[])
+    choice = choose(describe(document), config, Override("*", "sentences"))  # the rules choose single
+    texts = [c["text"] for c in to_chunks(document, config, choice=choice)]
+    # 0.3 kept the 153-character paragraph whole; 0.4 cuts it between its sentences, never inside one
+    assert BODY[0] in texts and BODY[1] in texts and BAD_DATE in texts
+    assert f"{BODY[0]} {BODY[1]}" not in texts
 
 
 def test_command_line_exit_codes_and_files(native_pdf, tmp_path, capsys):
     out = tmp_path / "cli"
     assert main(["convert", str(native_pdf), "--out", str(out), "--ocr", "none", "--trust-native"]) == 2
-    assert {p.name for p in out.iterdir()} == {"document.json", "document.md", "chunks.jsonl"}
+    assert {p.name for p in out.iterdir()} == {
+        "document.json",
+        "document.md",
+        "chunks.jsonl",
+        "metadata.json",
+    }
     assert json.loads(capsys.readouterr().out)["summary"]["flagged"] >= 1
     not_pdf = tmp_path / "note.txt"
     not_pdf.write_text("hello")
@@ -321,7 +334,7 @@ def test_a_resolution_records_which_readings_agreed(native_pdf):
         rule="crosscheck.third-reader", agreed=["ocr:two", "vlm:x"], text_from="ocr:two"
     )
     again = Document.model_validate_json(document.model_dump_json())
-    assert again.schema_version == "0.3.0"
+    assert again.schema_version == "0.4.0"
     assert next(again.lines()).resolution.text_from == "ocr:two"
 
 
@@ -332,8 +345,8 @@ def test_a_0_1_0_document_still_loads(native_pdf):
         for line in page["lines"]:
             del line["resolution"]  # 0.1.0 had no such field
     loaded = Document.model_validate(stored)
-    assert loaded.schema_version == "0.3.0"
-    assert json.loads(loaded.model_dump_json())["schema_version"] == "0.3.0"
+    assert loaded.schema_version == "0.4.0"
+    assert json.loads(loaded.model_dump_json())["schema_version"] == "0.4.0"
 
 
 def test_a_0_2_0_document_loads_with_pdf_anchors(native_pdf):
@@ -345,7 +358,7 @@ def test_a_0_2_0_document_loads_with_pdf_anchors(native_pdf):
         for line in page["lines"]:
             del line["anchor"]
     loaded = Document.model_validate(stored)
-    assert loaded.schema_version == "0.3.0"
+    assert loaded.schema_version == "0.4.0"
     lines = list(loaded.lines())
     assert lines
     for line in lines:
@@ -362,8 +375,15 @@ def test_converted_pdf_lines_carry_rounded_pdf_anchors(native_pdf):
 def test_a_missing_model_stops_the_command_before_reading(scanned_pdf, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("ragnaroq.pipeline.PageReader", None)  # any read would fail loudly
     code = main(
-        ["convert", str(scanned_pdf), "--out", str(tmp_path / "out"),
-         "--third-reader", "--vlm-models", str(tmp_path / "none")]
+        [
+            "convert",
+            str(scanned_pdf),
+            "--out",
+            str(tmp_path / "out"),
+            "--third-reader",
+            "--vlm-models",
+            str(tmp_path / "none"),
+        ]
     )
     assert code == 1 and "--vlm-download" in json.loads(capsys.readouterr().err)["error"]
 
@@ -375,3 +395,301 @@ def test_a_model_folder_that_cannot_be_read_is_a_plain_error(scanned_pdf, tmp_pa
     monkeypatch.setattr("ragnaroq.ocr.paddle_vl.PaddleOcrVl.prepare", unreadable)
     code = main(["convert", str(scanned_pdf), "--out", str(tmp_path / "out"), "--third-reader"])
     assert code == 1 and "Permission denied" in json.loads(capsys.readouterr().err)["error"]
+
+
+# ---- metadata.json beside document.json, and --strategy
+
+GENERATED = Path(__file__).parents[1] / "references" / "chunking" / "generated"
+NOTICE = GENERATED / "notice.pdf"
+GENERATED_FILES = [
+    "contract.docx", "deck.pptx", "essay.md", "faq.docx", "manual.html", "rates.xlsx", "records.json",
+    "table.json",
+]  # fmt: skip
+
+
+STRATEGY_NAMES = [
+    "single", "question-answer", "numbered-paragraphs", "sections", "table-rows", "slides", "records",
+    "sentences",
+]  # fmt: skip
+
+
+def run_convert(path, out, *extra):
+    code = main(["convert", str(path), "--out", str(out), "--ocr", "none", "--trust-native", *extra])
+    return code
+
+
+def test_convert_writes_metadata_with_its_chunking_choice(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out) in (0, 2)
+    assert {p.name for p in out.iterdir()} == {
+        "document.json",
+        "document.md",
+        "chunks.jsonl",
+        "metadata.json",
+    }
+    text = (out / "metadata.json").read_text(encoding="utf8")
+    meta = DocumentMetadata.model_validate_json(text)
+    assert meta.chunking is not None and meta.chunking.chosen_by == "rules"
+    assert text == meta.model_dump_json(indent=2)
+    chunks = [json.loads(row) for row in (out / "chunks.jsonl").read_text(encoding="utf8").splitlines()]
+    assert {c["metadata"]["strategy"] for c in chunks} == {meta.chunking.strategy}
+
+
+def test_strategy_overrides_the_rules(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out, "--strategy", "sentences") in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.chosen_by == "override" and meta.chunking.strategy == "sentences"
+    chunks = [json.loads(row) for row in (out / "chunks.jsonl").read_text(encoding="utf8").splitlines()]
+    assert chunks and {c["metadata"]["strategy"] for c in chunks} == {"sentences"}
+
+
+def test_the_plan_reason_of_strategy_names_the_option_not_a_pattern(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out, "--strategy", "sentences") in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.reasons == ["override: --strategy sentences"]
+
+
+@pytest.mark.parametrize("name", STRATEGY_NAMES)
+def test_strategy_accepts_each_of_the_eight_names(name, tmp_path):
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out, "--strategy", name) in (0, 2)
+    assert {p.name for p in out.iterdir()} == {
+        "document.json",
+        "document.md",
+        "chunks.jsonl",
+        "metadata.json",
+    }
+
+
+def test_strategy_rejects_an_unknown_name_and_help_names_the_four_files(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stop:
+        run_convert(NOTICE, tmp_path / "out", "--strategy", "magic")
+    assert stop.value.code == 2
+    error = capsys.readouterr().err
+    assert "invalid choice: 'magic'" in error and "--strategy" in error
+    assert not (tmp_path / "out").exists()
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    shown = " ".join(capsys.readouterr().out.split())
+    assert "metadata.json" in shown and "three files" not in shown
+
+
+def test_the_same_file_twice_gives_byte_identical_outputs(tmp_path):
+    for name in ("a", "b"):
+        assert run_convert(NOTICE, tmp_path / name) in (0, 2)
+    for name in ("metadata.json", "chunks.jsonl"):
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
+
+
+def test_metadata_json_validates_against_the_published_schema(tmp_path):
+    out = tmp_path / "out"
+    run_convert(NOTICE, out)
+    schema = Path(__file__).parents[1] / "schemas" / "metadata.schema.json"
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    assert json.loads(schema.read_text()) == DocumentMetadata.model_json_schema()
+    document = json.loads((out / "metadata.json").read_text(encoding="utf8"))
+    assert set(document) <= set(DocumentMetadata.model_json_schema()["properties"])
+    DocumentMetadata.model_validate(document)
+
+
+def test_write_cuts_the_chunks_by_the_choice_it_records(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+    from ragnaroq.semantic.overrides import Override
+
+    document = convert(NOTICE, engines=[])
+    files = write(document, tmp_path / "o", Config(), override=Override("*", "sentences", max_chars=300))
+    meta = DocumentMetadata.model_validate_json(files["metadata"].read_text(encoding="utf8"))
+    assert set(files) == {"document", "markdown", "chunks", "metadata"}
+    assert meta.chunking.chosen_by == "override" and meta.chunking.parameters["max_chars"] == 300
+    rows = [json.loads(r) for r in files["chunks"].read_text(encoding="utf8").splitlines()]
+    assert {r["metadata"]["strategy"] for r in rows} == {"sentences"}
+
+
+def test_write_names_the_chunks_by_the_path_it_is_given(tmp_path):
+    document = convert(NOTICE, engines=[])
+    files = write(document, tmp_path / "x", path="sub/notice.pdf")
+    rows = [json.loads(r) for r in files["chunks"].read_text(encoding="utf8").splitlines()]
+    assert {r["metadata"]["path"] for r in rows} == {"sub/notice.pdf"}
+    assert json.loads(files["metadata"].read_text())["path"] == "sub/notice.pdf"
+
+
+@pytest.mark.parametrize("name", GENERATED_FILES)
+def test_convert_writes_metadata_for_every_format(name, tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(GENERATED / name, out) in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    document = Document.model_validate_json((out / "document.json").read_text(encoding="utf8"))
+    assert document.source.filename == name and meta.chunking is not None
+    rows = [json.loads(r) for r in (out / "chunks.jsonl").read_text(encoding="utf8").splitlines()]
+    assert rows and {r["metadata"]["strategy"] for r in rows} == {meta.chunking.strategy}
+
+
+def test_convert_still_refuses_what_it_cannot_read(tmp_path):
+    odd = tmp_path / "odd.bin"
+    odd.write_bytes(b"\x00\x01\x02 not a format")
+    assert main(["convert", str(odd), "--out", str(tmp_path / "out")]) == 1
+
+
+def test_a_corrupt_office_file_gets_the_readers_refusal_not_a_pdf_error(tmp_path, capsys):
+    bad = tmp_path / "bad.docx"
+    bad.write_bytes(b"PK\x03\x04junk")
+    assert main(["convert", str(bad), "--out", str(tmp_path / "out")]) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "not a PDF" not in error and "bad.docx" in error
+
+
+def test_convert_to_an_existing_file_says_so_and_exits_1(tmp_path, capsys):
+    taken = tmp_path / "taken"
+    taken.write_text("hi", encoding="utf8")
+    assert run_convert(GENERATED / "essay.md", taken) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "taken" in error and taken.read_text(encoding="utf8") == "hi"
+
+
+@pytest.mark.parametrize(
+    "value", ["0", "-5", "199", "4001", "abc", "300.5", " 300", "1_000", "٣٠٠", "+300", "300.0", "300 ", ""]
+)
+def test_chunk_chars_outside_200_to_4000_is_refused_before_a_file_is_read(value, tmp_path, capsys):
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as stop:
+        run_convert(GENERATED / "essay.md", out, "--chunk-chars", value)
+    assert stop.value.code == 2
+    error = capsys.readouterr().err
+    assert "--chunk-chars" in error and "200" in error and "4000" in error
+    assert "must be a whole number from 200 to 4000" in error
+    assert not out.exists()
+    with pytest.raises(SystemExit):
+        main(["index", str(tmp_path), "--chunk-chars", value])
+    assert not (tmp_path / ".ragnaroq").exists()
+
+
+@pytest.mark.parametrize("value", ["200", "4000"])
+def test_chunk_chars_takes_the_ends_of_its_range(value, tmp_path):
+    from ragnaroq.cli import _chunk_chars
+
+    assert _chunk_chars(value) == int(value)
+    assert run_convert(GENERATED / "essay.md", tmp_path / "o", "--chunk-chars", value) == 0
+    chunks = [json.loads(line) for line in (tmp_path / "o" / "chunks.jsonl").read_text().splitlines()]
+    assert chunks and max(len(chunk["text"]) for chunk in chunks) <= int(value)
+
+
+def test_the_library_refuses_a_chunk_size_below_one(native_pdf):
+    for size in (0, -5):
+        with pytest.raises(ValueError, match="chunk_chars"):
+            to_chunks(convert(native_pdf, config=TRUSTING, engines=[]), replace(TRUSTING, chunk_chars=size))
+
+
+def test_a_file_of_no_supported_format_names_every_extension_it_reads(tmp_path, capsys):
+    odd = tmp_path / "notes.txt"
+    odd.write_text("plain words", encoding="utf8")
+    assert main(["convert", str(odd), "--out", str(tmp_path / "out")]) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    for extension in (
+        "pdf",
+        "docx",
+        "xlsx",
+        "pptx",
+        "html",
+        "htm",
+        "xhtml",
+        "md",
+        "markdown",
+        "json",
+        "xml",
+        "csv",
+        "tsv",
+    ):
+        assert f"{extension}" in error.replace(",", " ").replace(".", " ").split()
+
+
+def test_a_file_of_no_supported_format_names_the_formats(tmp_path, capsys):
+    odd = tmp_path / "notes.txt"
+    odd.write_text("plain words", encoding="utf8")
+    assert main(["convert", str(odd), "--out", str(tmp_path / "out")]) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "pdf" in error and "docx" in error and "csv" in error
+
+
+def test_a_non_pdf_file_is_read_in_the_worker_within_the_file_timeout(tmp_path, capsys):
+    code = main(
+        ["convert", str(GENERATED / "records.json"), "--out", str(tmp_path / "o"), "--file-timeout", "0.001"]
+    )
+    assert code == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "took longer than" in error and "stopped" in error
+    assert not (tmp_path / "o").exists()
+
+
+def test_a_non_pdf_file_stopped_for_memory_is_an_error(tmp_path, capsys):
+    # The limit caps the worker's address space, which is already over 1 MB when it starts: a small
+    # file may or may not be read from memory the worker already holds (it was, without bytecode
+    # caches). A file of several MB cannot fit whatever the heap holds, so the outcome is fixed.
+    big = tmp_path / "big.json"
+    big.write_text(json.dumps([{"id": i, "note": "word " * 20} for i in range(40_000)]), encoding="utf8")
+    assert big.stat().st_size > 4_000_000
+    code = main(["convert", str(big), "--out", str(tmp_path / "o"), "--page-memory-mb", "1"])
+    assert code == 1
+    # the worker's own traceback may come first on stderr; the CLI's answer is its last line
+    assert "error" in json.loads(capsys.readouterr().err.strip().splitlines()[-1])
+    assert not (tmp_path / "o" / "chunks.jsonl").exists()
+
+
+def test_a_file_worker_that_runs_out_of_memory_receiving_a_request_answers_without_a_traceback(monkeypatch):
+    from ragnaroq import isolation
+
+    sent = []
+    steps = iter([Config(), MemoryError])
+
+    def receive(stream):
+        step = next(steps)
+        if step is MemoryError:
+            raise MemoryError
+        return step
+
+    monkeypatch.setattr(isolation, "_receive", receive)
+    monkeypatch.setattr(isolation, "_limit_memory", lambda mb: None)
+    monkeypatch.setattr(isolation, "_send", lambda stream, message: sent.append(message))
+    isolation._answer_files(None, None)  # returns, with no exception for the worker to print
+    assert sent[0] == ("ready", None)
+    assert sent[1][0] == "budget" and sent[1][1][0] == "file.memory"
+
+
+def test_no_isolation_reads_a_non_pdf_file_in_this_process(tmp_path):
+    out = tmp_path / "o"
+    assert run_convert(GENERATED / "records.json", out, "--no-isolation", "--file-timeout", "0.001") in (0, 2)
+    assert (out / "metadata.json").exists()
+
+
+def test_the_ocr_engines_are_not_built_for_a_file_that_is_not_a_pdf(tmp_path, monkeypatch):
+    import ragnaroq.cli as cli
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("engines were built")
+
+    monkeypatch.setattr(cli, "available", forbidden)
+    code = main(["convert", str(GENERATED / "essay.md"), "--out", str(tmp_path / "o"), "--trust-native"])
+    assert code in (0, 2)
+
+
+def test_min_chars_default_is_at_most_half_of_a_small_max_chars(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "o"
+    assert run_convert(NOTICE, out, "--chunk-chars", "200", "--strategy", "sentences") in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.parameters["max_chars"] == 200 and meta.chunking.parameters["min_chars"] == 100
+    out = tmp_path / "p"
+    run_convert(NOTICE, out, "--chunk-chars", "400", "--strategy", "sentences")
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.parameters["min_chars"] == 200

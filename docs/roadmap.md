@@ -8,12 +8,12 @@ The goal is wider. The Norse names used below are explained in the [README](../R
 2. Point it at a folder.
 3. The folder becomes ready for retrieval: every file read, checked, described and indexed, and served to any model through MCP, on your machine or a server you choose.
 
-The files can be of any type. 0.3 reads the common ones: PDF, Word, Excel, PowerPoint, JSON, XML, CSV, Markdown and HTML. The old binary Office formats (`.doc`, `.xls`, `.ppt`) are not read.
+The files can be of any type. 0.4 reads the common ones: PDF, Word, Excel, PowerPoint, JSON, XML, CSV, Markdown and HTML. The old binary Office formats (`.doc`, `.xls`, `.ppt`) are not read.
 
 ```
 folder ─▶ readers        one per file type, all writing the same document.json
        ─▶ trust          rules ─▶ a local OCR model reads doubtful lines again ─▶ a person decides the rest
-       ─▶ semantic layer metadata.json: a master file of what each document is and says, every value grounded in its source
+       ─▶ semantic layer metadata.json: a master file of what each document is and says, every value grounded in its source (rules in 0.4, a model for the rest next)
        ─▶ chunks         a strategy per document, chosen from the metadata (chunking-plan.json)
        ─▶ index          embeddings in a local store, or pgvector, Qdrant and others
        ─▶ serve          Python API, command line, MCP server (stdio locally, HTTP on a server)
@@ -51,6 +51,7 @@ my-folder/
     chunks.jsonl       every chunk of the folder                             (0.3)
     files/<id>/        document.json, document.md, chunks.jsonl, images/     (0.3)
     metadata.json      the master metadata file for the whole folder         (0.4)
+    chunking-plan.json, chunking-plan.md   each document's strategy and why   (0.4)
     review.json        decisions made by people in the review UI             (0.5)
     index/             the vector index                                      (0.6)
 ```
@@ -78,21 +79,21 @@ A hosted model (Gemini, OpenAI and others) can be switched in instead for people
 
 ### The semantic layer, `metadata.json`: Mímir
 
-A master file describing every document in the folder. It is built with Google's [LangExtract](https://github.com/google/langextract) (`ragnaroq[semantic]`), using a local model through Ollama by default (free and offline), or Gemini or OpenAI if you choose.
+A master file describing every document in the folder. In 0.4 it is made by rules, with no model: title, kind, dates, periods, amounts, references, the files a document names, structure counts, scripts and trust. The next release adds the fields that need understanding with Google's [LangExtract](https://github.com/google/langextract) (`ragnaroq[semantic]`), using a local model through Ollama by default (free and offline), or Gemini or OpenAI if you choose.
 
-- **Fields:** they come from a schema the user picks. The defaults are title, type, date, issuer, parties, amounts, references, periods, topics and entities, and domains can add their own.
-- **Grounding:** LangExtract maps each extracted value to its place in the text, and ragnaroq maps that back to the line anchors. A metadata value is therefore as checkable as a line.
-- **Folder level:** a catalogue of documents, links between documents that cite each other, and a glossary.
+- **Fields:** in 0.4, what a rule can find and ground. Next: issuer, parties, entities, topics and the document's own type, and domains can add their own.
+- **Grounding:** every value, from a rule or from LangExtract, names the lines it came from, their citation and their status. A metadata value is therefore as checkable as a line.
+- **Folder level:** a catalogue of documents, links between documents that cite each other, and a glossary. Done in 0.4.
 
 ### Chunking strategies: Mímir, with Huginn's second opinion
 
-Chunking is chosen per document from `metadata.json`: fixed rules first, then a second opinion from a local language model. The result is written to `chunking-plan.json` and `chunking-plan.md` with the reasons for each choice. Where the two disagree, a questions file or a person settles it.
+Chunking is chosen per document from `metadata.json`: fixed rules first, then a second opinion from a local language model. The result is written to `chunking-plan.json` and `chunking-plan.md` with the reasons for each choice. Where the two disagree, a questions file or a person settles it. 0.4 has the rules, the plan files, the overrides and the questions-file check; the second opinion is next.
 
-- **Strategies:** single, question-answer, numbered paragraphs, sections, table rows, slides, records, and sentences as the fallback.
-- **Additions for every strategy:** definitions, entity filters, date filters, reference links, small-to-big parents.
-- **Checking:** a questions file can test the choice against the alternatives.
+- **Strategies (0.4):** single, question-answer, numbered paragraphs, sections, table rows, slides, records, and sentences as the fallback.
+- **Additions for every strategy (0.4):** definitions, date, period and reference filters, small-to-big parents, chunks cut by script (a script run to a chunk, with exceptions: see Scripts in [chunking.md](chunking.md)). Entity filters are next, with the entities.
+- **Checking (0.4):** `ragnaroq evaluate --chunking` tests the chunks against a questions file, 0.4's against 0.3's.
 
-[chunking.md](chunking.md) has the signals, the rules, the model's role and the size limits.
+[chunking.md](chunking.md) has the signals, the rules, what is next and the size limits.
 
 ### Index and serve: Muninn, Bifröst and the Völva
 
@@ -113,7 +114,8 @@ Decisions are written to `review.json` and become readings by a person. They als
 | **0.1** ✓ | Trustworthy PDFs | Done in 0.1.0: reference sets with a known answer and `ragnaroq evaluate` (false-accept rate, overall and on critical tokens); a first measurement on public IRS documents; the code rule and low-resolution reading that brought critical errors to zero on it; per-page time, memory and character limits; on PyPI. Moved on: human-verified real scans, and pinned OCR model versions. |
 | **0.2** ✓ | Third reader | Done in 0.2.0, and in 0.2.1 a lone "|" in OCR text is flagged: a local OCR model (PaddleOCR-VL-1.6) reads the crop of each scanned line the two OCR readers dispute, and a fixed rule settles it or keeps it for a person; measured on a held-out set (41.7% fewer lines sent to a person, none settled wrong on a number, date or negation). Open: a "1" read as "|" by both readers. |
 | **0.3** ✓ | Folders and formats | Done in 0.3.0: `ragnaroq index ./folder` writing `.ragnaroq/`, with incremental runs, on Linux and macOS; readers for Word, Excel, PowerPoint, JSON, XML, CSV, Markdown and HTML, each line anchored to its place in its file (schema 0.3.0, policy 0.6); images saved and described, with an optional model sentence kept as a label; chunks and `changes.json` that load into Qdrant, Chroma, Pinecone and pgvector; a demo folder of awkward files that scores 100% on every exact format. The PDF numbers did not move. Open: charts, PDF images, the old `.doc`, `.xls` and `.ppt`, and Windows. |
-| 0.4 | Semantic layer | `metadata.json` through LangExtract (local model by default); the chunking plan derived from it. |
+| **0.4** ✓ | Metadata and chunking, by rule | Done in 0.4.0, by rule and with no model: `metadata.json` for each document and for a folder (title, kind, dates, periods, amounts, references, structure, a catalogue, links and a glossary, every value grounded in its lines); eight chunking strategies, chosen for each document by fixed rules and written to `chunking-plan.json` and `chunking-plan.md`; `ragnaroq.toml` overrides; chunks that never cut a word, and a sentence only when one sentence is longer than the limit (then it is cut at whitespace and flagged `chunk.long-sentence`), with parents and list filters (`dates`, `periods`, `references`, `terms`); `ragnaroq evaluate --chunking`. Measured on 64 held-out questions: MRR 0.760 against 0.3's 0.701, top 3 53 against 51. Open: PDF tables are not cut into rows. |
+| 0.4.x | Semantic layer, with a model | What needs understanding, through LangExtract (local model by default): issuer, parties, entities, topics, the document's own type and its main date, with entity filters on chunks; and a local model's second opinion on the chunking plan, settled by a questions file or a person. |
 | 0.5 | Review UI | The local review UI, where a person settles the flagged lines; hosted models optional. |
 | 0.6 | Serve | Embeddings and stores; the MCP server, local and remote. |
 | Later | Harder PDFs | Scan recovery, tables on scans, very long documents, more languages (see `porting-from-the-lab.md`). |

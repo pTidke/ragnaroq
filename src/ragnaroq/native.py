@@ -65,9 +65,7 @@ def read_page(page, number: int, config: Config) -> Page:
         x0, top, x1, bottom = x0 - origin_x, top - origin_y, x1 - origin_x, bottom - origin_y
         if x0 < -1 or top < -1 or x1 > width + 1 or bottom > height + 1:
             overflow = True
-        return Box(
-            x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom)
-        )
+        return Box(x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom))
 
     tables: list[Table] = []
     for index, found in enumerate(page.find_tables()):
@@ -104,11 +102,7 @@ def read_page(page, number: int, config: Config) -> Page:
         line_box = box(found["x0"], found["top"], found["x1"], found["bottom"])
         middle_x, middle_y = (line_box.x0 + line_box.x1) / 2, (line_box.top + line_box.bottom) / 2
         table = next(
-            (
-                t
-                for t in tables
-                if t.box.x0 <= middle_x <= t.box.x1 and t.box.top <= middle_y <= t.box.bottom
-            ),
+            (t for t in tables if t.box.x0 <= middle_x <= t.box.x1 and t.box.top <= middle_y <= t.box.bottom),
             None,
         )
         sizes = [float(c["size"]) for c in chars if c.get("size")]
