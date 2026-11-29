@@ -33,9 +33,9 @@
 | `dates` | List of the ISO dates in the chunk, in order, each once; `[""]` when there are none. A date that cannot be written as ISO without guessing (`05/01/2026`) is not in it |
 | `date_first`, `date_last` | The earliest and latest of those dates as integers, `YYYYMMDD`; `0` when there is none. Use them for range filters |
 | `periods` | List of the normalised periods (`2026/2027`, `2026-04-01/2027-03-31`); `[""]` when none |
-| `references` | List of the normalised references (`section 10(46)`, `Notification No. 1/2026`); `[""]` when none |
+| `references` | List of the normalised references (`section 10(46)`, `notification 1/2026`: lower case, `No.` dropped); `[""]` when none |
 | `terms` | List of the defined terms the chunk uses; `[""]` when none |
-| `scripts` | The chunk's script (`Latn`, `Deva`). A table, and a chunk led by a heading in another script, may name two: `Deva+Latn` |
+| `scripts` | The chunk's script (`Latn`, `Deva`). A table, a chunk led by a heading in another script, and a last chunk that a trailing heading in another script joined, may name two: `Deva+Latn` |
 | `part_of` | `2/3` when a unit was split into three pieces and this is the second, else `""` |
 
 A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has nothing to say.

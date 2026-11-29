@@ -348,3 +348,76 @@ def test_the_demo_folder_scores_ok_on_every_exact_file(tmp_path, capsys):
     printed = json.loads(capsys.readouterr().out)
     assert code == 0
     assert printed["exact"]["failed"] == [] and printed["exact"]["ok"] == printed["exact"]["files"]
+
+
+# --- fix round 1: the docs state what the code does -----------------------------------------------------------
+
+
+def _strategy_helpers():
+    import sys
+
+    sys.path.insert(0, str(ROOT / "tests"))
+    import test_strategies
+
+    return test_strategies.chunks_of_md
+
+
+def test_a_chunk_can_run_over_max_chars_in_three_more_ways_and_the_docs_say_so():
+    chunks_of_md = _strategy_helpers()
+    sentence = "The officer reviews each claim carefully. "
+    table = "| a | b |\n|---|---|\n| 1 | 2 |\n"
+    kwargs = {"max_chars": 300, "min_chars": 0}
+    # headings that trail the last piece
+    trailing = chunks_of_md("# One\n\n" + sentence * 7 + "\n\n## " + "T" * 100, "sentences", **kwargs)
+    # headings carried onto a table piece
+    onto_table = chunks_of_md("# One\n\n## " + "H" * 290 + "\n\n## Next\n\n" + table, "sentences", **kwargs)
+    # a lead (the carried heading) with its first sentence, which does not fit beside it
+    lead = chunks_of_md("# A\n\n## " + "H" * 280 + "\n\n" + sentence * 3, "sections", **kwargs)
+    assert any(c["metadata"]["chars"] > 300 for c in trailing)
+    assert any(c["metadata"]["chars"] > 300 and c["metadata"]["kind"] == "table" for c in onto_table)
+    assert any(c["metadata"]["chars"] > 300 and c["metadata"]["kind"] == "text" for c in lead)
+    for text in (README, DOCS["chunking.md"]):
+        size = re.search(r"\*\*(?:Size|Maximum)\.\*\*.*", text).group()
+        assert "trailing headings" in size or "trail the last piece" in size
+        assert "table piece" in size
+        assert "first sentence" in size and "lead" in size
+        assert "own length" in size
+    assert "trail the last piece" in entry("0.4.0")
+
+
+def test_the_default_min_chars_is_200_or_half_of_a_small_max_chars():
+    _strategy_helpers()
+    import test_strategies as ts
+
+    assert rules.DEFAULT_MIN_CHARS == 200
+    document = ts.md("# A\n\nWord. " * 100)
+    assert ts.plan(document, "sentences", max_chars=200).parameters["min_chars"] == 100
+    assert ts.plan(document, "sentences", max_chars=800).parameters["min_chars"] == 200
+    for text in (README, DOCS["chunking.md"], entry("0.4.0")):
+        assert "200, or half of `max_chars` when that is less" in text
+
+
+def test_the_vector_guide_gives_normalised_references_as_the_code_writes_them():
+    from ragnaroq.semantic.find import references
+
+    values = [m.value for m in references("under section 10(46) and Notification No. 1/2026")]
+    assert values == ["section 10(46)", "notification 1/2026"]
+    row = next(line for line in DOCS["vector-databases.md"].splitlines() if line.startswith("| `references`"))
+    for value in values:
+        assert f"`{value}`" in row, value
+    assert "Notification No." not in row
+
+
+def test_a_trailing_heading_in_another_script_makes_a_two_script_chunk_and_the_docs_say_so():
+    chunks_of_md = _strategy_helpers()
+    sentence = "The officer reviews each claim carefully. "
+    chunks = chunks_of_md("# One\n\n" + sentence * 8 + "\n\n## नमस्ते दुनिया", "sentences", max_chars=400)
+    mixed = [c for c in chunks if c["metadata"]["scripts"] == "Deva+Latn"]
+    assert len(mixed) == 1 and mixed[0]["metadata"]["kind"] == "text"
+    assert mixed[0]["text"].endswith("नमस्ते दुनिया")
+    for text in (README, DOCS["chunking.md"], entry("0.4.0"), DOCS["vector-databases.md"]):
+        assert "These are the only chunks that name more than one" not in text
+        assert "Tables and heading-led chunks are the only chunks that name more than one" not in text
+        assert "No other chunk mixes scripts" not in text
+    for text in (README, DOCS["chunking.md"], entry("0.4.0")):
+        assert "trails the last run" in text
