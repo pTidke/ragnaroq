@@ -19,7 +19,8 @@ import pytest
 
 from ragnaroq import Config, folder
 from ragnaroq.chunking import pieces as pieces_module
-from ragnaroq.chunking.pieces import LONG_SENTENCE, Piece
+from ragnaroq.chunking import strategies
+from ragnaroq.chunking.pieces import LONG_SENTENCE, Piece, document_parent, text_piece
 from ragnaroq.chunking.sentences import sentences
 from ragnaroq.export import chunks as chunks_module
 from ragnaroq.export.chunks import to_chunks
@@ -38,6 +39,7 @@ FOLDERS = {
     "demo": ROOT / "references" / "demo",
     "generated": ROOT / "references" / "chunking" / "generated",
     "public": ROOT / "references" / "chunking" / "public",
+    "gates": Path(__file__).parent / "fixtures" / "gates",  # R31: hand-made notices and a FAQ
 }
 GOLDEN = Path(__file__).parent / "golden" / "pdf-reading"
 CONFIG = Config()
@@ -62,7 +64,15 @@ class Subject:
     lines_of: dict  # id(piece) -> the lines the piece holds
 
 
-def make_subject(label: str, document: Document, path: str, strategy: str | None = None, **limits) -> Subject:
+def make_subject(
+    label: str,
+    document: Document,
+    path: str,
+    strategy: str | None = None,
+    *,
+    config: Config = CONFIG,
+    **limits,
+) -> Subject:
     """Chunk a document as `to_chunks` does by default, recording the strategy's pieces and which chunk
     each one became."""
     recorded: dict = {}
@@ -84,12 +94,12 @@ def make_subject(label: str, document: Document, path: str, strategy: str | None
         return made
 
     meta = describe(document, path=path)
-    choice = choose(meta, CONFIG, Override("*", strategy, **limits)) if strategy else None
+    choice = choose(meta, config, Override("*", strategy, **limits)) if strategy else None
     with (
         mock.patch.object(chunks_module, "pieces", spy_pieces),
         mock.patch.object(chunks_module, "_chunk", spy_chunk),
     ):
-        chunks = to_chunks(document, CONFIG, path=path, meta=meta, choice=choice)
+        chunks = to_chunks(document, config, path=path, meta=meta, choice=choice)
     kept = {id(chunk) for chunk in chunks}
     return Subject(
         label,
@@ -113,19 +123,32 @@ def _documents():
 DOCUMENTS = [(f"{name}/{rel}", base, rel) for name, base, rel in _documents()]
 
 
-@pytest.fixture(scope="module")
-def corpus() -> list[Subject]:
+def _subjects(documents, config: Config) -> list[Subject]:
     found = []
-    for label, base, rel in DOCUMENTS:
+    for label, base, rel in documents:
         data = (base / rel).read_bytes()
         if detect(rel, data) is None:
             continue
         try:
-            document = read_bytes(data, rel, CONFIG, engines=[], base=base).document
+            document = read_bytes(data, rel, config, engines=[], base=base).document
         except ReaderRefused:
             continue  # the XML bomb of the demo folder is refused by design
-        found.append(make_subject(label, document, rel))
+        found.append(make_subject(label, document, rel, config=config))
     return found
+
+
+@pytest.fixture(scope="module")
+def corpus() -> list[Subject]:
+    return _subjects(DOCUMENTS, CONFIG)
+
+
+SMALL = Config(chunk_chars=300)
+
+
+@pytest.fixture(scope="module")
+def small_gates() -> list[Subject]:
+    """The fourth set (R31) chunked at max_chars 300, where far more paragraphs are split."""
+    return _subjects([d for d in DOCUMENTS if d[0].startswith("gates/")], SMALL)
 
 
 def read_text(tmp_path: Path, name: str, text: str) -> Document:
@@ -353,7 +376,7 @@ def index_copy(source: Path, target: Path) -> Path:
 # =======================================================================================================
 
 
-def test_the_corpus_holds_the_documents_of_all_three_sets(corpus):
+def test_the_corpus_holds_the_documents_of_all_four_sets(corpus):
     labels = {s.label for s in corpus}
     for expected in (
         "demo/guide.docx",
@@ -361,9 +384,13 @@ def test_the_corpus_holds_the_documents_of_all_three_sets(corpus):
         "generated/rates.xlsx",
         "public/p501.html",
         "public/rp-24-40.pdf",
+        "gates/notice.md",
+        "gates/notice.docx",
+        "gates/notice.pdf",
+        "gates/faq.md",
     ):
         assert expected in labels
-    assert {s.label.split("/")[0] for s in corpus} == {"demo", "generated", "public"}
+    assert {s.label.split("/")[0] for s in corpus} == {"demo", "generated", "public", "gates"}
     for s in corpus:
         assert s.chunks and len(s.pairs) == len(s.chunks), s.label
         assert [chunk for _, chunk in s.pairs] == s.chunks, s.label
@@ -703,3 +730,255 @@ def test_the_reading_of_a_pdf_is_the_one_made_at_121ee9f(folder_name, name):
 
 def test_the_demo_folder_holds_no_pdf():
     assert not [p for p in FOLDERS["demo"].rglob("*") if p.suffix.lower() == ".pdf"]
+
+
+# =======================================================================================================
+# Fix round 3 (R32): a definition chunk is always whole sentences, cut into whole-sentence pieces
+# =======================================================================================================
+
+
+def _held_sentences(para: Para, start: int, end: int) -> tuple[int, int]:
+    """The stripped range of the sentences of `para` that hold `start:end`, found by a plain scan."""
+    ranges = sentences(para.text, para.breaks)
+    holding = [(a, b) for a, b in ranges if b > start and a < end] or [(start, end)]
+    a, b = holding[0][0], holding[-1][1]
+    text = para.text[a:b]
+    return a + len(text) - len(text.lstrip()), b - (len(text) - len(text.rstrip()))
+
+
+def definition_problems(subject: Subject) -> list[str]:
+    """For each definition of a paragraph: its pieces start and end on sentence boundaries (or carry
+    chunk.long-sentence), are at most max_chars, hold the terms, and together are the text of the
+    sentences that hold the definition, in order, with nothing lost or repeated."""
+    problems = []
+    context = subject.context
+    owners = {
+        span.line.id: para
+        for para in context.paras
+        for span in para.spans
+        if para.kind in ("body", "heading")
+    }
+    for definition in subject.meta.structure.definitions:
+        para = owners.get(definition.line_ids[0]) if definition.line_ids else None
+        if para is None or definition.line_ids and not para.text.count(definition.text):
+            continue
+        at = para.text.find(definition.text)
+        first, last = _held_sentences(para, at, at + len(definition.text))
+        mine = [
+            pc
+            for pc in subject.pieces
+            if pc.kind == "definition"
+            and definition.term in pc.terms
+            and any(p is para for p, _, _ in pc.parts)
+            and any(first <= s and e <= last for p, s, e in pc.parts if p is para)
+        ]
+        if not mine:
+            problems.append(f"{definition.term!r}: no definition piece")
+            continue
+        if any(len(pc.text) > context.max_chars for pc in mine):
+            problems.append(f"{definition.term!r}: a piece is over max_chars")
+        problems += sentence_cuts([pc for pc in mine if LONG_SENTENCE not in pc.rules])
+        problems += word_cuts(mine)
+        parts = [(s, e) for pc in mine for p, s, e in pc.parts if p is para]
+        if parts[0][0] != first or parts[-1][1] != last:
+            problems.append(
+                f"{definition.term!r}: pieces run {parts[0][0]}:{parts[-1][1]}, not {first}:{last}"
+            )
+        joined = _norm(" ".join(pc.text for pc in mine))
+        if joined != _norm(para.text[first:last]):
+            problems.append(f"{definition.term!r}: the pieces lose or repeat text")
+        if len(mine) > 1 and [pc.part_of for pc in mine] != [(n, len(mine)) for n in range(1, len(mine) + 1)]:
+            problems.append(f"{definition.term!r}: part_of is not n/m")
+    return problems
+
+
+INCOME = (
+    "# T\n\nIntro line here.\n\nFor purposes of these rules, the term “income” means "
+    + "; ".join(f"({chr(97 + i % 26)}) the amount received item {i} from a source" for i in range(25))
+    + ". Next sentence follows here.\n"
+)
+LONGEST = (
+    "# Rules\n\nShort intro sentence here.\n\nThe Council, having regard to the many representations "
+    "received, "
+    + "and having considered each of them in turn with great care, "
+    * 30
+    + "resolves that the term “stall holder” means a person who holds a permit under these rules, "
+    "and that every such person shall comply. Another sentence.\n"
+)
+
+
+CLAUSES = (
+    "# Rules\n\nIn these rules the term \u201cincome\u201d means the total of: "
+    + "; ".join(
+        f"({i}) a payment of {i} hundred pounds made to the holder of a permit under rule {i}"
+        for i in range(1, 30)
+    )
+    + ".\n\nAnother sentence.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "text", [INCOME, LONGEST, CLAUSES], ids=["clauses-fit-alone", "one-long-sentence", "many-clauses"]
+)
+def test_a_definition_is_always_whole_sentences_cut_whole_when_long_r32(tmp_path, text):
+    subject = make_subject("long-definition", read_text(tmp_path, "f.md", text), "f.md")
+    made = [pc for pc in subject.pieces if pc.kind == "definition"]
+    assert made and all(pc.terms for pc in made)
+    assert definition_problems(subject) == []
+    chunks = [c for c in subject.chunks if c["metadata"]["kind"] == "definition"]
+    assert len(chunks) == len(made) and all(len(c["text"]) <= subject.context.max_chars for c in chunks)
+
+
+def test_a_definition_that_fits_is_one_whole_sentence_r32(tmp_path):
+    text = "# T\n\nThe term “parent” means a biological or adoptive parent. More text.\n"
+    subject = make_subject("short", read_text(tmp_path, "f.md", text), "f.md")
+    assert definition_problems(subject) == []
+    [only] = [pc for pc in subject.pieces if pc.kind == "definition"]
+    assert only.part_of is None and only.text == "The term “parent” means a biological or adoptive parent."
+
+
+# =======================================================================================================
+# Fix round 3 (R31): the fourth set, tests/fixtures/gates, makes the proviso and question gates bite
+# =======================================================================================================
+
+NOTICES = ("gates/notice.md", "gates/notice.docx", "gates/notice.pdf")
+
+
+def of_set(subjects: list[Subject], *labels: str) -> list[Subject]:
+    found = [s for s in subjects if s.label in labels]
+    assert {s.label for s in found} == set(labels)
+    return found
+
+
+def notes_apart_from_start(context, pieces: list[Piece]) -> int:
+    """How many pieces hold a proviso or an explanation (a paragraph of its own, after a numbered one)
+    without the start of the numbered paragraph: the cases the proviso gate has to judge."""
+    numbered = {id(p) for p in context.shape.numbered}
+    notes = {id(p) for p in (*context.shape.provisos, *context.shape.explanations)}
+    head, count = None, 0
+    for para in context.paras:
+        if id(para) in numbered:
+            head = para
+        elif id(para) in notes and head is not None:
+            for piece in pieces:
+                if any(p is para for p, _, _ in piece.parts):
+                    count += not any(p is head and s == 0 for p, s, _ in piece.parts)
+    return count
+
+
+@pytest.mark.parametrize("size", ["default", "small"])
+def test_the_gates_set_has_notes_that_the_proviso_gate_must_judge(corpus, small_gates, size):
+    for s in of_set(corpus if size == "default" else small_gates, *NOTICES):
+        assert s.context.choice.strategy == "numbered-paragraphs", s.label
+        assert s.context.shape.numbered and s.context.shape.provisos and s.context.shape.explanations, s.label
+        assert s.context.max_chars == (1200 if size == "default" else 300), s.label
+        assert notes_apart_from_start(s.context, s.pieces) >= (2 if size == "default" else 4), s.label
+        assert any(pc.part_of for pc in s.pieces), s.label
+
+
+@pytest.mark.parametrize("size", ["default", "small"])
+def test_the_gates_set_has_split_answers_that_the_question_gate_must_judge(corpus, small_gates, size):
+    [faq] = of_set(corpus if size == "default" else small_gates, "gates/faq.md")
+    assert faq.context.choice.strategy == "question-answer" and len(faq.context.shape.qa) == 3
+    assert len([pc for pc in faq.pieces if pc.part_of]) >= 2
+
+
+def test_every_gate_holds_on_the_gates_set_at_the_default_plan(corpus):
+    for s in of_set(corpus, *NOTICES, "gates/faq.md"):
+        assert word_cuts(s.pieces) == [] and sentence_cuts(s.pieces) == [], s.label
+        assert oversize_definitions(s.context, s.pieces) == [], s.label
+        assert proviso_cuts(s.context, s.pieces) == [], s.label
+        assert question_cuts(s.context, s.pieces) == [], s.label
+        assert grounded_values(s.document, s.meta) == [] and grounded_chunks(s) == [], s.label
+
+
+def test_the_proviso_and_question_gates_hold_on_the_gates_set_at_max_chars_300(small_gates):
+    for s in small_gates:
+        assert word_cuts(s.pieces) == [] and sentence_cuts(s.pieces) == [], s.label
+        assert proviso_cuts(s.context, s.pieces) == [], s.label
+        assert question_cuts(s.context, s.pieces) == [], s.label
+        assert s.chunks, s.label
+
+
+# --- the mutations: the gates fail on real chunker output when the property is broken --------------------
+
+
+def each_body_in_its_own_piece(context):
+    """A broken `numbered-paragraphs`: every body paragraph of a numbered unit is a piece of its own, with
+    no number to say whose proviso or explanation it is."""
+    parent = document_parent(context)
+    return [
+        text_piece(context, [(para, 0, len(para.text))], parent)
+        for para in context.paras
+        if para.kind == "body"
+    ]
+
+
+def split_answers_without_the_question(real):
+    """A broken `question-answer`: the later pieces of a split answer do not repeat the question."""
+
+    def broken(context):
+        questions = [question for question, _ in context.shape.qa]
+        made = []
+        for piece in real(context):
+            if piece.part_of and piece.part_of[0] > 1:
+                piece = replace(
+                    piece,
+                    parts=[part for part in piece.parts if all(part[0] is not q for q in questions)],
+                    text=next(
+                        (
+                            piece.text.replace(q.text, "", 1).strip()
+                            for q in questions
+                            if q.text in piece.text
+                        ),
+                        piece.text,
+                    ),
+                )
+            made.append(piece)
+        return made
+
+    return broken
+
+
+@pytest.mark.parametrize("config", [CONFIG, SMALL], ids=["default", "max-chars-300"])
+@pytest.mark.parametrize("label", NOTICES)
+def test_the_proviso_gate_fails_on_the_gates_notices_when_bodies_are_pieces_of_their_own(
+    label, config, monkeypatch
+):
+    base = FOLDERS["gates"]
+    document = read_bytes((base / label[6:]).read_bytes(), label[6:], config, engines=[], base=base).document
+    sound = make_subject(label, document, label[6:], config=config)
+    assert proviso_cuts(sound.context, sound.pieces) == []
+    monkeypatch.setitem(strategies.STRATEGY_FUNCTIONS, "numbered-paragraphs", each_body_in_its_own_piece)
+    broken = make_subject(label, document, label[6:], config=config)
+    assert any(pc.kind == "text" for pc in broken.pieces)
+    problems = proviso_cuts(broken.context, broken.pieces)
+    assert len(problems) >= 4 and all("apart from the start of paragraph" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("config", [CONFIG, SMALL], ids=["default", "max-chars-300"])
+def test_the_question_gate_fails_on_the_gates_faq_when_split_answers_lose_the_question(config, monkeypatch):
+    base = FOLDERS["gates"]
+    document = read_bytes((base / "faq.md").read_bytes(), "faq.md", config, engines=[], base=base).document
+    sound = make_subject("gates/faq.md", document, "faq.md", config=config)
+    assert question_cuts(sound.context, sound.pieces) == []
+    real = strategies.STRATEGY_FUNCTIONS["question-answer"]
+    monkeypatch.setitem(
+        strategies.STRATEGY_FUNCTIONS, "question-answer", split_answers_without_the_question(real)
+    )
+    broken = make_subject("gates/faq.md", document, "faq.md", config=config)
+    problems = question_cuts(broken.context, broken.pieces)
+    assert problems and all("without the question" in p for p in problems), problems
+
+
+def test_the_gates_fixtures_are_what_their_builder_makes(tmp_path):
+    """The committed files are the builder's output, byte for byte (R5: nothing random, fixed dates)."""
+    import importlib.util
+
+    path = FOLDERS["gates"] / "make_gates.py"
+    spec = importlib.util.spec_from_file_location("make_gates", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.make_gates(tmp_path)
+    for name in ("notice.md", "notice.docx", "notice.pdf", "faq.md"):
+        assert (tmp_path / name).read_bytes() == (FOLDERS["gates"] / name).read_bytes(), name

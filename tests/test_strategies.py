@@ -2449,9 +2449,10 @@ def test_a_definition_chunk_is_the_whole_sentence_that_defines_gate_fix():
     assert len(only) == 1 and only[0]["metadata"]["terms"] == ["Fee", "Tax"]
 
 
-def test_a_definition_in_a_long_sentence_keeps_its_own_clause_fix_round_1():
-    # Task 17 fix round 1: widening to the whole sentence made a definition chunk above max_chars, with
-    # no chunk.long-sentence rule, when the sentence is long. It is widened only when the sentence fits.
+def test_a_definition_in_a_long_sentence_is_cut_by_words_fix_round_1_r32():
+    # Task 17 fix round 1, changed by R32 in round 3: a definition is always the whole sentence that holds
+    # it; a sentence over max_chars is cut by words into pieces that carry chunk.long-sentence, none over
+    # max_chars, and together they are the sentence (no fallback keeps the term's own range).
     long = (
         "The Council, having regard to the many representations received, "
         + "and having considered each of them in turn with great care, " * 30
@@ -2461,8 +2462,11 @@ def test_a_definition_in_a_long_sentence_keeps_its_own_clause_fix_round_1():
     assert len(long) > 1200
     chunks = to_chunks(md(f"# Rules\n\nShort intro sentence here.\n\n{long}\n"), Config(), path="r.md")
     definitions = of_kind(chunks, "definition")
-    assert definitions and all(len(c["text"]) <= 1200 for c in definitions)
-    assert "“stall holder” means a person who holds a permit under these rules" in definitions[0]["text"]
+    assert len(definitions) > 1 and all(len(c["text"]) <= 1200 for c in definitions)
+    assert definitions[0]["text"].startswith("The Council, having regard")
+    assert all("chunk.long-sentence" in c["metadata"]["rules"] for c in definitions)
+    assert " ".join(c["text"] for c in definitions).split() == long.split()
+    assert all(c["metadata"]["terms"] == ["stall holder"] for c in definitions)
     # a sentence that fits is still widened to its first word
     short = to_chunks(
         md("# R\n\nThe term “stall holder” means a person with a permit. More text.\n"), Config(), path="r.md"

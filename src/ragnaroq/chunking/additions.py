@@ -152,12 +152,11 @@ def _by_script(context: StrategyContext, piece: Piece) -> list[Piece]:
 
 
 def _whole_sentences(
-    ranges: list[tuple[int, int]], starts: list[int], text: str, start: int, end: int, room: int
+    ranges: list[tuple[int, int]], starts: list[int], text: str, start: int, end: int
 ) -> tuple[int, int]:
     """`start:end` of the paragraph's text widened to the sentences (`ranges`, cut at `starts`) that hold
     it, without their outer whitespace: a definition chunk never begins or ends inside a sentence (spec
-    section 5). It is widened only when the result fits `room`; a longer sentence is cut by the text
-    chunks (`chunk.long-sentence`), and the definition keeps its own range."""
+    section 5, R32). Always widened; `_cut_definition` cuts what is then over `max_chars`."""
     i = bisect_right(starts, start) - 1
     j = bisect_left(starts, end) - 1  # the sentence with a < end <= b
     first, last = start, end
@@ -167,16 +166,19 @@ def _whole_sentences(
     if 0 <= j < len(ranges):
         a, b = ranges[j]
         last = b - (len(text[a:b]) - len(text[a:b].rstrip()))
-    first, last = min(first, start), max(last, end)
-    return (first, last) if last - first <= room or end - start > room else (start, end)
+    return min(first, start), max(last, end)
 
 
 def _cut_definition(
-    ranges: list[tuple[int, int]], text: str, first: int, last: int, room: int
+    ranges: list[tuple[int, int]], starts: list[int], text: str, first: int, last: int, room: int
 ) -> list[tuple[int, int, bool]]:
     """`first:last` (whole sentences, longer than `room`) as ranges of whole sentences each at most `room`;
-    a sentence longer than that is cut by words and marked long (`chunk.long-sentence`)."""
-    inside = [(a, b) for a, b in ranges if b > first and a < last]
+    a sentence longer than that is cut by words and marked long (`chunk.long-sentence`). The sentences
+    are found by bisect on their starts, not by a scan of the paragraph."""
+    low = max(bisect_right(starts, first) - 1, 0)
+    if ranges[low][1] <= first:
+        low += 1
+    inside = ranges[low : bisect_left(starts, last)]
     found = []
     for cut in pack(text, inside, room, overlap=False):
         piece = text[max(cut.start, first) : min(cut.end, last)]
@@ -242,14 +244,14 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
                 found = sentences(para.text, para.breaks)
                 cut[id(para)] = (found, [a for a, _ in found])
             ranges, starts = cut[id(para)]
-            first, last = _whole_sentences(ranges, starts, para.text, start, end, context.max_chars)
+            first, last = _whole_sentences(ranges, starts, para.text, start, end)
             if (id(para), first, last) in seen:
                 if definition.term not in seen[id(para), first, last]:
                     seen[id(para), first, last].append(definition.term)
                 continue
             terms = seen[id(para), first, last] = [definition.term]
             if last - first > context.max_chars:  # its own sentences are over the limit: cut them whole
-                spans = _cut_definition(ranges, para.text, first, last, context.max_chars)
+                spans = _cut_definition(ranges, starts, para.text, first, last, context.max_chars)
             else:
                 spans = [(first, last, False)]
         holder = made[at] if at is not None else None
