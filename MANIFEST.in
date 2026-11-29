@@ -1,0 +1,8 @@
+# The sdist carries what its tests need, so a packager can run them from the unpacked archive.
+include CHANGELOG.md
+graft schemas
+graft docs
+graft tests
+graft references
+global-exclude __pycache__
+global-exclude *.py[cod]
