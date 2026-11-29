@@ -107,3 +107,17 @@ def test_load_file_passes_chunk_chars(tmp_path):
 def test_the_line_of_a_bad_key_is_found_in_every_shape(text, line):
     with pytest.raises(OverrideError, match=f"^line {line}:"):
         load(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ('[chunking]\n"a.md" = "single"\n"b.md" = "sentences', 3),
+        ('[chunking]\n"a.md" = ', 2),
+        ('[chunking]\n"a.md" = "single"\n"a.md" = "single"', 3),
+        ('[chunking]\n"a.md" = """open\n\n', 2),
+    ],
+)
+def test_an_error_at_the_end_of_the_file_names_its_last_line(text, line):
+    with pytest.raises(OverrideError, match=f"^line {line}:"):
+        load(text)

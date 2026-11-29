@@ -86,7 +86,8 @@ def load(text: str, *, chunk_chars: int = 1200) -> list[Override]:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         found = re.search(r"\(at line (\d+), column \d+\)", str(error))
-        line = int(found.group(1)) if found else 1
+        # tomllib says "at end of document" with no line; the error is then on the last line with text
+        line = int(found.group(1)) if found else len(text.rstrip().splitlines()) or 1
         raise OverrideError(f"line {line}: {error}") from error
     table = data.get("chunking", {})
     if not isinstance(table, dict):
@@ -103,7 +104,7 @@ def load(text: str, *, chunk_chars: int = 1200) -> list[Override]:
 def load_file(path: Path, *, chunk_chars: int = 1200) -> list[Override]:
     if not path.is_file():
         return []
-    return load(path.read_text(encoding="utf-8"), chunk_chars=chunk_chars)
+    return load(path.read_text(encoding="utf-8-sig"), chunk_chars=chunk_chars)
 
 
 def match(overrides: list[Override], path: str) -> Override | None:

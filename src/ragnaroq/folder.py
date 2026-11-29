@@ -974,15 +974,13 @@ def _load_overrides(root: int, config: Config) -> list[Override]:
             raise FolderError(
                 f"{OVERRIDES} is a symbolic link, so it was not read. Replace it with the file itself."
             ) from None
-        raise FolderError(
-            f"{OVERRIDES} is not a plain file ({error.strerror}), so it was not read."
-        ) from None
+        raise FolderError(f"{OVERRIDES} is not a plain file, so it was not read.") from None
     with os.fdopen(fd, "rb") as handle:
         data = handle.read(OVERRIDES_LIMIT + 1)
     if len(data) > OVERRIDES_LIMIT:
         raise FolderError(f"{OVERRIDES} is larger than {OVERRIDES_LIMIT} bytes.")
     try:
-        text = data.decode("utf-8")
+        text = data.decode("utf-8-sig")  # a byte-order mark, as some editors write, is not text
     except UnicodeDecodeError:
         raise FolderError(f"{OVERRIDES} is not UTF-8 text.") from None
     try:

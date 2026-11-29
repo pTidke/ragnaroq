@@ -1525,8 +1525,19 @@ def test_a_symlinked_ragnaroq_toml_is_refused(tmp_path):
     assert not (root / STATE / "manifest.json").exists()
     (root / "ragnaroq.toml").unlink()
     (root / "ragnaroq.toml").mkdir()  # not a file either
-    with pytest.raises(FolderError, match="ragnaroq.toml"):
+    with pytest.raises(FolderError, match=r"^ragnaroq.toml is not a plain file, so it was not read\.$"):
         run(root)
+
+
+def test_a_ragnaroq_toml_with_a_byte_order_mark_is_read(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    (root / "ragnaroq.toml").write_bytes(b"\xef\xbb\xbf" + b'[chunking]\n"*.md" = "single"\n')
+    run(root)
+    manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    strategies = {entry["path"]: entry["strategy"] for entry in manifest["files"]}
+    assert {strategies[path] for path in strategies if path.endswith(".md")} == {"single"}
 
 
 def test_the_chunking_key_holds_chunk_chars_the_override_and_the_version(monkeypatch):
