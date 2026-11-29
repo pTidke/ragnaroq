@@ -43,9 +43,9 @@ _MONTH_NUMBER = {
     )
 }
 _ORDINAL = r"(?:st|nd|rd|th)?"
-# A separator is one whitespace run, then an optional comma and its own run: never two
-# adjacent quantifiers that can both take the same whitespace.
-_SEP = r"\s*(?:,\s*)?"
+# A separator is a comma (with optional space around it) or a whitespace run: never empty, so "May 15000"
+# is not 1 May 5000, and never two adjacent quantifiers that can both take the same whitespace.
+_SEP = r"(?:\s*,\s*|\s+)"
 _DAY_MONTH_YEAR = re.compile(
     rf"(?<![\w/.-])(?P<day>\d{{1,2}}){_ORDINAL}(?:,\s*|\s+(?:,\s*)?)(?:day\s+of\s+)?(?P<month>{MONTHS})\b\.?"
     rf"{_SEP}(?P<year>\d{{4}})(?!\d)",

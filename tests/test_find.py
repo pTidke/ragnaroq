@@ -259,3 +259,26 @@ def test_a_suffix_letter_that_starts_a_word_is_not_a_scale():
         {"amount": 5, "currency": "INR"},
         {"amount": 7, "currency": "INR"},
     ]
+
+
+@pytest.mark.parametrize(
+    "text", ["In May 15000 people came", "March 12345 units", "Jan 20260", "5 May20260", "May 1 20260"]
+)
+def test_a_day_and_year_must_be_apart(text):
+    assert dates(text) == []
+
+
+@pytest.mark.parametrize(
+    "text, value",
+    [
+        ("May 5, 2026", "2026-05-05"),
+        ("May 5 2026", "2026-05-05"),
+        ("5th January, 2026", "2026-01-05"),
+        ("Jan 31st,2026", "2026-01-31"),
+        ("5 May,2026", "2026-05-05"),
+        ("March 31st , 2026", "2026-03-31"),
+        ("31 March 2026", "2026-03-31"),
+    ],
+)
+def test_dates_with_a_space_or_comma_before_the_year_still_read(text, value):
+    assert [m.value for m in dates(text)] == [value]
