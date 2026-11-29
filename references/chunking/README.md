@@ -44,7 +44,18 @@ None changed. Each generated document gets the kind and the strategy Task 10's t
 
 ### How the halves are used
 
-The rules were tuned on the generated half only. The public half below was committed before any of the new strategies were written, was not read while tuning, and is scored once, by the release gate (0.4's MRR and top 3 each at least 0.3's); the structural gates above read its documents but never its questions.
+The rules were tuned on the generated half only. The public half below was committed before any of the new strategies were written, and its questions were not read while tuning; its documents were read only by the structural gates above, which never read its questions, and the one defect they found there is the definition cut described above. The public half is scored once, by the release gate (0.4's MRR and top 3 each at least 0.3's).
+
+### The held-out score
+
+Scored once, at commit c942a47, after the rules were frozen; the report is `references/results/2026-11-27-chunking-public.md`.
+
+| Chunker | Top 1 | Top 3 | Top 10 | MRR | Mean chars | Chunks |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.3 | 38 (59%) | 51 (80%) | 58 (91%) | 0.701 | 609 | 484 |
+| 0.4 | 43 (67%) | 53 (83%) | 60 (94%) | 0.760 | 580 | 541 |
+
+The gate passes: 0.4's MRR is 0.760 against 0.3's 0.701, and its top 3 is 53 against 51. Two questions (the 2025 standard deduction for joint returns and for heads of household, lines 24 and 25 of `public.questions.jsonl`) are hit by neither chunker, so the command exits 1. Their answers are rows of a table in `rp-24-40.pdf` written as running text (`Heads of Households (§ 1(j)(2)(B)) $22,500`), while a table chunk's text is a Markdown grid (`| Heads of Households (§ 1(j)(2)(B)) | $22,500 |`), so no chunk of 0.3 or of 0.4 can hold the passage whole, although both hold the row. This is the flaw the tuning half's sheet questions had; there it was fixed before tuning, but the held-out questions are not changed after scoring, so the two count as misses for both chunkers.
 
 # Held-out half: public documents
 
