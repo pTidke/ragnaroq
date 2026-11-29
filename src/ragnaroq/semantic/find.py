@@ -99,8 +99,8 @@ _FISCAL = re.compile(
     rf"(?<![\w/.-])(?P<kind>FY|AY|F\.Y\.|A\.Y\.|(?i:financial\s+year|assessment\s+year))\s*{_SPAN}"
 )
 _BARE_SPAN = re.compile(rf"(?<![\d/.-]){_SPAN}")
-_QUARTER = re.compile(r"(?<![\w/.-])(?P<part>[QH][1-4])(?:\s+|-|,\s*)(?P<year>(?:19|20)\d{2})(?![\d/-])")
-_YEAR_THEN_PART = re.compile(r"(?<![\d/.-])(?P<year>(?:19|20)\d{2})[\s-](?P<part>[QH][1-4])\b")
+_QUARTER = re.compile(r"(?<![\w/.-])(?P<part>Q[1-4]|H[12])(?:\s+|-|,\s*)(?P<year>(?:19|20)\d{2})(?![\d/-])")
+_YEAR_THEN_PART = re.compile(r"(?<![\d/.-])(?P<year>(?:19|20)\d{2})[\s-](?P<part>Q[1-4]|H[12])\b")
 _CALENDAR = re.compile(r"(?<!\w)(?i:calendar\s+year)\s+(?P<year>(?:19|20)\d{2})(?![\d/-])")
 
 
@@ -128,7 +128,7 @@ def periods(text: str) -> list[Match]:
     for m in _YEAR_THEN_PART.finditer(text):
         found.append(_match(m, f"{m['year']}-{m['part']}"))
     for m in _CALENDAR.finditer(text):
-        found.append(_match(m, f"{m['year']}/{m['year']}"))
+        found.append(_match(m, f"{m['year']}-01-01/{m['year']}-12-31"))
     return _keep(found)
 
 

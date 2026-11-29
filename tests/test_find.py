@@ -48,7 +48,7 @@ def test_dates_ignore_non_dates():
         ("assessment year 2026-27", "2026-04-01/2027-03-31"),
         ("Q3 2026", "2026-Q3"),
         ("H1 2026", "2026-H1"),
-        ("calendar year 2026", "2026/2026"),
+        ("calendar year 2026", "2026-01-01/2026-12-31"),
     ],
 )
 def test_periods(text, value):
@@ -282,3 +282,21 @@ def test_a_day_and_year_must_be_apart(text):
 )
 def test_dates_with_a_space_or_comma_before_the_year_still_read(text, value):
     assert [m.value for m in dates(text)] == [value]
+
+
+@pytest.mark.parametrize("text", ["H3 2026", "H4 2026", "2026 H3", "2026-H4"])
+def test_a_year_has_two_halves(text):
+    assert periods(text) == []
+
+
+@pytest.mark.parametrize(
+    "text, value",
+    [("H1 2026", "2026-H1"), ("H2 2026", "2026-H2"), ("Q4 2026", "2026-Q4"), ("2026-H2", "2026-H2")],
+)
+def test_halves_and_quarters_still_read(text, value):
+    assert [m.value for m in periods(text)] == [value]
+
+
+def test_a_calendar_year_is_valued_from_january_to_december():
+    (m,) = periods("for calendar year 2026 only")
+    assert m.text == "calendar year 2026" and m.value == "2026-01-01/2026-12-31"
