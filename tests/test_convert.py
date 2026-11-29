@@ -557,7 +557,9 @@ def test_convert_to_an_existing_file_says_so_and_exits_1(tmp_path, capsys):
     assert "taken" in error and taken.read_text(encoding="utf8") == "hi"
 
 
-@pytest.mark.parametrize("value", ["0", "-5", "199", "4001", "abc", "300.5"])
+@pytest.mark.parametrize(
+    "value", ["0", "-5", "199", "4001", "abc", "300.5", " 300", "1_000", "٣٠٠", "+300", "300.0", "300 ", ""]
+)
 def test_chunk_chars_outside_200_to_4000_is_refused_before_a_file_is_read(value, tmp_path, capsys):
     out = tmp_path / "out"
     with pytest.raises(SystemExit) as stop:
@@ -565,6 +567,7 @@ def test_chunk_chars_outside_200_to_4000_is_refused_before_a_file_is_read(value,
     assert stop.value.code == 2
     error = capsys.readouterr().err
     assert "--chunk-chars" in error and "200" in error and "4000" in error
+    assert "must be a whole number from 200 to 4000" in error
     assert not out.exists()
     with pytest.raises(SystemExit):
         main(["index", str(tmp_path), "--chunk-chars", value])

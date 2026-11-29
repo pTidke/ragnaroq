@@ -47,10 +47,7 @@ _READ_SUFFIXES = set(_EXTENSIONS) - {"pdf"}
 def _chunk_chars(text: str) -> int:
     """`--chunk-chars`: a whole number in the range ragnaroq.toml allows for max_chars."""
     low, high = MAX_CHARS_LIMITS
-    try:
-        value = int(text)
-    except ValueError:
-        value = None
+    value = int(text) if text.isascii() and text.isdigit() else None
     if value is None or not low <= value <= high:
         raise argparse.ArgumentTypeError(f"must be a whole number from {low} to {high}")
     return value
