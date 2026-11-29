@@ -968,12 +968,12 @@ def test_a_heading_at_the_end_trails_the_piece_before_it():
     assert [c["metadata"]["kind"] for c in chunks] == ["table"]
     assert chunks[0]["text"] == "A\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nLast"
 
-    # a text piece that is full: its last sentence goes with the heading, in a piece of their own
+    # a text piece that is full: the heading is added to it all the same, over max_chars (R23)
     full = "First sentence of it here. " + "Another one of them. " * 3 + "Last one of the text."
     document = md(f"# A\n\n{full}\n\n## Last\n")
     chunks = chunks_of(document, "sections", max_chars=len(full) + 4, min_chars=0)
-    assert [c["text"] for c in chunks] == [f"A\n\n{full}", "Last one of the text.\n\nLast"]
-    assert [c["metadata"]["part_of"] for c in chunks] == ["1/2", "2/2"]
+    assert [c["text"] for c in chunks] == [f"A\n\n{full}\n\nLast"]
+    assert chunks[0]["metadata"]["part_of"] == ""
     assert not headings_alone(chunks, document)
 
     # nothing else in the document: the headings are the one chunk
@@ -993,3 +993,117 @@ def test_headings_with_only_headings_under_them_and_a_heading_wider_than_max_cha
     document = md(f"# H1 {long}\n\n## H2 {long}\n\n{sentence}\n")
     chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
     assert [c["text"] for c in chunks] == [f"H1 {long}\n\nH2 {long}\n\n{sentence.strip()}"]
+
+
+# --- fix round 3: trailing headings stay on the last piece; per-piece room; linear question parents --------
+
+
+def paragraph_of(size, tag="P"):
+    """A body paragraph of exactly `size` characters: one sentence of words."""
+    text = f"{tag} " + " ".join(["word"] * 100)
+    return text[: size - 1].rstrip() + "."
+
+
+def test_trailing_headings_that_do_not_fit_stay_on_the_last_piece_over_max_chars():
+    body = " ".join(["word"] * 56) + "."  # 280 characters
+    # after a heading's text piece (R23): no new piece, no piece over max_chars but the last
+    document = md(f"# A\n\n{body}\n\n## Sub\n\n# Z hd hd hd hd hd hd hd\n")
+    chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
+    assert [c["text"] for c in chunks] == [f"A\n\n{body}\n\nSub\n\nZ hd hd hd hd hd hd hd"]
+    assert not headings_alone(chunks, document)
+
+    chunks = chunks_of_md(
+        f"# A\n\n{body}\n\n# Z hd hd hd hd hd hd hd\n", "sections", max_chars=300, min_chars=0
+    )
+    assert [c["text"] for c in chunks] == [f"A\n\n{body}\n\nZ hd hd hd hd hd hd hd"]
+
+    # a last piece that is one sentence: its heading is added to it, it is not repeated in a new piece
+    s = "The taxpayer shall file the annual return with the revenue office on or before the due date "
+    s += "and ".join(["pay "] * 12) + "in full."
+    chunks = chunks_of_md(s + "\n\n# Appendix\n", "sections", max_chars=195, min_chars=0)
+    assert [c["text"] for c in chunks] == [s + "\n\nAppendix"]
+    assert chunks[0]["metadata"]["part_of"] == ""
+
+
+def test_trailing_headings_after_a_piece_that_ends_with_a_heading_are_not_a_heading_only_piece():
+    text = (
+        "# H7 hd\n\n"
+        + "\n\n".join(paragraph_of(90, tag) for tag in "XYZ")
+        + "\n\n## H8 hd\n\n# H7 hd hd hd hd hd\n"
+    )
+    document = md(text)
+    chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
+    assert len(chunks) == 1
+    assert chunks[0]["text"].endswith("\n\nH8 hd\n\nH7 hd hd hd hd hd")
+    assert not headings_alone(chunks, document)
+    assert chunks[0]["text"].count("H8 hd") == 1
+
+
+SENTENCES_OF_205 = " ".join(f"Sentence {i} " + "word " * 38 + "end." for i in range(1, 6))
+PART_II = (
+    "# Part II Obligations of the taxpayer under the act\n\n## Chapter 3 Filing of returns and payment\n\n"
+    "### 3.1 Returns\n\n"
+)
+
+
+def test_the_room_on_a_later_piece_counts_only_the_anchor_repeated_on_it():
+    document = md(PART_II + SENTENCES_OF_205)
+    chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
+    assert len(chunks) == 5
+    # the first piece has all the headings in front of its sentence (too wide to sit beside them)
+    assert chunks[0]["text"].startswith(
+        "Part II Obligations of the taxpayer under the act\n\nChapter 3 Filing"
+    )
+    # every later piece repeats the anchor alone: it fits beside each 205-character sentence
+    for n, chunk in enumerate(chunks[1:], 2):
+        assert chunk["text"].startswith(f"3.1 Returns\n\nSentence {n} "), chunk["text"][:40]
+        assert chunk["metadata"]["chars"] <= 300
+    assert_clean(chunks[1:], document, 300)
+
+    # sentences that fit beside the carried headings give a first piece within max_chars, and the
+    # later pieces take more than it does: their room is the anchor's alone
+    many = " ".join(f"Sentence {i} " + "word " * 14 + "end." for i in range(1, 11))  # 90 characters each
+    chunks = chunks_of_md(PART_II + many, "sections", max_chars=300, min_chars=0)
+    assert all(c["metadata"]["chars"] <= 300 for c in chunks)
+    assert all(c["text"].startswith("3.1 Returns\n\n") for c in chunks[1:])
+    counts = [c["text"].count("Sentence ") for c in chunks]
+    assert counts[0] == 2 and all(count == 3 for count in counts[1:-1])
+
+
+def test_a_unit_of_question_then_table_pairs_is_chunked_in_linear_time(monkeypatch):
+    import time
+
+    from ragnaroq.model import Document
+
+    def faq(n):
+        return md(
+            "".join(
+                "Q. " + ("why " * 46).strip() + f" {i}?\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+                for i in range(n)
+            )
+        )
+
+    scanned = []
+    lines = Document.lines
+
+    def counting(self):
+        for line in lines(self):
+            scanned.append(1)
+            yield line
+
+    monkeypatch.setattr(Document, "lines", counting)
+    work = {}
+    for n in (1000, 4000):
+        document = faq(n)
+        scanned.clear()
+        start = time.perf_counter()
+        chunks_of(document, "question-answer", max_chars=300, min_chars=100)
+        work[n] = len(scanned), time.perf_counter() - start
+    # the lines read grow with the document, not with its square
+    assert work[4000][0] <= 5 * work[1000][0], work
+    # and 2,000 pairs are chunked in a few seconds
+    monkeypatch.undo()
+    document = faq(2000)
+    start = time.perf_counter()
+    chunks_of(document, "question-answer", max_chars=300, min_chars=100)
+    assert time.perf_counter() - start < 3

@@ -38,7 +38,6 @@ from .pieces import (
     with_head,
     with_tail,
 )
-from .sentences import sentences as sentence_ranges
 
 TEXT_KINDS = ("heading", "body")
 
@@ -139,15 +138,20 @@ def _packed(
     parent: Parent,
     max_chars: int | None = None,
     wide: int | None = None,
+    lead: int = 0,
 ) -> list[Piece]:
     """Runs of text packed by `pack_paras` and tables cut by `table_pieces` (both in `max_chars`, the
     plan's unless given; with `wide`, a sentence too wide for `max_chars` is a piece of its own), and
-    each figure by `image_pieces`, in order."""
+    each figure by `image_pieces`, in order. With `lead`, the first run of text leaves that many
+    characters more than the others for what goes in front of its first piece."""
     made: list[Piece] = []
     run: list[Para] = []
+    ahead = [lead]
 
     def flush():
-        made.extend(pack_paras(context, run, parent, max_chars=max_chars, wide=wide))
+        if run:
+            made.extend(pack_paras(context, run, parent, max_chars=max_chars, wide=wide, lead=ahead[0]))
+            ahead[0] = 0
         run.clear()
 
     for para in paras:
@@ -188,28 +192,36 @@ def _headed(
 ) -> list[Piece]:
     """A unit too long for one piece: `body` cut between paragraphs, then sentences, with `head` (whole
     paragraphs: a question, or a heading with any empty headings before it) in front of its first text
-    piece, so that the head is never a piece alone, and the last of `head` repeated at the start of
-    every other text piece; room is left for both. Between paragraphs the repeated head takes the
-    place of a repeated sentence (R19). The head is repeated piece by piece: a piece whose first
-    sentence is too wide to sit beside it (more than the room, at most `max_chars`) is that sentence
-    alone, without it, and no other piece loses it for that. A body with no text gets the head as the
-    first line of its first table or figure piece; with nothing at all, no piece is made. A head that
-    leaves no room in `max_chars` is not repeated, and leads the first piece over `max_chars`."""
+    piece, so that the head is never a piece alone, and its last paragraph, the anchor, repeated at
+    the start of every other text piece. The room is what each piece will carry: the first leaves
+    room for all of `head`, every later one for the anchor alone, which is all that is repeated on it.
+    Between paragraphs the repeated anchor takes the place of a repeated sentence (R19). The anchor is
+    repeated piece by piece: a piece whose first sentence is too wide to sit beside it (more than the
+    room, at most `max_chars`) is that sentence alone, without it, and no other piece loses it for
+    that. A first piece whose first sentence is too wide to sit beside all of `head` is `head` and that
+    sentence, over `max_chars`. A body with no text gets the head as the first line of its first table
+    or figure piece; with nothing at all, no piece is made. An anchor that leaves no room in
+    `max_chars` is not repeated, and `head` leads the first piece over `max_chars`."""
     limit = context.max_chars
-    width = _size(head) + len(BETWEEN_PARAGRAPHS)
-    room = limit - width
-    if width > limit:  # no room to leave: the head is not repeated and leads the first piece, over max_chars
+    anchor = head[-1]
+    later = limit - len(anchor.text) - len(BETWEEN_PARAGRAPHS)  # room beside the anchor
+    ahead = _size(head) - len(anchor.text)  # what leads the first piece besides the anchor
+    if later < 0:  # no room to leave: nothing is repeated and the head leads the first piece
         made = join_small(context, _packed(context, body, parent))
         k = next((i for i, piece in enumerate(made) if piece.kind == "text"), 0)
         return _counted([*made[:k], with_head(context, made[k], head, path), *made[k + 1 :]]) if made else []
     if not any(para.kind in TEXT_KINDS for para in body):
-        made = _packed(context, body, parent, room)
+        first = later - ahead
+        made = _packed(context, body, parent, first if first > 0 else limit)
         return _counted([with_head(context, made[0], head, path), *made[1:]]) if made else []
-    made = join_small(context, _packed(context, body, parent, room, wide=limit), max_chars=room)
+    lead = ahead if later - ahead > 0 else 0  # no room for a sentence beside all of head: it leads over
+    made = join_small(
+        context, _packed(context, body, parent, later, wide=limit, lead=lead), max_chars=later, lead=lead
+    )
     k = next(i for i, piece in enumerate(made) if piece.kind == "text")
     made[k] = with_head(context, made[k], head, path)
-    again = head[-1].text + BETWEEN_PARAGRAPHS
-    wide = wide_starts(body, room, limit)
+    again = anchor.text + BETWEEN_PARAGRAPHS
+    wide = wide_starts(body, later, limit)
     made = [
         _prefixed(context, p, again) if i > k and p.kind == "text" and not _starts(p, wide) else p
         for i, p in enumerate(made)
@@ -451,34 +463,17 @@ def _joined_sections(context: StrategyContext, held: list[_Held]) -> list[Piece]
 
 
 def _trailed(context: StrategyContext, held: list[_Held], heads: list[Para]) -> list[_Held]:
-    """`heads` (headings with nothing after them, at the end of the document) after the last piece.
-    A table's or figure's piece takes them as its last lines, over `max_chars` if need be (R22); a
-    text piece takes them when they fit, else the piece is left as it is and a piece of its last
-    sentence and the headings follows it. With no piece at all, the headings are the one piece."""
-    limit = context.max_chars
+    """`heads` (headings with nothing after them, at the end of the document) after the last piece, as
+    its last lines, over `max_chars` by their own length if need be (R22 for a table or a figure, R23
+    for a text piece): no piece is made of them, nor of a sentence repeated for them. With no piece at
+    all, the headings are the one piece."""
     if not held:
         piece = text_piece(
             context, _whole(heads), document_parent(context), heading_path=heads[-1].heading_path
         )
         return [_Held(piece, (0, len(context.paras)), frozenset([0]))]
     last = held[-1]
-    piece = last.piece
-    size = len(piece.text) + len(BETWEEN_PARAGRAPHS) + len(BETWEEN_PARAGRAPHS.join(h.text for h in heads))
-    if piece.kind != "text" or size <= limit:
-        return [*held[:-1], replace(last, piece=with_tail(context, piece, heads))]
-    para, start, end = piece.parts[-1]
-    first = [a for a, _ in sentence_ranges(para.text, para.breaks) if start <= a < end]
-    part = (para, max(first, default=start), end)
-    parent = Parent(piece.parent, piece.parent_cite)
-    apart = text_piece(
-        context, [part, *_whole(heads)], parent, heading_path=piece.heading_path, rules=piece.rules
-    )
-    held = [*held, _Held(apart, last.scope, last.units)]
-    unit = [i for i, one in enumerate(held) if one.units == last.units and one.piece.kind == "text"]
-    for n, i in enumerate(unit, 1):
-        part_of = (n, len(unit)) if len(unit) > 1 else None
-        held[i] = replace(held[i], piece=replace(held[i].piece, part_of=part_of))
-    return held
+    return [*held[:-1], replace(last, piece=with_tail(context, last.piece, heads))]
 
 
 def sections(context: StrategyContext) -> list[Piece]:

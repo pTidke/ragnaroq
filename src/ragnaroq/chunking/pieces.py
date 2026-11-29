@@ -78,14 +78,19 @@ class StrategyContext:
     def _tables(self) -> dict[tuple[int, str], Unit]:
         return {(u.page, u.table.id): u for u in units(self.document) if u.kind == "table" and u.table}
 
+    @cached_property
+    def document_parent(self) -> "Parent":
+        """The whole document as a parent, read once per context (it walks every line)."""
+        lines = [line for line in self.document.lines() if not line.excluded and line.text.strip()]
+        return Parent(DOCUMENT, citation(lines))
+
     def table_unit(self, para: Para) -> Unit | None:
         """The table as 0.3 cut it: its lines (matched to its cells by `_table_groups`) and its grid."""
         return self._tables.get((para.page, para.table.id)) if para.table else None
 
 
 def document_parent(context: StrategyContext) -> Parent:
-    lines = [line for line in context.document.lines() if not line.excluded and line.text.strip()]
-    return Parent(DOCUMENT, citation(lines))
+    return context.document_parent
 
 
 def embedding(document: Document, heading_path: tuple[str, ...], body: str) -> str:
@@ -309,11 +314,19 @@ def split_paragraph(
     *,
     max_chars: int | None = None,
     wide: int | None = None,
+    lead: int = 0,
 ) -> list[Piece]:
     """A paragraph over the limit as pieces of whole sentences, its last piece rebalanced to reach
-    `min_chars` where that fits (`cuts`)."""
-    found = cuts(para, max_chars or context.max_chars, least=context.min_chars, wide=wide) or []
-    return _cut_pieces(context, para, found, parent)
+    `min_chars` where that fits (`cuts`). With `lead`, the first piece leaves that many characters
+    for what goes in front of it; when its first sentence does not fit in what is left, the first
+    piece is cut without that room (it runs over the limit by what goes in front of it)."""
+    limit = max_chars or context.max_chars
+    found = None
+    if lead > 0 and limit - lead > 0:
+        found = cuts(para, limit, least=context.min_chars, room=limit - lead, wide=wide)
+    if found is None:
+        found = cuts(para, limit, least=context.min_chars, wide=wide)
+    return _cut_pieces(context, para, found or [], parent)
 
 
 def with_head(context: StrategyContext, piece: Piece, head: list[Para], path: tuple[str, ...]) -> Piece:
@@ -358,12 +371,14 @@ def _joined_split(
     parent: Parent,
     limit: int,
     wide: int | None,
+    lead: int = 0,
 ) -> list[Piece] | None:
     """Short paragraphs (`size` under `min_chars`) in front of the first piece of `para`, cut to the
-    room they leave in `limit` (R17 a). A paragraph that would fit a chunk of its own is cut so only
-    when no piece is then left under `min_chars`. None when it cannot be done."""
+    room they leave in `limit` (R17 a), `lead` characters being kept for what goes in front of them. A
+    paragraph that would fit a chunk of its own is cut so only when no piece is then left under
+    `min_chars`. None when it cannot be done."""
     least = context.min_chars
-    room = limit - size - len(BETWEEN_PARAGRAPHS)
+    room = limit - lead - size - len(BETWEEN_PARAGRAPHS)
     found = cuts(para, limit, least=least, room=room, wide=wide) if room > 0 else None
     if not found or len(found) < 2:
         return None
@@ -381,6 +396,7 @@ def pack_paras(
     *,
     max_chars: int | None = None,
     wide: int | None = None,
+    lead: int = 0,
 ) -> list[Piece]:
     """Whole paragraphs joined, in order, into pieces of at most `max_chars` (blank lines counted;
     the plan's unless given, as when a strategy repeats text in front of each piece); a paragraph
@@ -388,7 +404,9 @@ def pack_paras(
     does not fit beside go in front of its first piece, cut to the room left (`_joined_split`); when
     that cannot be done they stay a small piece, for `join_small`, and `max_chars` wins (R17). With
     `wide` (the plan's limit, when `max_chars` leaves room for text to be put in front of each piece),
-    a sentence too wide for `max_chars` that `wide` holds is a piece of its own (`cuts`)."""
+    a sentence too wide for `max_chars` that `wide` holds is a piece of its own (`cuts`). With `lead`,
+    the first piece leaves that many characters more than the others for what goes in front of it
+    alone (a first piece whose first sentence does not fit in that room runs over, as in `cuts`)."""
     limit, least = max_chars or context.max_chars, context.min_chars
     made: list[Piece] = []
     pending: list[Para] = []
@@ -400,23 +418,25 @@ def pack_paras(
             pending.clear()
 
     for para in paras:
+        ahead = 0 if made else lead
         grown = size + len(BETWEEN_PARAGRAPHS) + len(para.text) if pending else len(para.text)
-        if grown <= limit:
+        if grown <= limit - ahead:
             pending.append(para)
             size = grown
             continue
         if (
             pending
             and size < least
-            and (joined := _joined_split(context, pending, size, para, parent, limit, wide))
+            and (joined := _joined_split(context, pending, size, para, parent, limit, wide, ahead))
         ):
             made.extend(joined)
             pending.clear()
             size = 0
             continue
         flush()
-        if len(para.text) > limit:
-            made.extend(split_paragraph(context, para, parent, max_chars=limit, wide=wide))
+        ahead = 0 if made else lead
+        if len(para.text) > limit - ahead:
+            made.extend(split_paragraph(context, para, parent, max_chars=limit, wide=wide, lead=ahead))
             size = 0
         else:
             pending.append(para)
@@ -446,32 +466,35 @@ def join_small(
     *,
     key: Callable[[Piece], Hashable] = lambda piece: piece.parent,
     max_chars: int | None = None,
+    lead: int = 0,
 ) -> list[Piece]:
     """A text piece under `min_chars` joins the next piece, else the one before, when both are text
     pieces with the same `key` (the same parent by default), they are not two pieces of one paragraph,
     and together they fit in `max_chars` (the plan's unless given); otherwise `max_chars` wins and it
-    stays as it is (R17 c). Pieces of a split paragraph are rebalanced before this, by `cuts`, and
+    stays as it is (R17 c). With `lead`, the first text piece leaves that many characters more than the
+    others for what goes in front of it alone. Pieces of a split paragraph are rebalanced before this, by `cuts`, and
     short paragraphs in front of a long one by `pack_paras`."""
     least, limit = context.min_chars, max_chars or context.max_chars
 
     def small(piece: Piece) -> bool:
         return piece.kind == "text" and len(piece.text) < least
 
-    def fits(first: Piece, second: Piece) -> bool:
+    def fits(first: Piece, second: Piece, ahead: int) -> bool:
         return (
             first.kind == second.kind == "text"
             and bool(first.parts and second.parts)
             and first.parts[-1][0] is not second.parts[0][0]
             and key(first) == key(second)
-            and len(first.text) + len(BETWEEN_PARAGRAPHS) + len(second.text) <= limit
+            and len(first.text) + len(BETWEEN_PARAGRAPHS) + len(second.text) <= limit - ahead
         )
 
     waiting = list(pieces)
     kept: list[Piece] = []
     for i, piece in enumerate(waiting):
-        if small(piece) and i + 1 < len(waiting) and fits(piece, waiting[i + 1]):
+        texts = sum(1 for one in kept if one.kind == "text")
+        if small(piece) and i + 1 < len(waiting) and fits(piece, waiting[i + 1], lead if not texts else 0):
             waiting[i + 1] = merged(context, piece, waiting[i + 1])
-        elif small(piece) and kept and fits(kept[-1], piece):
+        elif small(piece) and kept and fits(kept[-1], piece, lead if texts == 1 else 0):
             kept[-1] = merged(context, kept[-1], piece)
         else:
             kept.append(piece)
