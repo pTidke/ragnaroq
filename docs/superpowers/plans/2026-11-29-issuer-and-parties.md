@@ -22,27 +22,34 @@
 **Spec:** `docs/superpowers/specs/2026-11-29-issuer-and-parties-design.md` (approved 2026-11-29). Read it before any task; "spec §N" below means its section N of "Design".
 
 **Deviations from the spec's wording, decided here:**
-1. **The names cache key** hashes the file's `sha256`, its reading key, the model's identity and `NAMES_VERSION`. The spec says "a hash of the places' text". These are equivalent, because places are a pure function of `document.json`, which those two values fix, and this avoids loading every carried file's `document.json` on every run.
-2. **A relabel is detected per file:** `FileEntry.labels` is a hash of the lists its chunks carry, instead of one manifest-wide hash. It is exact, and it catches upgrades and interrupted runs.
+1. **The names cache key** hashes the file's `sha256`, its reading key, the model's identity and `NAMES_VERSION`. The spec says "a hash of the places' text". Places are a pure function of `document.json`, which the first two values fix, and this avoids loading every carried file's `document.json` on every run. Two guards keep it honest against rule changes:
+   - `names.json` also records the SHA-256 of the model input, and the stage asks again when the input differs.
+   - A test pins `NAMES_VERSION` to a digest of the place rules, cues, prompt and examples, so changing any of them without bumping the version fails.
+2. **A relabel is detected per file:** `FileEntry.labels` is a hash of the lists its chunks carry, instead of one manifest-wide hash. When it differs from the old manifest's value, every chunk id of that file goes into `chunks_changed`, so upgrades and interrupted runs are listed too.
 3. **Labels carry an entity id** (`{"id": …, "names": […]}`) so the evaluator can detect a wrong merge across documents, which the gate requires.
 4. **A name after `By:` or `Name:` in a signature block is a signatory, not a party.** This follows the spec's People rule; the spec's `party.signature` line also lists "By:".
 5. **`DocumentMetadata` also records `aliases`**, the spelled-out acronyms that grouping needs, alongside `places`.
 6. **A reply may be wrapped in one fenced ```json block;** it is unwrapped before strict parsing.
 7. **Every format version string moves to `0.4.1`:** document, chunk, metadata and manifest.
 8. **`names.*` flags** are `DocumentMetadata.flags` with severity `"review"`, as `metadata.list-limit` is. They never change a file's status.
-9. **The RAM floor** ("an 8 GB laptop") is measured as peak resident memory of at most 6 GiB while naming the tuning set.
+9. **The RAM floor** ("an 8 GB laptop") is measured as peak resident memory of at most 6 GiB while naming the tuning set, each candidate in its own process.
+10. **The candidates are those that load within the floor with torch alone:** Qwen3-1.7B (bfloat16), Qwen3-0.6B (float32) and SmolLM3-3B (bfloat16, kept only if its measured peak is within the floor). All three are Apache-2.0 and ungated.
+    - The spec's Gemma 4 E2B and Qwen3-4B fit only quantised. Loading either needs 8 to 10 GB before any quantisation, and the one CPU route that avoids that, llama.cpp, has no wheel for this platform.
+    - They are left out, and the bake-off report says so.
+11. **`evaluate --names` scores under `--trust-native`** (`Policy.accept_native_without_crosscheck=True`), and the report says so. With no OCR engine to cross-check a text-layer PDF, its lines are flagged, and a name on a flagged line is a proposal. Without this, the gate would measure the missing cross-check, not the names. Labels are written from the same reading (Task 1). The README states that names from a text-layer PDF reach chunks only when its lines are accepted.
+12. **`party.signature` backs a name after "For and on behalf of"** or on its own line directly above a "By:" or "Name:" line, but never a name after "By:" (deviation 4).
 
 ## Global Constraints
 
 - **Environment:** Python 3.12 or newer. The core's `[project.dependencies]` do not change. `[semantic]` is `["torch>=2.15", "transformers>=5.24,<6"]`.
 - **Offline:** no network during a run, except `--semantic-download`, which fetches only the pinned files with Xet turned off (`ocr.disable_xet()`).
-- **Never re-read a file because of names.** Turning the stage on or off, changing its model or settings, or editing `[names]`, `[confirm]` or `[reject]` must not re-read a file, run OCR or re-cut chunks. Names settings stay out of the reading key: `"names"` goes in `Config._reading`'s ignored set. The model stays out of `folder._settings`.
+- **Never re-read a file because of names.** Turning the stage on or off, changing its model or settings, or editing `[names]`, `[confirm]` or `[reject]` must not re-read a file, run OCR or re-cut chunks. Names settings stay out of the reading key and out of `Config.sha256()`: `"names"` goes in `Config._reading`'s ignored set and is left out of `sha256()`, so `document.json` never depends on it. The model stays out of `folder._settings`.
 - **Chunk ids and `embedding_text` never change because of names.**
 - **Chunk keys:** `issuer` and `parties` are on every chunk, as lists of strings. An empty list is `[""]`, and a list holds at most `CHUNK_LIST_LIMIT = 50` values.
-- **Only accepted lines reach chunks.** A value reaches a chunk only if a rule backed its role (or `ragnaroq.toml` confirmed it) and every line it cites is `accepted`. A value from a flagged or blocked line is a proposal.
+- **Only accepted lines reach chunks.** A value reaches a chunk only if a rule backed its role (or `ragnaroq.toml` confirmed it) and every line it cites is `accepted`. A value from a flagged or blocked line is a proposal; a `[confirm]` of one is reported and ignored.
 - **Grouping:** group names and merges come from confirmed values and `[names]` only, never from proposals.
 - **`ragnaroq.toml`** accepts exactly the tables `[chunking]`, `[names]`, `[confirm]` and `[reject]`. Errors name their line. `[confirm]` and `[reject]` take exact paths. With the stage off, the three new tables are not applied and a run says so once.
-- **Determinism:** same machine, same model files and same folder give byte-identical folder files. Decoding is greedy.
+- **Determinism:** same machine, same model files and same folder give byte-identical folder files. The one exception is the wall-clock `seconds` stored in each `names.json`, which is written once per key and then reused. Decoding is greedy.
 - **Linear time:** every rule is linear in the text, and every regular expression is free of nested quantifiers.
 - **Held-out sets:** `references/names/heldout-a/` and `heldout-b/` are written in Task 1. After Task 1, nothing in Tasks 2–15 may open, print, score or tune on them. The only exception is Task 1's own tests in `tests/test_names_refs.py`, which check files and labels but never run the stage. Set A is scored once, in Task 16; set B only if A fails.
 - **Docs and licence:** the docs are written for general use and never name an application. CUAD files keep their CC BY 4.0 attribution.
@@ -55,7 +62,7 @@
 
 1. **One acronym spelled out to two different organisations in two documents** ("Internal Revenue Service (IRS)" in one, "Indian Revenue Service (IRS)" in another). The acronym joins neither full name, the two full names stay separate groups, and no chunk carries a merged name. Test in Task 8.
 2. **A name on an OCR-read, flagged letterhead line** (a scanned PDF). It stays a proposal with reason `line flagged` and never reaches a chunk, even when a rule backs its role. Test in Task 6.
-3. **Hostile places:** a 200,000-character first line, 10,000 "between … and …" sentences, or 5,000 bracketed definitions. Every cap holds: the model input is at most 4,000 characters, there are at most 3 sentences per place and at most 10 definitions. It runs in linear time, well under 2 seconds. Test in Task 5.
+3. **Hostile places:** a 200,000-character first line, 10,000 "between … and …" sentences, a 200,000-character sentence of "between " repeated with no "and", or 5,000 bracketed definitions. Every cap holds: the model input is at most 4,000 characters, there are at most 3 sentences per place and at most 10 definitions. It runs in linear time, well under 2 seconds. Test in Task 5.
 4. **A `[confirm]` naming a file that failed, was skipped, or is not in the folder.** The run goes on, and a note names the `ragnaroq.toml` line and the path. Nothing is confirmed. Test in Task 10.
 5. **A reply whose names differ from the text only in punctuation, case or quote style** ("ACME LTD" for "Acme Ltd", curly for straight quotes, a trailing full stop added). Each is dropped as unquoted and counted in `names.unquoted`; only collapsed whitespace is forgiven. A name that is a substring of the text ("Acme Ltd" inside "Acme Ltd.") is kept. Test in Task 6.
 
@@ -181,7 +188,11 @@ def test_cuad_is_credited(): ...   # README names CUAD, The Atticus Project and 
 - Produces, in `semantic.overrides`:
   - `TABLES = ("chunking", "names", "confirm", "reject")`.
   - `@dataclass(frozen=True) RoleValues(issuer: tuple[str, ...] = (), parties: tuple[str, ...] = ())`.
-  - `@dataclass(frozen=True) Settings(chunking: list[Override], names: dict[str, tuple[str, ...]], confirm: dict[str, RoleValues], reject: dict[str, RoleValues])`, with a method `line_of(table: str, path: str) -> int`. That method gives the line of a `[names]`, `[confirm]` or `[reject]` entry, for notes.
+  - `@dataclass(frozen=True) Settings(chunking: list[Override], names: dict[str, tuple[str, ...]], confirm: dict[str, RoleValues], reject: dict[str, RoleValues], text: str = "")`, with a method `line_of(table: str, path: str) -> int`.
+    - `text` is the file's TOML text.
+    - `line_of` re-scans `text` with the table-parameterised line finder to give the line of a `[names]`, `[confirm]` or `[reject]` entry, for notes.
+    - `Settings()` with empty tables is what a folder without `ragnaroq.toml` gets.
+  - `_line_of(text, key, table="chunking")` and `_inside_table(text, line, table)` replace the chunking-only `_line_of` and `_inside_chunking`.
   - `load_settings(text: str, *, chunk_chars: int = 1200) -> Settings`. `load(text, *, chunk_chars) -> list[Override]` stays, returning `load_settings(...).chunking`.
 - Produces, in `folder`: `_load_overrides(root: int, config: Config) -> Settings`. `_run` takes `chosen: Settings` and matches with `overrides.match(chosen.chunking, path)`.
 
@@ -259,7 +270,7 @@ def test_the_chunking_key_ignores_the_name_tables(): ...  # folder._chunking_key
 
 **Files:**
 - Create: `src/ragnaroq/semantic/places.py`
-- Test: `tests/test_places.py`
+- Test: `tests/test_places.py`. It uses `md_document` and `lines_document` from `test_describe`, and defines `kind(found, name) -> Place`, the first place of that kind, and `big_document()`, with every place over its cap.
 
 **Interfaces:**
 - Consumes:
@@ -275,21 +286,31 @@ def test_the_chunking_key_ignores_the_name_tables(): ...  # folder._chunking_key
     - `SIGNATURE_CUES = ("signed", "for and on behalf of", "by:", "name:", "title:", "authorised signatory", "authorized signatory")`.
   - `@dataclass(frozen=True) Passage(text: str, line_ids: tuple[str, ...], resolve: Callable[[int, int], list[tuple[Line, int, int]]])`. `resolve` maps a range of `text` to lines, as `describe._Segment` does.
   - `@dataclass(frozen=True) RoleDefinition(name: str, term: str, start: int, end: int)`: the name's range in its passage.
-  - `@dataclass(frozen=True) Place(kind: PlaceKind, passages: tuple[Passage, ...], definitions: tuple[RoleDefinition, ...] = ())`, with a `text` property: the passages joined by `"\n"`.
+  - `@dataclass(frozen=True) Place(kind: PlaceKind, passages: tuple[Passage, ...], definitions: tuple[RoleDefinition, ...] = ())`, with a `text` property: the passages joined by `"\n"`. In a `definition` place, `definitions[i]` belongs to `passages[i]`, one passage per definition; a sentence holding two definitions is repeated.
   - `places(document: Document, paras: list[Para] | None = None) -> list[Place]`, in document order.
   - `role_definitions(text: str) -> list[RoleDefinition]`.
   - `spelled_out(text: str) -> list[tuple[str, str, int, int]]`: `(full, acronym, start, end)` for `Full Name (ACR)`, `ACR (Full Name)` and `Full Name (the "ACR")`, where the acronym is 2 to 8 capitals.
   - `model_input(found: Sequence[Place]) -> str`.
 
 Rules:
-- **`opening` and `signature`** are one passage per line, using `Span` offsets in `para.text`.
-  - Opening takes leading paragraphs (not tables or images) until a cap would be passed. A line that alone passes `OPENING_CHARS` ends the opening.
-  - Signature takes the last lines, plus lines that hold a `SIGNATURE_CUES` cue, within one `SIGNATURE_LINES` and `SIGNATURE_CHARS` cap. Cue lines are matched case-insensitively at a line's start.
+- **`opening` and `signature`** are one passage per line.
+  - A body or heading line's passage uses its `Span` offsets in `para.text`.
+  - A table's lines are reached through the table's `Line` objects, as `describe._table_lines` and `_segments` reach them: one passage per cell line, with `resolve` returning `[(line, s, e)]`.
+  - Opening takes leading paragraphs until a cap would be passed: body and heading paragraphs, plus a sheet's first table rows. Images are skipped. A line that alone passes `OPENING_CHARS` ends the opening.
+  - Signature takes the last lines, table cell lines included (contracts often sign in a table), plus lines that hold a `SIGNATURE_CUES` cue. One `SIGNATURE_LINES` and `SIGNATURE_CHARS` cap covers them all. Cue lines are matched case-insensitively at a line's start.
   - For a deck, the opening is the first slide's lines; for a sheet, its first rows.
 - **`issued-by` and `between`** are one passage per sentence.
   - An `issued-by` sentence holds an `ISSUING_CUES` cue, matched case-insensitively on word boundaries.
-  - A `between` sentence matches `\bbetween\b.+?\band\b`, or holds "by and between", or holds "made" or "entered into" before "between". It counts only when its paragraph starts in the first `BETWEEN_SHARE` of the document's characters, or on page `BETWEEN_PAGES` or earlier.
-- **`definition`** is the sentence holding each of the first `DEFINITIONS` role definitions. The forms are `NAME (the "Term")`, `NAME (hereinafter "the Term")` and `NAME ("Term")`, with straight or curly quotes. NAME is the run of up to 10 words directly before `(`. Each word starts with a capital or is `&`, `of`, `and` or `the`, and a legal suffix (`Ltd.`, `Inc.`, `plc`, `LLC`) may end it. It must not change `shape.definitions`.
+  - A `between` sentence holds the word "between" followed later by the word "and", or holds "by and between", or holds "made" or "entered into" before "between".
+    - It is found in one forward pass: the first `between`, then the first `and` after it, with `str.find`-style scanning. There is no regex that re-scans the sentence per candidate.
+    - It counts only when its paragraph starts in the first `BETWEEN_SHARE` of the document's characters, or on page `BETWEEN_PAGES` or earlier.
+- **`definition`** is the sentence holding each of the first `DEFINITIONS` role definitions.
+  - The forms are `NAME (the "Term")`, `NAME (hereinafter "the Term")` and `NAME ("Term")`, with straight or curly quotes.
+  - **NAME** is found by scanning words backwards from `(`, at most 10. A word is taken while it starts with a capital, or is `&`, `of`, `the` or `for`, or is a legal suffix (`Ltd.`, `Inc.`, `plc`, `LLC`). The scan stops at `and`, at a comma, or at any other lower-case word.
+  - Leading `of`, `the`, `for` and `&` are then dropped, so the name starts with a capital.
+  - Example: `between Acme Ltd and Beta Corp ("Buyer")` gives `Beta Corp`.
+  - It must not change `shape.definitions`.
+- **`spelled_out`** finds the full name by the same backward scan, so `the Central Board of Direct Taxes (CBDT)` gives `Central Board of Direct Taxes`.
 - **The model input** is each place as `[<kind>]` then its passages. Places are in document order, and a passage appears only once: the first place holding it wins. Whole passages are added until the next would pass `MODEL_INPUT_CHARS`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -308,11 +329,15 @@ def test_spelled_out_acronyms_both_ways():
     assert [(f, a) for f, a, *_ in spelled_out("the Central Board of Direct Taxes (CBDT) and IRS (Internal Revenue Service)")] == [
         ("Central Board of Direct Taxes", "CBDT"), ("Internal Revenue Service", "IRS")]
 def test_the_signature_is_the_last_lines_and_cue_lines(): ...
+def test_a_signature_laid_out_as_a_table_is_read_from_its_cells(): ...
+def test_a_decks_opening_is_its_first_slide_and_a_sheets_its_first_rows(): ...
+def test_a_role_definition_name_starts_with_a_capital_and_stops_at_and():
+    assert [d.name for d in role_definitions('made between Acme Ltd and Beta Corp ("Buyer")')] == ["Beta Corp"]
 def test_excluded_lines_are_in_no_place(): ...
 def test_the_model_input_is_capped_and_marked():
     text = model_input(places(big_document()))
     assert len(text) <= MODEL_INPUT_CHARS and text.startswith("[opening]\n")
-def test_every_cap_holds_on_hostile_text_in_linear_time(): ...      # Review Focus 3: 200,000-char first line, 10,000 between sentences, 5,000 definitions; < 2 s; ≤ 3 sentences, ≤ 10 definitions
+def test_every_cap_holds_on_hostile_text_in_linear_time(): ...      # Review Focus 3: 200,000-char first line, 10,000 between sentences, "between " × 25,000 with no "and", 5,000 definitions; < 2 s; ≤ 3 sentences, ≤ 10 definitions
 ```
 
 - [ ] **Step 2–4:** Run them (they fail), implement, then run them again (they pass), with `tests/test_shape.py`.
@@ -324,7 +349,10 @@ def test_every_cap_holds_on_hostile_text_in_linear_time(): ...      # Review Foc
 
 **Files:**
 - Create: `src/ragnaroq/semantic/names.py`
-- Test: `tests/test_names.py`
+- Test: `tests/test_names.py`. It defines three helpers:
+  - `doc(text, status="accepted")`: `md_document` from `test_describe`;
+  - `named(text, reply, **kw) -> DocumentNames`: `name_document(doc(text), places(doc(text)), reply, model="m 1", **kw)`;
+  - `backed_parties(names)` and `proposed(names)`, which return the texts.
 
 **Interfaces:**
 - Consumes:
@@ -337,7 +365,7 @@ def test_every_cap_holds_on_hostile_text_in_linear_time(): ...      # Review Foc
   - `BACKING = ("issuer.letterhead", "issuer.issued-by", "issuer.signature", "party.between", "party.definition", "party.signature")`.
   - `@dataclass(frozen=True) Reply(issuer: tuple[str, ...], parties: tuple[str, ...])`.
   - `parse_reply(raw: str) -> Reply | None`. It strips one surrounding ```json fence and whitespace, then strictly requires a JSON object with exactly the keys `issuer` and `parties`, each a list of at most `MAX_NAMES` strings; anything else returns `None`.
-  - `@dataclass DocumentNames(issuers: list[Name], parties: list[Name], proposed: list[Proposal], aliases: list[Alias], places: list[PlaceRecord], flags: list[Flag], unconfirmed: list[tuple[Role, str]])`.
+  - `@dataclass DocumentNames(issuers: list[Name], parties: list[Name], proposed: list[Proposal], aliases: list[Alias], places: list[PlaceRecord], flags: list[Flag], unconfirmed: list[tuple[Role, str, str]])`.
   - `name_document(document: Document, found: list[Place], reply: Reply | None, *, model: str, confirm: RoleValues | None = None, reject: RoleValues | None = None) -> DocumentNames`.
 
 Rules, in order:
@@ -350,13 +378,16 @@ Rules, in order:
    - **`issuer.signature`:** only in a document with no `between` place and no role definition. The occurrence is a whole signature line apart from punctuation, or follows `For ` or `On behalf of ` at the line's start.
    - **`party.between`:** the occurrence lies after `between` and before the earliest of: the sentence end, `;`, `, which`, `, who`, `, whose`, `, that` or ` whereas`. Bracketed text in that span is skipped.
    - **`party.definition`:** the occurrence is a `RoleDefinition.name` range.
-   - **`party.signature`:** only in a document with a `between` place or a role definition. The occurrence follows `For and on behalf of` or `On behalf of` or `For` at the line's start, or is the whole line directly above a `By:` or `Name:` line.
+   - **`party.signature`:** only in a document with a `between` place or a role definition. The occurrence follows `For and on behalf of` at the line's start, or is the whole line directly above a `By:` or `Name:` line. A bare `For` or `On behalf of` does not back a party.
    - **A signatory:** a name right after `By:` or `Name:` is a signatory. As a party it becomes a proposal with reason `signs for a party`.
 5. **Line status:** a backed value whose status is not `accepted` becomes a proposal with reason `line flagged` or `line blocked`.
 6. **Unbacked values** become proposals, with reason `no rule backs <role>: <detail>`.
 7. **Duplicates:** values are de-duplicated by text within each list, keeping the first occurrence.
 8. **`[reject]`** removes values with that exact text from names and proposals.
-9. **`[confirm]`:** a value with that exact text becomes a `Name` with `backed_by="ragnaroq.toml"`. It is grounded at its first occurrence in any passage and keeps that occurrence's status, and the status rule does not apply to it. Text with no occurrence goes to `unconfirmed`.
+9. **`[confirm]`:** a value with that exact text becomes a `Name` with `backed_by="ragnaroq.toml"`, grounded at its first occurrence in any passage.
+   - The status rule still applies: an occurrence that is not on accepted lines does not confirm.
+   - Text with no occurrence, or with occurrences only on flagged or blocked lines, goes to `unconfirmed`, with the reason `not quoted in a place` or `on a flagged line`.
+   - `DocumentNames.unconfirmed` is `list[tuple[Role, str, str]]`: role, text and reason.
 10. **Aliases:** `aliases` holds each `spelled_out` pair, found over every heading and body paragraph, where the full name or acronym equals the text of a name or proposal.
 11. **Places:** `places` records each place's kind and line ids.
 
@@ -376,7 +407,10 @@ def test_between_parties_are_backed_and_a_trailing_relative_clause_is_not():
 def test_a_role_term_becomes_its_defined_name(): ...                        # "the Contractor" -> "Acme Ltd"
 def test_a_person_is_a_party_but_a_signatory_is_not(): ...                  # "between Acme Ltd and John Smith" / "By: Jane Roe"
 def test_an_issuer_on_a_flagged_line_stays_a_proposal(): ...               # Review Focus 2
-def test_confirm_reject_and_unconfirmed(): ...
+def test_confirm_reject_and_unconfirmed(): ...                              # a confirm on a flagged line is unconfirmed, "on a flagged line"
+def test_a_name_in_both_roles_keeps_each_role(): ...                        # backed as party, proposed as issuer
+def test_a_rule_for_the_other_role_does_not_back_it(): ...                  # issuer reply in a between-clause: proposal
+def test_a_bare_for_does_not_back_a_party(): ...                            # "For the avoidance of doubt, Acme Ltd …"
 def test_an_unreadable_reply_is_none():
     assert parse_reply('{"issuer": ["A"]}') is None and parse_reply('```json\n{"issuer": [], "parties": ["B"]}\n```') == Reply((), ("B",))
 ```
@@ -392,14 +426,14 @@ def test_an_unreadable_reply_is_none():
 - Modify:
   - `src/ragnaroq/export/chunks.py`;
   - `README.md`: the chunk key table rows, which `tests/test_release.py` binds to `METADATA_KEYS`;
-  - `docs/vector-databases.md`: rows, "four lists" becomes "six lists", and a filter example on `parties` per store.
+  - `docs/vector-databases.md`: rows, "four lists" becomes "six lists", and a filter example on `issuer` and one on `parties` for each of the four stores.
 - Test: `tests/test_chunks.py`, `tests/test_release.py`, `tests/test_vector_stores.py`
 
 **Interfaces:**
 - Produces:
   - `METADATA_KEYS` with `"issuer", "parties"` inserted right after `"terms"`, and `LIST_KEYS = ("dates", "periods", "references", "terms", "issuer", "parties")`.
   - `_chunk` writes both as `[""]`; the relabel pass fills them.
-  - `relabel_jsonl(text: str, issuer: list[str], parties: list[str]) -> tuple[str, list[str]]`. It returns the rewritten JSON Lines text and the ids of chunks whose two lists changed.
+  - `relabel_jsonl(text: str, issuer: list[str], parties: list[str]) -> tuple[str, list[str]]`. It returns the rewritten JSON Lines text and the ids of chunks whose bytes changed: either list differs, or either key was missing. The caller uses the ids only to decide whether to write; `chunks_changed` is decided in Task 11.
     - Each list goes through `_listed`.
     - A chunk that lacks the keys (one written by 0.4.0) gets the full key order of `METADATA_KEYS`, with missing keys filled as `[""]`, and is restamped with the current `SCHEMA_VERSION`.
     - Serialisation is exactly that of `to_jsonl`.
@@ -413,7 +447,9 @@ def test_relabel_changes_only_the_two_keys_and_lists_the_changed_ids():
     assert changed == [c["id"] for c in chunks]
     assert all(json.loads(l)["metadata"]["issuer"] == ["Acme Ltd"] for l in text.splitlines())
     assert relabel_jsonl(text, ["Acme Ltd"], [])[1] == []                 # nothing changed the second time
-def test_relabel_fills_a_0_4_0_chunk_in_key_order(): ...
+def test_relabel_fills_a_0_4_0_chunk_in_key_order():
+    text, changed = relabel_jsonl(old_format_jsonl, [], [])     # keys missing, new lists [""]
+    assert changed == old_ids and all(list(json.loads(l)["metadata"]) == list(METADATA_KEYS) for l in text.splitlines())
 def test_relabel_keeps_ids_and_embedding_text(): ...
 ```
 
@@ -476,16 +512,17 @@ def test_the_group_name_is_the_longest_full_variant(): ...
 
 **Interfaces:**
 - Consumes: `places`, `model_input` (Task 5); `parse_reply`, `name_document` (Task 6); `RoleValues` (Task 3).
-- Produces, in `config`: `@dataclass(frozen=True) NamesSettings(seconds: float = 60.0, budget_seconds: float | None = None)` and `Config.names: NamesSettings = NamesSettings()`. Task 15 replaces the `seconds` default with the measured value.
+- Produces, in `config`: `@dataclass(frozen=True) NamesSettings(seconds: float = 60.0, budget_seconds: float | None = None)` and `Config.names: NamesSettings = NamesSettings()`. Task 15 replaces the `seconds` default with the measured value. `"names"` is in `_reading`'s ignored set and is left out of `Config.sha256()`.
 - Produces, in `semantic.stage`:
   - `NAMES_VERSION = "1"`.
   - `class ReaderTimeout(RuntimeError)`.
   - `class NameReader(Protocol)`: `name: str`; `version() -> str`; `read(places: Sequence[Place], seconds: float) -> str`, which raises `ReaderTimeout` when over time.
-  - `identity(reader: NameReader) -> list[str]`: `[reader.name, reader.version()]`, or `[name, "unknown"]` when `version()` raises, as `folder._identity` does.
+  - `reader_identity(reader: NameReader) -> list[str]`: `[reader.name, reader.version()]`, or `[name, "unknown"]` when `version()` raises, as `folder._identity` does. It is named so as not to clash with `_run`'s local `identity`.
+  - `rules_digest() -> str`: the SHA-256 of the place and backing constants and cue lists, `namer.PROMPT`, `namer.EXAMPLES` and `namer.RECIPE`.
   - `names_key(sha256: str, reading: str, identity: Sequence[str]) -> str`: the sha256 of JSON `{"file", "reading", "model", "version": NAMES_VERSION}`, sorted keys.
   - `result_key(names: str, confirm: RoleValues | None, reject: RoleValues | None) -> str`.
   - `labels_key(issuer: list[str], parties: list[str]) -> str`.
-  - `@dataclass Cached(key: str, model: str, reply: str | None, failure: str | None, seconds: float)`, with `to_json() -> bytes` and `from_json(data: bytes) -> Cached | None`. This is `names.json`.
+  - `@dataclass Cached(key: str, model: str, input_sha256: str, reply: str | None, failure: str | None, limit: float, seconds: float)`, with `to_json() -> bytes` and `from_json(data: bytes) -> Cached | None`. This is `names.json`. `limit` is the time limit the reply was asked under.
   - `class Budget(seconds: float | None)`, with `spent: float`, `left() -> bool` and `spend(seconds: float)`.
   - `run_stage(document: Document, reader: NameReader, settings: NamesSettings, *, key: str, cached: Cached | None, budget: Budget, confirm: RoleValues | None = None, reject: RoleValues | None = None) -> tuple[DocumentNames, Cached | None]`.
 - Produces, in `tests/conftest.py`:
@@ -493,10 +530,10 @@ def test_the_group_name_is_the_longest_full_variant(): ...
   - `reply(issuer=(), parties=()) -> str`, which returns `json.dumps({"issuer": [...], "parties": [...]})`.
 
 Rules:
-- **A cache hit** (`cached.key == key`) never calls the reader.
-- **No places:** a document with no place is not sent to the reader; it gets `Cached(key, model, reply=None, failure=None, seconds=0)`.
+- **A cache hit** never calls the reader. A hit is `cached.key == key` and `cached.input_sha256` equal to the SHA-256 of `model_input(places)`. A different input asks again.
+- **No places:** a document with no place is not sent to the reader; it gets `Cached(key, model, input_sha256, reply=None, failure=None, limit, seconds=0)`.
 - **Failures:**
-  - A timeout is cached with `failure="timeout"` and the flag `names.timeout`: `"The model took longer than {seconds:g} seconds; no names were taken."`.
+  - A timeout is cached with `failure="timeout"` and the flag `names.timeout`: `"The model took longer than {seconds:g} seconds; no names were taken."`. A cached timeout is asked again when `settings.seconds > cached.limit`.
   - An unreadable reply is cached and flagged `names.unreadable`.
   - A reader exception is not cached; it gets `names.failed` with `Type: message`.
   - A spent budget is not cached; it gets `names.budget`.
@@ -509,10 +546,13 @@ Rules:
   - `test_a_spent_budget_skips_and_says_so`.
   - `test_a_document_with_no_place_is_not_sent`.
   - `test_the_names_key_follows_the_model_and_not_the_chunk_size`.
-  - `test_names_settings_are_not_in_the_reading_key`:
+  - `test_names_settings_are_not_in_the_reading_key_or_the_config_hash`:
     ```python
-    assert Config(names=NamesSettings(seconds=5)).folder_reading_sha256() == Config().folder_reading_sha256()
+    other = Config(names=NamesSettings(seconds=5))
+    assert other.folder_reading_sha256() == Config().folder_reading_sha256() and other.sha256() == Config().sha256()
     ```
+  - `test_a_changed_model_input_asks_again` and `test_a_longer_limit_asks_a_timed_out_document_again`.
+  - `test_the_names_version_pins_the_rules`: `assert (NAMES_VERSION, rules_digest()) == ("1", "<digest>")`. It fails whenever a cue, cap, prompt or example changes until both values are updated; a changed rule must bump `NAMES_VERSION`.
 - [ ] **Step 2–4:** Run them (they fail), implement, then run them again (they pass), with `tests/test_folder.py -k settings`.
 - [ ] **Step 5: Commit:** "The names stage: a reader protocol, a per-file cache and a run budget"
 
@@ -522,18 +562,27 @@ Rules:
 
 **Files:**
 - Modify: `src/ragnaroq/folder.py`
-- Test: `tests/test_folder_names.py` (new; imports `run`, `small`, `entries`, `chunks_of`, `count_reads`, `master` and `changes` from `test_folder`)
+- Test: `tests/test_folder_names.py` (new).
+  - It imports `run`, `small`, `entries`, `chunks_of`, `count_reads`, `master` and `changes` from `test_folder`.
+  - It defines `entry_of(root, path) -> FileEntry`, read from `.ragnaroq/manifest.json`.
+  - It defines `documents_with_places(root) -> int`: `places()` over each stored `document.json`.
 
 **Interfaces:**
 - Consumes: `run_stage`, `names_key`, `result_key`, `Cached`, `Budget` (Task 9); `Settings` (Task 3).
 - Produces:
   - `FileEntry.names: str = ""` (the result key installed) and `FileEntry.labels: str = ""` (Task 11 uses it).
   - `index(root, config, *, engines=None, third_reader=None, describer=None, namer: NameReader | None = None, fresh=False, progress=None)`. `_run` and `_Context` carry `namer`.
-  - `_rewrite_at(held: _State, file_id: str, name: str, data: bytes) -> None`. It is an atomic replace inside `files/<id>/`: `.part` with `O_EXCL | O_NOFOLLOW` and mode `0o600`, `fsync`, then `os.replace` with both dir fds of `_existing_dir(file_id, held.files)`.
+  - `_rewrite_at(held: _State, file_id: str, name: str, data: bytes) -> None`. It is an atomic replace of `files/<id>/<name>`:
+    - The `.part` is `tmp/<file_id>.<name>.part` in `held.tmp`, which every run clears, opened with `O_EXCL | O_NOFOLLOW` and mode `0o600`.
+    - It is `fsync`ed, then moved with `os.replace(part, name, src_dir_fd=held.tmp, dst_dir_fd=<fd of _existing_dir(file_id, held.files)>)`.
+    - Both directories are inside `.ragnaroq`, so the move stays on one file system.
   - `_keep_names_cache(held: _State, file_id: str, out: Path) -> None`. It copies `files/<id>/names.json` into `out` before `_install`, in `process()` and in `_rechunk`. New and re-chunked entries get `names=""` and `labels=""`.
 
 Rules:
-- **When the pass runs:** after the file loop and before `compare`, for every `ok` or `review` entry. The expected value is `result_key(names_key(entry.sha256, entry.settings, identity(namer)), confirm, reject)`, or `""` with no namer; `confirm` and `reject` are `chosen.confirm.get(entry.path)` and `chosen.reject.get(entry.path)`. The pass acts when `entry.names` differs from it.
+- **When the pass runs:** after the file loop and before `compare`, for every `ok` or `review` entry. It lives in a module-level function `_name_files(held, entries, outputs, chosen, namer, config, notes)`, not inline in `_run`.
+  - The expected value is `result_key(names_key(entry.sha256, entry.settings, reader_identity(namer)), confirm, reject)`, or `""` with no namer. `confirm` and `reject` are `chosen.confirm.get(entry.path)` and `chosen.reject.get(entry.path)`.
+  - The pass acts when `entry.names` differs from the expected value.
+- **An `OSError` while naming one file** leaves that entry's `names` as it was and adds the note `the names of {path} could not be written ({error}); they are tried again next run`. The run goes on.
 - **With a namer:**
   1. Read `files/<id>/document.json` and validate it.
   2. Read `names.json` as `cached`, if it is present.
@@ -543,7 +592,7 @@ Rules:
 - **With no namer:** clear the five fields and the `names.*` flags, rewrite `metadata.json`, and leave `names.json`.
 - **Persisting the entry:** set `entry.names`, then rewrite `entry.json`.
 - **A `[confirm]` or `[reject]` path that is not an `ok` or `review` file** adds the note `ragnaroq.toml line {n}: {path} is not a file of the folder that was read; its [confirm] is not applied.` (or `[reject]`).
-- **Unconfirmed values** add the note `ragnaroq.toml line {n}: "{text}" is not quoted in a place read in {path}; it is not confirmed.`
+- **Unconfirmed values** add the note `ragnaroq.toml line {n}: "{text}" is {reason} in {path}; it is not confirmed.`. The reason is `not quoted in a place` or `on a flagged line`.
 - **With the stage off and any of the three tables non-empty,** one note: `ragnaroq.toml: [names], [confirm] and [reject] are not applied, because the names stage is off (pass --semantic).` It lists only the tables present.
 - **Failure notes:** a count note for `names.timeout`, `names.failed` and `names.budget` documents: `"{n} documents could not be read by the names model."`.
 
@@ -584,11 +633,12 @@ Rules:
 - **When it runs:** after the names pass, `groups = group(all ok/review metadata, chosen.names if namer else {})`.
 - **Per entry:**
   1. Compute `issuer, parties = groups.labels(meta)` and `digest = labels_key(issuer, parties)`.
-  2. If `entry.labels != digest`, read `files/<id>/chunks.jsonl`, `relabel_jsonl` it, and `_rewrite_at` it only if any id changed.
-  3. Add the changed ids to a `relabelled` set, set `entry.labels = digest`, and rewrite `entry.json`.
+  2. If `entry.labels != digest`, read `files/<id>/chunks.jsonl`, `relabel_jsonl` it, and `_rewrite_at` it only if any id's bytes changed.
+  3. Set `entry.labels = digest` and rewrite `entry.json`.
+- **`relabelled`:** the set of every chunk id of every entry whose labels in the old manifest (or `""` when the file is new to it) differ from the new `entry.labels`. Every chunk of a file carries the same two lists, so a changed list changes all of them. Deciding against the old manifest, not the file's current bytes, also lists the chunks of a relabel that an interrupted run wrote but never recorded.
 - **`compare`'s result:** `chunks_changed` becomes `sorted((set(kept) | relabelled) - set(chunks_added))`. The `changed` file list is untouched.
 - **Order:** `_copy_chunks` runs after the relabel pass, then `_write_folder_files(…, groups)`.
-- **Recovery:** an interrupted relabel is repaired on the next run, because `entry.labels` in the old manifest is stale.
+- **The upgrade fixture:** `tests/fixtures/index_0_4/` holds a small folder and the `.ragnaroq/` that `ragnaroq==0.4.0` from PyPI writes for it, installed into a temporary venv. It is made with a committed script, `tests/fixtures/make_index_0_4.sh`, as `tests/fixtures/index_0_3` was made for 0.3.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -598,8 +648,10 @@ def test_a_new_file_that_spells_out_an_acronym_relabels_another_file(tmp_path):
     ...; assert set(changes(root)["chunks_changed"]) == set(entry_of(root, "b.md").chunk_ids)
     assert changes(root)["changed"] == []
 def test_editing_names_relabels_without_reading_or_asking(tmp_path, monkeypatch): ...
-def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(tmp_path, monkeypatch): ...  # strip the keys and labels to simulate 0.4.0
-def test_an_interrupted_relabel_is_finished_by_the_next_run(tmp_path, monkeypatch): ...           # hook _rewrite_at to raise once
+@pytest.mark.parametrize("stage", ["off", "on"])
+def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_path, monkeypatch): ...  # tests/fixtures/index_0_4
+def test_an_interrupted_relabel_is_listed_by_the_next_run(tmp_path, monkeypatch):
+    ...  # hook _rewrite_at to raise after the first file's chunks.jsonl; next run: changes.json lists that file's chunk ids
 def test_the_master_file_lists_names_and_proposals(): ...
 def test_two_runs_with_the_stage_on_write_identical_folder_files(): ...
 def test_a_proposal_never_reaches_a_chunk(): ...
@@ -620,18 +672,20 @@ def test_a_proposal_never_reaches_a_chunk(): ...
 **Interfaces:**
 - Consumes: `NameReader`, `ReaderTimeout` (Task 9); `model_input` (Task 5); `ocr.EngineUnavailable` and `ocr.disable_xet`.
 - Produces:
-  - `@dataclass(frozen=True) Pin(repo: str, revision: str, files: Mapping[str, str], size: str)`.
-  - `CANDIDATES: dict[str, Pin]`, with the keys `"qwen3-1.7b"` (`Qwen/Qwen3-1.7B`), `"gemma-4-e2b"` (`google/gemma-4-E2B-it`) and `"qwen3-4b"` (`Qwen/Qwen3-4B-Instruct-2507`).
+  - `@dataclass(frozen=True) Pin(repo: str, revision: str, files: Mapping[str, str], size: str, dtype: Literal["bfloat16", "float32"])`.
+  - `CANDIDATES: dict[str, Pin]`, with the keys `"qwen3-1.7b"` (`Qwen/Qwen3-1.7B`, bfloat16), `"qwen3-0.6b"` (`Qwen/Qwen3-0.6B`, float32) and `"smollm3-3b"` (`HuggingFaceTB/SmolLM3-3B`, bfloat16).
     - Each revision is the repository's current commit when this task runs.
     - `files` lists every file the model needs except `.py` and docs, each with its SHA-256: from the Hub API's `lfs.sha256`, or computed for small files.
+    - The pin step checks through the Hub API that each repository is ungated, and that its card's licence is `apache-2.0` or `mit`; a candidate that fails is dropped.
   - `DEFAULT = "qwen3-1.7b"`; Task 15 sets the winner and deletes the other pins.
   - `RECIPE = "names-1"`, `MAX_NEW_TOKENS = 200`, `NEEDS = "The names stage needs torch and transformers: pip install 'ragnaroq[semantic]'."`, plus `PROMPT` and `EXAMPLES`. `EXAMPLES` holds three general examples (a notice, a contract, a letter) with invented organisations.
   - `default_folder(pin: Pin) -> Path` and `verify(folder: Path, pin: Pin) -> None`, as in `ocr/describe.py`.
   - `class LocalNamer`: `name = "namer"`; `__init__(self, model_dir: str | None = None, download: bool = False, pin: str = DEFAULT)`.
-    - `version()` returns `f"{repo}@{revision[:12]} {dtype} torch=… transformers=… recipe={RECIPE}"`.
+    - `version()` returns `f"{repo}@{revision[:12]} {pin.dtype} torch=… transformers=… recipe={RECIPE}"`.
+    - `@staticmethod _torch()` imports torch or raises `EngineUnavailable(NEEDS)`. It is the seam the tests' `fake_stack` patches, as `SmolVlm._torch` is.
     - `check()` does cheap checks only: are the files present, and are torch and transformers importable.
-    - `prepare()` verifies the files, then loads them with `AutoTokenizer` and `AutoModelForCausalLM`, passing `trust_remote_code=False`, `local_files_only=True` and `use_safetensors=True`.
-    - `read(places, seconds)` builds the chat template with `enable_thinking=False` when the template accepts it, and generates greedily with `MaxTimeCriteria(seconds)`. It raises `ReaderTimeout` when the elapsed time reaches `seconds`.
+    - `prepare()` verifies the files, then loads them with `AutoTokenizer` and `AutoModelForCausalLM` in `pin.dtype`, passing `trust_remote_code=False`, `local_files_only=True` and `use_safetensors=True`. It is idempotent.
+    - `read(places, seconds)` calls `prepare()` first, so a run with no places loads nothing. It builds the chat template with `enable_thinking=False` when the template accepts it, and generates greedily with `MaxTimeCriteria(seconds)`. It raises `ReaderTimeout` when the elapsed time reaches `seconds`.
   - The missing-files error names `--semantic-download` and the download size.
 
 - [ ] **Step 1: Write the failing tests,** using `tests/test_describe.py`'s `fake_stack` pattern:
@@ -661,7 +715,7 @@ def test_a_proposal_never_reaches_a_chunk(): ...
   - **Flags** in the `(run, check, idx)` loop: `--semantic`, `--semantic-models DIR`, `--semantic-download`, `--semantic-seconds SECONDS` and `--semantic-budget SECONDS`. The two times go into `replace(config, names=NamesSettings(...))`.
   - **Building the namer:** when `--semantic` is given (`index`, `convert`) or `--names` is (`evaluate`), the CLI builds `LocalNamer(model_dir=args.semantic_models, download=args.semantic_download)` and calls `.check()`. On `EngineUnavailable` or `OSError` it prints `{"error": …}` to stderr and exits 1.
   - **`name_outputs(out: Path, document: Document, namer: NameReader, config: Config) -> None`** in `pipeline`:
-    - It runs `run_stage` with the cache in `out/names.json`, the key `names_key(document.source.sha256, config.reading_sha256(), identity(namer))`, and no confirm or reject.
+    - It runs `run_stage` with the cache in `out/names.json`, the key `names_key(document.source.sha256, config.reading_sha256(), reader_identity(namer))`, and no confirm or reject.
     - It updates `out/metadata.json`.
     - It groups the one document with `group([meta], {})`.
     - It relabels `out/chunks.jsonl`.
@@ -691,7 +745,10 @@ def test_a_proposal_never_reaches_a_chunk(): ...
   - `load_labels(path: Path) -> list[Label]`. It raises `ValueError` with `line N: …`, as `chunkeval.load_questions` does. One name `key` under two ids is an error naming both lines.
   - `@dataclass RoleScore(right: int = 0, wrong: int = 0, labelled: int = 0, covered: int = 0, proposals_right: int = 0, proposals_wrong: int = 0)`, with a `coverage` property.
   - `@dataclass NamesReport(issuer: RoleScore, parties: RoleScore, unquoted: int, seconds: list[float], model: str, wrong: list[dict], missed: list[dict], unread: dict[str, str])`.
-  - `run_names(folder: Path, labels: Path, config: Config, namer: NameReader) -> NamesReport`. It copies the folder to a private temporary directory, runs `folder.index(copy, config, engines=[], namer=namer)`, and scores from `.ragnaroq/chunks.jsonl` and `.ragnaroq/metadata.json`.
+  - `run_names(folder: Path, labels: Path, config: Config, namer: NameReader) -> NamesReport`.
+    - It copies the folder to a private temporary directory.
+    - It runs `folder.index(copy, trusted, engines=[], namer=namer)`, where `trusted = replace(config, policy=replace(config.policy, accept_native_without_crosscheck=True))` (deviation 11). The report's header says `scored with --trust-native`.
+    - It scores from `.ragnaroq/chunks.jsonl` and `.ragnaroq/metadata.json`.
   - `write_names(report: NamesReport, out: Path) -> dict[str, Path]`, which writes `names.json` and `names.md`.
 
 Scoring:
@@ -729,10 +786,11 @@ Scoring:
 The held-out sets are not touched in this task.
 
 - [ ] **Step 1: Install** the extra with `pip install -e ".[semantic,test]"` (PyTorch from PyPI). Download each candidate with `HF_HUB_DISABLE_XET=1`.
-- [ ] **Step 2: Run `references/names/bakeoff.py`.** For each `CANDIDATES` pin it runs `nameeval.run_names(references/names/tuning, tuning.labels.jsonl, Config(), LocalNamer(pin=…))` and records the following, written to `references/results/<date>-names-bakeoff.md`:
+- [ ] **Step 2: Run `references/names/bakeoff.py`.** For each `CANDIDATES` pin, in its own subprocess so that peak memory is the candidate's own, it runs `nameeval.run_names(references/names/tuning, tuning.labels.jsonl, replace(Config(), names=NamesSettings(seconds=600)), LocalNamer(pin=…))`. The 600-second limit is so that no candidate's times are cut short. It records the following, written to `references/results/<date>-names-bakeoff.md`:
   - right and wrong values and coverage, for issuer and for parties;
-  - median and maximum seconds per document;
-  - peak resident memory, from `resource.getrusage`.
+  - median, 95th-percentile and maximum seconds per document;
+  - the subprocess's peak resident memory, from `resource.getrusage(RUSAGE_SELF).ru_maxrss`;
+  - why Gemma 4 E2B and Qwen3-4B were not run (deviation 10).
 - [ ] **Step 3: Choose:**
   1. Among candidates with peak resident memory of at most 6 GiB and zero wrong values, take the highest `min(issuer coverage, parties coverage)`; ties go to the lower median seconds.
   2. If no candidate has zero wrong values, tune: change cue lists, prompt and examples, record each change and its reason in the README, and run Step 2 again.
@@ -763,7 +821,7 @@ The controller runs this task itself, not a subagent, at the frozen commit of Ta
 - Modify:
   - `pyproject.toml` and `src/ragnaroq/__init__.py` (`0.4.1`);
   - `src/ragnaroq/model.py`: `SCHEMA_VERSION = "0.4.1"`, the `Document.schema_version` Literal gains `"0.4.1"`, and its description;
-  - `src/ragnaroq/semantic/model.py` (`METADATA_VERSION`), and `src/ragnaroq/folder.py` (`MANIFEST_VERSION = "0.4.1"`, `READABLE_MANIFESTS` keeps `"0.4.0"`);
+  - `src/ragnaroq/semantic/model.py` (`METADATA_VERSION`), and `src/ragnaroq/folder.py`: `MANIFEST_VERSION = "0.4.1"` and `READABLE_MANIFESTS = ("0.3.0", "0.4.0", MANIFEST_VERSION)`, so a 0.4.0 index is upgraded, not discarded;
   - `schemas/*.json` (regenerated);
   - `CHANGELOG.md`, `README.md`, `docs/vector-databases.md`, `docs/chunking.md`, `docs/roadmap.md`, `docs/evaluating.md`.
 - Test: `tests/test_release.py`, plus the version literals in `tests/test_levels.py`, `tests/test_convert.py` and `tests/test_folder.py`
@@ -777,9 +835,11 @@ The controller runs this task itself, not a subagent, at the frozen commit of Ta
   - the README has "### Upgrading from 0.4.0": every chunk is listed in `chunks_changed`; ids and embedded text are unchanged, so no new embeddings are needed;
   - the roadmap's 0.4.x row says issuer and parties are done, and that type, topics, main date and the second opinion come later;
   - `docs/evaluating.md` describes `evaluate --names`.
-- [ ] **Step 2: Bump the versions and regenerate the schemas,** then update the 0.4.0 literals in the tests named above.
+- [ ] **Step 2: Bump the versions and regenerate the schemas,** then update the 0.4.0 literals in the tests named above. Extend Task 11's upgrade test on `tests/fixtures/index_0_4`. It asserts no file is read again, every chunk is in `chunks_changed`, and chunks, manifest and folder metadata are stamped `0.4.1`.
 - [ ] **Step 3: Write the docs** per spec §10. Known limits include:
   - names given only outside the places are missed;
+  - names from a text-layer PDF reach chunks only when its lines are accepted: cross-checked by OCR, or under `--trust-native`;
+  - Gemma 4 E2B and Qwen3-4B were not compared, because they need quantisation to fit 8 GB;
   - English only is measured;
   - the model's choice and its RAM and time on the build machine;
   - the cache is per machine;
