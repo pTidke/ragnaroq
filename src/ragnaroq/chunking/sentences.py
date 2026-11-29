@@ -19,7 +19,8 @@ ABBREVIATIONS = frozenset(
     }
 )  # fmt: skip
 OPENERS = frozenset("([\"'“‘")
-_MARK = re.compile(r"([.?!;]+|[।॥]+)([)\]\"'”’]*)(\s*)")
+_ALWAYS = "।॥。！？｡؟۔"  # full stops that end a sentence with no space after them (R33: a cut sentence)
+_MARK = re.compile(rf"([.?!;]+|[{_ALWAYS}]+)([)\]\"'”’」』）]*)(\s*)")
 _TOKEN_LIMIT = 12
 
 
@@ -46,13 +47,14 @@ def sentences(text: str, breaks: Sequence[int] = ()) -> list[tuple[int, int]]:
         after = found.end()
         if after >= size:
             continue
-        if mark[0] in "।॥":
+        if mark[0] in _ALWAYS:
             starts.add(after)
             continue
         if not space:
             continue
         follower = text[after]
-        if not (follower.isupper() or follower.isdigit() or follower in OPENERS):
+        # a letter without case (Hindi, Arabic, Hebrew, Tamil, Thai) starts a sentence as a capital does
+        if not (follower.isdigit() or follower in OPENERS or (follower.isalpha() and not follower.islower())):
             continue
         if mark[-1] == "." and len(mark) == 1 and _is_abbreviation(text, found.start(1)):
             continue
@@ -73,10 +75,10 @@ def _split_long(text: str, start: int, end: int, trimmed: int, max_chars: int) -
     cuts = []
     pos = start
     while trimmed - pos > max_chars:
-        space = text.rfind(" ", pos + 1, pos + max_chars + 1)
+        space = next((i for i in range(pos + max_chars, pos, -1) if text[i].isspace()), -1)
         stop = space if space > pos else pos + max_chars
         following = stop
-        while following < trimmed and text[following] == " ":
+        while following < trimmed and text[following].isspace():
             following += 1
         cuts.append(Cut(pos, following, True))
         pos = following

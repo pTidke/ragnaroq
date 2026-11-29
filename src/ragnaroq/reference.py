@@ -109,11 +109,7 @@ def _joined(words: list[Word]) -> list[Word]:
     joined: list[Word] = []
     for word in words:
         last = joined[-1] if joined else None
-        if (
-            last
-            and abs(word.top - last.top) <= 1.0
-            and word.x0 - last.x1 <= 0.1 * (last.bottom - last.top)
-        ):
+        if last and abs(word.top - last.top) <= 1.0 and word.x0 - last.x1 <= 0.1 * (last.bottom - last.top):
             joined[-1] = Word(
                 last.text + word.text,
                 min(last.x0, word.x0),

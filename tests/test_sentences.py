@@ -111,3 +111,43 @@ def test_long_runs_stay_linear_without_sentence_ends_or_spaces():
         started = time.perf_counter()
         pack(text, sentences(text), 1200)
         assert time.perf_counter() - started < 3
+
+
+def test_full_stops_of_chinese_japanese_arabic_and_urdu_end_a_sentence_without_a_space():
+    assert parts("税务申报必须在三月前完成。我们需要提交表格！你知道吗？好的。") == [
+        "税务申报必须在三月前完成。",
+        "我们需要提交表格！",
+        "你知道吗？",
+        "好的。",
+    ]
+    assert parts("申告は三月までです｡提出してください｡") == ["申告は三月までです｡", "提出してください｡"]
+    assert parts("هل قدمت الإقرار؟ نعم قدمته") == ["هل قدمت الإقرار؟", "نعم قدمته"]
+    assert parts("یہ ٹیکس ہے۔ وہ فارم ہے۔") == ["یہ ٹیکس ہے۔", "وہ فارم ہے۔"]
+    assert parts("他说「好。」然后走了。") == ["他说「好。」", "然后走了。"]
+
+
+def test_a_full_stop_and_a_space_before_a_letter_without_case_ends_a_sentence():
+    assert parts("अपना रिटर्न भरें. फिर कर चुकाएं.") == ["अपना रिटर्न भरें.", "फिर कर चुकाएं."]
+    assert parts("வரி செலுத்துங்கள். பிறகு படிவம் நிரப்புங்கள்.") == [
+        "வரி செலுத்துங்கள்.",
+        "பிறகு படிவம் நிரப்புங்கள்.",
+    ]
+    # a lower-case follower still does not start a sentence
+    assert parts("See e.g. file it. then x.") == ["See e.g. file it. then x."]
+
+
+def test_a_cjk_paragraph_over_max_chars_is_cut_only_at_sentence_ends():
+    text = "".join(f"第{i}条规定纳税人必须在三月前完成申报。" for i in range(150))
+    cuts = pack(text, sentences(text), 1200)
+    assert len(cuts) == 3 and not any(c.long for c in cuts)
+    assert all(text[c.start : c.end].rstrip().endswith("。") for c in cuts)
+
+
+def test_a_long_sentence_is_cut_at_any_kind_of_whitespace_not_inside_a_word():
+    for sep in (" ", "\t", "　"):
+        words = [f"wordsxy{i:03d}" for i in range(300)]
+        text = sep.join(words) + "."
+        cuts = pack(text, sentences(text), 1200)
+        assert len(cuts) > 1 and all(c.long for c in cuts)
+        got = [w for c in cuts for w in text[c.start : c.end].split()]
+        assert [w.rstrip(".") for w in got] == words, repr(sep)

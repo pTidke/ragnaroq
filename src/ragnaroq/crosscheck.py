@@ -11,9 +11,7 @@ from .ocr import OcrLine
 
 NEGATIONS = {"not", "no", "nor", "never", "without", "except", "unless", "neither", "none"}
 EDGE = ".,;:'\"“”‘’"
-TYPOGRAPHY = str.maketrans(
-    {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "−": "-", "…": "..."}
-)
+TYPOGRAPHY = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "−": "-", "…": "..."})
 # Leaders and fill lines: ". . . . 24", "Name ________". Layout, not content.
 LEADERS = re.compile(r"(?:[._-]\s?){3,}")
 

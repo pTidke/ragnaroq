@@ -36,8 +36,7 @@ from .model import Page
 # `if __name__ == "__main__":` guard.) `sys.argv[1]` carries the caller's import path,
 # so the worker imports the same ragnaroq.
 _BOOTSTRAP = (
-    "import json, sys; sys.path[:] = json.loads(sys.argv[1]); "
-    "from ragnaroq.isolation import _serve; _serve()"
+    "import json, sys; sys.path[:] = json.loads(sys.argv[1]); from ragnaroq.isolation import _serve; _serve()"
 )
 
 # The same, for the worker that reads whole files (everything but PDF).
