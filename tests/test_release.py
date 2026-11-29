@@ -77,6 +77,7 @@ def test_the_changelog_opens_with_0_4_0_dated_29_november_2026():
     assert [t for t in re.findall(r"^### (.*)$", entry("0.4.0"), re.M)] == [
         "Added",
         "Changed",
+        "Fixed",
         "Measured",
         "Known limits",
     ]
@@ -185,7 +186,7 @@ def test_the_changelog_known_limits_are_all_there():
         "p501",
         "Revenue Procedure 2024-40",
         "table rows written as running text",
-        "max_chars - 1",
+        "12 characters",
         "1.5",
         "repeated number",
         "single",
@@ -194,6 +195,55 @@ def test_the_changelog_known_limits_are_all_there():
         "POSIX",
     ):
         assert phrase in limits, phrase
+
+
+def test_the_changelog_names_the_limits_and_changes_of_the_fix_wave():
+    version = entry("0.4.0")
+    limits = section(version, "Known limits")
+    for phrase in (
+        "whole lines it touches",
+        "plan B. Next",
+        "`etc.`",
+        "lines 5–5–lines 8–8",
+        "Ordered-list numbers",
+        "`X means …`",
+        "5th of January 2026",
+        "`A$`",
+        "does not OCR or describe",
+        "about 80 pieces",
+    ):
+        assert phrase in limits, phrase
+    changed = section(version, "Changed")
+    for phrase in (
+        "200 to 4,000",
+        "`[chunkin]`",
+        "other than `[chunking]`",
+        "`。！？｡؟۔`",
+        "last whitespace",
+        "Upgrading from 0.3",
+        "pictures with no alt text or caption",
+    ):
+        assert phrase in changed or phrase in section(version, "Added"), phrase
+    assert "override: --strategy NAME" in version
+    assert "Files not read" in version
+
+
+def test_the_readme_has_an_upgrade_section_and_the_vector_guide_points_to_it():
+    assert "### Upgrading from 0.3" in README
+    block = README.split("### Upgrading from 0.3")[1].split("\n### ")[0]
+    for phrase in ("chunks_removed", "read once more", "OCR", "200 to 4,000", "embed the whole folder again"):
+        assert phrase in block, phrase
+    assert "(../README.md#upgrading-from-03)" in DOCS["vector-databases.md"]
+
+
+def test_the_docs_say_which_schema_the_command_prints_and_which_scripts_a_chunk_names():
+    assert "schema of one document's entry" in README
+    assert "schema of one document's entry" in section(entry("0.4.0"), "Added")
+    for text in (README, DOCS["chunking.md"]):
+        assert "union of the scripts of the whole lines" in text
+    row = next(line for line in DOCS["chunking.md"].splitlines() if line.startswith("| `scripts`"))
+    assert "one script to a chunk" not in row and "usually one" in row
+    assert "one script to a chunk" not in DOCS["roadmap.md"]
 
 
 # --- the README ----------------------------------------------------------------------------------------------
@@ -230,6 +280,64 @@ def test_the_readme_lists_the_strategies_with_the_rules_that_choose_them():
         assert f"`{kind}`" in README, kind
 
 
+def _rule_phrases() -> list[str]:
+    """The sentences of the rules tables, built from the constants, as the documents write them."""
+    low, high = rules.MAX_CHARS_LIMITS
+    return [
+        f"at least {rules.FAQ_MIN_PAIRS} question-answer pairs, holding at least {rules.FAQ_MIN_SHARE:.0%} of the body text",
+        f"at least {rules.NUMBERED_MIN} numbered paragraphs, or a proviso or an explanation with at least "
+        f"{rules.NUMBERED_WITH_NOTE_MIN} numbered paragraphs",
+        f"headings {rules.SECTIONED_MIN_DEPTH} or more levels deep, or at least {rules.SECTIONED_MIN_HEADINGS} headings "
+        f"over at least {rules.SECTIONED_MIN_CHARS:,} characters",
+        f"tables hold at least {rules.TABLE_SHARE:.0%} of the text",
+        f"under {rules.SINGLE_MAX_CHARS:,} characters",
+        f"a single table holding at least {rules.ONE_TABLE_SHARE:.0%} of the text",
+        f"stretched up to {1 + rules.REFERENCE_OVERRUN} times",
+        f"at most {rules.CHUNK_LIST_LIMIT} values",
+        f"{low:,} to {high:,}",
+        f"{rules.DEFAULT_MIN_CHARS}, or half of `max_chars` when that is less",
+    ]
+
+
+def _missing_phrases(text: str) -> list[str]:
+    flat = " ".join(text.lower().split())
+    return [phrase for phrase in _rule_phrases() if phrase not in flat]
+
+
+@pytest.mark.parametrize("name", ["README.md", "chunking.md"])
+def test_every_threshold_is_written_in_the_rules_tables_as_the_code_has_it(name):
+    text = README if name == "README.md" else DOCS[name]
+    if name == "chunking.md":  # the list limit is written in the README and the vector guide
+        assert [p for p in _missing_phrases(text) if "values" not in p] == []
+    else:
+        assert _missing_phrases(text) == []
+
+
+_THRESHOLDS = [
+    ("SINGLE_MAX_CHARS", 1600),
+    ("FAQ_MIN_PAIRS", 4),
+    ("FAQ_MIN_SHARE", 0.5),
+    ("NUMBERED_MIN", 4),
+    ("NUMBERED_WITH_NOTE_MIN", 1),
+    ("SECTIONED_MIN_DEPTH", 3),
+    ("SECTIONED_MIN_HEADINGS", 5),
+    ("SECTIONED_MIN_CHARS", 3500),
+    ("TABLE_SHARE", 0.7),
+    ("DEFAULT_MIN_CHARS", 150),
+    ("MAX_CHARS_LIMITS", (100, 4000)),
+    ("REFERENCE_OVERRUN", 0.3),
+    ("CHUNK_LIST_LIMIT", 40),
+    ("ONE_TABLE_SHARE", 0.9),
+]
+
+
+@pytest.mark.parametrize(("constant", "other"), _THRESHOLDS)
+def test_changing_a_threshold_makes_the_doc_check_fail(monkeypatch, constant, other):
+    assert _missing_phrases(README) == []
+    monkeypatch.setattr(rules, constant, other)
+    assert _missing_phrases(README) != []
+
+
 def test_the_readme_gives_the_override_keys_and_limits():
     for word in ("strategy", "max_chars", "min_chars", "200 to 4,000", "half of", "--strategy", "fnmatch"):
         assert word in README, word
@@ -251,6 +359,20 @@ def test_the_readme_and_chunking_say_how_scripts_and_headings_are_kept():
         assert "dominant script" in text
         assert "heading-only" in text
         assert "never cut by script" in text
+
+
+@pytest.mark.parametrize("text", [README, DOCS["evaluating.md"]], ids=["README", "evaluating"])
+def test_the_example_question_is_a_line_of_the_generated_questions_file(text):
+    questions = [
+        json.loads(line)
+        for line in (ROOT / "references" / "chunking" / "generated.questions.jsonl")
+        .read_text(encoding="utf8")
+        .splitlines()
+    ]
+    shown = [json.loads(line) for line in text.splitlines() if line.startswith('{ "question"')]
+    assert shown
+    for example in shown:
+        assert example in questions, example
 
 
 def test_the_readme_has_a_note_on_the_timing_tests():
@@ -295,6 +417,7 @@ def test_the_vector_database_guide_names_every_key_and_each_filter():
         assert needle in text, needle
     for key in LIST_KEYS:
         assert key in text
+    assert f"at most {rules.CHUNK_LIST_LIMIT} values" in text
     assert "re-chunked" in text
     assert "no nulls" in text or "never null" in text
 

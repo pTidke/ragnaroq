@@ -155,7 +155,7 @@ It reads every file it supports and writes `.ragnaroq/` inside the folder. Your 
 
 `ragnaroq index` works on Linux and macOS only (POSIX). On Windows it exits with code `1`. `ragnaroq convert` works anywhere.
 
-The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--page-memory-mb`, `--third-reader` and the rest, and `--easyocr-models`) work the same as there. `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`.
+The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--page-memory-mb`, `--third-reader` and the rest, and `--easyocr-models`) work the same as there. `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
 
 ### Formats and anchors
 
@@ -199,6 +199,15 @@ The exit code is `1` when any file failed, else `2` when anything needs a person
 `.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave one private `ragnaroq-*` folder in `TMPDIR`; it holds nothing the next run needs.
 
 `changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again. [docs/vector-databases.md](docs/vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector.
+
+### Upgrading from 0.3
+
+Run `ragnaroq index` on the same folder. The index is upgraded in place (the manifest becomes `0.4.0`); nothing needs deleting first.
+
+- **Reading.** PDF, xlsx and csv files are not read again, so no OCR runs for them; their chunks are made again from the stored `document.json`. Word, PowerPoint, HTML, Markdown, JSON and XML files are read once more, because their readers now record heading levels. A picture in one of those files that has no alt text or caption is read by OCR again, when OCR engines are installed, so that run takes longer; nothing else costs time.
+- **Chunks.** Every chunk changes: the format is `0.4.0` (12 new metadata keys), and the new strategies cut documents in other places, so most ids change too. The first run's `changes.json` lists nearly every chunk of the folder in `chunks_added`, `chunks_changed` or `chunks_removed`.
+- **Your vector database.** Apply that `changes.json` as [docs/vector-databases.md](docs/vector-databases.md#keeping-a-database-in-step) says (upsert what was added and changed, delete what was removed), and expect to embed the whole folder again: budget for the embedding of every chunk, not for the few that a normal run changes. A store that cannot hold list values needs the filters of the new list keys planned before the load (see that guide).
+- **Settings.** `--chunk-chars` must be a whole number from 200 to 4,000, as `max_chars` is: a 0.3 command that passed a value outside that range now stops with a message. A `ragnaroq.toml` is new in 0.4; one that holds anything but a `[chunking]` table is refused.
 
 ### Files you did not choose
 
@@ -244,6 +253,8 @@ The sentence is a label, marked "(model)" in the chunk's `embedding_text` and in
 - Hidden Excel sheets, rows and columns are left out, with a flag. Hidden HTML text is read, and flagged `html.hidden`.
 - Equations are read as plain symbols, and flagged. SmartArt, OLE objects and image fills are flagged, not read.
 - Two shapes on one slide with the same name share an anchor.
+- **Chunking and metadata (0.4).** Markdown and HTML ordered-list numbers are not kept, so such a document is not detected as numbered. A plain `X means …` sentence is read as a definition. A chunk's `scripts` is the scripts of the whole lines it touches. A sentence break is missed after a single capital before the full stop (`plan B. Next`) and after `etc.`, and dotted acronyms (`U.S. Government`) can give a false one. The finders read neither `5th of January 2026`, nor amounts in European form (`1.000,50`), ranges (`Rs 5-10 lakh`) or `A$` and `C$`, nor numbers of over 30 digits, nor day, month and year joined by hyphens, slashes or dots in words. An anchor that leaves only a little room is repeated on later pieces only above 12 characters of room. [CHANGELOG.md](CHANGELOG.md) has each, with its cost.
+- `ragnaroq convert` saves the pictures of a file that is not a PDF but does not OCR or describe them, as `ragnaroq index` does when engines are on.
 
 ## What comes out
 
@@ -275,9 +286,9 @@ The new keys, in 0.4:
 | `strategy` | The strategy that cut the chunk |
 | `parent_id`, `parent_cite` | The chunk's parent (its section, numbered paragraph, question, table, slide or record) as a UUID and a citation; every chunk of one parent has the same. Search with a small chunk, answer with its parent |
 | `heading_path` | The headings above the chunk, `Part II › Section 4` |
-| `dates`, `periods`, `references`, `terms` | Lists of strings: the ISO dates, the periods, the references (`section 10(46)`) and the defined terms in the chunk, in order, each once, at most 50. A chunk with none holds `[""]`, because Chroma refuses an empty list and every chunk keeps the same keys |
+| `dates`, `periods`, `references`, `terms` | Lists of strings: the ISO dates, the periods, the references (`section 10(46)`) and the defined terms in the chunk, in order, each once, at most 50 values. A chunk with none holds `[""]`, because Chroma refuses an empty list and every chunk keeps the same keys |
 | `date_first`, `date_last` | The earliest and the latest date of the chunk as integers, `YYYYMMDD`, `0` when there is none, for range filters |
-| `scripts` | The script of the chunk (`Latn`, `Deva`). A table's, and a heading-led chunk's, may name two: `Deva+Latn` |
+| `scripts` | The scripts of the whole lines the chunk is cut from (`Latn`, `Deva`), usually one. A table's, and a heading-led chunk's, may name two: `Deva+Latn`; so may a chunk cut from a line that holds two scripts |
 | `part_of` | `2/3` when a unit was split into three pieces and this is the second, else `""` |
 
 A figure is its own chunk, with `kind` `image`, its description as the text and its saved file in `image_path` (relative to the file's folder in `.ragnaroq/files/`).
@@ -286,7 +297,7 @@ What a chunk holds depends on the document's strategy ([Chunking strategies](#ch
 
 ## Metadata: `metadata.json`
 
-Every document gets a description made by rules, in `files/<file-id>/metadata.json` (`metadata.json` beside `document.json` for `ragnaroq convert`). A folder also gets a master file, `.ragnaroq/metadata.json`. `ragnaroq schema --metadata` prints the schema (also in `schemas/metadata.schema.json`).
+Every document gets a description made by rules, in `files/<file-id>/metadata.json` (`metadata.json` beside `document.json` for `ragnaroq convert`). A folder also gets a master file, `.ragnaroq/metadata.json`. `ragnaroq schema --metadata` prints the schema of one document's entry (also in `schemas/metadata.schema.json`): a per-file `metadata.json`, and each element of the `documents` list of the folder's file. The folder's file as a whole has no schema of its own. A file that failed has no `metadata.json` in its folder (a stale one from an earlier run is removed), and the entry in `files/<file-id>/` always has an empty `files` list: the names a document names are found at the end of the run, and are in the folder's file only.
 
 Every value is grounded: it says where it came from.
 
@@ -342,7 +353,7 @@ Then its strategy, by the first rule that matches:
 | 4 | Kind `sectioned` | `sections` | One chunk for each section (a heading and what follows until a heading of the same or a higher level), split between paragraphs, then sentences, when long. Every chunk carries its heading path |
 | 5 | Kind `spreadsheet` | `table-rows` | Groups of rows under the header row, plus a summary chunk for each table |
 | 6 | Kind `slides` | `slides` | One chunk for each slide: its title, text and speaker notes |
-| 7 | Kind `data`, unless the whole body is one table (then `table-rows`) | `records` | One chunk for each record (each element of the top-level JSON array, or each child of the XML root that repeats one name), labelled with its path |
+| 7 | Kind `data`, unless the whole body is a single table holding at least 95% of the text (then `table-rows`) | `records` | One chunk for each record (each element of the top-level JSON array or each value of the top-level JSON object, or each child of the XML root that repeats one name), labelled with its path |
 | 8 | Otherwise | `sentences` | Paragraphs joined up to the size limit, split between sentences, with one sentence of overlap |
 
 The thresholds were tuned on the generated documents only, then fixed. The plan records the values that applied and the reasons, each naming a metadata field, in `chunking-plan.json` and `chunking-plan.md`.
@@ -350,11 +361,13 @@ The thresholds were tuned on the generated documents only, then fixed. The plan 
 What every strategy does:
 
 - **Size.** A chunk holds at most `chunk_chars` characters (1,200 by default; `--chunk-chars`), except a `single` chunk (a document under 1,500 characters is one chunk whole), a PDF table (one chunk), a single table row longer than the limit, and a sentence that holds a reference, which is not split and may be stretched up to 1.5 times the room that is left (a longer one is cut as a long sentence). Three more can run over by the length of their lead: a piece that holds its lead (the headings carried onto it, or the number, question or heading a split piece repeats) with its first sentence, when that sentence does not fit beside the lead; headings carried onto a table piece; and headings that trail the last piece when nothing follows them. Each is over by its own length and loses no text. A piece under `min_chars` (200, or half of `max_chars` when that is less) joins its neighbour under the same parent.
-- **No cut word, no cut sentence.** A sentence longer than the limit is the one exception: it is cut at a space and the chunk carries `chunk.long-sentence`. The lines of a PDF paragraph are joined before sentences are found, because a printed line's end is not a sentence end.
+- **No cut word, no cut sentence.** A sentence longer than the limit is the one exception: it is cut at the last whitespace before the limit (a space, a no-break space, a tab or an ideographic space), and the chunk carries `chunk.long-sentence`; a word wider than the limit is cut inside, with the same flag. The lines of a PDF paragraph are joined before sentences are found, because a printed line's end is not a sentence end.
 - **Parents.** Every chunk records the parent it belongs to (`parent_id`, `parent_cite`) so a search can match a small chunk and an answer can use the whole.
 - **Tables** in a document of any strategy are cut as `table-rows` cuts them: groups of rows, each cell labelled with its header in `embedding_text` (`Sheet › Column: value`), and a summary chunk of each table (its sheet or caption, its columns, its rows and range). A PDF table is one chunk, with a summary chunk, because a PDF's lines are not matched to its cells.
-- **Definitions.** A sentence of the form `"term" means …` (also `shall mean`, `includes`, and a two-column table headed Term and Definition) is also a chunk of its own, always whole sentences, and chunks that use the term list it in `terms`.
-- **Scripts.** A table, PDF or not, is never cut by script: its chunks and its summary chunk list every script of its cells, so a table in Hindi and English has `scripts` `Deva+Latn`. Text is cut into runs by each line's dominant script (a line with no script, such as digits, goes with its neighbours), and a heading belongs to the run that follows it, so a heading-led chunk may name two scripts. A heading that trails the last run, because nothing follows it, joins that run, so that chunk may name two as well. Tables, heading-led chunks and that last chunk are the only chunks that name more than one.
+- **Definitions.** A sentence of the form `"term" means …` (also `shall mean`, `includes`, and a two-column table headed Term and Definition) is also a chunk of its own, always whole sentences, and chunks that use the term list it in `terms`. A plain `Term means …` sentence with no quotes counts too, so `Silence means consent.` gives the term `Silence`.
+- **Scripts.** A table, PDF or not, is never cut by script: its chunks and its summary chunk list every script of its cells, so a table in Hindi and English has `scripts` `Deva+Latn`. Text is cut into runs by each line's dominant script (a line with no script, such as digits, goes with its neighbours), and a heading belongs to the run that follows it, so a heading-led chunk may name two scripts. A heading that trails the last run, because nothing follows it, joins that run, so that chunk may name two as well. Tables, heading-led chunks and that last chunk name more than one script by design; so can a chunk cut from a single line that holds two scripts, because a line is one run. A chunk's `scripts` is the union of the scripts of the whole lines it touches, not of its own characters, so an English paragraph with one Hindi word is `Deva+Latn` on every piece of it, and a repeated anchor (a question, a heading, a number) in another script is not counted.
+- **Sentence ends.** A sentence ends at `.`, `?`, `!` or `;` followed by a space and a capital letter, a digit, an opening bracket or quote, or a letter that has no case (Hindi, Tamil, Hebrew, Thai) (a lower-case letter does not end it); at the danda `।` and `॥`; and at `。` `！` `？` `｡` `؟` `۔`, which need no space after them, with any closing quote or bracket that follows (`」` `』` `）`). An abbreviation (`No.`, `Rs.`, `e.g.`, `Mr.`) and a single letter before the full stop do not end one, so `plan B. Next` is one sentence, `etc.` never ends one, and dotted acronyms (`U.S. Government`) can give a false break. Nothing is lost or cut by either.
+- **Anchors.** A question, heading or number that a split unit repeats on every piece is repeated only when the room it leaves beside the text holds that text's widest word and at least 12 characters; otherwise it is not repeated and the first piece is packed to `chunk_chars` after it. A unit with an anchor that leaves just over that room is cut into many small pieces, each carrying the anchor (a 560-character sentence after an anchor with room 13 gives about 80 pieces).
 - **No heading-only section is lost.** A heading with nothing under it before the next heading of the same or a higher level, or a slide with only a title, is not dropped: it leads the next piece, or trails the last one when nothing follows.
 - **Doubtful lines.** Flagged lines stay in chunks, as in 0.3, and each chunk's `status` and `rules` say so. Blocked and excluded lines are not in chunks.
 
@@ -368,9 +381,9 @@ A `ragnaroq.toml` at the folder's root can name a strategy for a file or a patte
 "notes/*.md" = { strategy = "sentences", max_chars = 800, min_chars = 100 }
 ```
 
-An override sets `strategy` (one of the eight names), and may set `max_chars` (200 to 4,000; default `--chunk-chars`) and `min_chars` (0 to half of `max_chars`; default 200, or half of `max_chars` when that is less). Nothing else can be set: what each strategy keeps together is fixed, and shown in the plan. A mistake (an unknown strategy, an unknown key, a number outside its limits, invalid TOML) stops the run before any file is read, with a message that names the line. Changing an override makes the chunks of the files it matches again, from their stored `document.json`, and no others.
+An override sets `strategy` (one of the eight names), and may set `max_chars` (200 to 4,000; default `--chunk-chars`) and `min_chars` (0 to half of `max_chars`; default 200, or half of `max_chars` when that is less). Nothing else can be set: what each strategy keeps together is fixed, and shown in the plan. A mistake (an unknown strategy, an unknown key, a number outside its limits, invalid TOML, or any table or top-level key other than `[chunking]`, such as a misspelt `[chunkin]`) stops the run before any file is read, with a message that names the line; an unquoted pattern with a dot or a slash is told to be quoted. The file may therefore not hold another tool's settings. An empty file, or one of comments, has no overrides. Changing an override makes the chunks of the files it matches again, from their stored `document.json`, and no others.
 
-For one file, `ragnaroq convert notes.md --out out/ --strategy sentences` does the same without a file.
+For one file, `ragnaroq convert notes.md --out out/ --strategy sentences` does the same without a file; the plan's reason then reads `override: --strategy NAME`.
 
 ## How it decides
 
@@ -424,8 +437,10 @@ src/ragnaroq/
   semantic/       metadata.json: finders, rules      chunking/    the eight strategies and what they add
   chunkeval/      evaluate --chunking, BM25, 0.3's chunker as the baseline
   cli.py
-schemas/document.schema.json   generated; a test keeps it in sync
-tests/                         synthetic PDFs only
+schemas/                       document.schema.json and metadata.schema.json, generated; a test keeps them in sync
+tests/                         unit tests, generated files of every format, small fixtures and golden files
+docs/                          chunking, evaluating, vector databases, roadmap
+references/                    reference sets, results and the demo folder
 ```
 
 Adding a format means one module in `readers/` with a `read(data, name, config)` function, and its name in `FORMATS` and `detect`. Adding an OCR engine means one class with `name`, `version()` and `read(image, languages)`. Adding a rule means one function from text to flags, listed in `validators/__init__.py`.
@@ -476,10 +491,10 @@ ragnaroq evaluate references/chunking/generated --chunking references/chunking/g
 `--chunking QUESTIONS` takes a JSON Lines file of questions, each naming the document and a short passage copied from it that answers the question:
 
 ```json
-{ "question": "Until when can the deduction be claimed?", "path": "notice.pdf", "answer": "may be claimed until 31st March, 2027" }
+{ "question": "When do applications for stall permits open?", "path": "notice.pdf", "answer": "applications for temporary stall permits at the Riverside Market will be accepted from the 5th January, 2026" }
 ```
 
-The chunks of the whole folder are ranked for each question by a built-in BM25 keyword search over `embedding_text`. A chunk is a hit when it comes from `path` and its `text` holds the passage, whitespace aside. The report (`chunking.md` and `chunking.json`) gives, for 0.4's chunks and 0.3's on the same documents, the hits in the top 1, 3 and 10, the mean reciprocal rank, the mean chunk length and the number of chunks. It exits `1` when a passage is held whole by no 0.4 chunk. [docs/evaluating.md](docs/evaluating.md) has the details.
+The chunks of the whole folder are ranked for each question by a built-in BM25 keyword search over `embedding_text`. A chunk is a hit when it comes from `path` and its `text` holds the passage, whitespace aside. The report (`chunking.md` and `chunking.json`) gives, for 0.4's chunks and 0.3's on the same documents, the hits in the top 1, 3 and 10, the mean reciprocal rank, the mean chunk length and the number of chunks. It exits `1` when a passage is held whole by no 0.4 chunk, or when a file could not be read (its library is missing, or it is corrupt: it is named on stderr, with the `pip install 'ragnaroq[formats]'` hint where that helps, and its questions count as missing). A folder that does not exist, and a question with an empty question, path or answer, are refused with a message. [docs/evaluating.md](docs/evaluating.md) has the details.
 
 The tuning half of the reference set is ten generated documents with 61 questions; the held-out half is five public documents with 64 questions, scored once after the rules were frozen. Held-out, 0.4's MRR is 0.760 against 0.3's 0.701, and 53 questions are in the top 3 against 51; on the generated documents it is 0.830 against 0.764 and 57 against 51. Both reports are in [references/results/](references/results), and `references/chunking/README.md` says how the set was made and what differs from the design. The PDF reading numbers above do not move: reading did not change.
 
@@ -502,7 +517,7 @@ ragnaroq schema > schemas/document.schema.json
 ragnaroq schema --metadata > schemas/metadata.schema.json
 ```
 
-A few tests measure time. They run with Python's garbage collector off, take the fastest of several runs, and compare ratios (a large input against a small one), not seconds, so a slow machine alone does not fail them. A machine that is heavily loaded can still make one fail by chance: run it again alone before looking for a cause.
+A few tests measure time. They run with Python's garbage collector off, take the fastest of several runs, and compare ratios (a large input against a small one, each the fastest of three runs), not seconds, so a slow machine alone does not fail them. A few instead have an absolute ceiling of a few seconds, set at several times what they take on an idle machine. A machine that is heavily loaded can still make one fail by chance: run that test again alone before looking for a cause.
 
 ## Licence
 

@@ -38,7 +38,9 @@
 | `scripts` | The chunk's script (`Latn`, `Deva`). A table, a chunk led by a heading in another script, and a last chunk that a trailing heading in another script joined, may name two: `Deva+Latn` |
 | `part_of` | `2/3` when a unit was split into three pieces and this is the second, else `""` |
 
-A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has nothing to say.
+A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has nothing to say. `scripts` is the scripts of the whole lines the chunk touches, so it can name a script the chunk's own text lacks.
+
+**Upgrading from 0.3.** The first run on a 0.3 folder changes nearly every chunk (format, keys and cuts), so `changes.json` lists almost all of them and the store needs the whole folder embedded again; the README's [Upgrading from 0.3](../README.md#upgrading-from-03) says what else changes.
 
 ### Filtering on the lists
 

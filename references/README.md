@@ -2,6 +2,8 @@
 
 Documents whose correct text is known, for measuring how often RAGnaroq is wrong. See [docs/evaluating.md](../docs/evaluating.md) for the method.
 
+The documents and questions for judging the chunking strategies of 0.4 are in [chunking/](chunking/README.md): ten generated documents the rules were tuned on and five public documents held out.
+
 The reference PDFs themselves are not stored here, since they are large images. They are rebuilt from public sources with the commands below, and the same input always gives byte-identical references.
 
 ## IRS forms and publications

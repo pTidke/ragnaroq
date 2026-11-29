@@ -42,7 +42,7 @@ To override, name a strategy for a file or a pattern in `ragnaroq.toml` at the f
 "notes/*.md" = { strategy = "sentences", max_chars = 800, min_chars = 100 }
 ```
 
-The pattern is matched with `fnmatch` against the path from the root, and the first match wins. An override sets `strategy`, and may set `max_chars` (200 to 4,000; default `chunk_chars`) and `min_chars` (0 to half of `max_chars`; 200, or half of `max_chars` when that is less). Nothing else is settable. A mistake stops the run at the start with a message naming the line. For one file, `ragnaroq convert FILE --out DIR --strategy NAME`.
+The pattern is matched with `fnmatch` against the path from the root, and the first match wins. An override sets `strategy`, and may set `max_chars` (200 to 4,000; default `chunk_chars`) and `min_chars` (0 to half of `max_chars`; 200, or half of `max_chars` when that is less). Nothing else is settable. A mistake stops the run at the start with a message naming the line: an unknown strategy or key, a value outside its limits, invalid TOML, or any table or top-level key other than `[chunking]` (a misspelt `[chunkin]` is caught, with a hint; the file may not hold another tool's settings). An unquoted pattern with a dot or a slash is told to be quoted. An empty file, or one of comments, has no overrides. For one file, `ragnaroq convert FILE --out DIR --strategy NAME`; the plan's reason then reads `override: --strategy NAME`.
 
 ## The signals it reads
 
@@ -59,7 +59,7 @@ From `metadata.json`, for each document:
 | `length.chars`, `length.parts` | 1,400, 1 | single-chunk documents |
 | `references` | `section 10(46)`, `Notification No. 1/2026` | never cut a citing sentence; a filter |
 | `periods`, `dates` | `2026-27`, `2026-01-05` | filters on the chunk, not cut points |
-| `scripts` | `Latn`, `Deva` | one script to a chunk |
+| `scripts` | `Latn`, `Deva` | chunks are cut by script: the script of the lines in a chunk, usually one (a table, a heading-led chunk, the last chunk with a trailing heading, and a chunk cut from a line that holds two scripts may name two) |
 | `trust` | 0.08 flagged | recorded; flagged lines are kept |
 
 `kind` is the first step. It uses its own small vocabulary, separate from the document's own type ("circular", "invoice"), which needs a language model and is the next release.
@@ -74,7 +74,7 @@ The kind is the first rule that matches:
 | 2 | The file is `.pptx` | `slides` |
 | 3 | The file is JSON or XML | `data` |
 | 4 | At least 3 question-answer pairs, holding at least 40% of the body text | `faq` |
-| 5 | At least 3 numbered paragraphs, or a proviso or explanation with at least 2 numbered paragraphs | `numbered` |
+| 5 | At least 3 numbered paragraphs, or a proviso or an explanation with at least 2 numbered paragraphs | `numbered` |
 | 6 | Headings 2 or more levels deep, or at least 3 headings over at least 3,000 characters | `sectioned` |
 | 7 | Tables hold at least 60% of the text | `spreadsheet` |
 | 8 | Otherwise | `prose` |
@@ -89,7 +89,7 @@ The strategy is the first rule that matches:
 | 4 | Kind `sectioned`: headings two or more levels deep, or many headings in a long text. | **sections**: one section per chunk, split between paragraphs and then sentences when long. Every chunk carries its heading path. | Headings are the author's own topic boundaries. |
 | 5 | Kind `spreadsheet`: a sheet, a CSV, or mostly tables. | **table-rows**: groups of rows under the header row, plus one summary chunk per table. The embedded text labels each cell with its header (`Sheet › Column: value`); `text` stays the Markdown grid. | A number without its column and row heading means nothing. |
 | 6 | Kind `slides`. | **slides**: one chunk per slide, with its title, text and speaker notes. | A slide is a unit of meaning by design. |
-| 7 | Kind `data` (JSON, XML), unless the whole body is one table, which is cut as `table-rows`. | **records**: one object or repeated element per chunk, labelled with its path (JSON pointer or XPath). | The records are the units. Their keys give the context. |
+| 7 | Kind `data` (JSON, XML), unless the whole body is a single table holding at least 95% of the text, which is cut as `table-rows`. | **records**: one record per chunk (each element of a top-level JSON array, each value of a top-level JSON object, or each child of the XML root that repeats one name), labelled with its path (JSON pointer or XPath). | The records are the units. Their keys give the context. |
 | 8 | None of the above: plain prose. | **sentences**: paragraphs joined up to the size limit, split between sentences, with one sentence of overlap. | The safe fallback. |
 
 The thresholds were tuned on the generated reference documents only, then fixed ([README](../README.md#measuring-the-chunks)). A table in a document of any strategy is cut as `table-rows` cuts it. A PDF table is one chunk, with a summary chunk, because a PDF's lines are not matched to its table's cells; cutting PDF tables into rows is later work.
@@ -98,8 +98,8 @@ The thresholds were tuned on the generated reference documents only, then fixed 
 
 - **Definitions.** A sentence of the form `"term" means …` (or `shall mean`, `includes`, `term: means …`), or a row of a two-column table headed Term and Definition, is also a chunk of its own (`kind` `definition`), and chunks that use a defined term list it in `terms`. A definition chunk is always whole sentences: the definition is widened to the sentences that hold it, and cut between sentences into pieces, each listing the term, when it is longer than the limit.
 - **Dates and periods.** Dates and periods in a chunk become the filters `dates`, `date_first`, `date_last` and `periods`. They are never cut points.
-- **References.** A sentence that cites another section or document is not split, and the references in a chunk are its `references` filter. It may be stretched past the room that is left, up to 1.5 times, before it is treated as a long sentence.
-- **Scripts.** A table, PDF or not, is never cut by script: it is one piece for each group of rows (a PDF table one piece), with one summary chunk, and their `scripts` key lists every script of its cells (`Deva+Latn`). Text is cut into runs by each line's dominant script, and a line with no script, such as digits, goes with its neighbours. A heading, or a run of headings, belongs to the run that follows it, whatever script it shares with the text before it, so a heading-led chunk may name two scripts. A heading that trails the last run, because nothing follows it, joins that run, so that chunk may name two scripts too. Tables, heading-led chunks and that last chunk are the only chunks that name more than one.
+- **References.** A sentence that cites another section or document is not split, and the references in a chunk are its `references` filter. It may be stretched up to 1.5 times the room that is left before it is treated as a long sentence.
+- **Scripts.** A table, PDF or not, is never cut by script: it is one piece for each group of rows (a PDF table one piece), with one summary chunk, and their `scripts` key lists every script of its cells (`Deva+Latn`). Text is cut into runs by each line's dominant script, and a line with no script, such as digits, goes with its neighbours. A heading, or a run of headings, belongs to the run that follows it, whatever script it shares with the text before it, so a heading-led chunk may name two scripts. A heading that trails the last run, because nothing follows it, joins that run, so that chunk may name two scripts too. Tables, heading-led chunks and that last chunk name more than one script by design; so can a chunk cut from a single line that holds two scripts, because a line is one run. `scripts` is the union of the scripts of the whole lines a chunk touches, not of its own characters: an English paragraph with one Hindi word is `Deva+Latn` on every piece of it, and a repeated anchor (a question, a heading, a number) in another script is not counted.
 - **No heading-only section is lost.** A heading with no body before the next heading of the same or a higher level, or a slide with only a title, leads the next piece (a table or a figure included), or trails the last piece when nothing follows. A document that holds nothing else keeps its heading as a chunk.
 - **Doubtful lines.** Lines that were flagged stay in chunks, as in 0.3, and each chunk's `status` and `rules` say what it holds, so a store can filter on `status`. Lines that were blocked, or excluded with `--exclude-script`, are not in chunks.
 - **Small-to-big.** Every chunk records a parent (the section, question, numbered paragraph, table, slide or record) in `parent_id` and `parent_cite`, so a search can match a small chunk and the answer can use its parent.
@@ -107,8 +107,22 @@ The thresholds were tuned on the generated reference documents only, then fixed 
 ## Size limits
 
 - **Maximum.** A chunk holds at most 1,200 characters by default (`chunk_chars`, or `max_chars` for a file with an override). The exceptions are a `single` chunk (a document under 1,500 characters is whole), a PDF table, one table row longer than the limit, and a sentence with a reference that is stretched. Three more run over by the length of their lead: a piece that holds its lead (the headings carried onto it, or the number, question or heading a split piece repeats) with its first sentence, when that sentence does not fit beside the lead; headings carried onto a table piece; and headings that trail the last piece when nothing follows them. Each is over by its own length and loses no text.
-- **Splitting.** A unit above the limit is split between sentences, never inside a word. A split paragraph repeats the last sentence of the piece before it at the start of the next; a split numbered paragraph, answer or section repeats its number, question or heading instead. One sentence longer than the limit is cut at a space, and the chunk carries `chunk.long-sentence`.
+- **Splitting.** A unit above the limit is split between sentences, never inside a word. A split paragraph repeats the last sentence of the piece before it at the start of the next; a split numbered paragraph, answer or section repeats its number, question or heading instead. One sentence longer than the limit is cut at the last whitespace before the limit (a space, a no-break space, a tab, an ideographic space), and the chunk carries `chunk.long-sentence`; a word wider than the limit is cut inside, with the same flag.
 - **Minimum.** A piece smaller than `min_chars` (200, or half of `max_chars` when that is less) joins its neighbour under the same parent, except a definition, a question-answer pair and a table summary, which stay whole.
+
+## Known limits
+
+Each costs something in 0.4; none loses text.
+
+- **Sentence ends.** A sentence ends at `.`, `?`, `!` or `;` followed by a space and a capital letter, a digit, an opening bracket or quote, or a letter without case (Hindi, Tamil, Hebrew, Thai); at the danda `।` `॥`; and at `。` `！` `？` `｡` `؟` `۔` with no space needed, also before a closing quote or bracket. A single capital letter before the full stop is read as an initial (`plan B. Next` is one sentence), `etc.` never ends a sentence, and dotted acronyms (`U.S. Government`) can give a false break.
+- **Anchors.** A question, heading or number that a split unit repeats is repeated on a later piece only when the room it leaves holds the widest word of that piece and at least 12 characters. Under that, it is not repeated and later pieces lack it. Just over it (a room of 13), a long sentence becomes many small pieces, each carrying the anchor: about 80 pieces from a 560-character sentence.
+- **Scripts.** `scripts` is the scripts of the whole lines a chunk touches, so one Hindi word in an English paragraph labels every piece of it `Deva+Latn`, and a repeated anchor in another script is not counted.
+- **Ordered lists.** The numbers of Markdown ordered lists and HTML `<ol>` are not kept by the readers, so such a document is not detected as `numbered` (planned for 0.5). A `(1)` or `1.` typed in the text is.
+- **Definitions.** A plain `X means …` sentence is read as a definition, so `Silence means consent.` is a `definition` chunk with the term `Silence`.
+- **Finders.** `5th of January 2026` is not a date, a date with hyphens, slashes or dots in words (`5-May-2026`) is not read, an Act name after a capitalised sentence-initial word takes that word (`Under Income-tax Act, 1961`), and amounts in dot-grouped form, ranges, `A$` and `C$` and numbers of over 30 digits get no value.
+- **Table summaries** of Markdown tables cite a single-line range as `lines 5–5–lines 8–8`.
+
+[The changelog](../CHANGELOG.md) lists every limit of the release.
 
 ## Next release
 
