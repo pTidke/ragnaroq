@@ -199,9 +199,11 @@ def _headed(
     repeated piece by piece: a piece whose first sentence is too wide to sit beside it (more than the
     room, at most `max_chars`) is that sentence alone, without it, and no other piece loses it for
     that. A first piece whose first sentence is too wide to sit beside all of `head` is `head` and that
-    sentence, over `max_chars`. A body with no text gets the head as the first line of its first table
-    or figure piece; with nothing at all, no piece is made. An anchor that leaves no room in
-    `max_chars` is not repeated, and `head` leads the first piece over `max_chars`."""
+    sentence, over `max_chars`, except that a sentence holding a reference wider than the room is
+    stretched as `pack` stretches it and may take the sentences after it up to that stretch (R26). A
+    body with no text gets the head as the first line of its first table or figure piece; with nothing
+    at all, no piece is made. An anchor that leaves no room in `max_chars` is not repeated, and `head`
+    leads a first piece packed to `max_chars`, so over it by the head (R26)."""
     limit = context.max_chars
     anchor = head[-1]
     later = limit - len(anchor.text) - len(BETWEEN_PARAGRAPHS)  # room beside the anchor
