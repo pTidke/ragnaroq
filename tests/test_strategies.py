@@ -2484,3 +2484,19 @@ def test_many_definitions_in_one_paragraph_cost_linear_time_fix_round_1():
 
     small, large = took(250), took(1000)
     assert large < 8 * max(small, 0.02)  # linear is about 4x; the quadratic work was about 16x
+
+
+def test_a_definition_over_max_chars_is_cut_at_whole_sentences_fix_round_2():
+    # Task 17 fix round 2: a definition whose own range is longer than max_chars (short clauses, so no
+    # one long sentence) was one oversize chunk that began mid-sentence and carried no rule.
+    clauses = "; ".join(
+        f"({i}) a payment of {i} hundred pounds made to the holder of a permit under rule {i}"
+        for i in range(1, 30)
+    )
+    text = f"In these rules the term “income” means the total of: {clauses}.\n\nAnother sentence."
+    assert len(text) > 2000
+    chunks = to_chunks(md(f"# Rules\n\n{text}\n"), Config(), path="r.md")
+    definitions = of_kind(chunks, "definition")
+    assert definitions and all(len(c["text"]) <= 1200 for c in definitions)
+    assert definitions[0]["text"].startswith("In these rules the term “income”")
+    assert all(c["text"][-1] in ".;" for c in definitions)

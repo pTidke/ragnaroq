@@ -13,9 +13,9 @@ from ..export.citing import citation
 from ..model import Line
 from ..semantic.paragraphs import Para
 from ..semantic.rules import CHUNK_LIST_LIMIT
-from .pieces import Piece, StrategyContext, document_parent, embedding, joined
+from .pieces import LONG_SENTENCE, Piece, StrategyContext, document_parent, embedding, joined
 from .scripts import script_runs, split_scripts, split_unit, unit_keys
-from .sentences import sentences
+from .sentences import pack, sentences
 from .tables import summary_text
 
 
@@ -168,7 +168,23 @@ def _whole_sentences(
         a, b = ranges[j]
         last = b - (len(text[a:b]) - len(text[a:b].rstrip()))
     first, last = min(first, start), max(last, end)
-    return (first, last) if last - first <= room else (start, end)
+    return (first, last) if last - first <= room or end - start > room else (start, end)
+
+
+def _cut_definition(
+    ranges: list[tuple[int, int]], text: str, first: int, last: int, room: int
+) -> list[tuple[int, int, bool]]:
+    """`first:last` (whole sentences, longer than `room`) as ranges of whole sentences each at most `room`;
+    a sentence longer than that is cut by words and marked long (`chunk.long-sentence`)."""
+    inside = [(a, b) for a, b in ranges if b > first and a < last]
+    found = []
+    for cut in pack(text, inside, room, overlap=False):
+        piece = text[max(cut.start, first) : min(cut.end, last)]
+        a = max(cut.start, first) + len(piece) - len(piece.lstrip())
+        b = min(cut.end, last) - (len(piece) - len(piece.rstrip()))
+        if a < b:
+            found.append((a, b, cut.long))
+    return found
 
 
 def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int, list[Piece]], list[Piece]]:
@@ -207,6 +223,7 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
             if para is None:
                 continue
             parts, units, start = [], [Unit("table", para.page, held)], 0
+            spans = [(0, 0, False)]
             text, terms = definition.text, [definition.term]
             at = holders[id(para)][-1][2] if id(para) in holders else None
         else:
@@ -231,25 +248,33 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
                     seen[id(para), first, last].append(definition.term)
                 continue
             terms = seen[id(para), first, last] = [definition.term]
-            parts, units, text = [(para, first, last)], [], para.text[first:last]
+            if last - first > context.max_chars:  # its own sentences are over the limit: cut them whole
+                spans = _cut_definition(ranges, para.text, first, last, context.max_chars)
+            else:
+                spans = [(first, last, False)]
         holder = made[at] if at is not None else None
         fallback = document_parent(context)
-        piece = Piece(
-            "definition",
-            parts,
-            text,
-            embedding(context.document, para.heading_path, text),
-            holder.parent if holder else fallback.key,
-            holder.parent_cite if holder else fallback.cite,
-            para.heading_path,
-            terms=terms,
-            units=units,
-            what_prefix="definition:",
-        )
-        if at is None:
-            loose.extend(_by_script(context, piece))
-        else:
-            after.setdefault(at, []).extend(_by_script(context, piece))
+        for n, (a, b, long) in enumerate(spans, 1):
+            if not held[0].table_id:
+                parts, units, text = [(para, a, b)], [], para.text[a:b]
+            piece = Piece(
+                "definition",
+                parts,
+                text,
+                embedding(context.document, para.heading_path, text),
+                holder.parent if holder else fallback.key,
+                holder.parent_cite if holder else fallback.cite,
+                para.heading_path,
+                part_of=(n, len(spans)) if len(spans) > 1 else None,
+                rules=[LONG_SENTENCE] if long else [],
+                terms=terms,
+                units=units,
+                what_prefix="definition:",
+            )
+            if at is None:
+                loose.extend(_by_script(context, piece))
+            else:
+                after.setdefault(at, []).extend(_by_script(context, piece))
     return after, loose
 
 
