@@ -250,14 +250,14 @@ _UNITS = {
 }
 _UNIT_WORD = r"(?i:sections?|sec\.?|s\.|articles?|art\.?|rules?|clauses?|regulations?|reg\.?|paragraphs?|para\.?|chapters?|part|schedule)"
 _UNIT_NUMBER = (
-    r"(?:\d+(?:-?[A-Za-z](?![A-Za-z\d]))?(?:\([A-Za-z0-9]{1,4}\))*"
+    r"(?:\d+(?:\.\d+)*(?:(?:-?[A-Za-z]|-?[A-Z]{2,3})(?![A-Za-z\d]))?(?:\([A-Za-z0-9]{1,4}\))*"
     r"|\([A-Za-z0-9]{1,4}\)"
     r"|(?-i:[IVXLC]+)(?![A-Za-z\d]))"
 )
 _UNIT_REF = re.compile(rf"(?<![\w'’./-])(?P<unit>{_UNIT_WORD})\s*(?P<number>{_UNIT_NUMBER})(?![\w])")
 _INSTRUMENT = re.compile(
     r"(?<![\w'’./-])(?P<kind>(?i:notification|circular|order))\s+(?:(?i:no)\.?\s*)?"
-    r"(?P<number>\d{1,6}/\d{2,4})(?![\w/])"
+    r"(?P<number>\d{1,6}/\d{2,4}(?:-\d{2,4})?)(?![\w/])"
 )
 _ACT = re.compile(r"(?<![\w-])Act,?\s+(?P<year>(?:18|19|20)\d{2})(?!\d)")
 _URL = re.compile(r"(?<![\w.@/-])(?:https?://|www\.)[^\s<>\"'“”]+", re.IGNORECASE)

@@ -300,3 +300,27 @@ def test_halves_and_quarters_still_read(text, value):
 def test_a_calendar_year_is_valued_from_january_to_december():
     (m,) = periods("for calendar year 2026 only")
     assert m.text == "calendar year 2026" and m.value == "2026-01-01/2026-12-31"
+
+
+@pytest.mark.parametrize(
+    "text, text_found, value",
+    [
+        ("See Section 3.2 above", "Section 3.2", "section 3.2"),
+        ("Clause 4.2 applies", "Clause 4.2", "clause 4.2"),
+        ("under para 3.2.1 of", "para 3.2.1", "paragraph 3.2.1"),
+        ("section 80-IA applies", "section 80-IA", "section 80-IA"),
+        ("section 80IA(1) applies", "section 80IA(1)", "section 80IA(1)"),
+        ("Circular No. 3/2026-27 says", "Circular No. 3/2026-27", "circular 3/2026-27"),
+        ("Notification 12/2026 says", "Notification 12/2026", "notification 12/2026"),
+        ("section 3 and section 4(1)", "section 3", "section 3"),
+    ],
+)
+def test_dotted_and_hyphenated_unit_numbers_are_kept_whole(text, text_found, value):
+    found = references(text)
+    assert (found[0].text, found[0].value) == (text_found, value)
+
+
+@pytest.mark.parametrize("text", ["as in section 3.", "as in section 3. Next", "see section 3.2."])
+def test_a_full_stop_after_a_unit_number_is_not_part_of_it(text):
+    (m,) = references(text)
+    assert not m.text.endswith(".")
