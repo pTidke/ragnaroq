@@ -230,7 +230,13 @@ def wide_starts(paras: list[Para], limit: int, top: int) -> frozenset[tuple[int,
 
 
 def cuts(
-    para: Para, max_chars: int, *, least: int = 0, room: int | None = None, wide: int | None = None
+    para: Para,
+    max_chars: int,
+    *,
+    least: int = 0,
+    room: int | None = None,
+    wide: int | None = None,
+    repeat: bool = True,
 ) -> list[tuple[int, int, bool]] | None:
     """`para.text` cut between sentences into `(start, end, long)` ranges without their outer
     whitespace, each starting with the last sentence of the one before (`pack`); a sentence that holds
@@ -239,7 +245,8 @@ def cuts(
     at most `room` characters, for what goes in front of it; None when its first sentence does not
     fit there. With `wide`, a sentence over `max_chars` that `wide` would keep whole is a cut of its
     own, not split by words: `max_chars` is the room a cut leaves for text put in front of it, `wide`
-    the limit where that text is left off."""
+    the limit where that text is left off. With `room` and not `repeat`, the cut after the first does
+    not begin with the first's last sentence."""
     text = para.text
     ranges = sentences(text, para.breaks)
     if not ranges:
@@ -259,14 +266,17 @@ def cuts(
         found, lead = [head], max_chars - room
         last = next(i for i, (_, stop) in enumerate(ranges) if stop == head.end)
         if last + 1 < len(ranges):
+            begin = last if repeat else last + 1
             rest = pack(
                 text,
-                ranges[last:],
+                ranges[begin:],
                 max_chars,
-                protected=frozenset(i - last for i in protected if i >= last),
-                alone=frozenset(i - last for i in alone if i >= last),
+                protected=frozenset(i - begin for i in protected if i >= begin),
+                alone=frozenset(i - begin for i in alone if i >= begin),
             )
-            if rest[0] == Cut(*ranges[last], False):  # only the repeated sentence: it and the next do not fit
+            if repeat and rest[0] == Cut(
+                *ranges[last], False
+            ):  # only the repeated sentence: it and the next do not fit
                 rest = rest[1:]
             found += rest
     found = _rebalanced(text, ranges, protected, found, max_chars, least, lead)
@@ -324,6 +334,13 @@ def split_paragraph(
     found = None
     if lead > 0 and limit - lead > 0:
         found = cuts(para, limit, least=context.min_chars, room=limit - lead, wide=wide)
+    if found is None and lead > 0 and limit - lead > 0:
+        # the first sentence does not fit beside what leads: the first piece is that sentence alone (it
+        # runs over by it), the others are cut as usual, not stretched to the room of a later piece
+        ranges = sentences(para.text, para.breaks)
+        width = len(para.text[ranges[0][0] : ranges[0][1]].rstrip()) if ranges else 0
+        if 0 < width <= limit:
+            found = cuts(para, limit, least=context.min_chars, room=width, wide=wide, repeat=False)
     if found is None:
         found = cuts(para, limit, least=context.min_chars, wide=wide)
     return _cut_pieces(context, para, found or [], parent)

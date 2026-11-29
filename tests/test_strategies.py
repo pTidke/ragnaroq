@@ -1070,6 +1070,37 @@ def test_the_room_on_a_later_piece_counts_only_the_anchor_repeated_on_it():
     assert counts[0] == 2 and all(count == 3 for count in counts[1:-1])
 
 
+def test_a_first_sentence_too_wide_beside_the_carried_headings_overruns_by_that_sentence_only():
+    carried = (
+        "#### H435 payer refund audit income\n\n### H327 penalty refund notice return period relief\n\n"
+        "#### H977 period notice\n\n"
+    )
+    first = "Aa " + " ".join(["tax"] * 27) + "."
+    second = "Bb " + " ".join(["tax"] * 4) + "."
+    third = "Cc " + " ".join(["tax"] * 4) + "."
+    document = md(carried + " ".join([first, second, third]))
+    chunks = chunks_of(document, "sections", max_chars=200, min_chars=0)
+    heads = "H435 payer refund audit income\n\nH327 penalty refund notice return period relief\n\nH977 period notice"
+    # the first piece is the carried headings and the first sentence, and nothing else
+    assert chunks[0]["text"] == heads + "\n\n" + first
+    assert len(chunks) >= 2
+    for chunk in chunks[1:]:
+        assert chunk["metadata"]["chars"] <= 200
+        assert chunk["text"].startswith("H977 period notice\n\n")
+    rest = " ".join(c["text"] for c in chunks[1:])
+    assert second in rest and third in rest and first not in rest
+    assert_clean(chunks[1:], document, 200)
+
+    # five 205-character sentences under three carried headings, max 300: the same shape
+    chunks = chunks_of(md(PART_II + SENTENCES_OF_205), "sections", max_chars=300, min_chars=0)
+    assert chunks[0]["text"].count("Sentence ") == 1
+    assert chunks[0]["text"].endswith("end.") and chunks[0]["text"].count("end.") == 1
+    for chunk in chunks[1:]:
+        assert chunk["metadata"]["chars"] <= 300
+        assert chunk["text"].startswith("3.1 Returns\n\nSentence ")
+        assert chunk["text"].count("Sentence ") == 1
+
+
 def test_a_unit_of_question_then_table_pairs_is_chunked_in_linear_time(monkeypatch):
     import time
 
