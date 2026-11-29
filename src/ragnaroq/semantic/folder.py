@@ -6,6 +6,7 @@ run. Links are found by lookup (a dict of the paths, one of the base names, one 
 references in titles), so the time is linear in the files and their mentions."""
 
 from collections import defaultdict
+from heapq import nsmallest
 from typing import Literal
 
 from pydantic import ConfigDict, Field
@@ -65,6 +66,19 @@ class PlanEntry(Model):
     filters: list[str]
 
 
+LINK_TARGET_LIMIT = 5  # a name held by more files links to this many, the nearest directories first
+
+
+def _nearness(source: str, target: str) -> tuple[int, str]:
+    """Sort key: the target sharing the longest directory prefix with `source` first, then by path."""
+    near = 0
+    for mine, theirs in zip(source.split("/")[:-1], target.split("/")[:-1], strict=False):
+        if mine != theirs:
+            break
+        near += 1
+    return (-near, target)
+
+
 def _is_instrument(value: str) -> bool:
     """A normalised reference to a numbered instrument: `circular 7/2026`, or an Act with its year
     (`income-tax act, 1961`). A unit (`section 3`) or a web address is not one."""
@@ -114,6 +128,7 @@ def folder_metadata(
 
     for document in documents:
         files: list[Grounded] = []
+        capped: set[str] = set()
         for mention in mentions.get(document.path, ()):
             name = mention.text
             targets = set(by_base.get(name, ()))
@@ -122,8 +137,12 @@ def folder_metadata(
             targets.discard(document.path)
             if not targets:
                 continue
-            ordered = sorted(targets)
-            files.append(mention.model_copy(update={"value": ordered[0] if len(ordered) == 1 else ""}))
+            if len(targets) > LINK_TARGET_LIMIT:
+                capped.add(name)
+            ordered = nsmallest(
+                LINK_TARGET_LIMIT, targets, key=lambda target: _nearness(document.path, target)
+            )
+            files.append(mention.model_copy(update={"value": ordered[0] if len(targets) == 1 else ""}))
             for target in ordered:
                 link(document.path, target, mention)
         for reference in document.references:
@@ -132,6 +151,15 @@ def folder_metadata(
                     if target != document.path:
                         link(document.path, target, reference)
         flags = list(document.flags)
+        if capped:
+            flags.append(
+                Flag(
+                    rule="metadata.link-limit",
+                    severity="review",
+                    message=f"{len(capped)} names match more than {LINK_TARGET_LIMIT} files; "
+                    f"each links to the {LINK_TARGET_LIMIT} nearest.",
+                )
+            )
         if len(files) > DOC_LIST_LIMIT:
             flags.append(
                 Flag(

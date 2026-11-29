@@ -737,7 +737,9 @@ def _carry(
     """The last run's entry, if this file need not be read again: same bytes, same reading key
     (or, for a 0.3 entry, the key 0.3 made of the same settings: `legacy`), and its output is still
     there, is the output of those bytes, and is what the manifest says. The entry returned holds the
-    reading key of this run; its chunking key is the last run's, for the caller to compare."""
+    reading key of this run; its chunking key is the last run's, for the caller to compare. A folder
+    that an interrupted run re-chunked (its `entry.json` agrees with its own chunks, whatever the
+    chunking key) is carried as it stands, to be re-chunked again if need be: the file is not read again."""
     keys = {settings, legacy} - {""}
     if old is None or old.status == "skipped" or old.sha256 != sha or old.settings not in keys:
         return None
@@ -760,11 +762,21 @@ def _carry(
         return None
     finally:
         os.close(folder)
-    if ids is None or ids != old.chunk_ids:
+    if ids is None:
         return None
-    if (stored.path, stored.sha256, stored.settings) != (found.path, sha, old.settings):
+    if (stored.path, stored.sha256) != (found.path, sha):
         return None
-    carried = old.model_copy(deep=True)
+    if ids == old.chunk_ids and stored.settings == old.settings:
+        carried = old.model_copy(deep=True)
+    elif (
+        stored.settings in keys
+        and stored.file_id == old.file_id
+        and stored.status == old.status
+        and ids == stored.chunk_ids
+    ):  # installed by a run that was interrupted before it wrote the manifest
+        carried = stored.model_copy(deep=True)
+    else:
+        return None
     carried.settings = settings
     return carried
 
@@ -1151,11 +1163,12 @@ def _run(
             )
             if previous and not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
                 legacy = _hash_0_3(settings, config, previous.format)
+            chunking = _chunking_key(config, override)
             carried = None if fresh else _carry(held, previous, found, sha, recorded, config, legacy)
             entry = None
             if carried is not None:
                 try:
-                    if carried.chunking != _chunking_key(config, override):
+                    if carried.chunking != chunking:
                         carried = _rechunk(held, carried, override, config)
                     entry = settled(carried, required=True)
                 except Exception:  # its stored output cannot be used: the file is read again

@@ -2032,3 +2032,72 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
     data = json.loads(first["metadata.json"])
     assert [d["path"] for d in data["documents"]] == sorted(d["path"] for d in data["documents"])
     assert set(data) == {"schema_version", "catalogue", "documents", "links", "glossary"}
+
+
+# ---------------------------------------------------------------- fix round 1 (task 16)
+
+
+def an_interrupt_after_installing(monkeypatch, paths):
+    """Make `_rechunk` raise KeyboardInterrupt once the file in `paths` has been installed."""
+    real = folder._rechunk
+
+    def interrupted(held, entry, override, config):
+        renewed = real(held, entry, override, config)
+        if entry.path in paths:
+            raise KeyboardInterrupt
+        return renewed
+
+    monkeypatch.setattr(folder, "_rechunk", interrupted)
+    return real
+
+
+def test_an_interrupted_rechunk_costs_no_reading_on_the_next_run(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    run(root)
+    config = replace(Config(), chunk_chars=600)
+    real = an_interrupt_after_installing(monkeypatch, {"manual.md"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, config)  # essay.md was installed first, then manual.md, then the interrupt
+    monkeypatch.setattr(folder, "_rechunk", real)
+    reads = count_reads(monkeypatch)
+    report = run(root, config)
+    assert reads.paths == []  # the installed files are not read again
+    key = folder._chunking_key(config, None)
+    assert {e.chunking for e in report.manifest.files} == {key}
+    assert {c["id"] for c in chunks_of(root)} == {i for e in report.manifest.files for i in e.chunk_ids}
+    assert not (root / STATE / "tmp").exists()
+
+
+def test_an_interrupted_0_3_upgrade_reads_no_pdf_on_the_next_run(tmp_path, monkeypatch):
+    root = a_0_3_folder(tmp_path)
+    real = an_interrupt_after_installing(monkeypatch, {"circular.pdf"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root)
+    monkeypatch.setattr(folder, "_rechunk", real)
+    reads = count_reads(monkeypatch)
+    report = run(root)
+    assert "circular.pdf" not in reads.paths and "broken.pdf" not in reads.paths
+    found = entries(report)
+    assert found["circular.pdf"].chunk_ids and found["broken.pdf"].status == "failed"
+    assert {c["id"] for c in chunks_of(root)} == {i for e in found.values() for i in e.chunk_ids}
+
+
+def test_a_name_held_by_many_files_makes_a_bounded_number_of_links(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    for i in range(40):
+        (root / f"pkg{i}").mkdir()
+        small(
+            root / f"pkg{i}", **{"README.md": f"# Package {i}\n\nSee README.md for details of package {i}.\n"}
+        )
+    run(root)
+    data = master(root)
+    per_source = {}
+    for found in data["links"]:
+        per_source[found["from"]] = per_source.get(found["from"], 0) + 1
+    assert per_source and max(per_source.values()) <= 5
+    assert len(data["links"]) <= 5 * 40
+    flagged = [d for d in data["documents"] if any(f["rule"] == "metadata.link-limit" for f in d["flags"])]
+    assert len(flagged) == 40
