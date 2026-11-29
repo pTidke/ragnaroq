@@ -78,7 +78,7 @@ class Terms:
 def _summaries(context: StrategyContext, made: list[Piece]) -> dict[int, list[Piece]]:
     """The summary piece of each table that has a piece, by the index of the last piece that holds the table
     (the summary follows it): in every strategy, `single` too, where the table is part of the one piece. A
-    table of cells in more than one script has one summary for each script (`split_unit`), each of its lines."""
+    table of cells in more than one script has one summary, as it is one chunk."""
     last: dict[int, int] = {}
     for i, piece in enumerate(made):
         if piece.kind in ("table", "text"):
@@ -98,29 +98,23 @@ def _summaries(context: StrategyContext, made: list[Piece]) -> dict[int, list[Pi
         if not kept:
             continue
         at = last[id(para)]
-        whole = Unit("table", para.page, kept, para.table)
-        subs = split_unit(whole) if len(unit_keys(whole)) > 1 else [("", whole)]
         count = (len(layout(para.table)[0]) - 1) if para.table.cells else max(para.table.rows - 1, 0)
-        for key, sub in subs:
-            table = sub.table if key else para.table
-            text = summary_text(
-                context.caption(para), table or para.table, citation(sub.lines), context.max_chars, count
+        text = summary_text(context.caption(para), para.table, citation(kept), context.max_chars, count)
+        found[at] = [
+            Piece(
+                "summary",
+                [(para, 0, len(para.text))],
+                text,
+                embedding(context.document, para.heading_path, text),
+                made[at].parent,
+                made[at].parent_cite,
+                para.heading_path,
+                rules=sorted({flag.rule for flag in para.table.flags}),
+                units=[Unit("table", para.page, kept)],
+                what_prefix="summary:",
+                what_key=para.table.id,
             )
-            found.setdefault(at, []).append(
-                Piece(
-                    "summary",
-                    [(para, 0, len(para.text))],
-                    text,
-                    embedding(context.document, para.heading_path, text),
-                    made[at].parent,
-                    made[at].parent_cite,
-                    para.heading_path,
-                    rules=sorted({flag.rule for flag in para.table.flags}),
-                    units=[Unit("table", para.page, sub.lines)],
-                    what_prefix="summary:",
-                    what_key=f"{para.table.id}|{key}" if len(subs) > 1 else para.table.id,
-                )
-            )
+        ]
     return found
 
 

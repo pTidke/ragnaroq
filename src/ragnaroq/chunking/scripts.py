@@ -6,19 +6,20 @@ English word in it is a Hindi line and a sentence is not cut for it. `Para.break
 the script changes, so no sentence, and no overlap sentence, runs over two scripts. Here, after the strategy,
 each piece is cut into runs of one script. A run that only repeats what the piece before it holds (the overlap
 sentence, when it is in another script than the rest of its piece) is left out, so that no chunk repeats
-another. A table whose cells are in two scripts is cut into one table piece for each script (`split_unit`),
-each holding the cells and the lines of its script.
+another. A table is never cut by script: a table of cells in two scripts is one table piece (it names both
+scripts), as is a PDF table, so a header stays with its cells; it is only kept apart from the text around it.
+A heading that is alone in a run of its own script leads the run after it (R22 wins over the script cut, the
+chunk then names both scripts), or trails the one before it when nothing follows.
 """
 
 from bisect import bisect_right
 from dataclasses import dataclass, replace
 
 from ..export import Unit
-from ..model import Cell
 from ..semantic.paragraphs import Para
-from ..structure import dominant_script, line_script
-from .pieces import BETWEEN_PARAGRAPHS, Piece, StrategyContext, embedding, joined
-from .tables import headers, labelled
+from ..structure import line_script
+from .pieces import Piece, StrategyContext, embedding, joined
+from .tables import labelled
 
 Part = tuple[Para, int, int]
 
@@ -55,31 +56,20 @@ def _attached(keys: list[str | None], first: str) -> list[str]:
 
 
 def split_unit(unit: Unit) -> list[tuple[str, Unit]]:
-    """A unit (a table, a row of cells) of more than one script as one unit for each script of the lines it
-    holds, in the order they first appear: its lines of that script (a line with no script goes with the
-    line before it), the header lines it shows of that script, and, for a table, a copy of the table with the
-    cells of that script (a cell with no script goes with the cell before it, in reading order). What
-    a unit shows of a script that none of its own lines is in is left out."""
+    """A unit of lines (a definition's row of cells) of more than one script as one unit for each script of
+    the lines it holds, in the order they first appear: its lines of that script (a line with no script goes
+    with the line before it) and the header lines it shows of that script. What a unit shows of a script that
+    none of its own lines is in is left out. A table is never cut here (it is one piece, see `_cut`)."""
     own = [line_script(line) for line in unit.lines]
     order = list(dict.fromkeys(key for key in own if key)) or unit_keys(unit)[:1]
     first = order[0]
     held = _attached(own, first)
     shown = _attached([line_script(line) for line in unit.context], first)
-    cells: dict[str, list[Cell]] = {key: [] for key in order}
-    if unit.table is not None:
-        current = first
-        for cell in sorted(unit.table.cells, key=lambda cell: (cell.row, cell.column)):
-            current = dominant_script(cell.text or "") or current
-            if current in cells:
-                cells[current].append(cell)
     made = []
     for key in order:
         lines = [line for line, at in zip(unit.lines, held, strict=True) if at == key]
         context = [line for line, at in zip(unit.context, shown, strict=True) if at == key]
-        table = None
-        if unit.table is not None and cells[key]:
-            table = unit.table.model_copy(update={"cells": cells[key]})
-        made.append((key, Unit(unit.kind, unit.page, lines, table, unit.figure, context)))
+        made.append((key, Unit(unit.kind, unit.page, lines, unit.table, unit.figure, context)))
     return made
 
 
@@ -200,47 +190,24 @@ def _texts(piece: Piece, runs: list[Run]) -> tuple[list[str], list[int] | None]:
 # --- the pieces of a cut piece -------------------------------------------------------------------------------
 
 
-def _table_piece(context: StrategyContext, piece: Piece, para: Para, key_unit: Unit, names=None) -> Piece:
-    """A table piece for one unit of a table: its Markdown grid as text, its labelled cells to embed."""
-    body = (
-        labelled(context.caption(para), key_unit.table, key_unit.text, names)
-        if key_unit.table
-        else key_unit.text
-    )
-    return replace(
-        piece,
-        kind="table",
-        parts=[(para, 0, len(para.text))],
-        text=key_unit.text,
-        embedding_text=embedding(context.document, piece.heading_path, body),
-        units=[key_unit],
-        embed_body=body,
-        part_of=None,
-    )
-
-
-def _joined_to(context: StrategyContext, lead: Piece | None, piece: Piece, tail: Piece | None) -> Piece:
-    """A table piece with a text piece of its script in front of it (a heading) and one after it."""
-    text, body, parts = piece.text, piece.embed_body, piece.parts
-    rules = set(piece.rules)
-    if lead is not None:
-        text = lead.text + BETWEEN_PARAGRAPHS + text
-        body = lead.text + BETWEEN_PARAGRAPHS + body
-        parts = [*lead.parts, *parts]
-        rules |= set(lead.rules)
-    if tail is not None:
-        text = text + BETWEEN_PARAGRAPHS + tail.text
-        body = body + BETWEEN_PARAGRAPHS + tail.text
-        parts = [*parts, *tail.parts]
-        rules |= set(tail.rules)
-    return replace(
-        piece,
-        parts=parts,
-        text=text,
-        embedding_text=embedding(context.document, piece.heading_path, body),
-        embed_body=body,
-        rules=sorted(rules),
-    )
+def _lead_headings(runs: list[Run]) -> list[Run]:
+    """The runs with each run of headings only joined to the run after it (R22: a heading is not a chunk
+    alone, whatever its script), or to the one before it when none follows. The merged run keeps the script
+    and the table mark of the run that holds the body."""
+    out: list[Run] = []
+    carry: list[Part] = []
+    for run in runs:
+        if all(para.kind == "heading" for para, _, _ in run.parts):
+            carry += run.parts
+            continue
+        out.append(Run([*carry, *run.parts], run.key, run.table))
+        carry = []
+    if carry:
+        if out:
+            out[-1] = Run([*out[-1].parts, *carry], out[-1].key, out[-1].table)
+        else:
+            out = [Run(carry)]
+    return out
 
 
 def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tuple[list[Piece], bool] | None:
@@ -255,12 +222,17 @@ def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tupl
         if para.table is not None and para.table.id in units
     }
     runs = script_runs(piece.parts, tables)
-    if len(runs) < 2 and not runs[0].table:
+    if len(runs) < 2:
         return None
+    count = len(runs)
     if previous is not None:
         held = _held(previous)
         while len(runs) > 1 and not runs[0].table and _inside(runs[0].parts, held):
             runs.pop(0)  # the overlap sentence, in a script of its own: the piece before holds it
+    popped = count != len(runs)
+    runs = _lead_headings(runs)
+    if len(runs) < 2 and not popped:
+        return None  # only a heading in another script: it leads the piece, which stays as it is
     texts, records = _texts(piece, runs)
     first_text = next((n for n, run in enumerate(runs) if not run.table), 0)
     assigned: dict[int, list[Unit]] = {n: [] for n in range(len(runs))}
@@ -268,16 +240,7 @@ def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tupl
         n = next((n for n, run in enumerate(runs) if _in_run(unit, run)), first_text)
         assigned[n].append(unit)
     made: list[list[Piece]] = []
-    scripts: list[list[str]] = []
     for n, (run, text) in enumerate(zip(runs, texts, strict=True)):
-        if run.table:
-            para = run.parts[0][0]
-            whole = units[para.table.id]
-            subs = split_unit(whole)
-            names = headers(whole.table)
-            made.append([_table_piece(context, piece, para, sub, names) for _, sub in subs])
-            scripts.append([key for key, _ in subs])
-            continue
         own = [para for para, _, _ in run.parts if para.table is not None]
         body = ""
         if own and piece.embed_body:  # a table piece's text to embed labels its cells
@@ -299,19 +262,6 @@ def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tupl
                 )
             ]
         )
-        scripts.append([])
-    # a heading before a table, or text after it, in one of the table's scripts, joins that table piece
-    for n, run in enumerate(runs):
-        if not run.table:
-            continue
-        before = n > 0 and not runs[n - 1].table and made[n - 1]
-        after = n + 1 < len(runs) and not runs[n + 1].table and made[n + 1]
-        if before and (i := _slot(scripts[n], runs[n - 1].key)) is not None:
-            made[n][i] = _joined_to(context, made[n - 1][0], made[n][i], None)
-            made[n - 1] = []
-        if after and (i := _slot(scripts[n], runs[n + 1].key)) is not None:
-            made[n][i] = _joined_to(context, None, made[n][i], made[n + 1][0])
-            made[n + 1] = []
     if records is not None and piece.part_of is None:
         # several records joined into one piece (`join_small`): each is a unit of its own, counted alone
         count = {record: records.count(record) for record in set(records)}
@@ -324,11 +274,6 @@ def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tupl
                 made[n] = [replace(made[n][0], part_of=(seen[record], count[record]))]
         return [one for group in made for one in group], True
     return [one for group in made for one in group], False
-
-
-def _slot(keys: list[str], key: str | None) -> int | None:
-    """The first of a table's scripts that is the text's, or the first when the text has none; None otherwise."""
-    return keys.index(key) if key in keys else (0 if key is None else None)
 
 
 def _in_run(unit: Unit, run: Run) -> bool:

@@ -1946,34 +1946,32 @@ def test_random_bilingual_paragraphs_never_repeat_a_chunk_fix1_4(max_chars):
         assert all("+" not in c["metadata"]["scripts"] for c in chunks), seed
 
 
-def test_a_table_with_two_scripts_is_cut_by_script_in_every_strategy_fix1_2():
+def test_a_table_with_two_scripts_is_one_chunk_in_every_strategy_fix1_2():
+    # changed in fix round 2: a table is never cut by script, so its header stays with its cells
     text = (
         "# Notice\n\nSome English words here.\n\nसमिति ने बैठक की।\n\n"
         "| Name | नाम |\n| --- | --- |\n| Ram | राम |\n| Sita | सीता |\n"
     )
     for strategy in sorted(STRATEGIES):
         chunks = chunks_of_md(text, strategy, summaries=True)
-        assert_no_repeated_chunks(
-            chunks, lines=False
-        )  # a Markdown row is one line, its two scripts two chunks
-        assert all("+" not in c["metadata"]["scripts"] for c in chunks), strategy
+        assert_no_repeated_chunks(chunks, lines=False)
         for kind in ("table", "summary"):
-            found = {c["metadata"]["scripts"] for c in chunks if c["metadata"]["kind"] == kind}
-            assert found == {"Latn", "Deva"}, (strategy, kind, found)
-        body = "".join(c["text"] for c in chunks if c["metadata"]["kind"] == "table")
-        assert all(word in body for word in ("Name", "नाम", "Ram", "राम", "Sita", "सीता"))
-        parents = {
-            c["metadata"]["parent_id"] for c in chunks if c["metadata"]["kind"] in ("table", "summary")
-        }
-        assert len(parents) <= 2
+            found = [c["metadata"]["scripts"] for c in chunks if c["metadata"]["kind"] == kind]
+            assert found in (["Deva+Latn"], []), (strategy, kind, found)
+        tables = of_kind(chunks, "table")
+        assert len(of_kind(chunks, "summary")) == 1
+        if tables:
+            assert tables[0]["text"].endswith(
+                "| Name | नाम |\n| --- | --- |\n| Ram | राम |\n| Sita | सीता |"
+            ), strategy
 
 
 def test_a_bilingual_table_keeps_its_header_names_in_the_embedding_text_fix1_2():
     text = "| Name | नाम |\n| --- | --- |\n| Ram | राम |\n| Sita | सीता |\n\nMore text after the table here."
     chunks = chunks_of_md(text, "table-rows")
-    deva = next(c for c in chunks if c["metadata"]["kind"] == "table" and c["metadata"]["scripts"] == "Deva")
-    assert "राम" in deva["text"] and "Ram" not in deva["text"]
-    assert "› नाम: राम" in deva["embedding_text"]
+    (table,) = of_kind(chunks, "table")
+    assert "राम" in table["text"] and "Ram" in table["text"]
+    assert "› नाम: राम" in table["embedding_text"] and "› Name: Ram" in table["embedding_text"]
 
 
 def test_a_definition_over_two_scripts_is_cut_by_script_fix1_2():
@@ -1992,7 +1990,8 @@ def test_a_definition_over_two_scripts_is_cut_by_script_fix1_2():
     assert_no_repeated_chunks(chunks, lines=False)
     table = "| Term | Definition |\n| --- | --- |\n| Assessee | करदाता वह व्यक्ति है |\n| Fee | the sum due |\n"
     chunks = chunks_of_md("# Terms\n\n" + table, "table-rows", summaries=True)
-    assert all("+" not in c["metadata"]["scripts"] for c in chunks)
+    # (the table and its summary are whole, naming both scripts; the definitions are cut)
+    assert all("+" not in c["metadata"]["scripts"] for c in of_kind(chunks, "definition"))
     definitions = [c for c in chunks if c["metadata"]["kind"] == "definition"]
     assert [c["metadata"]["scripts"] for c in definitions] == ["Latn", "Deva", "Latn"]
     assert [c["metadata"]["terms"] for c in definitions] == [["Assessee"], ["Assessee"], ["Fee"]]
@@ -2086,3 +2085,113 @@ def test_single_gives_each_table_a_summary_chunk_fix1_10(name):
     assert kinds.count("summary") == 1 and kinds[0] in ("table", "text")
     assert chunks[-1]["metadata"]["kind"] == "summary"
     assert chunks[-1]["metadata"]["parent_id"] == chunks[0]["metadata"]["parent_id"]
+
+
+# --- fix round 2 ---------------------------------------------------------------------------------------------
+
+
+def tables_and_summaries(chunks):
+    return of_kind(chunks, "table"), of_kind(chunks, "summary")
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+def test_a_bilingual_table_with_a_numeric_column_is_one_table_chunk_fix2_1(strategy):
+    text = "# T\n\n| Name | नाम | Amount |\n| --- | --- | --- |\n| Ram | राम | 100 |\n| Sita | सीता | 200 |\n"
+    chunks = chunks_of_md(text, strategy, summaries=True)
+    tables, summaries = tables_and_summaries(chunks)
+    (table,) = tables or [c for c in chunks if c["metadata"]["kind"] == "text"]  # `single`: one whole chunk
+    assert table["metadata"]["scripts"] == "Deva+Latn"
+    assert table["text"].endswith(
+        "| Name | नाम | Amount |\n| --- | --- | --- |\n| Ram | राम | 100 |\n| Sita | सीता | 200 |"
+    )
+    (summary,) = summaries
+    assert "columns Name, नाम, Amount" in summary["text"] and "column 3" not in summary["text"]
+
+
+def test_headers_in_one_script_over_data_in_another_stay_one_chunk_fix2_2():
+    text = (
+        "# T\n\n| Name | City | Amount |\n| --- | --- | --- |\n| राम | दिल्ली | 100 |\n| सीता | मुंबई | 200 |\n"
+    )
+    tables, summaries = tables_and_summaries(chunks_of_md(text, "table-rows", summaries=True))
+    (table,) = tables
+    assert "| Name | City | Amount |" in table["text"] and "| सीता | मुंबई | 200 |" in table["text"]
+    (summary,) = summaries
+    assert "columns Name, City, Amount" in summary["text"]
+    text = "# T\n\n| A | B | C |\n| --- | --- | --- |\n| Ram | Delhi | 1 |\n| Sita | मुंबई | 200 |\n| Gita | Pune | 3 |\n"
+    tables, _ = tables_and_summaries(chunks_of_md(text, "table-rows", summaries=True))
+    (table,) = tables
+    assert "| Sita | मुंबई | 200 |" in table["text"]
+
+
+def test_a_heading_of_another_script_leads_its_section_instead_of_standing_alone_fix2_3():
+    text = "# Notice\n\nसमिति ने बैठक की।\n\n## Rules\n\nयह नियम सभी पर लागू होता है।\n"
+    chunks = chunks_of_md(text, "sections")
+    assert [c["text"] for c in chunks] == [
+        "Notice\n\nसमिति ने बैठक की।",
+        "Rules\n\nयह नियम सभी पर लागू होता है।",
+    ]
+    assert {c["metadata"]["scripts"] for c in chunks} == {"Deva+Latn"}
+    # a heading with a body of its own script and a script change after it still cuts there
+    text = "# Notice\n\nThe committee met.\n\nसमिति ने बैठक की।\n"
+    assert [c["metadata"]["scripts"] for c in chunks_of_md(text, "sections")] == ["Latn", "Deva"]
+
+
+def test_a_hindi_slide_title_over_an_english_body_is_not_a_chunk_alone_fix2_3():
+    pptx = pytest.importorskip("pptx")
+    import io
+
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "वार्षिक योजना"
+    slide.placeholders[1].text = "The plan covers the whole year and every office of the department."
+    buffer = io.BytesIO()
+    deck.save(buffer)
+    document = read_bytes(buffer.getvalue(), "t.pptx", Config(), engines=[]).document
+    chunks = chunks_of(document, "slides")
+    assert len(chunks) == 1 and chunks[0]["text"].startswith("वार्षिक योजना")
+
+
+@pytest.mark.parametrize("strategy", ["table-rows", "sentences", "sections", "records"])
+@pytest.mark.parametrize("max_chars", [200, 1200])
+def test_no_cell_of_a_bilingual_table_is_lost_fix2_6(strategy, max_chars):
+    for header, row in (("ID,नाम", "{i},Alpha{i}"), ("Item,दर", "{i},{j}")):
+        csv = header + "\n" + "\n".join(row.format(i=i, j=i * 3) for i in range(400)) + "\n"
+        document = read_bytes(csv.encode(), "a.csv", Config(), engines=[]).document
+        choice = choose(describe(document), Config(), Override("*", strategy, max_chars, None))
+        chunks = to_chunks(document, Config(), path="a.csv", choice=choice)
+        body = " ".join(c["text"] for c in of_kind(chunks, "table"))
+        found = {m.group(1) for m in re.finditer(r"^\| (\d+) \|", body, re.M)}
+        assert {str(i) for i in range(400)} <= found, (strategy, max_chars, header)
+
+
+def test_a_numeric_table_with_a_bilingual_header_is_one_table_chunk_fix2_7():
+    csv = "Year,वर्ष\n2024,2024\n2025,2025\n"
+    document = read_bytes(csv.encode(), "rates.csv", Config(), engines=[]).document
+    tables, summaries = tables_and_summaries(chunks_of(document, "table-rows", summaries=True))
+    (table,) = tables
+    assert table["text"] == "| Year | वर्ष |\n| --- | --- |\n| 2024 | 2024 |\n| 2025 | 2025 |"
+    assert len(summaries) == 1
+    csv = "Item,दर\n" + "\n".join(f"{i},{i}" for i in range(1, 61)) + "\n"
+    document = read_bytes(csv.encode(), "rates.csv", Config(), engines=[]).document
+    tables, summaries = tables_and_summaries(chunks_of(document, "table-rows", summaries=True))
+    assert all("| Item | दर |" in t["text"] for t in tables) and len(summaries) == 1
+
+
+@pytest.mark.parametrize("strategy", ["table-rows", "sentences"])
+def test_a_pdf_table_in_two_scripts_is_one_chunk_with_one_summary_fix2_8(strategy):
+    from ragnaroq.structure import scripts_of
+
+    document = pdf_table_document()
+    page = document.pages[0]
+    header = ["Name", "दर", "No"]
+    for line, cell in zip(page.lines, page.tables[0].cells, strict=True):
+        text = (
+            header[cell.column]
+            if cell.row == 0
+            else [f"Item {cell.row}", f"आय {cell.row}", str(cell.row)][cell.column]
+        )
+        line.text = line.raw = cell.text = text
+        line.scripts = scripts_of(text)
+    tables, summaries = tables_and_summaries(chunks_of(document, strategy, summaries=True))
+    assert len(tables) == 1 and len(summaries) == 1
+    assert summaries[0]["text"].startswith("t.pdf: 40 rows; columns Name, दर, No; range ")
