@@ -143,7 +143,7 @@ def summary_text(caption: str, table: Table, cited: str, limit: int, rows: int |
     names = headers(table)
     heads = [names.get(column) or f"column {column + 1}" for column in sorted(columns)]
     count = rows if rows is not None else (len(shown) - 1) if table.cells else max(table.rows - 1, 0)
-    first, last = f"{caption}: {count} rows; columns ", f"; range {cited}"
+    first, last = f"{caption}: {count} {'row' if count == 1 else 'rows'}; columns ", f"; range {cited}"
     text = first + ", ".join(heads) + last
     if len(text) <= limit:
         return text

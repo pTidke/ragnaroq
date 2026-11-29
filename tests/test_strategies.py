@@ -2195,3 +2195,230 @@ def test_a_pdf_table_in_two_scripts_is_one_chunk_with_one_summary_fix2_8(strateg
     tables, summaries = tables_and_summaries(chunks_of(document, strategy, summaries=True))
     assert len(tables) == 1 and len(summaries) == 1
     assert summaries[0]["text"].startswith("t.pdf: 40 rows; columns Name, दर, No; range ")
+
+
+# --- fix round 3 ---------------------------------------------------------------------------------------------
+
+LIMITS = [(None, None), (300, 100), (200, 0)]
+
+
+def rows_markdown(count=40, head="| name | value |"):
+    rows = "\n".join(f"| item{i:02d} | value{i:02d} |" for i in range(count))
+    return f"{head}\n|---|---|\n{rows}\n"
+
+
+def all_text(chunks):
+    return "\n".join(c["text"] for c in chunks)
+
+
+def test_a_table_group_is_not_taken_for_the_overlap_sentence_fix3_c():
+    text = "# Rates\n\nIntro line of the rates section.\n\n" + rows_markdown() + "\n# परिभाषाएँ\n"
+    chunks = chunks_of_md(text, "sections", max_chars=300)
+    joined = all_text(chunks)
+    for i in range(40):
+        assert f"item{i:02d}" in joined and f"value{i:02d}" in joined
+    assert "परिभाषाएँ" in joined and all(c["text"] != "परिभाषाएँ" for c in chunks)
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+@pytest.mark.parametrize("max_chars,min_chars", LIMITS)
+def test_every_cell_of_every_table_is_in_a_chunk_with_headings_of_another_script_around_fix3_c(
+    strategy, max_chars, min_chars
+):
+    text = (
+        "# परिभाषाएँ\n\nयह नियम सभी पर लागू होता है।\n\n# Rates\n\nIntro line of the rates section.\n\n"
+        + rows_markdown(40, "| name | value |")
+        + "\n## Other\n\nBetween the tables there is a line.\n\n"
+        + rows_markdown(30, "| kind | count |").replace("item", "thing").replace("value", "count")
+        + "\n# परिभाषाएँ\n"
+    )
+    chunks = chunks_of_md(text, strategy, max_chars=max_chars, min_chars=min_chars)
+    joined = all_text(chunks)
+    for i in range(40):
+        assert f"item{i:02d}" in joined and f"value{i:02d}" in joined, (strategy, i)
+    for i in range(30):
+        assert f"thing{i:02d}" in joined and f"count{i:02d}" in joined, (strategy, i)
+
+
+def test_a_docx_table_is_kept_whole_before_a_trailing_heading_in_another_script_fix3_c(tmp_path):
+    docx = pytest.importorskip("docx")
+    import io
+
+    d = docx.Document()
+    d.add_heading("Amounts", 1)
+    d.add_paragraph("Yearly amounts follow.")
+    table = d.add_table(rows=51, cols=2)
+    table.cell(0, 0).text, table.cell(0, 1).text = "Year", "Amount"
+    for i in range(1, 51):
+        table.cell(i, 0).text, table.cell(i, 1).text = f"Year {i + 20}", f"Amount {i + 49}"
+    d.add_heading("परिभाषाएँ", 1)
+    buffer = io.BytesIO()
+    d.save(buffer)
+    document = read_bytes(buffer.getvalue(), "d50.docx", Config(), engines=[]).document
+    for max_chars in (200, 300):
+        joined = all_text(chunks_of(document, "sections", max_chars=max_chars))
+        for i in range(1, 51):
+            assert f"Year {i + 20}" in joined and f"Amount {i + 49}" in joined, (max_chars, i)
+
+
+SMALL_TABLES = (
+    "# Rates\n\nIntro text.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nBetween the tables.\n\n"
+    "| c | d |\n|---|---|\n| 3 | 4 |\n\nAnd the third.\n\n| e | f |\n|---|---|\n| 5 | 6 |\n"
+)
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+@pytest.mark.parametrize("count", [2, 3])
+def test_every_table_has_its_own_summary_in_every_strategy_fix3_b(strategy, count):
+    text = SMALL_TABLES if count == 3 else SMALL_TABLES.split("\n\nAnd the third.")[0] + "\n"
+    chunks = chunks_of_md(text, strategy, summaries=True)
+    summaries = [c["text"] for c in of_kind(chunks, "summary")]
+    assert len(summaries) == count, (strategy, summaries)
+    for names in ("columns a, b", "columns c, d", "columns e, f")[:count]:
+        assert any(names in s for s in summaries), (strategy, names)
+
+
+def test_a_pptx_slide_with_two_tables_has_two_summaries_fix3_b():
+    pptx = pytest.importorskip("pptx")
+    import io
+
+    from pptx.util import Inches
+
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "Two tables"
+    for n, top in enumerate((1.5, 4)):
+        shape = slide.shapes.add_table(2, 2, Inches(1), Inches(top), Inches(4), Inches(1))
+        for r in range(2):
+            for c in range(2):
+                shape.table.cell(r, c).text = f"t{n}r{r}c{c}"
+    buffer = io.BytesIO()
+    deck.save(buffer)
+    document = read_bytes(buffer.getvalue(), "t.pptx", Config(), engines=[]).document
+    for strategy in ("single", "slides", "sections"):
+        chunks = chunks_of(document, strategy, summaries=True)
+        assert len(of_kind(chunks, "summary")) == 2, strategy
+
+
+HEADINGS_ALTERNATING = (
+    "# समिति\n\nThe committee met on Monday.\n\n## Rules\n\nयह नियम सभी पर लागू होता है।\n\n"
+    "## Next\n\nAnd English again here.\n"
+)
+
+
+def test_a_heading_leads_its_own_body_in_another_script_than_the_text_before_it_fix3_a():
+    chunks = chunks_of_md(HEADINGS_ALTERNATING, "sections")
+    assert [c["text"] for c in chunks] == [
+        "समिति\n\nThe committee met on Monday.",
+        "Rules\n\nयह नियम सभी पर लागू होता है।",
+        "Next\n\nAnd English again here.",
+    ]
+
+
+def test_headings_never_end_a_chunk_ahead_of_their_body_fix3_a():
+    chunks = chunks_of_md(HEADINGS_ALTERNATING, "sections")
+    assert not any(c["text"].rstrip().endswith("Rules") for c in chunks)
+    text = "# A\n\nplain English words here.\n\n## B\n\n### C\n\nहिंदी का पाठ यहाँ है।\n"
+    chunks = chunks_of_md(text, "sections")
+    assert not any(c["text"].rstrip().endswith(("B", "C")) for c in chunks)
+    assert any(c["text"].startswith("B\n\nC") or "B\n\nC\n\nहिंदी" in c["text"] for c in chunks)
+
+
+BARE = (
+    "# Alpha\n\nIntro words here for the document. More intro words here to make it long enough.\n\n"
+    "# Empty Title\n\n# Beta\n\nBeta text goes here and is long enough to be a chunk of its own, yes.\n"
+)
+
+
+def heading_missing(chunks, headings):
+    seen = all_text(chunks) + "\n" + "\n".join(c["metadata"]["heading_path"] for c in chunks)
+    return [h for h in headings if h not in seen]
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+def test_a_heading_with_no_body_is_in_a_chunk_in_every_strategy_fix3_d(strategy):
+    chunks = chunks_of_md(BARE, strategy)
+    assert not heading_missing(chunks, ["Alpha", "Empty Title", "Beta"]), strategy
+    # nothing follows: the heading trails the last chunk
+    chunks = chunks_of_md(BARE + "\n# Last Title\n", strategy)
+    assert not heading_missing(chunks, ["Empty Title", "Last Title"]), strategy
+    # nothing but headings
+    chunks = chunks_of_md("# One\n\n# Two\n", strategy)
+    assert not heading_missing(chunks, ["One", "Two"]), strategy
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+def test_a_bare_heading_before_a_table_or_a_question_leads_it_fix3_d(strategy):
+    text = (
+        "# Alpha\n\nSome body text.\n\n# Empty\n\n# Rates\n\n"
+        + rows_markdown(6)
+        + "\n# Q\n\nWhat is this?\n\nAn answer here.\n"
+    )
+    chunks = chunks_of_md(text, strategy)
+    assert not heading_missing(chunks, ["Alpha", "Empty", "Rates", "Q"]), strategy
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+@pytest.mark.parametrize("folder", [GENERATED, DEMO])
+def test_every_heading_of_the_reference_files_is_in_a_chunk_in_every_strategy_fix3_d(folder, strategy):
+    for path in sorted(folder.iterdir()):
+        if path.suffix not in (".md", ".html", ".docx", ".pptx", ".xlsx", ".json", ".csv", ".xml") or (
+            path.name == "bomb.xml"
+        ):
+            continue
+        document = read(folder, path.name)
+        headings = [
+            line.text.strip()
+            for line in document.lines()
+            if line.role == "heading" and line.text.strip() and not line.excluded
+        ]
+        chunks = to_chunks(
+            document,
+            Config(),
+            path=path.name,
+            choice=choose(describe(document), Config(), Override("*", strategy, None, None)),
+        )
+        assert not heading_missing(chunks, headings), (path.name, strategy, heading_missing(chunks, headings))
+
+
+def test_the_summary_of_one_row_says_row_fix3_cleanup():
+    chunks = chunks_of_md("# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", "sentences", summaries=True)
+    (summary,) = of_kind(chunks, "summary")
+    assert ": 1 row;" in summary["text"]
+
+
+def test_single_over_many_tables_runs_in_linear_time_fix3_e():
+    def make(count):
+        return lambda: md(
+            "\n\n".join(
+                f"## Sec {i}\n\n| a | b |\n|---|---|\n| {i} | x{i} |\n\n# परिभाषाएँ {i}" for i in range(count)
+            )
+        )
+
+    small, _ = timed(make(800), "single", best=2, max_chars=300)
+    large, made = timed(make(3200), "single", best=2, max_chars=300)
+    assert large < small * 6.5, (small, large)  # quadratic time gives about 14
+    assert len(of_kind(made, "summary")) == 3200
+
+
+def test_a_table_with_a_caption_is_labelled_and_summarised_by_it_fix3_f():
+    html = (
+        "<html><body><h1>Top</h1><h2>Tier</h2>"
+        "<table><caption>Fees by tier</caption><tr><th>Tier</th><th>Fee</th></tr>"
+        "<tr><td>Gold</td><td>10</td></tr></table>"
+        "<table><caption>Fees by region</caption><tr><th>Region</th><th>Fee</th></tr>"
+        "<tr><td>North</td><td>12</td></tr></table>"
+        "<table><tr><th>Plain</th><th>Fee</th></tr><tr><td>X</td><td>1</td></tr></table>"
+        "</body></html>"
+    )
+    document = read_bytes(html.encode(), "fees.html", Config(), engines=[]).document
+    for strategy in ("table-rows", "sentences", "single"):
+        chunks = chunks_of(document, strategy, summaries=True)
+        summaries = [c["text"] for c in of_kind(chunks, "summary")]
+        assert any(s.startswith("Fees by tier: 1 row;") for s in summaries), (strategy, summaries)
+        assert any(s.startswith("Fees by region: 1 row;") for s in summaries), (strategy, summaries)
+        assert any(s.startswith("Tier: 1 row;") for s in summaries), (strategy, summaries)
+    chunks = chunks_of(document, "table-rows", summaries=True)
+    tables = [c for c in chunks if c["metadata"]["kind"] == "table"]
+    assert any("Fees by tier › Fee: 10" in c["embedding_text"] for c in tables)
+    assert any("Fees by region › Fee: 12" in c["embedding_text"] for c in tables)

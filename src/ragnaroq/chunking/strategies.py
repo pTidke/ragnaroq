@@ -46,6 +46,53 @@ from .pieces import (
 TEXT_KINDS = ("heading", "body")
 
 
+def _bare(paras: list[Para]) -> set[int]:
+    """`id` of each heading with nothing under it: no body paragraph, table or described figure before the
+    next heading of the same or a higher level, subsections included (R29). Strategies that carry their
+    headings only as `heading_path` make such a heading lead the next piece, as `sections` does (R22)."""
+    found: set[int] = set()
+    open_headings: list[list] = []  # [heading, whether anything lies under it]
+
+    def close(level: int):
+        while open_headings and open_headings[-1][0].level >= level:
+            heading, held = open_headings.pop()
+            if not held:
+                found.add(id(heading))
+            elif open_headings:
+                open_headings[-1][1] = True
+
+    for para in paras:
+        if para.kind == "heading":
+            close(para.level)
+            open_headings.append([para, False])
+        elif open_headings and (
+            para.kind in ("body", "table") or (para.figure is not None and para.figure.description.strip())
+        ):
+            open_headings[-1][1] = True
+    close(0)
+    return found
+
+
+def _lead_size(head: list[Para]) -> int:
+    """What `with_head` puts in front of a piece: the headings and the blank line after them."""
+    return _size(head) + len(BETWEEN_PARAGRAPHS)
+
+
+def _headings_alone(context: StrategyContext, heads: list[Para], parent: Parent) -> Piece:
+    """The headings of a document with nothing else under them, as the one piece (R22)."""
+    return text_piece(context, _whole(heads), parent, heading_path=heads[-1].heading_path)
+
+
+@dataclass
+class _Segment:
+    """The pieces made from the point where bare headings (`head`) began to lead them: those headings
+    lead the first piece (`text_first`: made from text, which is cut with room for them)."""
+
+    pieces: list[Piece] = field(default_factory=list)
+    head: list[Para] = field(default_factory=list)
+    text_first: bool = False
+
+
 def single(context: StrategyContext) -> list[Piece]:
     """The whole document as one piece: its headings, paragraphs and tables in order. A figure stays
     an image piece of its own, where it stands."""
@@ -82,34 +129,65 @@ def _flow(
     """Paragraphs joined up to `max_chars` under one heading path (a heading starts a new piece, as
     in 0.3); a paragraph over it split between sentences, one sentence repeated; a piece under
     `min_chars` joined to its neighbour under the same heading when the two fit. A table is cut by
-    `table_pieces` under `table_parent` (the document's parent unless given)."""
+    `table_pieces` under `table_parent` (the document's parent unless given). A heading with nothing
+    under it leads the next piece (its text cut with room for it), or trails the last (R22, R23, R29)."""
     parent = document_parent(context)
-    made: list[Piece] = []
+    bare = _bare(context.paras)
+    segments = [_Segment()]
     run: list[Para] = []
+    carry: list[Para] = []  # bare headings, for the next piece (R29)
+
+    def begin(text: bool):
+        if carry:
+            segments.append(_Segment([], list(carry), text))
+            carry.clear()
 
     def flush():
-        made.extend(pack_paras(context, run, parent))
-        run.clear()
+        if run:
+            segment = segments[-1]
+            lead = (
+                _lead_size(segment.head) if segment.head and segment.text_first and not segment.pieces else 0
+            )
+            segment.pieces.extend(pack_paras(context, run, parent, lead=lead))
+            run.clear()
 
     for para in context.paras:
         if para.kind == "body":
+            if not run:
+                begin(True)
             run.append(para)
         elif para.kind == "heading":
             flush()
+            if id(para) in bare:
+                carry.append(para)
         elif para.kind == "table":
             flush()
-            made.extend(table_pieces(context, para, table_parent(para, parent) if table_parent else parent))
+            if found := table_pieces(context, para, table_parent(para, parent) if table_parent else parent):
+                begin(False)
+                segments[-1].pieces.extend(found)
         elif found := image_pieces(context, para, parent):
             flush()
-            made.extend(found)
+            begin(False)
+            segments[-1].pieces.extend(found)
     flush()
-    return join_small(context, made, key=lambda piece: (piece.parent, piece.heading_path))
+    made: list[Piece] = []
+    for segment in segments:
+        lead = _lead_size(segment.head) if segment.head and segment.text_first else 0
+        pieces = join_small(
+            context, segment.pieces, key=lambda piece: (piece.parent, piece.heading_path), lead=lead
+        )
+        if segment.head and pieces:
+            pieces[0] = with_head(context, pieces[0], segment.head, pieces[0].heading_path)
+        made.extend(pieces)
+    if carry:  # nothing follows: the headings trail the last piece (R23)
+        made[-1:] = (
+            [with_tail(context, made[-1], carry)] if made else [_headings_alone(context, carry, parent)]
+        )
+    return made
 
 
 def sentences(context: StrategyContext) -> list[Piece]:
-    """Paragraphs joined up to `max_chars` under one heading path (a heading starts a new piece, as
-    in 0.3); a paragraph over it split between sentences, one sentence repeated; a piece under
-    `min_chars` joined to its neighbour under the same heading when the two fit."""
+    """One piece per run of paragraphs under one heading path (`_flow`), the way 0.3 cut a document."""
     return _flow(context)
 
 
@@ -329,7 +407,11 @@ def _groups(units: list[list[Para]], least: int) -> list[list[list[Para]]]:
 
 
 def _numbered_group(
-    context: StrategyContext, group: list[list[Para]], parent: Parent, numbered: set[int]
+    context: StrategyContext,
+    group: list[list[Para]],
+    parent: Parent,
+    numbered: set[int],
+    head: list[Para] | None = None,
 ) -> list[Piece]:
     """One group of units: whole when it fits, else packed between paragraphs, then sentences, every
     text piece that does not start with its paragraph's number given it ("4. "), room being left for
@@ -339,11 +421,14 @@ def _numbered_group(
     A piece whose first sentence is too wide to sit beside the number (more than the room, at most
     `max_chars`) is that sentence alone, without it; every other piece has it.
     Pieces of the text before the first numbered paragraph keep the numbering `pack_paras` gives
-    them, as in `sentences`."""
+    them, as in `sentences`. `head` (bare headings, R29) leads the first piece, its text being cut with
+    room for them."""
+    head = head or []
     paras = [para for unit in group for para in unit]
     text = _text_only(paras)
-    if text is not None and _size(text) <= context.max_chars:
-        return [text_piece(context, _whole(text), parent)] if text else []
+    if text is not None and _size([*head, *text]) <= context.max_chars:
+        path = text[0].heading_path if text else ()
+        return [text_piece(context, _whole([*head, *text]), parent, heading_path=path)] if text else []
     units = [unit for unit in group if id(unit[0]) in numbered]
     tokens: dict[int, str] = {}
     for unit in units:
@@ -352,7 +437,10 @@ def _numbered_group(
     width = max((len(token) + 1 for token in tokens.values()), default=0)
     room = context.max_chars - width
     wide = context.max_chars if width else None
-    made = join_small(context, _packed(context, paras, parent, room, wide=wide), max_chars=room)
+    lead = _lead_size(head) if head and paras[0].kind in TEXT_KINDS else 0
+    made = join_small(
+        context, _packed(context, paras, parent, room, wide=wide, lead=lead), max_chars=room, lead=lead
+    )
     heads = {id(unit[0]) for unit in units}
     too_wide = wide_starts(paras, room, context.max_chars) if width else frozenset()
     for i, piece in enumerate(made):
@@ -379,6 +467,8 @@ def _numbered_group(
         for n, i in enumerate(found if len(found) > 1 else [], 1):
             if made[i].part_of is None:
                 made[i] = replace(made[i], part_of=(n, len(found)))
+    if head and made:
+        made[0] = with_head(context, made[0], head, made[0].heading_path)
     return made
 
 
@@ -387,20 +477,33 @@ def numbered_paragraphs(context: StrategyContext) -> list[Piece]:
     explanations), under its section (its innermost heading) as parent; what comes before a section's
     first numbered paragraph is packed like `sentences`. A paragraph under `min_chars` joins the next
     one in its section (the last one, the one before it, when the two fit); a long one is split
-    between sentences, every piece starting with the paragraph's number (`_numbered_group`)."""
+    between sentences, every piece starting with the paragraph's number (`_numbered_group`). A heading with
+    nothing under it leads the next piece, or trails the last (R22, R23, R29)."""
     numbered = {id(para) for para in context.shape.numbered}
+    bare = _bare(context.paras)
     made: list[Piece] = []
+    carry: list[Para] = []  # bare headings, for the next piece (R29)
     for section in _walk(_outline(context.paras)):
+        if section.heading is not None and id(section.heading) in bare:
+            carry.append(section.heading)  # nothing under it but figures with no description
+            continue
         if not section.own:
             continue
         parent = _section_parent(context, section)
         groups = _groups(_units(section.own, numbered), context.min_chars)
         last: list[Piece] = []
         for group in groups:
-            last = _numbered_group(context, group, parent, numbered)
+            last = _numbered_group(context, group, parent, numbered, carry)
+            if last:
+                carry = []
             made.extend(last)
         if len(groups) > 1 and len(last) == 1 and len(made) > 1:
             made[-2:] = join_small(context, made[-2:])
+    if carry:  # nothing follows: the headings trail the last piece (R23)
+        parent = document_parent(context)
+        made[-1:] = (
+            [with_tail(context, made[-1], carry)] if made else [_headings_alone(context, carry, parent)]
+        )
     return made
 
 
@@ -544,18 +647,20 @@ def sections(context: StrategyContext) -> list[Piece]:
 # --- question-answer ------------------------------------------------------------------------------------
 
 
-def _pair(context: StrategyContext, question: Para, answers: list[Para]) -> list[Piece]:
+def _pair(
+    context: StrategyContext, question: Para, answers: list[Para], carry: list[Para] | None = None
+) -> list[Piece]:
     """A question with its answer, its own parent: whole when it fits, else the answer packed between
     paragraphs, then sentences, every piece starting with the question; an answer that is only a table
-    or a figure has the question as the first line of its first piece (R21)."""
+    or a figure has the question as the first line of its first piece (R21). `carry` (bare headings,
+    R29) leads the first piece, in front of the question."""
+    head = [*(carry or []), question]
     paras = [question, *answers]
     parent = Parent(f"question:{question.spans[0].line.id}", citation(_lines(context, paras)))
     text = _text_only(paras)
-    if text is not None and _size(text) <= context.max_chars:
-        return [text_piece(context, _whole(text), parent)]
-    return _headed(context, [question], answers, parent, question.heading_path) or pack_paras(
-        context, [question], parent
-    )
+    if text is not None and _size([*head[:-1], *text]) <= context.max_chars:
+        return [text_piece(context, _whole([*head[:-1], *text]), parent, heading_path=question.heading_path)]
+    return _headed(context, head, answers, parent, question.heading_path) or pack_paras(context, head, parent)
 
 
 def _pairs(context: StrategyContext) -> dict[int, list[Para]]:
@@ -592,34 +697,56 @@ def question_answer(context: StrategyContext) -> list[Piece]:
     split between paragraphs, then sentences, every piece starting with the question: a piece of a
     split paragraph also repeats the last sentence of the piece before it, one that starts a paragraph
     has the question in place of that sentence (R19). Text outside the pairs is packed like
-    `sentences`, under the document."""
+    `sentences`, under the document. A heading with nothing under it leads the next piece, or trails the
+    last (R22, R23, R29)."""
     document = document_parent(context)
     pairs = _pairs(context)
     answering = {id(answer) for held in pairs.values() for answer in held}
+    bare = _bare(context.paras)
     made: list[Piece] = []
     run: list[Para] = []
+    carry: list[Para] = []  # bare headings, for the next piece (R29)
 
     def flush():
-        made.extend(join_small(context, pack_paras(context, run, document)))
-        run.clear()
+        if run:
+            lead = _lead_size(carry) if carry else 0
+            pieces = join_small(context, pack_paras(context, run, document, lead=lead), lead=lead)
+            if carry:
+                pieces[0] = with_head(context, pieces[0], carry, pieces[0].heading_path)
+                carry.clear()
+            made.extend(pieces)
+            run.clear()
+
+    def lead(found: list[Piece]) -> list[Piece]:
+        if carry and found:
+            found = [with_head(context, found[0], carry, found[0].heading_path), *found[1:]]
+            carry.clear()
+        return found
 
     for para in context.paras:
         if id(para) in pairs:
             flush()
-            made.extend(_pair(context, para, pairs[id(para)]))
+            made.extend(_pair(context, para, pairs[id(para)], carry))
+            carry.clear()
         elif id(para) in answering:
             continue
         elif para.kind == "body":
             run.append(para)
         elif para.kind == "heading":
             flush()
+            if id(para) in bare:
+                carry.append(para)
         elif para.kind == "table":
             flush()
-            made.extend(table_pieces(context, para, document))
+            made.extend(lead(table_pieces(context, para, document)))
         elif found := image_pieces(context, para, document):
             flush()
-            made.extend(found)
+            made.extend(lead(found))
     flush()
+    if carry:  # nothing follows: the headings trail the last piece (R23)
+        made[-1:] = (
+            [with_tail(context, made[-1], carry)] if made else [_headings_alone(context, carry, document)]
+        )
     return made
 
 

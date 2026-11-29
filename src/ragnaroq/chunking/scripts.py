@@ -138,6 +138,12 @@ def _inside(parts: list[Part], held: dict[int, list[tuple[int, int]]]) -> bool:
     return all(any(s <= start and end <= e for s, e in held.get(id(para), ())) for para, start, end in parts)
 
 
+def _is_text(run: Run) -> bool:
+    """True when the run holds only text (headings and body lines): the overlap sentence is always text, a
+    table or a figure never is, whatever the piece before it holds of the same table."""
+    return all(para.kind in ("heading", "body") and para.table is None for para, _, _ in run.parts)
+
+
 def _offsets(text: str, parts: list[Part]) -> list[int] | None:
     """Where the text of each part sits in the piece's text (it also holds what is put in front of its
     parts, as an anchor), found from the end; None when one is not there."""
@@ -191,17 +197,24 @@ def _texts(piece: Piece, runs: list[Run]) -> tuple[list[str], list[int] | None]:
 
 
 def _lead_headings(runs: list[Run]) -> list[Run]:
-    """The runs with each run of headings only joined to the run after it (R22: a heading is not a chunk
-    alone, whatever its script), or to the one before it when none follows. The merged run keeps the script
-    and the table mark of the run that holds the body."""
+    """The runs with each heading that ends a run moved to the front of the run after it (R28: a heading
+    belongs to the run that follows it, its own body, whatever script it shares with the text before it),
+    and each run of headings only joined to the run after it (R22), or to the one before it when none
+    follows. The merged run keeps the script and the table mark of the run that holds the body."""
     out: list[Run] = []
     carry: list[Part] = []
-    for run in runs:
-        if all(para.kind == "heading" for para, _, _ in run.parts):
-            carry += run.parts
-            continue
-        out.append(Run([*carry, *run.parts], run.key, run.table))
+    for n, run in enumerate(runs):
+        parts = [*carry, *run.parts]
         carry = []
+        if all(para.kind == "heading" for para, _, _ in parts):
+            carry = parts
+            continue
+        if n + 1 < len(runs):  # a heading ending the run stands in front of the next one
+            end = len(parts)
+            while end > 0 and parts[end - 1][0].kind == "heading":
+                end -= 1
+            parts, carry = parts[:end], parts[end:]
+        out.append(Run(parts, run.key, run.table))
     if carry:
         if out:
             out[-1] = Run([*out[-1].parts, *carry], out[-1].key, out[-1].table)
@@ -227,7 +240,7 @@ def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tupl
     count = len(runs)
     if previous is not None:
         held = _held(previous)
-        while len(runs) > 1 and not runs[0].table and _inside(runs[0].parts, held):
+        while len(runs) > 1 and _is_text(runs[0]) and _inside(runs[0].parts, held):
             runs.pop(0)  # the overlap sentence, in a script of its own: the piece before holds it
     popped = count != len(runs)
     runs = _lead_headings(runs)
@@ -235,10 +248,14 @@ def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tupl
         return None  # only a heading in another script: it leads the piece, which stays as it is
     texts, records = _texts(piece, runs)
     first_text = next((n for n, run in enumerate(runs) if not run.table), 0)
+    run_of: dict[str, int] = {}  # the first run that holds each table, found in one pass
+    for n, run in enumerate(runs):
+        for para, _, _ in run.parts:
+            if para.table is not None:
+                run_of.setdefault(para.table.id, n)
     assigned: dict[int, list[Unit]] = {n: [] for n in range(len(runs))}
     for unit in piece.units:  # a unit goes with the run that holds its table, else with the first text run
-        n = next((n for n, run in enumerate(runs) if _in_run(unit, run)), first_text)
-        assigned[n].append(unit)
+        assigned[run_of.get(unit.table.id, first_text) if unit.table else first_text].append(unit)
     made: list[list[Piece]] = []
     for n, (run, text) in enumerate(zip(runs, texts, strict=True)):
         own = [para for para, _, _ in run.parts if para.table is not None]
@@ -274,13 +291,6 @@ def _cut(context: StrategyContext, piece: Piece, previous: Piece | None) -> tupl
                 made[n] = [replace(made[n][0], part_of=(seen[record], count[record]))]
         return [one for group in made for one in group], True
     return [one for group in made for one in group], False
-
-
-def _in_run(unit: Unit, run: Run) -> bool:
-    return any(
-        p.table is not None and unit.table is not None and p.table.id == unit.table.id
-        for p, _, _ in run.parts
-    )
 
 
 def _renumbered(made: list[Piece], expanded: list[list[Piece]], counted: set[int]) -> list[Piece]:

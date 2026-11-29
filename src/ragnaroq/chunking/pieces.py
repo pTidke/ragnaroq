@@ -92,9 +92,35 @@ class StrategyContext:
     def _pages(self) -> dict[int, Page]:
         return {page.number: page for page in self.document.pages}
 
+    @cached_property
+    def _captions(self) -> dict[tuple[int, str], str]:
+        """The caption the reader kept for each table: an HTML `<caption>` is a body line right before the
+        table's first cell, its path the table's path and `/caption`. (The other readers keep none:
+        Markdown has no table caption, and Word's caption paragraph is a body line like any other.)"""
+        found: dict[tuple[int, str], str] = {}
+        before: Para | None = None
+        for para in self.paras:
+            if para.table is not None and before is not None and before.spans:
+                line = before.spans[-1].line
+                cell = para.table.cells[0].anchor if para.table.cells else None
+                path = getattr(line.anchor, "path", "")
+                head = getattr(cell, "path", "")
+                text = " ".join(before.text.split())
+                if (
+                    before.kind == "body"
+                    and text
+                    and path.endswith("/caption")
+                    and head.startswith(path[: -len("caption")])
+                ):
+                    found[(para.page, para.table.id)] = text
+            before = para
+        return found
+
     def caption(self, para: Para) -> str:
-        """What a table is called: its sheet's name, else the nearest heading above it, else its slide's
-        title, else the document's title, else the file's name."""
+        """What a table is called: the caption the reader kept for it, else its sheet's name, else the
+        nearest heading above it, else its slide's title, else the document's title, else the file's name."""
+        if para.table is not None and (found := self._captions.get((para.page, para.table.id))):
+            return found
         page = self._pages.get(para.page)
         if page is not None and page.kind == "sheet" and page.name:
             return page.name

@@ -77,8 +77,9 @@ class Terms:
 
 def _summaries(context: StrategyContext, made: list[Piece]) -> dict[int, list[Piece]]:
     """The summary piece of each table that has a piece, by the index of the last piece that holds the table
-    (the summary follows it): in every strategy, `single` too, where the table is part of the one piece. A
-    table of cells in more than one script has one summary, as it is one chunk."""
+    (the summary follows it), a list in table order when several tables end in one piece (in `single` all of
+    them do): one summary for each table, in every strategy. A table of cells in more than one script has
+    one summary, as it is one chunk."""
     last: dict[int, int] = {}
     for i, piece in enumerate(made):
         if piece.kind in ("table", "text"):
@@ -100,7 +101,7 @@ def _summaries(context: StrategyContext, made: list[Piece]) -> dict[int, list[Pi
         at = last[id(para)]
         count = (len(layout(para.table)[0]) - 1) if para.table.cells else max(para.table.rows - 1, 0)
         text = summary_text(context.caption(para), para.table, citation(kept), context.max_chars, count)
-        found[at] = [
+        found.setdefault(at, []).append(
             Piece(
                 "summary",
                 [(para, 0, len(para.text))],
@@ -114,7 +115,7 @@ def _summaries(context: StrategyContext, made: list[Piece]) -> dict[int, list[Pi
                 what_prefix="summary:",
                 what_key=para.table.id,
             )
-        ]
+        )
     return found
 
 
