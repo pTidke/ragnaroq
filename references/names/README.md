@@ -14,7 +14,7 @@ The rules:
 
 - **Issuer.** The organisation that issues the document. For a Federal Register notice it is the agency its `AGENCY:` line names; when that line names a sub-agency with its department (for example "Food and Drug Administration, HHS") the issuer is the sub-agency, and the department is a second issuer only when the notice says the department issues it. For an irs.gov document the issuer is the Internal Revenue Service, and the Department of the Treasury is a second issuer only when the document says Treasury and the IRS issue it together (a notice that Treasury and the IRS announce or request comments on). A document that does not name its issuer has `"issuer": []`. A contract normally has none.
 - **Parties.** The organisations or people the document makes parties: a contract's "between ... and ..." clause, its definitions and its signature blocks. A person who only signs for an organisation is not labelled. An organisation merely mentioned is not a party. A Federal Register notice has none, even when it names the two sides of a proceeding (a complaint, a consent decree): the notice makes nobody a party to anything.
-- **Names.** Every spelling of the entity that occurs in the document text as RAGnaroq reads it (full name, short name, acronym, ALL CAPS form, with or without "Inc."), copied verbatim; whitespace runs may be collapsed. A role term ("the Company", "Distributor", "the Service") is never a name. Federal Register pages are printed in columns that RAGnaroq reads interleaved, so a long agency name is often cut in pieces. A piece is listed only when the document has no whole spelling of that agency; three notices are labelled that way: `fr-2026-23457` (EEOC, "EQUAL EMPLOYMENT OPPORTUNITY"), `fr-2026-23735` (CFTC, "Commodity Futures Trading") and `fr-2026-24054` (Committee for Purchase, "Committee for Purchase").
+- **Names.** Every spelling of the entity that occurs in the document text as RAGnaroq reads it (full name, short name, acronym, ALL CAPS form, with or without "Inc."), copied verbatim; whitespace runs may be collapsed. A role term ("the Company", "Distributor", "the Service") is never a name. Federal Register notices are single-notice HTML, so a name is read whole; ALL CAPS heading forms are listed like any other spelling.
 - **Ids.** Lowercase `[a-z0-9-]+`, a short slug of the entity's full name. One organisation or person has one id in both files, and two different entities never share one (`salesforce-com-inc` and `salesforce-org` are two).
 - **Checks.** For every contract the parties were compared with CUAD's "Parties" annotation and every difference was settled by reading the text; CUAD's list is a check, not the label. CUAD lists defined role terms and sometimes a redacted name that the document does not spell, and those are not labels.
 
@@ -24,7 +24,7 @@ Two disjoint sets of documents, labelled before any rule for finding issuers or 
 
 | Set | Documents | With parties | With an issuer | Distinct issuer ids |
 | --- | --- | --- | --- | --- |
-| A (`heldout-a/`) | 42 | 19 | 22 | 19 |
+| A (`heldout-a/`) | 42 | 19 | 22 | 21 |
 | B (`heldout-b/`) | 43 | 20 | 23 | 19 |
 
 Each set holds CUAD contracts of 16 (A) and 16 (B) agreement types, 19 in all, irs.gov notices, announcements and revenue procedures, and Federal Register notices of many agencies.
@@ -37,7 +37,7 @@ Use is restricted. Nothing in Tasks 2-15 of the 0.4.1 plan may open, print, scor
 
 CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0, Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.
 
-irs.gov documents and Federal Register notices are works of the United States government and are in the public domain. The irs.gov documents come from `https://www.irs.gov/pub/irs-drop/`. The Federal Register notices are the official PDFs on www.govinfo.gov that the Federal Register API's `pdf_url` points to, because federalregister.gov serves notice bodies only behind bot protection.
+irs.gov documents and Federal Register notices are works of the United States government and are in the public domain. The irs.gov documents come from `https://www.irs.gov/pub/irs-drop/`. The Federal Register notices are govinfo's per-document HTML (`https://www.govinfo.gov/content/pkg/FR-<publication date>/html/<document_number>.htm`, saved as `fr-<document_number>.html`), one notice per file (Ruling R6: federalregister.gov serves notice bodies only behind bot protection, and its PDF pages carry several notices in two columns that RAGnaroq reads interleaved). The Federal Register API was used for metadata only (agencies, page length, publication date). govinfo's pages carry stray NUL bytes, which RAGnaroq refuses; they were removed when the file was saved (`fr-2026-23030.html` and `fr-2026-23345.html` had them), so the SHA-256 is of the saved file.
 
 | File | Set | Source URL or CUAD path | SHA-256 | Fetched on |
 | --- | --- | --- | --- | --- |
@@ -60,22 +60,22 @@ irs.gov documents and Federal Register notices are works of the United States go
 | cuad-service-3.pdf | heldout-a | CUAD CUAD_v1/full_contract_pdf/Part_II/Commercial Contracts (Part II-A)/Service/FEDERATEDGOVERNMENTINCOMESECURITIESINC_04_28_2020-EX-99.SERV AGREE-SERVICES AGREEMENT_AMENDMENT.pdf | 76e3cd5fc7ddf48d8898991a316b2cdebe2150a901e6e3fba9cca98bae037f2a | 2026-11-29 |
 | cuad-supply-1.pdf | heldout-a | CUAD CUAD_v1/full_contract_pdf/Part_I/Supply/WestPharmaceuticalServicesInc_20200116_8-K_EX-10.1_11947529_EX-10.1_Supply Agreement.pdf | ea25e96ed00b46720b9faaacbce0369e8e9b77c61cb86777cedf87189226af6d | 2026-11-29 |
 | cuad-supply-2.pdf | heldout-a | CUAD CUAD_v1/full_contract_pdf/Part_I/Supply/AgapeAtpCorp_20191202_10-KA_EX-10.1_11911128_EX-10.1_Supply Agreement.pdf | 623d1896671b5e948c55988edc44cdd74d0a3e0056e54aa3a266ff4b1480bfb0 | 2026-11-29 |
-| fr-2026-22933.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-10/pdf/2026-22933.pdf | fc90fe9bf156763fca22c62a6533a312ac2e1b93ea977e67a7417433881bb37f | 2026-11-29 |
-| fr-2026-22991.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-12/pdf/2026-22991.pdf | 393ddcd02922d2db7f3beff113041a2eb41162d75205dfc11f0821a4a9f0874d | 2026-11-29 |
-| fr-2026-23071.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-13/pdf/2026-23071.pdf | d45b46e635631d68658ec0ab022bbfa40d92f11e0bf5b7d9089eef41aba0d8bf | 2026-11-29 |
-| fr-2026-23151.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-13/pdf/2026-23151.pdf | 36e68ea08f1a9134eaf872a2d07a1face8aaf91c51092ffb8f72434de494fba5 | 2026-11-29 |
-| fr-2026-23345.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-17/pdf/2026-23345.pdf | 22f3fff6fe67903c751bbc679651615f98cde34168d0c626be893f9706f2e2c7 | 2026-11-29 |
-| fr-2026-23391.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-17/pdf/2026-23391.pdf | 8cb0e6c8b17e8d9e39154a445fc0f17065faf7b046c85c4f84dc9f2c01fcbc3f | 2026-11-29 |
-| fr-2026-23457.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-18/pdf/2026-23457.pdf | 206772a7de3985b1af1caf346d87f766f66bf9f79ba815e36d7b72f7ffb3a6e1 | 2026-11-29 |
-| fr-2026-23498.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-18/pdf/2026-23498.pdf | 08a28024ef1b1366d6ed7fdc077a9e2dc416b02d5f1de25627400960bef6e3dd | 2026-11-29 |
-| fr-2026-23683.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23683.pdf | 05d3de01a2c1df8fb7440338083df4da80d74004b8d70fceb5885a68e8c30b11 | 2026-11-29 |
-| fr-2026-23701.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23701.pdf | 0ad68c49e85bd011b9465585ed5cae4d71794c0a0e60162fee03b8aeb1089484 | 2026-11-29 |
-| fr-2026-23735.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-23/pdf/2026-23735.pdf | 21679600b7800639ee1179d2296cbb184973f7e0b45704d8ae9f324b2b53f0d1 | 2026-11-29 |
-| fr-2026-23787.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-23/pdf/2026-23787.pdf | 3ed70a4ff81caaa6074d5ded4954c3d84bddc79323333238306e04906cfcef91 | 2026-11-29 |
-| fr-2026-23797.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-23/pdf/2026-23797.pdf | bc8e72298b7bbe76a3359cd018da7a427b19325e39369c90e3a6d7f894ce8e8b | 2026-11-29 |
-| fr-2026-23822.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-24/pdf/2026-23822.pdf | c1792de2cab659b81b4fcb3f366014399a426f44df0691e9af694c3123b49f8a | 2026-11-29 |
-| fr-2026-23905.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-24/pdf/2026-23905.pdf | 2a7a77eeb05de91a747f8c542acffdf9979f1cbed9d45778656b0a37b10c8d9b | 2026-11-29 |
-| fr-2026-23958.pdf | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-25/pdf/2026-23958.pdf | de397b48ea113d11ac6499fa4e09c121974845ee5627d8939b533ba0d923609d | 2026-11-29 |
+| fr-2026-22933.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22933.htm | a719ec7d48136485c5e3a243f900ce363ba4db0a6aa4368c648c91446e0c4963 | 2026-11-29 |
+| fr-2026-22991.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-12/html/2026-22991.htm | 2b92627ff13d12edb2403cf1a7497d1398c9b97276c6321abd2e6caa8f6dc725 | 2026-11-29 |
+| fr-2026-23071.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-13/html/2026-23071.htm | 100801b92c028d4f01de8a4fc820e1a6322f617fe1485a1a34778d9b891398a9 | 2026-11-29 |
+| fr-2026-23151.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-13/html/2026-23151.htm | 2e5585c5ce99bf3a496fc014df0da9d1ed693c61762b295098ba3780c6a9c88c | 2026-11-29 |
+| fr-2026-23345.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-17/html/2026-23345.htm | 590fb86590ec64473e8928ab7a4546ae1712e40237e47f23649e946b6a39584d | 2026-11-29 |
+| fr-2026-23391.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-17/html/2026-23391.htm | 94938168bd453d100945a8b915cb445f3a4c4cb8353ac0309ff49d884fb4b480 | 2026-11-29 |
+| fr-2026-23457.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-18/html/2026-23457.htm | c6ea54b954cc6704fa4bc95f95889a47013328eef95f298f156459c6c3c3ef7e | 2026-11-29 |
+| fr-2026-23498.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-18/html/2026-23498.htm | 823c65fbbba118b122abd02a9674f0410573e2b05f01909754e9ea78adb62925 | 2026-11-29 |
+| fr-2026-23683.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-20/html/2026-23683.htm | 9023bf400320292bee6599b263d81fb16ef0116c995a9da152214eb0734a67e8 | 2026-11-29 |
+| fr-2026-23701.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-20/html/2026-23701.htm | 4d48a49f2da8499325dc50a2b2e36c4c3a219f6d897ff2d7c74a80a859974be9 | 2026-11-29 |
+| fr-2026-23735.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-23/html/2026-23735.htm | 8b4d77196a6a1007990b38a38f8edf7a4628d92f8617714ac59d8827a769fa6b | 2026-11-29 |
+| fr-2026-23787.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-23/html/2026-23787.htm | 46c9af47db1a12d48e56ba49be3b1616ec37b1d3eb8e108bf7abc3d10e981ee4 | 2026-11-29 |
+| fr-2026-23797.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-23/html/2026-23797.htm | 4f6c7796c1cf69ccc2d4398cccc912482226f2ff0a2916567a7cd2336b3832f2 | 2026-11-29 |
+| fr-2026-23822.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-24/html/2026-23822.htm | 0289901c069554f6a6ba11c5980b8cd05e7455ca01f3213658c410c136eb0f22 | 2026-11-29 |
+| fr-2026-23905.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-24/html/2026-23905.htm | 1949ac218a9a8c77895574a4f46eebc4cb2aba711d1c7a09755c623e196b24ff | 2026-11-29 |
+| fr-2026-23958.html | heldout-a | https://www.govinfo.gov/content/pkg/FR-2026-11-25/html/2026-23958.htm | 6b84ed70fc6a5d07223171fe1805017a62e92393af3e6369a333d73636c22604 | 2026-11-29 |
 | irs-a-24-03.pdf | heldout-a | https://www.irs.gov/pub/irs-drop/a-24-03.pdf | bd58aea35d49b1977ea9f4893bdc436e4b7bb2ecd9457e53d54da91bd9919156 | 2026-11-29 |
 | irs-a-24-04.pdf | heldout-a | https://www.irs.gov/pub/irs-drop/a-24-04.pdf | a0aea4b86fa9e06b823c88ea7276654bc97f61475c3a71b0e58681d4e3e23188 | 2026-11-29 |
 | irs-a-26-01.pdf | heldout-a | https://www.irs.gov/pub/irs-drop/a-26-01.pdf | d07869c6dd871928031e3f153a9523022ec0053afbb90e59d9a6c7842f28d51f | 2026-11-29 |
@@ -103,22 +103,22 @@ irs.gov documents and Federal Register notices are works of the United States go
 | cuad-sponsorship-2.pdf | heldout-b | CUAD CUAD_v1/full_contract_pdf/Part_I/Sponsorship/ArcGroupInc_20171211_8-K_EX-10.1_10976103_EX-10.1_Sponsorship Agreement.pdf | 0bc652ae6ab3a7a3c6415671980b954c4acabf5aa5f05e6a298d419160c09508 | 2026-11-29 |
 | cuad-transportation-1.pdf | heldout-b | CUAD CUAD_v1/full_contract_pdf/Part_I/Transportation/PenntexMidstreamPartnersLp_20150416_S-1A_EX-10.4_9042833_EX-10.4_Transportation Agreement.pdf | 2a5f3c4f00225f134976c2ca5a5a1923bb02a679a772a942792c45c77f978047 | 2026-11-29 |
 | cuad-transportation-2.pdf | heldout-b | CUAD CUAD_v1/full_contract_pdf/Part_I/Transportation/ZtoExpressCaymanInc_20160930_F-1_EX-10.10_9752871_EX-10.10_Transportation Agreement.pdf | c280c948ce15d74b8134cf46657e00b0ceb89b73bde55e66004f3ac6becf04fe | 2026-11-29 |
-| fr-2026-22945.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/pdf/2026-22945.pdf | 461edb5b0708b4fd8880ac96ccf4893a3d3cf1daf902896a67eed5a10adbeef0 | 2026-11-29 |
-| fr-2026-23030.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/pdf/2026-23030.pdf | c96b2ebd69a103428d2cfe10ca0e3db3eab6a8d8af1f003c8e1fc42e15051367 | 2026-11-29 |
-| fr-2026-23062.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/pdf/2026-23062.pdf | 7e443b1256021a9d13868fa545a9a344c970925b289510e41e66c83221c1bf22 | 2026-11-29 |
-| fr-2026-23065.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/pdf/2026-23065.pdf | 2dd4e8760fc1454f3d8a3259b8344bbee7512f91a177771a9d3f2431d52120e7 | 2026-11-29 |
-| fr-2026-23087.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-13/pdf/2026-23087.pdf | b2cd64463d415186968952429b19139cb7f9bf563f9b805221257cc1d5149828 | 2026-11-29 |
-| fr-2026-23199.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-16/pdf/2026-23199.pdf | 12ea6de3dfbaab651ea7b902477a97853c40e92d47fee19fed28472499add07e | 2026-11-29 |
-| fr-2026-23380.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-17/pdf/2026-23380.pdf | e3bc14afdcbbc939b932261c0dd6949cc9c92225daf47cda99b0cd4520bf7a0b | 2026-11-29 |
-| fr-2026-23382.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-17/pdf/2026-23382.pdf | c3dc4c52345a538ac05ff8e8331804a582270907e014821f895ef94b6877b674 | 2026-11-29 |
-| fr-2026-23523.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-19/pdf/2026-23523.pdf | b9ddc71d0175e8566e8d2ab604d7195e7b03b50aca059622a7a0f0bb3479f8f5 | 2026-11-29 |
-| fr-2026-23602.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-19/pdf/2026-23602.pdf | cae6992c7f6f57db754633342563c01fb6c41747b04a4350c8f38dd936aee0d4 | 2026-11-29 |
-| fr-2026-23655.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23655.pdf | 6607d23e9c710b4c4bbd080f55c79ab267ad53a1d7ec5e7c48c4bf7ba7d41317 | 2026-11-29 |
-| fr-2026-23671.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23671.pdf | 7cc8dfb21f2be785a00e707fd698a5b5f53919590331ea6a8f09898f6565ceaf | 2026-11-29 |
-| fr-2026-23678.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23678.pdf | 9b8ae5110f424a09e44118f89f54ca3e6561d183ee1e515150c588cdff4ab5c1 | 2026-11-29 |
-| fr-2026-23704.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23704.pdf | 643ac0aa80f8b0560430afe01bf1f8ce4fce1b2a89f72bfe2f63b9dcfb48620b | 2026-11-29 |
-| fr-2026-23755.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-23/pdf/2026-23755.pdf | a368c494c9054e1fabc52c25ac1e97b24c39aff1c3279da4cd13b1ab86a28c0e | 2026-11-29 |
-| fr-2026-24054.pdf | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-27/pdf/2026-24054.pdf | e7c1afab3f67322588fb02c6865c3e76fc94ca61396fc10cbf0c1cff15ea95fb | 2026-11-29 |
+| fr-2026-22945.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/html/2026-22945.htm | 1061e937f282164282b036d00220ff8f76453244dba2a00229bae6da01648f14 | 2026-11-29 |
+| fr-2026-23030.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/html/2026-23030.htm | 23e3135f7cd0af8ad8284b7bdecd01f2d273ba3daba7e247053c0968c2b1736c | 2026-11-29 |
+| fr-2026-23062.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/html/2026-23062.htm | e111ccc53fabfa8d005f48f0472dbed0b6274f4b56815426f180ef18cc4e0eb0 | 2026-11-29 |
+| fr-2026-23065.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-12/html/2026-23065.htm | bd20ddde824f5c4867ca858b4b5bcad00c406d8048a4916cbe483b73e7aed534 | 2026-11-29 |
+| fr-2026-23087.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-13/html/2026-23087.htm | 316a8a912d42f78f77d5d81081774b857d719f46a681e0b48fb65cdaf3fda074 | 2026-11-29 |
+| fr-2026-23199.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-16/html/2026-23199.htm | dcb468fc62c37824c4f226e5508148fed8859c4f325a0ee43627ecbeaafde716 | 2026-11-29 |
+| fr-2026-23380.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-17/html/2026-23380.htm | ded2629e194e7de58443de763a7c9e677e03eb3cd0ef8599e69525e960a382a8 | 2026-11-29 |
+| fr-2026-23382.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-17/html/2026-23382.htm | 2b0791b9255212f4d36ed65c0c63f2dcf8c2b2d32dff9c81e762e36237e94ce9 | 2026-11-29 |
+| fr-2026-23523.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-19/html/2026-23523.htm | 1ee7eef3a236c0dc3ef3faab343bde372ccfa554a2156239af6ceae64f3547a4 | 2026-11-29 |
+| fr-2026-23602.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-19/html/2026-23602.htm | 311cbbae04fb9b86d9aaa8ee31dd8c09d4961bed5ce5b5b01b56ec1679f4bbdf | 2026-11-29 |
+| fr-2026-23655.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/html/2026-23655.htm | 6843d59a02f9571b2abe7185e6e6a7133d3c386cacf9cb8f574a1fe303fa14b0 | 2026-11-29 |
+| fr-2026-23671.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/html/2026-23671.htm | fd936205561526d87a6f87277d84208a6cb303d4556a2f271a3e8064d1ca26b3 | 2026-11-29 |
+| fr-2026-23678.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/html/2026-23678.htm | bde66ecb8bcf8633635649f095d02847669db97a2f8ab34e5dfcbf83ea656940 | 2026-11-29 |
+| fr-2026-23704.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-20/html/2026-23704.htm | 37ef6e6e001b88793a354a584624fc6cb73bc426d4fb8733a026bd345aa02223 | 2026-11-29 |
+| fr-2026-23755.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-23/html/2026-23755.htm | 82c78c4ca65d25fb86f55bfc61fd69a6cbe1ab8d83e1d2e04333459a45c4ffc1 | 2026-11-29 |
+| fr-2026-24054.html | heldout-b | https://www.govinfo.gov/content/pkg/FR-2026-11-27/html/2026-24054.htm | 00c4e06ef68137760d91e3f277b306f20828039df1c7886cf0278e21194dde83 | 2026-11-29 |
 | irs-a-25-06.pdf | heldout-b | https://www.irs.gov/pub/irs-drop/a-25-06.pdf | 8455352425413aeb50fdf53c07326894942cbe2a48cc4ea057c9ac3256cfa181 | 2026-11-29 |
 | irs-a-25-08.pdf | heldout-b | https://www.irs.gov/pub/irs-drop/a-25-08.pdf | 62ab78c9659aec3d70cb3297c815801fc91df10bad401661cde5e9e8db3cef03 | 2026-11-29 |
 | irs-n-24-02.pdf | heldout-b | https://www.irs.gov/pub/irs-drop/n-24-02.pdf | 4f1e3dde1415ab7d2ecf404faf9750a9e0ab349be160b1cf34253d98c6d36d91 | 2026-11-29 |

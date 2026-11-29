@@ -59,7 +59,7 @@ def test_each_label_line_is_well_formed_and_the_set_is_complete(name):
     labels = load(name)
     paths = [x["path"] for x in labels]
     assert paths == sorted(paths) and len(set(paths)) == len(paths)
-    assert paths == sorted(p.name for p in (NAMES / name).glob("*.pdf"))
+    assert paths == sorted(p.name for p in (NAMES / name).iterdir())
     for entry in labels:
         assert set(entry) == {"path", "issuer", "parties"}
         for role in ("issuer", "parties"):
@@ -86,7 +86,7 @@ def test_no_file_is_in_two_sets_and_ids_mean_one_entity_across_files():
     assert not paths_a & paths_b
     hashes = {}
     for name in SETS:
-        for path in (NAMES / name).glob("*.pdf"):
+        for path in (NAMES / name).iterdir():
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             assert digest not in hashes, (path.name, hashes.get(digest))
             hashes[digest] = path.name
@@ -120,7 +120,7 @@ def test_the_sources_table_matches_the_files_byte_for_byte():
     table = sources_table()
     on_disk = {}
     for name in SETS:
-        for path in (NAMES / name).glob("*.pdf"):
+        for path in (NAMES / name).iterdir():
             on_disk[(name, path.name)] = hashlib.sha256(path.read_bytes()).hexdigest()
     assert set(table) == set(on_disk)
     for key, digest in on_disk.items():

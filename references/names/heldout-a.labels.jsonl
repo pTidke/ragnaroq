@@ -17,22 +17,22 @@
 {"path": "cuad-service-3.pdf", "issuer": [], "parties": [{"id": "federated-investment-management-company", "names": ["FEDERATED INVESTMENT MANAGEMENT COMPANY"]}, {"id": "federated-advisory-services-company", "names": ["FEDERATED ADVISORY SERVICES COMPANY", "Federated Advisory Services Company", "FASC"]}]}
 {"path": "cuad-supply-1.pdf", "issuer": [], "parties": [{"id": "exxonmobil-chemical-company", "names": ["ExxonMobil Chemical Company", "EXXONMOBIL CHEMICAL COMPANY"]}, {"id": "west-pharmaceutical-services-inc", "names": ["West Pharmaceutical Services, Inc.", "West Pharmaceutical Services", "WEST PHARMACEUTICAL SERVICES INC", "WEST PHARMACEUTICAL SERVICES"]}]}
 {"path": "cuad-supply-2.pdf", "issuer": [], "parties": [{"id": "organic-preparations-inc", "names": ["ORGANIC PREPARATIONS INC.", "Organic Preparations INC."]}, {"id": "agape-atp-international-holding-limited", "names": ["AGAPE ATP INTERNATIONAL HOLDING LIMITED", "Agape ATP International Holding Limited"]}]}
-{"path": "fr-2026-22933.pdf", "issuer": [{"id": "department-of-commerce", "names": ["Department of Commerce", "U.S. Department of Commerce", "DEPARTMENT OF COMMERCE", "DOC", "Commerce"]}], "parties": []}
-{"path": "fr-2026-22991.pdf", "issuer": [{"id": "national-park-service", "names": ["National Park Service"]}], "parties": []}
-{"path": "fr-2026-23071.pdf", "issuer": [{"id": "department-of-housing-and-urban-development", "names": ["HUD"]}], "parties": []}
-{"path": "fr-2026-23151.pdf", "issuer": [{"id": "consumer-financial-protection-bureau", "names": ["CFPB"]}], "parties": []}
-{"path": "fr-2026-23345.pdf", "issuer": [{"id": "administrative-conference-of-the-united-states", "names": ["ACUS"]}], "parties": []}
-{"path": "fr-2026-23391.pdf", "issuer": [{"id": "institute-of-education-sciences", "names": ["Institute of Education Sciences", "IES"]}, {"id": "department-of-education", "names": ["Department of Education", "DEPARTMENT OF EDUCATION", "ED"]}], "parties": []}
-{"path": "fr-2026-23457.pdf", "issuer": [{"id": "equal-employment-opportunity-commission", "names": ["EQUAL EMPLOYMENT OPPORTUNITY"]}], "parties": []}
-{"path": "fr-2026-23498.pdf", "issuer": [{"id": "department-of-labor", "names": ["Department of Labor", "DEPARTMENT OF LABOR", "DOL"]}], "parties": []}
-{"path": "fr-2026-23683.pdf", "issuer": [{"id": "chemical-safety-and-hazard-investigation-board", "names": ["Chemical Safety and Hazard Investigation Board", "CSB"]}], "parties": []}
-{"path": "fr-2026-23701.pdf", "issuer": [{"id": "federal-housing-finance-agency", "names": ["Federal Housing Finance Agency", "FHFA"]}], "parties": []}
-{"path": "fr-2026-23735.pdf", "issuer": [{"id": "commodity-futures-trading-commission", "names": ["Commodity Futures Trading", "COMMODITY FUTURES TRADING"]}], "parties": []}
-{"path": "fr-2026-23787.pdf", "issuer": [{"id": "election-assistance-commission", "names": ["ELECTION ASSISTANCE COMMISSION", "EAC"]}], "parties": []}
-{"path": "fr-2026-23797.pdf", "issuer": [{"id": "department-of-health-and-human-services", "names": ["HHS"]}], "parties": []}
-{"path": "fr-2026-23822.pdf", "issuer": [{"id": "us-commission-on-civil-rights", "names": ["U.S. Commission on Civil Rights", "Commission on Civil Rights", "COMMISSION ON CIVIL RIGHTS"]}], "parties": []}
-{"path": "fr-2026-23905.pdf", "issuer": [{"id": "federal-communications-commission", "names": ["Federal Communications Commission", "FCC"]}], "parties": []}
-{"path": "fr-2026-23958.pdf", "issuer": [{"id": "office-of-the-secretary-of-transportation", "names": ["Office of the Secretary", "OST"]}], "parties": []}
+{"path": "fr-2026-22933.html", "issuer": [{"id": "department-of-commerce", "names": ["Department of Commerce", "U.S. Department of Commerce", "DEPARTMENT OF COMMERCE", "DOC"]}], "parties": []}
+{"path": "fr-2026-22991.html", "issuer": [{"id": "national-park-service", "names": ["National Park Service"]}], "parties": []}
+{"path": "fr-2026-23071.html", "issuer": [{"id": "office-of-public-and-indian-housing", "names": ["Office of the Assistant Secretary for Public and Indian Housing", "PIH"]}, {"id": "department-of-housing-and-urban-development", "names": ["Department of Housing and Urban Development", "DEPARTMENT OF HOUSING AND URBAN DEVELOPMENT", "HUD"]}], "parties": []}
+{"path": "fr-2026-23151.html", "issuer": [{"id": "consumer-financial-protection-bureau", "names": ["Consumer Financial Protection Bureau", "CONSUMER FINANCIAL PROTECTION BUREAU", "CFPB"]}], "parties": []}
+{"path": "fr-2026-23345.html", "issuer": [{"id": "administrative-conference-of-the-united-states", "names": ["Administrative Conference of the United States", "ADMINISTRATIVE CONFERENCE OF THE UNITED STATES", "ACUS"]}], "parties": []}
+{"path": "fr-2026-23391.html", "issuer": [{"id": "institute-of-education-sciences", "names": ["Institute of Education Sciences", "IES"]}, {"id": "department-of-education", "names": ["DEPARTMENT OF EDUCATION", "Department of Education", "ED"]}], "parties": []}
+{"path": "fr-2026-23457.html", "issuer": [{"id": "equal-employment-opportunity-commission", "names": ["EQUAL EMPLOYMENT OPPORTUNITY COMMISSION"]}], "parties": []}
+{"path": "fr-2026-23498.html", "issuer": [{"id": "department-of-labor", "names": ["DEPARTMENT OF LABOR", "Department of Labor", "DOL"]}], "parties": []}
+{"path": "fr-2026-23683.html", "issuer": [{"id": "chemical-safety-and-hazard-investigation-board", "names": ["CHEMICAL SAFETY AND HAZARD INVESTIGATION BOARD", "Chemical Safety and Hazard Investigation Board", "CSB"]}], "parties": []}
+{"path": "fr-2026-23701.html", "issuer": [{"id": "federal-housing-finance-agency", "names": ["Federal Housing Finance Agency", "FEDERAL HOUSING FINANCE AGENCY", "FHFA"]}], "parties": []}
+{"path": "fr-2026-23735.html", "issuer": [{"id": "commodity-futures-trading-commission", "names": ["Commodity Futures Trading Commission", "COMMODITY FUTURES TRADING COMMISSION"]}], "parties": []}
+{"path": "fr-2026-23787.html", "issuer": [{"id": "election-assistance-commission", "names": ["Election Assistance Commission", "U.S. Election Assistance Commission", "ELECTION ASSISTANCE COMMISSION", "EAC"]}], "parties": []}
+{"path": "fr-2026-23797.html", "issuer": [{"id": "office-of-the-assistant-secretary-for-health", "names": ["Office of the Assistant Secretary for Health"]}, {"id": "department-of-health-and-human-services", "names": ["DEPARTMENT OF HEALTH AND HUMAN SERVICES", "Department of Health and Human Services", "U.S. Department of Health and Human Services", "HHS"]}], "parties": []}
+{"path": "fr-2026-23822.html", "issuer": [{"id": "us-commission-on-civil-rights", "names": ["U.S. Commission on Civil Rights", "Commission on Civil Rights", "COMMISSION ON CIVIL RIGHTS"]}], "parties": []}
+{"path": "fr-2026-23905.html", "issuer": [{"id": "federal-communications-commission", "names": ["FEDERAL COMMUNICATIONS COMMISSION", "Federal Communications Commission", "FCC"]}], "parties": []}
+{"path": "fr-2026-23958.html", "issuer": [{"id": "office-of-the-secretary-of-transportation", "names": ["Office of the Secretary of Transportation", "Office of the Secretary", "OST"]}], "parties": []}
 {"path": "irs-a-24-03.pdf", "issuer": [{"id": "internal-revenue-service", "names": ["Internal Revenue Service", "IRS"]}], "parties": []}
 {"path": "irs-a-24-04.pdf", "issuer": [{"id": "internal-revenue-service", "names": ["Internal Revenue Service", "IRS"]}], "parties": []}
 {"path": "irs-a-26-01.pdf", "issuer": [{"id": "internal-revenue-service", "names": ["Internal Revenue Service", "IRS"]}], "parties": []}

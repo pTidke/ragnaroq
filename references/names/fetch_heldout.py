@@ -1,11 +1,21 @@
 """Fetch and split the held-out documents for the names reference sets.
 
-Run once, from the repository root, with a scratch folder for the raw downloads:
+Run once, from the repository root, with a scratch folder for the raw downloads and the
+folder that receives the machine-readable task files:
 
-    python references/names/fetch_heldout.py --raw SCRATCH/raw --cuad-json SCRATCH/CUAD_v1.json
+    python references/names/fetch_heldout.py --raw SCRATCH/raw --cuad-json SCRATCH/CUAD_v1.json \
+        --task-dir TASK_DIR
 
-It records how each file was fetched, then splits the readable files into
-`heldout-a/` and `heldout-b/` next to this script. Nothing here runs the names stage.
+`--cuad-json` is where CUAD's annotations file `CUAD_v1/CUAD_v1.json` (the Hugging Face dataset
+`theatticusproject/cuad`, at the commit recorded in `chosen.txt`) is saved when it is absent,
+and read for the "Parties" annotations. `--task-dir` receives `t1-files.json`,
+`t1-cuad-parties.json` and `t1-fr-files.json`. The script records how each file was fetched,
+then splits the readable files into `heldout-a/` and `heldout-b/` next to it. Nothing here
+runs the names stage.
+
+`--fr-html` (with the same three options, after a run that left `t1-files.json`) re-fetches the
+Federal Register notices already in the sets as govinfo's per-document HTML instead of PDFs,
+keeping every notice in its set.
 
 Sources (all public):
   * CUAD v1 (Contract Understanding Atticus Dataset, The Atticus Project, CC BY 4.0), full
@@ -14,11 +24,14 @@ Sources (all public):
   * irs.gov: notices (n-), announcements (a-) and revenue procedures (rp-) from
     https://www.irs.gov/pub/irs-drop/ .
   * Federal Register: NOTICE documents of many agencies, listed with the federalregister.gov API
-    and downloaded as PDFs from the `pdf_url` it gives (www.govinfo.gov), of 1 to 3 pages.
+    (metadata only: agencies, page length, publication date) and downloaded one notice per file
+    as govinfo's HTML, https://www.govinfo.gov/content/pkg/FR-<date>/html/<document_number>.htm,
+    saved as fr-<document_number>.html (stray NUL bytes removed). A PDF page holds several notices in columns that
+    ragnaroq reads interleaved; the per-document HTML holds one notice.
 
 Outputs: the two set folders, `chosen.txt` (every source id considered, with its set or
-"unused"), and the machine-readable `t1-files.json` and `t1-cuad-parties.json` next to the
-plan's task files.
+"unused"), and the machine-readable `t1-files.json`, `t1-cuad-parties.json` and
+`t1-fr-files.json` in `--task-dir`.
 """
 
 from __future__ import annotations
@@ -38,6 +51,8 @@ CUAD_API = "https://huggingface.co/api/datasets/theatticusproject/cuad?blobs=tru
 CUAD_FILE = "https://huggingface.co/datasets/theatticusproject/cuad/resolve/{rev}/{path}"
 IRS_URL = "https://www.irs.gov/pub/irs-drop/{stem}.pdf"
 FR_API = "https://www.federalregister.gov/api/v1/documents.json"
+FR_API_DOCS = "https://www.federalregister.gov/api/v1/documents/{numbers}.json"
+FR_HTML = "https://www.govinfo.gov/content/pkg/FR-{date}/html/{number}.htm"
 FR_WINDOW = ("2026-10-01", "2026-11-27")
 CUAD_MAX_BYTES = 300 * 1024
 CUAD_PER_TYPE = 2
@@ -161,10 +176,80 @@ def fetch_irs(raw: Path, manifest: dict) -> None:
                 found += 1
 
 
-def fetch_fr(raw: Path, manifest: dict) -> None:
-    """Short NOTICE PDFs of many agencies: listed with the API, downloaded from www.govinfo.gov.
+def fetch_fr_html(url: str, number: str) -> bytes | None:
+    """One notice's HTML from govinfo, or None (and a line on stderr) when it is not that notice."""
+    try:
+        data = get(url)
+    except Exception as error:
+        print(f"govinfo.gov refused {number}: {error}", file=sys.stderr)
+        return None
+    if f"[FR Doc No: {number}]".encode() not in data:
+        print(f"govinfo.gov page for {number} is not that notice", file=sys.stderr)
+        return None
+    # govinfo's text pages carry stray NUL bytes (around page headers and rules); the reader
+    # refuses a file with NULs as "not a format RAGnaroq reads", so they are removed on saving.
+    return data.replace(b"\0", b"")
 
-    Only the API's own `pdf_url` is requested (never a federalregister.gov body URL). Agencies are
+
+def refetch_fr_html(raw: Path, manifest: dict, files_json: Path, fr_json: Path) -> None:
+    """Replace the Federal Register PDFs of both sets by the same notices' govinfo HTML.
+
+    The notices and their sets come from `files_json` (written by an earlier run); the publication
+    date of each comes from the Federal Register API (metadata only). Updates the sets' folders,
+    `files_json`, `fr_json` and `chosen.txt`; a replaced PDF is removed.
+    """
+    result = json.loads(files_json.read_text())
+    old = {n: m for n, m in result["sources"].items() if m["kind"] == "fr" and n.endswith(".pdf")}
+    numbers = sorted(n.removeprefix("fr-").removesuffix(".pdf") for n in old)
+    dates: dict[str, str] = {}
+    for start in range(0, len(numbers), 20):
+        query = "fields[]=document_number&fields[]=publication_date"
+        url = FR_API_DOCS.format(numbers=",".join(numbers[start : start + 20])) + "?" + query
+        for row in json.loads(get(url)).get("results", []):
+            dates[row["document_number"]] = row["publication_date"]
+    failed = []
+    for number in numbers:
+        pdf, html = f"fr-{number}.pdf", f"fr-{number}.html"
+        url = FR_HTML.format(date=dates.get(number, ""), number=number)
+        data = fetch_fr_html(url, number) if number in dates else None
+        if data is None:
+            failed.append(number)
+            continue
+        (raw / html).write_bytes(data)
+        folder = HERE / old[pdf]["set"]
+        (folder / html).write_bytes(data)
+        (folder / pdf).unlink(missing_ok=True)
+        meta = manifest.pop(pdf)
+        meta["source"], meta["sha256"] = url, sha256(data)
+        manifest[html] = meta
+        result[old[pdf]["set"]].remove(pdf)
+        result[old[pdf]["set"]].append(html)
+        del result["sources"][pdf]
+        result["sources"][html] = {
+            **old[pdf],
+            "source": url,
+            "sha256": sha256(data),
+            "fetched_on": FETCHED_ON,
+        }
+    if failed:
+        print(f"FAILED (PDF kept): {failed}", file=sys.stderr)
+    for key in ("heldout-a", "heldout-b"):
+        result[key].sort()
+    result["sources"] = dict(sorted(result["sources"].items()))
+    files_json.write_text(json.dumps(result, indent=1) + "\n")
+    fr = {
+        n: {"set": m["set"], "agency": m["agency"], "source": m["source"], "sha256": m["sha256"]}
+        for n, m in result["sources"].items()
+        if m["kind"] == "fr" and n.endswith(".html")
+    }
+    fr_json.write_text(json.dumps({"files": dict(sorted(fr.items()))}, indent=1) + "\n")
+    write_chosen(manifest, {n: m["set"] for n, m in result["sources"].items()})
+
+
+def fetch_fr(raw: Path, manifest: dict) -> None:
+    """Short NOTICEs of many agencies: listed with the API, downloaded as HTML from www.govinfo.gov.
+
+    The API gives metadata only (no federalregister.gov body URL is requested). Agencies are
     taken in the order of their hashed names, FR_PER_AGENCY notices each, at most FR_MAX_PAGES pages.
     """
     documents = []
@@ -201,20 +286,17 @@ def fetch_fr(raw: Path, manifest: dict) -> None:
         for document in sorted(by_agency[agency], key=lambda d: order_key(d["document_number"])):
             if kept >= FR_PER_AGENCY:
                 break
-            name = f"fr-{document['document_number']}.pdf"
+            name = f"fr-{document['document_number']}.html"
             if name in manifest:
                 kept += 1
                 continue
-            try:
-                data = get(document["pdf_url"])
-            except Exception as error:
-                print(f"govinfo.gov refused {document['document_number']}: {error}", file=sys.stderr)
-                continue
-            if not data.startswith(b"%PDF"):
+            url = FR_HTML.format(date=document["publication_date"], number=document["document_number"])
+            data = fetch_fr_html(url, document["document_number"])
+            if data is None:
                 continue
             (raw / name).write_bytes(data)
             manifest[name] = {
-                "source": document["pdf_url"],
+                "source": url,
                 "sha256": sha256(data),
                 "kind": "fr",
                 "agency": document["_agency"],
@@ -237,6 +319,21 @@ def readable(path: Path) -> bool:
         print(f"too little text {path.name}: {chars}", file=sys.stderr)
         return False
     return True
+
+
+def write_chosen(manifest: dict, where: dict) -> None:
+    """chosen.txt: every source id considered, with its set or "unused"."""
+    lines = []
+    for name in sorted(manifest):
+        meta = manifest[name]
+        if meta["kind"] == "fr":
+            ident = "fr:" + name.removeprefix("fr-").removesuffix(".pdf").removesuffix(".html")
+        elif meta["kind"] == "irs":
+            ident = "irs:" + meta["source"]
+        else:
+            ident = "cuad:" + meta["source"]
+        lines.append(f"{ident}\t{where.get(name, 'unused')}")
+    (HERE / "chosen.txt").write_text("\n".join(lines) + "\n")
 
 
 def split(manifest: dict, raw: Path, cuad_json: Path, out_json: Path, parties_json: Path) -> dict:
@@ -310,18 +407,7 @@ def split(manifest: dict, raw: Path, cuad_json: Path, out_json: Path, parties_js
     if missing:
         raise SystemExit(f"no CUAD title matches {missing}")
     parties_json.write_text(json.dumps(dict(sorted(parties.items())), indent=1) + "\n")
-    # chosen.txt: every source id considered.
-    lines = []
-    for name in sorted(manifest):
-        meta = manifest[name]
-        if meta["kind"] == "fr":
-            ident = "fr:" + name.removeprefix("fr-").removesuffix(".pdf")
-        elif meta["kind"] == "irs":
-            ident = "irs:" + meta["source"]
-        else:
-            ident = "cuad:" + meta["source"]
-        lines.append(f"{ident}\t{where.get(name, 'unused')}")
-    (HERE / "chosen.txt").write_text("\n".join(lines) + "\n")
+    write_chosen(manifest, where)
     return result
 
 
@@ -334,11 +420,23 @@ def main() -> None:
     )
     parser.add_argument("--skip-fetch", action="store_true")
     parser.add_argument(
+        "--fr-html",
+        action="store_true",
+        help="re-fetch the Federal Register notices already in the sets as govinfo HTML, same sets",
+    )
+    parser.add_argument(
         "--fr-only", action="store_true", help="keep the manifest and fetch only the Federal Register notices"
     )
     args = parser.parse_args()
     args.raw.mkdir(parents=True, exist_ok=True)
     manifest_path = args.raw / "manifest.json"
+    if args.fr_html:
+        manifest = json.loads(manifest_path.read_text())
+        refetch_fr_html(
+            args.raw, manifest, args.task_dir / "t1-files.json", args.task_dir / "t1-fr-files.json"
+        )
+        manifest_path.write_text(json.dumps(manifest, indent=1))
+        return
     if args.skip_fetch or args.fr_only:
         manifest = json.loads(manifest_path.read_text())
         if args.fr_only:
