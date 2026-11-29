@@ -18,16 +18,27 @@ from .model import Document
 from .ocr import EngineUnavailable, available
 from .pipeline import ConversionError, convert, write
 from .policy import needs_review
+from .readers import ReaderRefused, ReaderUnavailable, detect, read_bytes
 from .reference import PROFILES
+from .semantic.overrides import Override
+from .semantic.rules import STRATEGIES
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ragnaroq", description=__doc__.splitlines()[0])
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("convert", help="Convert a PDF into document.json, document.md and chunks.jsonl")
-    run.add_argument("pdf")
+    run = sub.add_parser(
+        "convert", help="Convert a file into document.json, document.md, chunks.jsonl and metadata.json"
+    )
+    run.add_argument("pdf", metavar="FILE")
     run.add_argument("--out", required=True)
+    run.add_argument(
+        "--strategy",
+        choices=STRATEGIES,
+        default=None,
+        help="Cut the chunks with this strategy instead of the one the rules choose",
+    )
     run.add_argument("--ocr", choices=["auto", "none"], default="auto")
     run.add_argument("--lang", default="eng", help="OCR languages joined by +, for example eng+hin")
     run.add_argument("--dpi", type=int, default=200)
@@ -265,11 +276,18 @@ def main(argv: list[str] | None = None) -> int:
     config = with_budget(config)
     try:
         engines = engines_here(config.languages) if args.ocr == "auto" else []
-        document = convert(args.pdf, config=config, engines=engines, third_reader=third_reader)
-    except (ConversionError, EngineUnavailable, OSError) as error:
+        data = Path(args.pdf).read_bytes()
+        images = None
+        if detect(Path(args.pdf).name, data) in (None, "pdf"):  # None: convert says why it is not a PDF
+            document = convert(args.pdf, config=config, engines=engines, third_reader=third_reader)
+        else:
+            result = read_bytes(data, Path(args.pdf).name, config)
+            document, images = result.document, result.images
+    except (ConversionError, EngineUnavailable, ReaderRefused, ReaderUnavailable, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
-    files = write(document, args.out, config)
+    override = Override(pattern="*", strategy=args.strategy) if args.strategy else None
+    files = write(document, args.out, config, images, override=override)
     print(json.dumps({"summary": document.summary, "files": {k: str(v) for k, v in files.items()}}))
     return 2 if needs_review(document) else 0
 

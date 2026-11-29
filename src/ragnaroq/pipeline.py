@@ -18,6 +18,7 @@ from .export.markdown import to_markdown
 from .isolation import BudgetExceeded, PageReader
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
 from .ocr import LineReader, OcrEngine, OcrLine, available
+from .semantic.overrides import Override
 
 
 class ConversionError(Exception):
@@ -52,7 +53,9 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
     flags = []
     if root.get("/OpenAction") or root.get("/AA") or names.get("/JavaScript"):
         flags.append(
-            Flag(rule="pdf.active-content", severity="review", message="Has actions or scripts; none are run.")
+            Flag(
+                rule="pdf.active-content", severity="review", message="Has actions or scripts; none are run."
+            )
         )
     if names.get("/EmbeddedFiles"):
         flags.append(
@@ -60,7 +63,11 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
         )
     if fields:
         flags.append(
-            Flag(rule="pdf.form-fields", severity="review", message="Has form fields; their values were not read.")
+            Flag(
+                rule="pdf.form-fields",
+                severity="review",
+                message="Has form fields; their values were not read.",
+            )
         )
     return count, flags, sizes
 
@@ -155,7 +162,9 @@ def _scanned(page: Page, image, engines: Sequence[OcrEngine], config: Config) ->
     page.lines.extend(ocr_lines(image, engines, config, page=page.number, flags=page.flags))
     if not page.lines:
         page.flags.append(
-            Flag(rule="ocr.no-text", severity="blocking", message="The page has ink but OCR returned no lines.")
+            Flag(
+                rule="ocr.no-text", severity="blocking", message="The page has ink but OCR returned no lines."
+            )
         )
 
 
@@ -211,7 +220,11 @@ def convert(
                 pages.append(_failed(size, number, error.rule, error.message))
                 continue
             except Exception as error:  # one bad page must not lose the others
-                pages.append(_failed(size, number, "page.failed", str(error) or f"{type(error).__name__} while reading."))
+                pages.append(
+                    _failed(
+                        size, number, "page.failed", str(error) or f"{type(error).__name__} while reading."
+                    )
+                )
                 continue
             page, image, hidden = got.page, got.image, got.hidden
             try:
@@ -261,7 +274,9 @@ def convert(
     )
     if readable is not None and readable != count:
         document.flags.append(
-            Flag(rule="pdf.page-count-mismatch", severity="blocking", message="Readers disagree on page count.")
+            Flag(
+                rule="pdf.page-count-mismatch", severity="blocking", message="Readers disagree on page count."
+            )
         )
     structure.apply(document, config)
     policy.decide(document, config.policy)
@@ -287,24 +302,38 @@ def write(
     out: str | Path,
     config: Config | None = None,
     images: dict[str, bytes] | None = None,
+    *,
+    override: Override | None = None,
+    path: str | None = None,
 ) -> dict[str, Path]:
-    """Write the three output files and return their paths. With `images` (a reader's
-    figure id to bytes), each distinct image is saved under `images/` first, so the three
-    files carry the saved paths."""
+    """Write the four output files and return their paths. With `images` (a reader's
+    figure id to bytes), each distinct image is saved under `images/` first, so the files
+    carry the saved paths. `metadata.json` holds what `describe` found and the chunking the
+    rules chose (or `override` made); the chunks are cut by exactly that choice. `path` is
+    the file's path for matching overrides and naming chunks (default: the document's filename)."""
     from . import figures
     from .readers import ReadResult
+    from .semantic.describe import describe
+    from .semantic.rules import choose
 
     config = config or Config()
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     if images is not None:
         figures.save(ReadResult(document, images), out, config)
+    path = path or document.source.filename
+    meta = describe(document, path=path)
+    choice = choose(meta, config, override)
+    meta.chunking = choice
+    chunks = to_chunks(document, config, path=path, choice=choice, meta=meta)
     files = {
         "document": out / "document.json",
         "markdown": out / "document.md",
         "chunks": out / "chunks.jsonl",
+        "metadata": out / "metadata.json",
     }
     files["document"].write_text(document.model_dump_json(indent=2), encoding="utf8")
     files["markdown"].write_text(to_markdown(document), encoding="utf8")
-    files["chunks"].write_text(to_jsonl(to_chunks(document, config)), encoding="utf8")
+    files["chunks"].write_text(to_jsonl(chunks), encoding="utf8")
+    files["metadata"].write_text(meta.model_dump_json(indent=2), encoding="utf8")
     return files

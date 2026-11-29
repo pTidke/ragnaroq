@@ -175,7 +175,12 @@ def test_small_chunk_size_splits_a_paragraph_between_its_sentences(native_pdf):
 def test_command_line_exit_codes_and_files(native_pdf, tmp_path, capsys):
     out = tmp_path / "cli"
     assert main(["convert", str(native_pdf), "--out", str(out), "--ocr", "none", "--trust-native"]) == 2
-    assert {p.name for p in out.iterdir()} == {"document.json", "document.md", "chunks.jsonl"}
+    assert {p.name for p in out.iterdir()} == {
+        "document.json",
+        "document.md",
+        "chunks.jsonl",
+        "metadata.json",
+    }
     assert json.loads(capsys.readouterr().out)["summary"]["flagged"] >= 1
     not_pdf = tmp_path / "note.txt"
     not_pdf.write_text("hello")
@@ -390,3 +395,120 @@ def test_a_model_folder_that_cannot_be_read_is_a_plain_error(scanned_pdf, tmp_pa
     monkeypatch.setattr("ragnaroq.ocr.paddle_vl.PaddleOcrVl.prepare", unreadable)
     code = main(["convert", str(scanned_pdf), "--out", str(tmp_path / "out"), "--third-reader"])
     assert code == 1 and "Permission denied" in json.loads(capsys.readouterr().err)["error"]
+
+
+# ---- metadata.json beside document.json, and --strategy
+
+GENERATED = Path(__file__).parents[1] / "references" / "chunking" / "generated"
+NOTICE = GENERATED / "notice.pdf"
+GENERATED_FILES = [
+    "contract.docx", "deck.pptx", "essay.md", "faq.docx", "manual.html", "rates.xlsx", "records.json",
+    "table.json",
+]  # fmt: skip
+
+
+def run_convert(path, out, *extra):
+    code = main(["convert", str(path), "--out", str(out), "--ocr", "none", "--trust-native", *extra])
+    return code
+
+
+def test_convert_writes_metadata_with_its_chunking_choice(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out) in (0, 2)
+    assert {p.name for p in out.iterdir()} == {
+        "document.json",
+        "document.md",
+        "chunks.jsonl",
+        "metadata.json",
+    }
+    text = (out / "metadata.json").read_text(encoding="utf8")
+    meta = DocumentMetadata.model_validate_json(text)
+    assert meta.chunking is not None and meta.chunking.chosen_by == "rules"
+    assert text == meta.model_dump_json(indent=2)
+    chunks = [json.loads(row) for row in (out / "chunks.jsonl").read_text(encoding="utf8").splitlines()]
+    assert {c["metadata"]["strategy"] for c in chunks} == {meta.chunking.strategy}
+
+
+def test_strategy_overrides_the_rules(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out, "--strategy", "sentences") in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.chosen_by == "override" and meta.chunking.strategy == "sentences"
+    chunks = [json.loads(row) for row in (out / "chunks.jsonl").read_text(encoding="utf8").splitlines()]
+    assert chunks and {c["metadata"]["strategy"] for c in chunks} == {"sentences"}
+
+
+def test_strategy_accepts_only_the_eight_names(tmp_path, capsys):
+    from ragnaroq.semantic.rules import STRATEGIES
+
+    with pytest.raises(SystemExit):
+        run_convert(NOTICE, tmp_path / "out", "--strategy", "magic")
+    help_text = capsys.readouterr().err
+    assert all(name in help_text for name in STRATEGIES)
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    shown = " ".join(capsys.readouterr().out.split())
+    assert "metadata.json" in shown and "three files" not in shown
+
+
+def test_the_same_file_twice_gives_byte_identical_outputs(tmp_path):
+    for name in ("a", "b"):
+        assert run_convert(NOTICE, tmp_path / name) in (0, 2)
+    for name in ("metadata.json", "chunks.jsonl"):
+        assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
+
+
+def test_metadata_json_validates_against_the_published_schema(tmp_path):
+    out = tmp_path / "out"
+    run_convert(NOTICE, out)
+    schema = Path(__file__).parents[1] / "schemas" / "metadata.schema.json"
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    assert json.loads(schema.read_text()) == DocumentMetadata.model_json_schema()
+    document = json.loads((out / "metadata.json").read_text(encoding="utf8"))
+    assert set(document) <= set(DocumentMetadata.model_json_schema()["properties"])
+    DocumentMetadata.model_validate(document)
+
+
+def test_write_cuts_the_chunks_by_the_choice_it_records(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+    from ragnaroq.semantic.overrides import Override
+
+    document = convert(NOTICE, engines=[])
+    files = write(document, tmp_path / "o", Config(), override=Override("*", "sentences", max_chars=300))
+    meta = DocumentMetadata.model_validate_json(files["metadata"].read_text(encoding="utf8"))
+    assert set(files) == {"document", "markdown", "chunks", "metadata"}
+    assert meta.chunking.chosen_by == "override" and meta.chunking.parameters["max_chars"] == 300
+    rows = [json.loads(r) for r in files["chunks"].read_text(encoding="utf8").splitlines()]
+    assert {r["metadata"]["strategy"] for r in rows} == {"sentences"}
+
+
+def test_write_names_the_chunks_by_the_path_it_is_given(tmp_path):
+    document = convert(NOTICE, engines=[])
+    files = write(document, tmp_path / "x", path="sub/notice.pdf")
+    rows = [json.loads(r) for r in files["chunks"].read_text(encoding="utf8").splitlines()]
+    assert {r["metadata"]["path"] for r in rows} == {"sub/notice.pdf"}
+    assert json.loads(files["metadata"].read_text())["path"] == "sub/notice.pdf"
+
+
+@pytest.mark.parametrize("name", GENERATED_FILES)
+def test_convert_writes_metadata_for_every_format(name, tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(GENERATED / name, out) in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    document = Document.model_validate_json((out / "document.json").read_text(encoding="utf8"))
+    assert document.source.filename == name and meta.chunking is not None
+    rows = [json.loads(r) for r in (out / "chunks.jsonl").read_text(encoding="utf8").splitlines()]
+    assert rows and {r["metadata"]["strategy"] for r in rows} == {meta.chunking.strategy}
+
+
+def test_convert_still_refuses_what_it_cannot_read(tmp_path):
+    odd = tmp_path / "odd.bin"
+    odd.write_bytes(b"\x00\x01\x02 not a format")
+    assert main(["convert", str(odd), "--out", str(tmp_path / "out")]) == 1
