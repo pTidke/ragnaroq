@@ -987,12 +987,16 @@ def test_headings_with_only_headings_under_them_and_a_heading_wider_than_max_cha
     assert [c["metadata"]["kind"] for c in chunks] == ["text", "table"]
     assert chunks[1]["text"].endswith("| 1 | 2 |\n\nPays\n\nBeta")
 
-    # two headings that leave no room for a sentence beside them lead the first piece, over max_chars
+    # two headings that leave no room for a sentence beside them lead the first piece, over max_chars,
+    # with one sentence (R25): the others are in the next piece, under the anchor
     long = " ".join(["word"] * 40)
     sentence = "Stall pays the rate. " * 3
     document = md(f"# H1 {long}\n\n## H2 {long}\n\n{sentence}\n")
     chunks = chunks_of(document, "sections", max_chars=300, min_chars=0)
-    assert [c["text"] for c in chunks] == [f"H1 {long}\n\nH2 {long}\n\n{sentence.strip()}"]
+    assert [c["text"] for c in chunks] == [
+        f"H1 {long}\n\nH2 {long}\n\nStall pays the rate.",
+        f"H2 {long}\n\nStall pays the rate. Stall pays the rate.",
+    ]
 
 
 # --- fix round 3: trailing headings stay on the last piece; per-piece room; linear question parents --------
@@ -1099,6 +1103,127 @@ def test_a_first_sentence_too_wide_beside_the_carried_headings_overruns_by_that_
         assert chunk["metadata"]["chars"] <= 300
         assert chunk["text"].startswith("3.1 Returns\n\nSentence ")
         assert chunk["text"].count("Sentence ") == 1
+
+
+def _tax(n):
+    return " ".join(["tax"] * n)
+
+
+def _sentence(name, n):
+    return f"{name} {_tax(n)}."
+
+
+def assert_first_piece_is_the_lead_and_one_sentence(text, strategy, max_chars, min_chars, lead, first, rest):
+    """The first chunk is exactly `lead` and `first`; every later chunk is at most `max_chars` and starts
+    with the anchor (the last block of `lead`) where that fits; each of `rest` is in the later chunks
+    once, whole, and `first` is in the first chunk only."""
+    document = md(text)
+    chunks = chunks_of(document, strategy, max_chars=max_chars, min_chars=min_chars)
+    assert chunks[0]["text"] == lead + first, chunks[0]["text"]
+    anchor = lead.rstrip().split("\n\n")[-1]
+    for chunk in chunks[1:]:
+        if "section" not in first:  # a sentence that holds a reference may run half over (assert_clean)
+            assert chunk["metadata"]["chars"] <= max_chars, chunk["text"]
+        if len(anchor) + 2 + max(map(len, rest)) <= max_chars:
+            assert chunk["text"].startswith(anchor + "\n\n"), chunk["text"]
+    later = "\n".join(chunk["text"] for chunk in chunks[1:])
+    assert first not in later
+    for sentence in rest:  # a piece starts with the last sentence of the one before (`cuts`): twice at most
+        assert 1 <= later.count(sentence) <= 2, sentence
+        assert all(chunk["text"].count(sentence) <= 1 for chunk in chunks), sentence
+    assert_clean(chunks[1:], document, max_chars)
+    return chunks
+
+
+FOUR = [_sentence(name, 8) for name in ("Aa", "Bb", "Cc", "Dd")]
+
+
+def test_a_first_piece_that_cannot_hold_its_first_sentence_beside_long_carried_headings_is_the_lead_and_it():
+    # the issue's repro: two carried headings as long as the later room, then a short anchor
+    h1, h2 = "H1 " + _tax(40), "H2 " + _tax(40)
+    text = f"# {h1}\n\n## {h2}\n\n### H3 tax tax tax\n\n" + " ".join(FOUR) + "\n"
+    lead = f"{h1}\n\n{h2}\n\nH3 tax tax tax\n\n"
+    assert_first_piece_is_the_lead_and_one_sentence(text, "sections", 200, 0, lead, FOUR[0], FOUR[1:])
+
+
+@pytest.mark.parametrize("count", [2, 3, 4, 5])
+@pytest.mark.parametrize("size", [30, 45])
+@pytest.mark.parametrize("cited", [False, True])
+def test_two_to_five_long_carried_headings_leave_the_first_piece_the_lead_and_one_sentence(
+    count, size, cited
+):
+    # with `cited`, each sentence holds a reference: a first sentence of that kind takes no second one
+    sentences_ = [s.replace(" tax.", " section 80C.") for s in FOUR] if cited else FOUR
+    heads = [f"H{i} " + _tax(size) for i in range(1, count + 1)]
+    text = "".join(f"{'#' * i} {h}\n\n" for i, h in enumerate(heads, 1)) + " ".join(sentences_) + "\n"
+    lead = "".join(f"{h}\n\n" for h in heads)
+    assert_first_piece_is_the_lead_and_one_sentence(
+        text, "sections", 200, 0, lead, sentences_[0], sentences_[1:]
+    )
+
+
+@pytest.mark.parametrize("variant", ["issue", "spaced-heading"])
+def test_a_protected_reference_first_sentence_does_not_take_a_second_sentence_in_the_first_piece(variant):
+    first = "Aa " + "tax " * 40 + " section 80C."
+    second = "Bb " + "tax " * 17 + " section 143(1)."
+    head = "# H1 tax\n\n## H2 " + "tax " * 20 + "\n\n### H3 tax tax\n\n"
+    if variant != "issue":
+        head = "# H1 tax tax tax tax tax\n\n## H2 " + _tax(22) + "\n\n### H3 tax tax\n\n"
+        first, second = "Aa " + _tax(41) + " section 80C.", "Bb " + _tax(17) + " section 143(1)."
+    chunks = chunks_of(md(head + first + " " + second), "sections", max_chars=200, min_chars=0)
+    assert len(chunks) == 2
+    assert chunks[0]["text"].startswith("H1 tax")
+    assert chunks[0]["text"].endswith("section 80C.")
+    assert "Bb" not in chunks[0]["text"]
+    assert chunks[1]["text"].startswith("H3 tax tax\n\nBb ")
+    assert chunks[1]["text"].endswith("section 143(1).")
+    assert chunks[1]["metadata"]["chars"] <= 200
+
+
+@pytest.mark.parametrize("least", [100, 200])
+def test_short_paragraphs_do_not_join_ahead_of_the_first_sentence_beside_long_carried_headings(least):
+    h1, h2 = "H1 " + _tax(40), "H2 " + _tax(40)
+    short = "Sh tax tax."
+    text = f"# {h1}\n\n## {h2}\n\n### H3 tax tax tax\n\n{short}\n\n" + " ".join(FOUR) + "\n"
+    lead = f"{h1}\n\n{h2}\n\nH3 tax tax tax\n\n"
+    assert_first_piece_is_the_lead_and_one_sentence(text, "sections", 200, least, lead, short, FOUR)
+
+
+@pytest.mark.parametrize("least", [100, 200])
+def test_two_short_paragraphs_ahead_of_a_long_one_under_long_headings_keep_the_first_piece_to_one(least):
+    h1, h2 = "H1 " + _tax(45), "H2 " + _tax(45)
+    text = f"# {h1}\n\n## {h2}\n\nSh tax.\n\nSi tax.\n\n" + " ".join(FOUR) + "\n"
+    chunks = chunks_of(md(text), "sections", max_chars=200, min_chars=least)
+    assert chunks[0]["text"] == f"{h1}\n\n{h2}\n\nSh tax."
+    for chunk in chunks[1:]:
+        assert chunk["metadata"]["chars"] <= 200
+    body = "\n".join(chunk["text"] for chunk in chunks[1:])
+    for sentence in ["Si tax.", *FOUR]:
+        assert 1 <= body.count(sentence) <= 2
+
+
+def test_a_long_question_leads_the_first_piece_with_one_sentence_of_its_answer():
+    question = "Q. " + _tax(30) + "?"  # 100 characters: a later piece has 98 beside it
+    answer = [_sentence(name, 24) for name in ("Aa", "Bb", "Cc")]  # 103 characters each
+    document = md(question + "\n\n" + " ".join(answer) + "\n")
+    chunks = chunks_of(document, "question-answer", max_chars=200, min_chars=0)
+    assert chunks[0]["text"] == question + "\n\n" + answer[0]
+    for chunk in chunks[1:]:
+        assert chunk["metadata"]["chars"] <= 200
+    body = "\n".join(chunk["text"] for chunk in chunks[1:])
+    assert body.count("Bb ") == 1 and body.count("Cc ") == 1 and "Aa " not in body
+    assert_clean(chunks[1:], document, 200)
+
+
+def test_a_numbered_paragraph_after_long_headings_loses_no_sentence():
+    h1, h2 = "H1 " + _tax(45), "H2 " + _tax(45)
+    text = f"# {h1}\n\n## {h2}\n\n1. " + " ".join(FOUR) + "\n\n2. " + _tax(5) + ".\n"
+    document = md(text)
+    chunks = chunks_of(document, "numbered-paragraphs", max_chars=200, min_chars=0)
+    joined = "\n".join(chunk["text"] for chunk in chunks)
+    for sentence in FOUR:
+        assert joined.count(sentence) >= 1
+    assert_clean(chunks, document, 200)
 
 
 def test_a_unit_of_question_then_table_pairs_is_chunked_in_linear_time(monkeypatch):

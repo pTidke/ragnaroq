@@ -214,9 +214,8 @@ def _headed(
         first = later - ahead
         made = _packed(context, body, parent, first if first > 0 else limit)
         return _counted([with_head(context, made[0], head, path), *made[1:]]) if made else []
-    lead = ahead if later - ahead > 0 else 0  # no room for a sentence beside all of head: it leads over
     made = join_small(
-        context, _packed(context, body, parent, later, wide=limit, lead=lead), max_chars=later, lead=lead
+        context, _packed(context, body, parent, later, wide=limit, lead=ahead), max_chars=later, lead=ahead
     )
     k = next(i for i, piece in enumerate(made) if piece.kind == "text")
     made[k] = with_head(context, made[k], head, path)

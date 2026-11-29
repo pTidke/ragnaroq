@@ -328,19 +328,22 @@ def split_paragraph(
 ) -> list[Piece]:
     """A paragraph over the limit as pieces of whole sentences, its last piece rebalanced to reach
     `min_chars` where that fits (`cuts`). With `lead`, the first piece leaves that many characters
-    for what goes in front of it; when its first sentence does not fit in what is left, the first
-    piece is cut without that room (it runs over the limit by what goes in front of it)."""
+    for what goes in front of it; when its first sentence does not fit in what is left (or nothing is
+    left), the first piece is that sentence alone, over the limit by what goes in front of it, and the
+    other pieces are cut with the room of a later piece."""
     limit = max_chars or context.max_chars
     found = None
-    if lead > 0 and limit - lead > 0:
+    if lead > 0:
+        # room for what leads is what is left of the limit, none at all when the lead is as long as it
         found = cuts(para, limit, least=context.min_chars, room=limit - lead, wide=wide)
-    if found is None and lead > 0 and limit - lead > 0:
-        # the first sentence does not fit beside what leads: the first piece is that sentence alone (it
-        # runs over by it), the others are cut as usual, not stretched to the room of a later piece
-        ranges = sentences(para.text, para.breaks)
-        width = len(para.text[ranges[0][0] : ranges[0][1]].rstrip()) if ranges else 0
-        if 0 < width <= limit:
-            found = cuts(para, limit, least=context.min_chars, room=width, wide=wide, repeat=False)
+        if found is None:
+            # the first sentence does not fit beside what leads, however long that is: the first piece is
+            # that sentence alone (it runs over by it), the others are cut as usual, not stretched to
+            # the room of a later piece, and a sentence that holds a reference takes no second one
+            ranges = sentences(para.text, para.breaks)
+            width = len(para.text[ranges[0][0] : ranges[0][1]].rstrip()) if ranges else 0
+            if 0 < width <= limit:
+                found = cuts(para, limit, least=context.min_chars, room=width, wide=wide, repeat=False)
     if found is None:
         found = cuts(para, limit, least=context.min_chars, wide=wide)
     return _cut_pieces(context, para, found or [], parent)
