@@ -766,7 +766,7 @@ def _carry(
         return None
     if (stored.path, stored.sha256) != (found.path, sha):
         return None
-    if ids == old.chunk_ids and stored.settings == old.settings:
+    if ids == old.chunk_ids and stored.settings == old.settings and stored.chunking == old.chunking:
         carried = old.model_copy(deep=True)
     elif (
         stored.settings in keys

@@ -6,7 +6,6 @@ run. Links are found by lookup (a dict of the paths, one of the base names, one 
 references in titles), so the time is linear in the files and their mentions."""
 
 from collections import defaultdict
-from heapq import nsmallest
 from typing import Literal
 
 from pydantic import ConfigDict, Field
@@ -69,6 +68,50 @@ class PlanEntry(Model):
 LINK_TARGET_LIMIT = 5  # a name held by more files links to this many, the nearest directories first
 
 
+class _Holders:
+    """The paths (sorted) that a name or an instrument reference points to, and a lookup of the
+    `LINK_TARGET_LIMIT` nearest to a source path without scanning all of them: the paths are kept
+    under every directory prefix they sit below, and a query walks from the source's own directory
+    up to the root, taking paths in order until it has enough."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self.paths = paths
+        self._members = frozenset(paths)
+        self._under: dict[tuple[str, ...], list[str]] | None = None
+
+    def _index(self) -> dict[tuple[str, ...], list[str]]:
+        if self._under is None:
+            under: dict[tuple[str, ...], list[str]] = defaultdict(list)
+            for path in self.paths:
+                parts = tuple(path.split("/")[:-1])
+                for depth in range(len(parts) + 1):
+                    under[parts[:depth]].append(path)
+            self._under = under
+        return self._under
+
+    def count_without(self, source: str) -> int:
+        """How many paths there are other than `source`."""
+        return len(self.paths) - (source in self._members)
+
+    def nearest(self, source: str, limit: int) -> list[str]:
+        """Up to `limit` paths other than `source`: the longest shared directory prefix first, then path."""
+        if len(self.paths) <= limit + 1:
+            near = [path for path in self.paths if path != source]
+            return sorted(near, key=lambda target: _nearness(source, target))[:limit]
+        under = self._index()
+        directory = tuple(source.split("/")[:-1])
+        found: list[str] = []
+        for depth in range(len(directory), -1, -1):
+            deeper = "/".join(directory[: depth + 1]) + "/" if depth < len(directory) else None
+            for path in under.get(directory[:depth], ()):
+                if path == source or (deeper is not None and path.startswith(deeper)):
+                    continue
+                found.append(path)
+                if len(found) == limit:
+                    return found
+        return found
+
+
 def _nearness(source: str, target: str) -> tuple[int, str]:
     """Sort key: the target sharing the longest directory prefix with `source` first, then by path."""
     near = 0
@@ -92,10 +135,13 @@ def _title_references(documents: list[DocumentMetadata]) -> dict[str, list[str]]
     """Normalised instrument reference to the paths of the documents whose title holds it."""
     found: dict[str, list[str]] = defaultdict(list)
     for document in documents:
-        for match in find.references(document.title.text):
-            if isinstance(match.value, str) and _is_instrument(match.value):
-                if document.path not in found[match.value]:
-                    found[match.value].append(document.path)
+        values = {
+            match.value
+            for match in find.references(document.title.text)
+            if isinstance(match.value, str) and _is_instrument(match.value)
+        }
+        for value in values:
+            found[value].append(document.path)
     return found
 
 
@@ -108,10 +154,11 @@ def folder_metadata(
     instrument links to the documents whose title holds the same normalised reference."""
     documents = sorted(entries, key=lambda document: document.path)
     by_path = {document.path for document in documents}
-    by_base: dict[str, list[str]] = defaultdict(list)
+    base_paths: dict[str, list[str]] = defaultdict(list)
     for document in documents:
-        by_base[document.path.rsplit("/", 1)[-1]].append(document.path)
-    by_reference = _title_references(documents)
+        base_paths[document.path.rsplit("/", 1)[-1]].append(document.path)
+    by_base = {name: _Holders(paths) for name, paths in base_paths.items()}
+    by_reference = {value: _Holders(paths) for value, paths in _title_references(documents).items()}
 
     links: list[Link] = []
     seen: set[tuple] = set()
@@ -131,32 +178,37 @@ def folder_metadata(
         capped: set[str] = set()
         for mention in mentions.get(document.path, ()):
             name = mention.text
-            targets = set(by_base.get(name, ()))
-            if name in by_path:
-                targets.add(name)
-            targets.discard(document.path)
-            if not targets:
+            if "/" in name:  # a path from the root names one file
+                holders = _Holders([name] if name in by_path else [])
+            else:
+                holders = by_base.get(name)
+            if holders is None:
                 continue
-            if len(targets) > LINK_TARGET_LIMIT:
+            total = holders.count_without(document.path)
+            if not total:
+                continue
+            if total > LINK_TARGET_LIMIT:
                 capped.add(name)
-            ordered = nsmallest(
-                LINK_TARGET_LIMIT, targets, key=lambda target: _nearness(document.path, target)
-            )
-            files.append(mention.model_copy(update={"value": ordered[0] if len(targets) == 1 else ""}))
+            ordered = holders.nearest(document.path, LINK_TARGET_LIMIT)
+            files.append(mention.model_copy(update={"value": ordered[0] if total == 1 else ""}))
             for target in ordered:
                 link(document.path, target, mention)
         for reference in document.references:
             if isinstance(reference.value, str) and _is_instrument(reference.value):
-                for target in by_reference.get(reference.value, ()):
-                    if target != document.path:
-                        link(document.path, target, reference)
+                holders = by_reference.get(reference.value)
+                if holders is None:
+                    continue
+                if holders.count_without(document.path) > LINK_TARGET_LIMIT:
+                    capped.add(reference.value)
+                for target in holders.nearest(document.path, LINK_TARGET_LIMIT):
+                    link(document.path, target, reference)
         flags = list(document.flags)
         if capped:
             flags.append(
                 Flag(
                     rule="metadata.link-limit",
                     severity="review",
-                    message=f"{len(capped)} names match more than {LINK_TARGET_LIMIT} files; "
+                    message=f"{len(capped)} names or references match more than {LINK_TARGET_LIMIT} files; "
                     f"each links to the {LINK_TARGET_LIMIT} nearest.",
                 )
             )

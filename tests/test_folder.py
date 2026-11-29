@@ -2101,3 +2101,80 @@ def test_a_name_held_by_many_files_makes_a_bounded_number_of_links(tmp_path):
     assert len(data["links"]) <= 5 * 40
     flagged = [d for d in data["documents"] if any(f["rule"] == "metadata.link-limit" for f in d["flags"])]
     assert len(flagged) == 40
+
+
+def test_instrument_links_for_many_documents_with_one_title_are_bounded():
+    from ragnaroq.semantic.folder import folder_metadata
+
+    pairs = [
+        _meta(
+            f"d{i}/note.md",
+            title="Circular 7/2026 (copy)",
+            references=[("Circular 7/2026", "circular 7/2026")],
+        )
+        for i in range(60)
+    ]
+    result = folder_metadata([d for d, _ in pairs], {d.path: m for d, m in pairs}, [])
+    per_source = {}
+    for found in result.links:
+        per_source[found.from_] = per_source.get(found.from_, 0) + 1
+    assert per_source and max(per_source.values()) <= 5
+    assert len(result.links) <= 5 * 60
+    assert all(any(f.rule == "metadata.link-limit" for f in d.flags) for d in result.documents)
+    first = [k.to for k in result.links if k.from_ == "d10/note.md"]
+    assert first == sorted(first) and "d10/note.md" not in first  # none to itself
+
+
+def test_nearest_links_do_not_scan_every_holder_of_a_name(monkeypatch):
+    from ragnaroq.semantic import folder as semantic
+    from ragnaroq.semantic.folder import folder_metadata
+
+    calls = [0]
+    real = semantic._nearness
+
+    def counted(source, target):
+        calls[0] += 1
+        return real(source, target)
+
+    monkeypatch.setattr(semantic, "_nearness", counted)
+    count = 1500
+    pairs = [_meta(f"p{i}/README.md", mentions=["README.md"]) for i in range(count)]
+    result = folder_metadata([d for d, _ in pairs], {d.path: m for d, m in pairs}, [])
+    assert len(result.links) == 5 * count
+    assert calls[0] <= 10 * count, calls[0]  # it was count * count
+
+
+def test_the_nearest_five_are_the_same_as_sorting_every_holder():
+    import random
+
+    from ragnaroq.semantic.folder import _Holders, _nearness
+
+    rng = random.Random(7)
+    dirs = ["/".join(rng.choice("abc") for _ in range(rng.randint(0, 4))) for _ in range(120)]
+    paths = sorted({f"{d}/x.md" if d else "x.md" for d in dirs})
+    holders = _Holders(paths)
+    for source in rng.sample(paths, 40) + ["a/b/other.md", "other.md", "z/q/other.md"]:
+        expected = sorted((p for p in paths if p != source), key=lambda t: _nearness(source, t))[:5]
+        assert holders.nearest(source, 5) == expected, source
+
+
+def test_a_stale_interrupted_folder_is_not_kept_when_the_settings_go_back(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    shutil.copy(GENERATED / "deck.pptx", root / "deck.pptx")  # its chunk ids do not change with the size
+    run(root)
+    before = {
+        n: (root / STATE / n).read_bytes() for n in ("metadata.json", "chunking-plan.json", "chunks.jsonl")
+    }
+    config = replace(Config(), chunk_chars=500)
+    real = an_interrupt_after_installing(monkeypatch, {"deck.pptx"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, config)
+    monkeypatch.setattr(folder, "_rechunk", real)
+    reads = count_reads(monkeypatch)
+    run(root)  # back to the settings of the first run
+    assert reads.paths == []
+    after = {n: (root / STATE / n).read_bytes() for n in before}
+    assert after == before
+    for found in entries(run(root)).values():
+        assert found.chunking == folder._chunking_key(Config(), None)
