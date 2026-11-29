@@ -2189,3 +2189,12 @@ def test_a_stale_interrupted_folder_is_not_kept_when_the_settings_go_back(tmp_pa
     assert after == before
     for found in entries(run(root)).values():
         assert found.chunking == folder._chunking_key(Config(), None)
+
+
+def test_a_file_with_a_5000_digit_amount_is_indexed_and_its_metadata_reads_back(tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "big.md").write_text("# T\n\nThe fee is $" + "9" * 5000 + " and " + "9" * 5000 + "%\n")
+    assert main(["index", str(folder), "--ocr", "none"]) == 0
+    (metadata,) = (folder / ".ragnaroq" / "files").glob("*/metadata.json")
+    assert json.loads(metadata.read_text())["amounts"] == []

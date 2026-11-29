@@ -153,19 +153,36 @@ _SCALES = {
     "lacs": 100_000,
     "crore": 10_000_000,
     "crores": 10_000_000,
+    "cr": 10_000_000,
+    "cr.": 10_000_000,
+    "thousand": 1_000,
+    "k": 1_000,
     "million": 1_000_000,
+    "m": 1_000_000,
+    "mn": 1_000_000,
     "billion": 1_000_000_000,
+    "bn": 1_000_000_000,
+    "trillion": 1_000_000_000_000,
 }
 # Western grouping first (1,500,000), then Indian (1,50,000), then plain digits.
 _NUMBER = r"(?<![\d,])(?<!\d\.)(?P<num>\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3}|\d+)(?P<frac>\.\d+)?"
-_SYMBOL = r"₹|\$|€|£|(?i:rs\.?|inr|usd|eur|gbp)(?![A-Za-z])"
+# A currency word needs a word start (so "members 5" is not rupees); a dollar sign is not the dollar of
+# "A$" or "C$" (other dollars), only a bare one or the "US" of "US$".
+_SYMBOL = r"₹|€|£|(?<![A-Za-z])\$|(?i:(?<=\bUS))\$|(?<![A-Za-z])(?i:rs\.?|inr|usd|eur|gbp)(?![A-Za-z])"
 _CODE = r"(?i:rs|inr|usd|eur|gbp)(?![A-Za-z\d])"
+_SCALE_WORD = r"lakhs?|lacs?|crores?|thousand|million|billion|trillion"
 _AMOUNT = re.compile(
     rf"(?:(?P<pre>{_SYMBOL})\s*)?{_NUMBER}"
-    rf"(?:\s*(?P<scale>(?i:lakhs?|lacs?|crores?|million|billion))\b)?"
+    rf"(?:\s*(?P<scale>(?i:(?:{_SCALE_WORD}|cr\.?|mn|bn|[km])(?:\s*(?:{_SCALE_WORD}))?))(?![A-Za-z\d]))?"
     rf"(?:\s*(?P<post>{_CODE}))?"
 )
 _PERCENT = re.compile(rf"{_NUMBER}\s*(?:%|(?i:per\s*cent\b|percent\b))")
+_SCALE_PART = re.compile(rf"(?i:{_SCALE_WORD}|cr\.?|mn|bn|[km])")
+# More digits than this are not read as a value: the number would not read back from JSON.
+_MAX_DIGITS = 30
+# "1.000,50" and "1.000.000" group with the dot: read as a decimal they would be wrong.
+_DOT_GROUPED = re.compile(r"(?:,\d|\.\d{3})")
+_RANGE = re.compile(r"[-–]\d")
 
 
 def _decimal(text: str) -> Decimal:
@@ -176,17 +193,31 @@ def _plain(value: Decimal) -> int | float:
     return int(value) if value == value.to_integral_value() else float(value)
 
 
+def _readable(m: re.Match) -> bool:
+    """False for a number too long to read back from JSON."""
+    return len(m["num"].replace(",", "")) + len(m["frac"] or "") <= _MAX_DIGITS
+
+
 def amounts(text: str) -> list[Match]:
     found = []
     for m in _AMOUNT.finditer(text):
         currency = m["pre"] or m["post"]
-        if currency is None:
+        if currency is None or not _readable(m):
             continue
         number = m["num"] + (m["frac"] or "")
-        value = _decimal(number) * _SCALES.get((m["scale"] or "").lower(), 1)
+        after = text[m.start("num") + len(number) :]
+        if m["frac"] and len(m["frac"]) == 4 and _DOT_GROUPED.match(after):
+            continue
+        if _RANGE.match(after):
+            continue
+        value = _decimal(number)
+        for part in _SCALE_PART.findall(m["scale"] or ""):
+            value *= _SCALES[part.lower()]
         code = _CURRENCIES[currency.lower()]
         found.append(_match(m, {"amount": _plain(value), "currency": code}))
     for m in _PERCENT.finditer(text):
+        if not _readable(m):
+            continue
         number = m["num"] + (m["frac"] or "")
         found.append(_match(m, {"percent": _plain(_decimal(number))}))
     return _keep(found)

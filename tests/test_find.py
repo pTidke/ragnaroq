@@ -188,3 +188,74 @@ def test_finders_are_linear_on_separator_runs(name):
     for finder in (dates, periods, amounts, references, file_mentions):
         finder(text)
     assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "In 3 years 5 months",
+        "members 5",
+        "years 10",
+        "users 100",
+        "errors 0",
+        "10 hours 30 minutes",
+        "tiers 2",
+    ],
+)
+def test_a_word_ending_in_rs_before_a_number_is_not_rupees(text):
+    assert amounts(text) == []
+
+
+@pytest.mark.parametrize("text", ["Rs 5", "Rs. 5", "INR 5", "(Rs. 5)", "INR5", "Rs.5", "paid rs 5"])
+def test_a_currency_word_at_a_word_start_is_read(text):
+    assert [m.value for m in amounts(text)] == [{"amount": 5, "currency": "INR"}]
+
+
+@pytest.mark.parametrize(
+    "text", ["The fee is $" + "9" * 5000, "9" * 5000 + "%", "Rs " + "1" * 31, "1" * 40 + " percent"]
+)
+def test_a_number_of_many_digits_is_not_read_as_a_value(text):
+    assert amounts(text) == []
+
+
+def test_a_number_of_thirty_digits_still_reads_back_as_json():
+    import json
+
+    (m,) = amounts("Rs " + "9" * 30)
+    assert json.loads(json.dumps(m.value)) == m.value
+
+
+@pytest.mark.parametrize(
+    "text, amount, currency",
+    [
+        ("Rs 5 lakh crore", 5 * 10**12, "INR"),
+        ("Rs 1.5 Cr", 15_000_000, "INR"),
+        ("Rs. 1.5 cr.", 15_000_000, "INR"),
+        ("Rs 2 crore", 20_000_000, "INR"),
+        ("$1.5m", 1_500_000, "USD"),
+        ("$1.5 M", 1_500_000, "USD"),
+        ("USD 2 bn", 2_000_000_000, "USD"),
+        ("USD 2bn", 2_000_000_000, "USD"),
+        ("€3 mn", 3_000_000, "EUR"),
+        ("$5k", 5_000, "USD"),
+        ("$5 K", 5_000, "USD"),
+        ("£7 thousand", 7_000, "GBP"),
+        ("$2 trillion", 2 * 10**12, "USD"),
+        ("US$5", 5, "USD"),
+        ("Rs 3 lacs", 300_000, "INR"),
+    ],
+)
+def test_amounts_with_scale_words_and_suffixes(text, amount, currency):
+    assert [m.value for m in amounts(text)] == [{"amount": amount, "currency": currency}]
+
+
+@pytest.mark.parametrize("text", ["€ 1.000,50", "Rs. 5-10 lakh", "A$5", "C$5", "€ 1.000.000"])
+def test_a_form_that_cannot_be_valued_gets_no_value(text):
+    assert amounts(text) == []
+
+
+def test_a_suffix_letter_that_starts_a_word_is_not_a_scale():
+    assert [m.value for m in amounts("Rs 5 more or Rs 7 mark")] == [
+        {"amount": 5, "currency": "INR"},
+        {"amount": 7, "currency": "INR"},
+    ]
