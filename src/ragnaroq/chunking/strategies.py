@@ -652,6 +652,20 @@ def _slide(context: StrategyContext, paras: list[Para], parent: Parent) -> list[
     slide's text, and a table chunk starts with its header row."""
     text = [para for para in paras if para.kind in TEXT_KINDS]
     made: list[Piece] = []
+    onto = [  # what follows the text: a table or a figure is a piece of its own
+        piece
+        for para in paras
+        if para.kind in ("table", "image")
+        for piece in (
+            table_pieces(context, para, parent)
+            if para.kind == "table"
+            else image_pieces(context, para, parent)
+        )
+    ]
+    if text and onto and all(para.kind == "heading" for para in text):
+        # a title with nothing but a table or a figure under it is never a chunk alone: it leads the
+        # first piece of the table or figure (R22)
+        return [with_head(context, onto[0], text, text[-1].heading_path), *onto[1:]]
     if text and _size(text) <= context.max_chars:
         made.append(text_piece(context, _whole(text), parent))
     elif text:
@@ -663,12 +677,7 @@ def _slide(context: StrategyContext, paras: list[Para], parent: Parent) -> list[
                 _headed(context, [title], text[1:], parent, title.heading_path)
                 or pack_paras(context, [title], parent)
             )
-    for para in paras:
-        if para.kind == "table":
-            made.extend(table_pieces(context, para, parent))
-        elif para.kind == "image":
-            made.extend(image_pieces(context, para, parent))
-    return made
+    return [*made, *onto]
 
 
 def slides(context: StrategyContext) -> list[Piece]:

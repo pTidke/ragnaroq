@@ -4,172 +4,34 @@ each chunk lists the defined terms it uses. Done once, after the strategy, so th
 """
 
 import re
-from bisect import bisect_right
+import unicodedata
 from dataclasses import replace
 
-from ..export import Unit
+from ..export import Unit, layout
 from ..export.citing import citation
 from ..model import Line
 from ..semantic.paragraphs import Para
 from ..semantic.rules import CHUNK_LIST_LIMIT
 from .pieces import Piece, StrategyContext, document_parent, embedding, joined
+from .scripts import script_runs, split_scripts, split_unit, unit_keys
 from .tables import summary_text
 
-WORD = re.compile(r"\w+")
 
-Part = tuple[Para, int, int]
-
-
-# --- one script to a chunk -----------------------------------------------------------------------------------
-
-
-def script_runs(parts: list[Part]) -> list[list[Part]]:
-    """The parts cut into runs of one script. A line's script is the set of scripts it carries; a change
-    of that set from one line to the next starts a new run. A line that carries none (a number, a
-    sign) never starts a run: it stays with the run before it, or with the first run when it comes
-    first. A line of two scripts is one line and is not cut. The cuts fall between lines, so a part
-    that spans lines of two scripts is cut at the end of the line before the change."""
-    runs: list[list[Part]] = [[]]
-    current: frozenset[str] | None = None
-    for para, start, end in parts:
-        spans, tops = para.spans, para.tops
-        first = k = bisect_right(tops, start)
-        if k >= len(spans) or spans[k].offset >= end:
-            runs[-1].append((para, start, end))
-            continue
-        seen = start  # where the piece of this part in the run being made begins
-        while k < len(spans) and spans[k].offset < end:
-            scripts = frozenset(spans[k].line.scripts)
-            if scripts and current is None:
-                current = scripts
-            elif scripts and scripts != current:
-                if k > first:
-                    runs[-1].append((para, seen, min(end, tops[k - 1])))
-                if runs[-1]:
-                    runs.append([])
-                seen, current = max(start, spans[k].offset), scripts
-            k += 1
-        runs[-1].append((para, seen, end))
-    return [run for run in runs if run]
+def _word_class() -> str:
+    """The characters of a word: what `\\w` takes, and every combining mark (a Devanagari vowel sign is
+    one: `\\w` alone cuts "आयोग" into "आय" and "ग"), and the joiners that keep a conjunct whole."""
+    ranges, start = [], None
+    for code in range(0x300, 0x20000):
+        mark = unicodedata.category(chr(code)).startswith("M")
+        if mark and start is None:
+            start = code
+        elif not mark and start is not None:
+            ranges.append(f"{re.escape(chr(start))}-{re.escape(chr(code - 1))}")
+            start = None
+    return "[\\w\u200c\u200d" + "".join(ranges) + "]+"
 
 
-def _offsets(text: str, parts: list[Part]) -> list[int] | None:
-    """Where the text of each part sits in the piece's text (it also holds what is put in front of its
-    parts, as an anchor), found from the end; None when one is not there."""
-    found, end = [0] * len(parts), len(text)
-    for i in range(len(parts) - 1, -1, -1):
-        para, start, stop = parts[i]
-        at = text.rfind(para.text[start:stop], 0, end)
-        if at < 0:
-            return None
-        found[i], end = at, at
-    return found
-
-
-def _cut_texts(context: StrategyContext, piece: Piece, runs: list[list[Part]]) -> list[str]:
-    """The text of each run: what the piece's text holds from the run's first part to its last, with
-    what stands in front of the piece's first part (its anchor, a record's label) put in front of
-    the runs that follow when nothing else stands between them."""
-    where = _offsets(piece.text, piece.parts)
-    if where is None:
-        return [joined(run) for run in runs]
-    original, found = piece.parts, 0
-
-    def place(part: Part, end: bool) -> int:
-        """The offset in the piece's text of the start of a run's part, or of its last character + 1."""
-        nonlocal found
-        para, start, stop = part
-        while not (original[found][0] is para and original[found][1] <= start and stop <= original[found][2]):
-            found += 1
-        base, begin = where[found], original[found][1]
-        return base + (stop if end else start) - begin
-
-    lead = piece.text[: where[0]]
-    texts, previous = [], 0
-    for n, run in enumerate(runs):
-        first = place(run[0], False)
-        last = len(piece.text) if n == len(runs) - 1 else place(run[-1], True)
-        if not n:
-            texts.append(piece.text[:last])
-        else:
-            between = piece.text[previous:first]
-            head = lead if not between.strip() else between.lstrip()
-            texts.append(head + piece.text[first:last])
-        previous = last
-    return texts
-
-
-def split_scripts(context: StrategyContext, made: list[Piece]) -> list[Piece]:
-    """Every text piece that holds lines of more than one script, as one piece for each run of one script
-    (`script_runs`), under the same parent, its anchor (if any) in front of each. Tables, figures,
-    definitions and summaries are not cut: their cells are not text to cut. The pieces of a unit that
-    were numbered `part_of` are numbered again."""
-    expanded: list[list[Piece]] = []
-    changed = False
-    for piece in made:
-        runs = script_runs(piece.parts) if piece.kind == "text" and piece.parts else []
-        if len(runs) < 2:
-            expanded.append([piece])
-            continue
-        changed = True
-        texts = _cut_texts(context, piece, runs)
-        units = {id(run): [] for run in runs}
-        for unit in piece.units:
-            home = next(
-                (
-                    run
-                    for run in runs
-                    if any(
-                        para.table is not None and unit.table and para.table.id == unit.table.id
-                        for para, _, _ in run
-                    )
-                ),
-                runs[0],
-            )
-            units[id(home)].append(unit)
-        expanded.append(
-            [
-                replace(
-                    piece,
-                    parts=run,
-                    text=text,
-                    embedding_text=embedding(context.document, piece.heading_path, text),
-                    units=units[id(run)],
-                )
-                for run, text in zip(runs, texts, strict=True)
-            ]
-        )
-    if not changed:
-        return made
-    return _renumbered(made, expanded)
-
-
-def _renumbered(made: list[Piece], expanded: list[list[Piece]]) -> list[Piece]:
-    """The expanded pieces in order, with `part_of` made again for each unit that grew: a unit is the run
-    of pieces that count themselves 1/m, 2/m, … under one parent."""
-    open_runs: dict[tuple[str, int], list[int]] = {}
-    units: list[list[int]] = []  # the indexes into `made` of each unit
-    for i, piece in enumerate(made):
-        if piece.part_of is None:
-            if len(expanded[i]) > 1:
-                units.append([i])
-            continue
-        n, m = piece.part_of
-        key = (piece.parent, m)
-        run = open_runs.get(key)
-        if n == 1 or run is None or len(run) + 1 != n:
-            run = open_runs[key] = []
-            units.append(run)
-        run.append(i)
-    out = [list(group) for group in expanded]
-    for unit in units:
-        members = [(i, k) for i in unit for k in range(len(expanded[i]))]
-        total = len(members)
-        if total == len(unit) and all(made[i].part_of for i in unit):
-            continue
-        for number, (i, k) in enumerate(members, 1):
-            out[i][k] = replace(out[i][k], part_of=(number, total) if total > 1 else None)
-    return [piece for group in out for piece in group]
+WORD = re.compile(_word_class())
 
 
 # --- the defined terms a chunk uses ----------------------------------------------------------------------------
@@ -214,13 +76,12 @@ class Terms:
 
 
 def _summaries(context: StrategyContext, made: list[Piece]) -> dict[int, list[Piece]]:
-    """The summary piece of each table that has a piece, by the index of the last piece of the table (the
-    summary follows it). `single` makes none: its one chunk holds the table, it is not cut."""
-    if context.choice.strategy == "single":
-        return {}
+    """The summary piece of each table that has a piece, by the index of the last piece that holds the table
+    (the summary follows it): in every strategy, `single` too, where the table is part of the one piece. A
+    table of cells in more than one script has one summary for each script (`split_unit`), each of its lines."""
     last: dict[int, int] = {}
     for i, piece in enumerate(made):
-        if piece.kind == "table":
+        if piece.kind in ("table", "text"):
             for para, _, _ in piece.parts:
                 if para.table is not None:
                     last[id(para)] = i
@@ -237,23 +98,60 @@ def _summaries(context: StrategyContext, made: list[Piece]) -> dict[int, list[Pi
         if not kept:
             continue
         at = last[id(para)]
-        text = summary_text(context.caption(para), para.table, citation(kept), context.max_chars)
-        found.setdefault(at, []).append(
-            Piece(
-                "summary",
-                [(para, 0, len(para.text))],
-                text,
-                embedding(context.document, para.heading_path, text),
-                made[at].parent,
-                made[at].parent_cite,
-                para.heading_path,
-                rules=sorted({flag.rule for flag in para.table.flags}),
-                units=[Unit("table", para.page, kept)],
-                what_prefix="summary:",
-                what_key=para.table.id,
+        whole = Unit("table", para.page, kept, para.table)
+        subs = split_unit(whole) if len(unit_keys(whole)) > 1 else [("", whole)]
+        count = (len(layout(para.table)[0]) - 1) if para.table.cells else max(para.table.rows - 1, 0)
+        for key, sub in subs:
+            table = sub.table if key else para.table
+            text = summary_text(
+                context.caption(para), table or para.table, citation(sub.lines), context.max_chars, count
             )
-        )
+            found.setdefault(at, []).append(
+                Piece(
+                    "summary",
+                    [(para, 0, len(para.text))],
+                    text,
+                    embedding(context.document, para.heading_path, text),
+                    made[at].parent,
+                    made[at].parent_cite,
+                    para.heading_path,
+                    rules=sorted({flag.rule for flag in para.table.flags}),
+                    units=[Unit("table", para.page, sub.lines)],
+                    what_prefix="summary:",
+                    what_key=f"{para.table.id}|{key}" if len(subs) > 1 else para.table.id,
+                )
+            )
     return found
+
+
+def _by_script(context: StrategyContext, piece: Piece) -> list[Piece]:
+    """A definition piece as one piece for each script its words or its cells are in."""
+    if piece.parts:
+        runs = script_runs(piece.parts)
+        if len(runs) > 1:
+            return [
+                replace(
+                    piece,
+                    parts=run.parts,
+                    text=joined(run.parts),
+                    embedding_text=embedding(context.document, piece.heading_path, joined(run.parts)),
+                )
+                for run in runs
+            ]
+    elif piece.units and len(unit_keys(piece.units[0])) > 1:
+        cut = []
+        for _, sub in split_unit(piece.units[0]):
+            text = " ".join(line.text.strip() for line in sub.lines if line.text.strip())
+            cut.append(
+                replace(
+                    piece,
+                    text=text,
+                    embedding_text=embedding(context.document, piece.heading_path, text),
+                    units=[sub],
+                )
+            )
+        return cut
+    return [piece]
 
 
 def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int, list[Piece]], list[Piece]]:
@@ -324,9 +222,9 @@ def _definitions(context: StrategyContext, made: list[Piece]) -> tuple[dict[int,
             what_prefix="definition:",
         )
         if at is None:
-            loose.append(piece)
+            loose.extend(_by_script(context, piece))
         else:
-            after.setdefault(at, []).append(piece)
+            after.setdefault(at, []).extend(_by_script(context, piece))
     return after, loose
 
 

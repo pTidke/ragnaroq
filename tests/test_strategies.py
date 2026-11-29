@@ -121,7 +121,8 @@ SMALL = "# Rates\n\nInterest applies to late payments.\n\n| Section | Rate |\n|-
 def test_single_is_the_whole_document_tables_included_in_one_chunk():
     document = md(SMALL)
     assert describe(document).length.chars < 1500 and plan(document, "single").strategy == "single"
-    (chunk,) = to_chunks(document, Config())  # the rules choose single for a short document
+    chunk, summary = to_chunks(document, Config())  # the rules choose single for a short document
+    assert summary["metadata"]["kind"] == "summary"  # the table in it has its summary (fix round 1, 10)
     meta = chunk["metadata"]
     assert meta["strategy"] == "single" and meta["kind"] == "text" and meta["part_of"] == ""
     assert chunk["text"] == (
@@ -135,7 +136,8 @@ def test_single_is_the_whole_document_tables_included_in_one_chunk():
 
 def test_single_of_a_lone_table_is_a_table_chunk():
     document = read_bytes(b"Section,Amount\n80C,150000\n", "r.csv", Config()).document
-    (chunk,) = to_chunks(document, Config())
+    chunk, summary = to_chunks(document, Config())
+    assert summary["metadata"]["kind"] == "summary"
     assert chunk["metadata"]["kind"] == "table" and chunk["metadata"]["strategy"] == "single"
     assert chunk["text"] == "| Section | Amount |\n| --- | --- |\n| 80C | 150000 |"
 
@@ -1563,7 +1565,8 @@ def test_terms_are_whole_words_in_any_case_and_at_most_fifty():
     assert len(user["metadata"]["terms"]) == 50 and user["metadata"]["terms"][0] == "Term00"
 
 
-def scripted_document(items, name="s.pdf"):
+def scripted_document(items, name="s.pdf", paragraph=None):
+    """`paragraph`: one paragraph id for every line (a PDF paragraph of many printed lines); else one each."""
     lines = [
         Line(
             id=f"l{i}",
@@ -1572,7 +1575,7 @@ def scripted_document(items, name="s.pdf"):
             raw=text,
             text=text,
             source="native",
-            paragraph=i,
+            paragraph=i if paragraph is None else paragraph,
             status="accepted",
             scripts=scripts,
             anchor=PdfAnchor(page=1, box=(0, 10 * i, 100, 10 * i + 9)),
@@ -1844,7 +1847,7 @@ def test_part_of_counts_the_pieces_again_after_a_script_split():
     assert [c["metadata"]["part_of"] for c in one] == ["1/2", "2/2"]
 
 
-def test_a_slide_with_a_table_has_its_text_chunk_and_the_table_chunks_start_with_the_header():
+def test_a_slide_with_a_table_has_the_title_on_its_first_table_chunk_and_the_others_start_with_the_header():
     import io
 
     pptx = pytest.importorskip("pptx")
@@ -1862,8 +1865,224 @@ def test_a_slide_with_a_table_has_its_text_chunk_and_the_table_chunks_start_with
     document = read_bytes(buffer.getvalue(), "t.pptx", Config(), engines=[]).document
     chunks = chunks_of(document, "slides", summaries=True)
     tables = of_kind(chunks, "table")
-    assert len(tables) > 1 and all(c["text"].startswith("| Item | Fee |\n") for c in tables)
-    assert [c["text"] for c in chunks if c["metadata"]["kind"] == "text"] == ["Rates"]
+    assert len(tables) > 1
+    # the title leads the first table piece (R22), the others start with the header row
+    assert tables[0]["text"].startswith("Rates\n\n| Item | Fee |\n")
+    assert all(c["text"].startswith("| Item | Fee |\n") for c in tables[1:])
+    assert of_kind(chunks, "text") == []
     (summary,) = of_kind(chunks, "summary")
     assert summary["text"].startswith("Rates: 29 rows; columns Item, Fee; range ")
     assert len({c["metadata"]["parent_id"] for c in chunks}) == 1  # the slide is the parent of all
+
+
+# --- Task 14, fix round 1 -----------------------------------------------------------------------------------
+
+import json  # noqa: E402
+import random  # noqa: E402
+import re  # noqa: E402
+
+from ragnaroq.structure import scripts_of  # noqa: E402
+
+HINDI = [
+    "अधिकारी लिखित आदेश द्वारा समय बढ़ा सकता है।",
+    "यह नियम सभी व्यक्तियों पर लागू होता है",
+    "कर कुल राशि का दस प्रतिशत देय होगा।",
+]
+ENGLISH = [
+    "The applicant shall file the return before the due date.",
+    "The fee is due within thirty days of the order.",
+]
+
+
+def one_paragraph(texts, name="s.pdf"):
+    return scripted_document([(t, scripts_of(t)) for t in texts], name, paragraph=1)
+
+
+def assert_no_repeated_chunks(chunks, lines=True):
+    """No id twice, and no chunk that holds only lines (ranges) the chunk before it holds (`lines`)."""
+    ids = [c["id"] for c in chunks]
+    assert len(set(ids)) == len(ids), "duplicate chunk ids"
+    if not lines:
+        return
+    held = [{json.dumps(a, sort_keys=True) for a in c["anchors"]} for c in chunks]
+    for n in range(1, len(chunks)):
+        assert not held[n] <= held[n - 1], f"chunk {n} only repeats the one before it: {chunks[n]['text']!r}"
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+def test_the_overlap_sentence_is_not_cut_out_again_as_its_own_chunk_fix1_1(strategy):
+    items = [
+        ("The assessee shall file the return before the due date mentioned here.", ["Latn"]),
+        ("The officer may extend the date for good cause shown in writing here.", ["Latn"]),
+        ("Another English line follows with some words in it.", ["Latn"]),
+        ("करदाता विवरणी दाखिल करता है।", ["Deva"]),
+        ("The fee is due within thirty days of the order being made here.", ["Latn"]),
+    ]
+    chunks = chunks_of(scripted_document(items, paragraph=1), strategy, max_chars=200, min_chars=0)
+    assert_no_repeated_chunks(chunks)
+    assert [c["metadata"]["scripts"] for c in chunks] == ["Latn", "Deva", "Latn"]
+    assert [c["metadata"]["part_of"] for c in chunks] == ["1/3", "2/3", "3/3"]
+    assert sum("करदाता" in c["text"] for c in chunks) == 1
+    assert sum("Another English line" in c["text"] for c in chunks) == 1
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+def test_a_paragraph_of_mixed_lines_gives_unique_ids_and_no_overlap_chunk_in_every_strategy_fix1_4(strategy):
+    h, ln = HINDI[0], ENGLISH[0]
+    document = one_paragraph([h, ln, HINDI[1], HINDI[2], ln])
+    chunks = chunks_of(document, strategy, max_chars=200, min_chars=0)
+    assert_no_repeated_chunks(chunks)
+    assert all("+" not in c["metadata"]["scripts"] for c in chunks)
+    assert all(len(c["text"]) >= 20 for c in chunks)  # no tiny chunk that repeats an end
+
+
+@pytest.mark.parametrize("max_chars", [200, 300, 1200])
+def test_random_bilingual_paragraphs_never_repeat_a_chunk_fix1_4(max_chars):
+    for seed in range(40):
+        rng = random.Random(seed)
+        lines = [rng.choice([*HINDI, *ENGLISH]) for _ in range(40)]
+        chunks = chunks_of(one_paragraph(lines), "sentences", max_chars=max(max_chars, 200), min_chars=0)
+        assert_no_repeated_chunks(chunks)
+        assert all("+" not in c["metadata"]["scripts"] for c in chunks), seed
+
+
+def test_a_table_with_two_scripts_is_cut_by_script_in_every_strategy_fix1_2():
+    text = (
+        "# Notice\n\nSome English words here.\n\nसमिति ने बैठक की।\n\n"
+        "| Name | नाम |\n| --- | --- |\n| Ram | राम |\n| Sita | सीता |\n"
+    )
+    for strategy in sorted(STRATEGIES):
+        chunks = chunks_of_md(text, strategy, summaries=True)
+        assert_no_repeated_chunks(
+            chunks, lines=False
+        )  # a Markdown row is one line, its two scripts two chunks
+        assert all("+" not in c["metadata"]["scripts"] for c in chunks), strategy
+        for kind in ("table", "summary"):
+            found = {c["metadata"]["scripts"] for c in chunks if c["metadata"]["kind"] == kind}
+            assert found == {"Latn", "Deva"}, (strategy, kind, found)
+        body = "".join(c["text"] for c in chunks if c["metadata"]["kind"] == "table")
+        assert all(word in body for word in ("Name", "नाम", "Ram", "राम", "Sita", "सीता"))
+        parents = {
+            c["metadata"]["parent_id"] for c in chunks if c["metadata"]["kind"] in ("table", "summary")
+        }
+        assert len(parents) <= 2
+
+
+def test_a_bilingual_table_keeps_its_header_names_in_the_embedding_text_fix1_2():
+    text = "| Name | नाम |\n| --- | --- |\n| Ram | राम |\n| Sita | सीता |\n\nMore text after the table here."
+    chunks = chunks_of_md(text, "table-rows")
+    deva = next(c for c in chunks if c["metadata"]["kind"] == "table" and c["metadata"]["scripts"] == "Deva")
+    assert "राम" in deva["text"] and "Ram" not in deva["text"]
+    assert "› नाम: राम" in deva["embedding_text"]
+
+
+def test_a_definition_over_two_scripts_is_cut_by_script_fix1_2():
+    # a sentence over two printed lines of two scripts, and a Term | Definition row of two scripts
+    document = one_paragraph(
+        [
+            '"Assessee" means a person who pays the tax due',
+            "करदाता वह व्यक्ति है जो कर देता है।",
+        ]
+    )
+    chunks = chunks_of(document, "sentences", summaries=True)
+    assert all("+" not in c["metadata"]["scripts"] for c in chunks)
+    definitions = [c for c in chunks if c["metadata"]["kind"] == "definition"]
+    assert [c["metadata"]["scripts"] for c in definitions] == ["Latn", "Deva"]
+    assert all(c["metadata"]["terms"] == ["Assessee"] for c in definitions)
+    assert_no_repeated_chunks(chunks, lines=False)
+    table = "| Term | Definition |\n| --- | --- |\n| Assessee | करदाता वह व्यक्ति है |\n| Fee | the sum due |\n"
+    chunks = chunks_of_md("# Terms\n\n" + table, "table-rows", summaries=True)
+    assert all("+" not in c["metadata"]["scripts"] for c in chunks)
+    definitions = [c for c in chunks if c["metadata"]["kind"] == "definition"]
+    assert [c["metadata"]["scripts"] for c in definitions] == ["Latn", "Deva", "Latn"]
+    assert [c["metadata"]["terms"] for c in definitions] == [["Assessee"], ["Assessee"], ["Fee"]]
+    assert_no_repeated_chunks(chunks, lines=False)
+
+
+def test_hindi_with_a_few_english_words_is_not_cut_mid_sentence_fix1_6():
+    hi = [
+        "सरकार ने किसान को अनुदान देने का निर्णय लिया है और यह राशि",
+        "बैंक खाते में सीधे जमा की जाएगी। आवेदन के लिए Aadhaar number",
+        "देना होगा तथा भूमि के दस्तावेज भी जमा करने होंगे। यदि कोई",
+        "आवेदक PAN card नहीं दे पाता है तो उसे पहले इसे बनवाना होगा।",
+    ]
+    chunks = chunks_of(one_paragraph(hi), "sentences")
+    assert len(chunks) == 1 and "यह राशि बैंक खाते में सीधे जमा की जाएगी।" in chunks[0]["text"]
+    chunks = chunks_of(one_paragraph(hi), "sentences", max_chars=200, min_chars=0)
+    joined_text = " ".join(c["text"] for c in chunks)
+    assert "यह राशि बैंक खाते में सीधे जमा की जाएगी।" in " ".join(joined_text.split())
+    # a Hindi title over a body line with one English word is one chunk, not three
+    both = chunks_of(
+        one_paragraph(["विभाग की सूचना", "आवेदन के लिए Aadhaar number चाहिए।", "समय सीमा बढ़ाई गई।"])
+    )
+    assert len(both) == 1
+
+
+def test_whole_word_matching_reads_devanagari_marks_as_part_of_the_word_fix1_7():
+    from ragnaroq.chunking.additions import Terms
+
+    assert Terms(["आय"]).used("आयोग ने निर्णय लिया") == []
+    assert Terms(["आय"]).used("कुल आय पर कर।") == ["आय"]
+    assert Terms(["किसान"]).used("कुसून") == []
+    assert Terms(["किसान"]).used("किसान को अनुदान") == ["किसान"]
+    assert Terms(["आयोग"]).used("आयोग, आय") == ["आयोग"]
+
+
+def test_a_cut_merged_record_piece_labels_each_line_with_its_own_record_fix1_5():
+    d = {
+        f"rec{i}": {"नाम": f"राम T{i}", "city": f"Delhi T{i}", "पता": f"नई दिल्ली T{i}", "phone": f"1{i}345"}
+        for i in range(3)
+    }
+    document = read_bytes(json.dumps(d, ensure_ascii=False).encode(), "h.json", Config(), engines=[]).document
+    chunks = chunks_of(document, "records")
+    assert_no_repeated_chunks(chunks)
+    for chunk in chunks:
+        label = None
+        for line in chunk["text"].split("\n"):
+            if line.startswith("/rec"):
+                label = line[4:]
+            for found in re.findall(r"(?<![/\w])rec(\d)\b|\bT(\d)\b|\b1(\d)345\b", line):
+                assert label is not None and label in found, (found, label, chunk["text"])
+        assert chunk["text"].startswith("/rec"), chunk["text"]
+    # each record's pieces are counted alone: not 1/13 to 13/13 across three records
+    counts = {}
+    for chunk in chunks:
+        record = chunk["text"][4]
+        counts.setdefault(record, []).append(chunk["metadata"]["part_of"])
+    for record, parts in counts.items():
+        assert parts == [f"{n}/{len(parts)}" for n in range(1, len(parts) + 1)], (record, parts)
+
+
+def title_and_table_deck():
+    import io
+
+    pptx = pytest.importorskip("pptx")
+    from pptx.util import Inches
+
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "Rates"
+    table = slide.shapes.add_table(3, 2, Inches(0.5), Inches(1.5), Inches(8), Inches(2)).table
+    for r in range(3):
+        table.cell(r, 0).text = "Item" if r == 0 else f"item {r}"
+        table.cell(r, 1).text = "Fee" if r == 0 else str(r)
+    buffer = io.BytesIO()
+    deck.save(buffer)
+    return read_bytes(buffer.getvalue(), "t.pptx", Config(), engines=[]).document
+
+
+def test_a_slide_of_a_title_and_a_table_has_no_chunk_for_the_title_alone_fix1_8():
+    chunks = chunks_of(title_and_table_deck(), "slides", summaries=True)
+    assert [c["metadata"]["kind"] for c in chunks] == ["table", "summary"]
+    assert chunks[0]["text"] == "Rates\n\n| Item | Fee |\n| --- | --- |\n| item 1 | 1 |\n| item 2 | 2 |"
+    assert "Rates" in chunks[0]["embedding_text"] and "Rates › Fee: 1" in chunks[0]["embedding_text"]
+
+
+@pytest.mark.parametrize("name", ["table.json", "rates.xlsx"])
+def test_single_gives_each_table_a_summary_chunk_fix1_10(name):
+    document = read(GENERATED, name)
+    chunks = chunks_of(document, "single", summaries=True)
+    kinds = [c["metadata"]["kind"] for c in chunks]
+    assert kinds.count("summary") == 1 and kinds[0] in ("table", "text")
+    assert chunks[-1]["metadata"]["kind"] == "summary"
+    assert chunks[-1]["metadata"]["parent_id"] == chunks[0]["metadata"]["parent_id"]

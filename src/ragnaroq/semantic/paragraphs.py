@@ -8,7 +8,7 @@ from typing import Literal
 
 from ..export import Unit, table_markdown, units
 from ..model import Document, Figure, Line, Status, Table
-from ..structure import levels
+from ..structure import levels, line_script
 
 _NUMBER = re.compile(
     r"""(?:
@@ -40,6 +40,21 @@ def _marked(text: str) -> bool:
     return (len(text) > 1 and text[0] in _BULLETS and text[1].isspace()) or numbering(text) is not None
 
 
+def script_starts(keys: list[str | None]) -> list[int]:
+    """The indexes of the lines (given by their scripts, None for a line with none) where a line of another
+    script begins. A line with no script never begins one: it stays with the line before it."""
+    starts, current = [], None
+    for k, key in enumerate(keys):
+        if key is None:
+            continue
+        if current is None:
+            current = key
+        elif key != current:
+            starts.append(k)
+            current = key
+    return starts
+
+
 @dataclass(frozen=True)
 class Span:
     """`line.text[start:end]` sits at `offset` in the paragraph's text."""
@@ -62,6 +77,11 @@ class Para:
     table: Table | None = None
     figure: Figure | None = None
     status: Status = "accepted"
+
+    @cached_property
+    def keys(self) -> list[str | None]:
+        """The script of each span's line (`line_script`), for cutting by script."""
+        return [line_script(span.line) for span in self.spans]
 
     @cached_property
     def tops(self) -> list[int]:
@@ -105,7 +125,11 @@ def paragraphs(document: Document) -> list[Para]:
             while stack and stack[-1][0] >= level:
                 stack.pop()
             stack.append((level, text))
-        breaks = tuple(s.offset for s in spans if kind == "body" and _marked(s.line.text.strip()))
+        marked = {s.offset for s in spans if kind == "body" and _marked(s.line.text.strip())}
+        # a line of another script starts a sentence: no sentence runs over two scripts, so a chunk cut by
+        # script (`chunking.additions`) never cuts one, and no overlap sentence has two scripts
+        changes = script_starts([line_script(s.line) for s in spans]) if spans else []
+        breaks = tuple(sorted(marked | {spans[k].offset for k in changes}))
         result.append(
             Para(
                 kind,

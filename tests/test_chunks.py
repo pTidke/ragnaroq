@@ -109,7 +109,11 @@ def test_a_pdf_chunk_cites_its_pages(native_pdf):
     assert meta["page_first"] == meta["page_last"] == 1
     (anchor,) = body["anchors"]
     assert anchor["page"] == 1 and len(anchor["box"]) == 4 and anchor["line_ids"]
-    (whole,) = to_chunks(document, TRUSTING)  # the rules cut a short document as one chunk, table and all
+    whole, summary = to_chunks(document, TRUSTING)  # one chunk, table and all, and the table's summary
+    assert (
+        summary["metadata"]["kind"] == "summary"
+        and summary["metadata"]["parent_id"] == whole["metadata"]["parent_id"]
+    )
     assert whole["metadata"]["strategy"] == "single" and "5,00,000" in whole["text"]
     assert "table.member" in whole["metadata"]["rules"]
     spanning = to_chunks(document, TRUSTING, choice=sentences_plan(document, TRUSTING))[0]
@@ -152,7 +156,8 @@ def test_an_xlsx_table_chunk_cites_its_cell_range():
     )
     document = hand_built("xlsx", "rates.xlsx", [page])
     decide(document, Policy())
-    (chunk,) = to_chunks(document, Config())
+    chunk, summary = to_chunks(document, Config())  # the table, and its summary (every strategy makes one)
+    assert summary["metadata"]["kind"] == "summary"
     assert_flat(chunk)
     assert chunk["metadata"]["cite"] == "rates.xlsx, Rates!A1:D12"
     assert chunk["metadata"]["part"] == "Rates" and chunk["metadata"]["page_first"] == 0
@@ -291,7 +296,8 @@ def _header(table) -> str:
 
 def _rows_shown(chunk) -> int:
     """Data rows in a table chunk's grid: every line after the header and the --- line."""
-    return len(chunk["text"].split("\n")) - 2
+    grid = chunk["text"][chunk["text"].index("|") :]  # a slide's title may lead it (R22)
+    return len(grid.split("\n")) - 2
 
 
 def assert_table_chunks_fit(document, config):
@@ -300,8 +306,10 @@ def assert_table_chunks_fit(document, config):
     headers = [_header(t) for page in document.pages for t in page.tables]
     tables = [c for c in chunks if c["metadata"]["kind"] == "table"]
     for chunk in tables:
-        assert any(chunk["text"].startswith(h + "\n") or chunk["text"] == h for h in headers), chunk["text"]
-        assert len(chunk["text"]) <= config.chunk_chars or _rows_shown(chunk) <= 1, chunk["text"]
+        # a slide's title leads its table or figure piece (R22) and may run it over by its own length
+        body = chunk["text"] if chunk["text"].startswith("|") else chunk["text"].split("\n\n", 1)[1]
+        assert any(body.startswith(h + "\n") or body == h for h in headers), chunk["text"]
+        assert len(body) <= config.chunk_chars or _rows_shown(chunk) <= 1, chunk["text"]
         assert chunk["metadata"]["chars"] == len(chunk["text"])
     return tables
 
@@ -362,7 +370,8 @@ def test_a_small_table_is_still_one_chunk():
     from ragnaroq import read_bytes
 
     document = read_bytes(b"Section,Amount\n80C,150000\n80D,25000\n", "r.csv", Config()).document
-    (chunk,) = to_chunks(document, Config())
+    chunk, summary = to_chunks(document, Config())
+    assert summary["metadata"]["kind"] == "summary"
     assert chunk["text"] == "| Section | Amount |\n| --- | --- |\n| 80C | 150000 |\n| 80D | 25000 |"
 
 

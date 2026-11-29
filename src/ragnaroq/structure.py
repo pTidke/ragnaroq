@@ -25,6 +25,23 @@ def scripts_of(text: str) -> list[str]:
     return sorted({script for ch in text if (script := script_of(ch))})
 
 
+def dominant_script(text: str) -> str | None:
+    """The script most of the text's characters are in (ties go to the later name); None when none has one."""
+    counts: dict[str, int] = {}
+    for ch in text:
+        if script := script_of(ch):
+            counts[script] = counts.get(script, 0) + 1
+    return max(counts, key=lambda name: (counts[name], name)) if counts else None
+
+
+def line_script(line) -> str | None:
+    """The script of a line for cutting by script: the one it is in, or the one most of it is in when it
+    carries two (a Hindi line with one English word is a Hindi line). None for a line with no letter."""
+    if len(line.scripts) <= 1:
+        return line.scripts[0] if line.scripts else None
+    return dominant_script(line.text)
+
+
 def apply(document: Document, config: Config) -> None:
     sizes = [
         line.font_size

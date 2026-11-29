@@ -113,12 +113,13 @@ def headers(table: Table) -> dict[int, str]:
     return {cell.column: text for cell in table.cells if cell.row == 0 and (text := grid_cell(cell.text))}
 
 
-def labelled(caption: str, table: Table, fallback: str = "") -> str:
+def labelled(caption: str, table: Table, fallback: str = "", names: dict[int, str] | None = None) -> str:
     """The rows of a table (or of a group of its rows) for embedding, one line a row, each cell written
     "<caption> › <header>: <value>" and the cells of a row joined by "; ". A cell whose column has no
     header is labelled "column N" (N from 1); a cell with no text is left out. A table with no row
-    under its header is `fallback`."""
-    names = headers(table)
+    under its header is `fallback`. `names` are the headers to use when they are not the table's own (a
+    table cut by script keeps the names of the whole table)."""
+    names = headers(table) if names is None else names
     rows: dict[int, list[Cell]] = {}
     for cell in table.cells:
         if cell.row > 0 and (cell.text or "").strip():
@@ -133,14 +134,15 @@ def labelled(caption: str, table: Table, fallback: str = "") -> str:
     return "\n".join(lines) or fallback
 
 
-def summary_text(caption: str, table: Table, cited: str, limit: int) -> str:
+def summary_text(caption: str, table: Table, cited: str, limit: int, rows: int | None = None) -> str:
     """ "<caption>: <n> rows; columns <h1>, <h2>, …; range <cite>": n counts the rows below the header
     that hold a cell. The column names are cut with "…" and a count of the others when the whole
-    would run over `limit`."""
-    rows, columns = layout(table)
+    would run over `limit`. `rows` is the count to give when the table is one of several cut from a larger
+    one (by script)."""
+    shown, columns = layout(table)
     names = headers(table)
     heads = [names.get(column) or f"column {column + 1}" for column in sorted(columns)]
-    count = (len(rows) - 1) if table.cells else max(table.rows - 1, 0)
+    count = rows if rows is not None else (len(shown) - 1) if table.cells else max(table.rows - 1, 0)
     first, last = f"{caption}: {count} rows; columns ", f"; range {cited}"
     text = first + ", ".join(heads) + last
     if len(text) <= limit:
