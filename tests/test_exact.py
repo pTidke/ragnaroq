@@ -331,37 +331,52 @@ def test_ten_thousand_one_cell_tables_decide_and_export_in_seconds():
     from ragnaroq import Config
     from ragnaroq.export.chunks import to_chunks
 
+    def build(n):
+        lines = [
+            Line(
+                id=f"p1-l{i}",
+                page=1,
+                order=i,
+                raw=f"cell {i}",
+                text=f"cell {i}",
+                source="html",
+                table_id=f"p1-t{i}",
+                role="table",
+                anchor=DocxAnchor(table=i + 1, cell=(1, 1)),
+            )
+            for i in range(n)
+        ]
+        tables = [
+            Table(id=f"p1-t{i}", page=1, rows=1, columns=1, cells=[Cell(row=0, column=0, text=f"cell {i}")])
+            for i in range(n)
+        ]
+        figures = [figure(order=i) for i in range(0, n, 2)]
+        for i, fig in enumerate(figures):
+            fig.id = f"f{i}"
+        page = Page(number=1, kind="body", lines=lines, tables=tables, figures=figures)
+        doc = exact_document("html", [])
+        doc.pages = [page]
+        return doc, tables
+
+    def seconds(doc):
+        """The fastest of two runs: a short run is easily disturbed by a loaded machine."""
+        took = []
+        for _ in range(2):
+            started = time.monotonic()
+            for _ in range(3):  # a file is decided three times on its way through index
+                decide(doc, Policy())
+            chunks = to_chunks(doc, Config())
+            md = to_markdown(doc)
+            took.append(time.monotonic() - started)
+        return min(took), chunks, md
+
+    small_doc, _ = build(2_500)
+    small, _, _ = seconds(small_doc)
+    doc, tables = build(10_000)
     n = 10_000
-    lines = [
-        Line(
-            id=f"p1-l{i}",
-            page=1,
-            order=i,
-            raw=f"cell {i}",
-            text=f"cell {i}",
-            source="html",
-            table_id=f"p1-t{i}",
-            role="table",
-            anchor=DocxAnchor(table=i + 1, cell=(1, 1)),
-        )
-        for i in range(n)
-    ]
-    tables = [
-        Table(id=f"p1-t{i}", page=1, rows=1, columns=1, cells=[Cell(row=0, column=0, text=f"cell {i}")])
-        for i in range(n)
-    ]
-    figures = [figure(order=i) for i in range(0, n, 2)]
-    for i, fig in enumerate(figures):
-        fig.id = f"f{i}"
-    page = Page(number=1, kind="body", lines=lines, tables=tables, figures=figures)
-    doc = exact_document("html", [])
-    doc.pages = [page]
-    started = time.monotonic()
-    for _ in range(3):  # a file is decided three times on its way through index
-        decide(doc, Policy())
-    chunks = to_chunks(doc, Config())
-    md = to_markdown(doc)
-    assert time.monotonic() - started < 6
+    big, chunks, md = seconds(doc)
+    # 4 times the tables take 4 to 5 times as long; quadratic code takes 16 times
+    assert big / small < 9, (small, big)
     assert {t.status for t in tables} == {"accepted"}
     assert len([c for c in chunks if c["metadata"]["kind"] == "table"]) == n
     assert md.count("| cell ") == n

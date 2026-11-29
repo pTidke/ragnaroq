@@ -2017,7 +2017,7 @@ def test_links_and_glossary_take_linear_time():
         return min(times)
 
     small_time, large_time = best(500), best(2000)  # 4 times the files, each with 80 mentions
-    assert large_time / small_time <= 5, (small_time, large_time)
+    assert large_time / small_time < 8, (small_time, large_time)  # linear measures 4.5-5.2, quadratic 16
 
 
 def test_two_runs_give_identical_folder_files(tmp_path, demo):

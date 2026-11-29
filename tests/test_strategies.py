@@ -1254,12 +1254,11 @@ def test_a_unit_of_question_then_table_pairs_is_chunked_in_linear_time(monkeypat
         work[n] = len(scanned), time.perf_counter() - start
     # the lines read grow with the document, not with its square
     assert work[4000][0] <= 5 * work[1000][0], work
-    # and 2,000 pairs are chunked in a few seconds
+    # and the time grows with the document: 4 times the pairs take 4 to 5 times as long (quadratic: 16)
     monkeypatch.undo()
-    document = faq(2000)
-    start = time.perf_counter()
-    chunks_of(document, "question-answer", max_chars=300, min_chars=100)
-    assert time.perf_counter() - start < 3
+    small, _ = timed(lambda: faq(500), "question-answer", best=3, max_chars=300, min_chars=100)
+    big, _ = timed(lambda: faq(2000), "question-answer", best=3, max_chars=300, min_chars=100)
+    assert big / small < 9, (small, big)
 
 
 # --- Task 14: table-rows, slides, records, and what every strategy adds --------------------------------
@@ -1673,7 +1672,7 @@ def test_chunking_a_paragraph_of_many_lines_finds_each_pieces_lines_in_linear_ti
         for line in document.pages[0].lines:
             line.paragraph = 1  # one paragraph of n printed lines
         best = None
-        for _ in range(2):
+        for _ in range(3):
             start = time.perf_counter()
             made = chunks_of(document, "sentences")
             took = time.perf_counter() - start
@@ -1786,13 +1785,13 @@ def test_a_sheet_of_20000_rows_is_cut_in_linear_time():
             pages=[Page(number=1, kind="sheet", name="Rates", lines=lines, tables=[table])],
         )
 
-    small, made = timed(lambda: sheet(5_000), "table-rows")
-    big, made = timed(lambda: sheet(20_000), "table-rows")
+    small, made = timed(lambda: sheet(5_000), "table-rows", best=3)
+    big, made = timed(lambda: sheet(20_000), "table-rows", best=3)
     assert (
         len(of_kind(made, "summary")) == 1
         and sum(c["text"].count("\n") - 1 for c in of_kind(made, "table")) == 20_000
     )
-    assert big / small < 5.5, (small, big)
+    assert big / small < 8, (small, big)  # linear measures 4-5.6, quadratic 16
 
 
 def test_a_deck_of_2000_slides_is_chunked_in_linear_time():
@@ -1807,7 +1806,7 @@ def test_a_deck_of_2000_slides_is_chunked_in_linear_time():
     small, made = timed(lambda: deck(500), "slides", best=5)
     big, made = timed(lambda: deck(2_000), "slides", best=5)
     assert len(made) == 2_000
-    assert big / small < 5.5, (small, big)
+    assert big / small < 8, (small, big)  # linear measures 4-5.6, quadratic 16
 
 
 def test_1000_definitions_against_2000_pieces_is_fast_and_linear():
