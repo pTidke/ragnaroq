@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..anchors import JsonAnchor, XmlAnchor
-from ..model import Document
+from ..model import Document, Line
 from .paragraphs import Para, numbering
 
 _PROVISO = re.compile(r"Provided\s(?:(?:further|also)\s)?that\b")
@@ -231,21 +231,31 @@ def _table_definitions(para: Para) -> list[Definition]:
 # records
 
 
+def record_key(line: Line) -> str | None:
+    """The record a line belongs to: a JSON pointer to a value of the top level (a table's lines are not
+    records), an XPath to a child of the root; None for a line that is in none."""
+    anchor = line.anchor
+    if isinstance(anchor, JsonAnchor) and line.role != "table" and anchor.pointer.startswith("/"):
+        return "/" + anchor.pointer.split("/")[1]
+    if isinstance(anchor, XmlAnchor):
+        parts = anchor.path.split("/")
+        if len(parts) > 2 and not parts[2].startswith("@") and parts[2] != "text()":
+            return "/".join(parts[:3])
+    return None
+
+
 def _records(document: Document) -> list[str]:
     json_records: dict[str, None] = {}
     xml_records: dict[str, None] = {}
     xml_names: set[str] = set()
     for line in document.lines():
-        anchor = line.anchor
-        if line.excluded:
+        if line.excluded or (key := record_key(line)) is None:
             continue
-        if isinstance(anchor, JsonAnchor) and line.role != "table" and anchor.pointer.startswith("/"):
-            json_records.setdefault("/" + anchor.pointer.split("/")[1], None)
-        elif isinstance(anchor, XmlAnchor):
-            parts = anchor.path.split("/")
-            if len(parts) > 2 and not parts[2].startswith("@") and parts[2] != "text()":
-                xml_records.setdefault("/".join(parts[:3]), None)
-                xml_names.add(re.sub(r"\[\d+\]$", "", parts[2]))
+        if isinstance(line.anchor, JsonAnchor):
+            json_records.setdefault(key, None)
+        else:
+            xml_records.setdefault(key, None)
+            xml_names.add(re.sub(r"\[\d+\]$", "", key.split("/")[2]))
     if json_records:
         return list(json_records)
     return list(xml_records) if len(xml_names) == 1 and len(xml_records) > 1 else []

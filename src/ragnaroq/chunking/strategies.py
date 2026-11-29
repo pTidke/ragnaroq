@@ -1,6 +1,8 @@
 """The chunking strategies (spec section 3), each a pure function of a document and its plan,
 registered by name in `STRATEGY_FUNCTIONS`. A table in a document of any strategy is cut by
-`table_pieces`, a figure by `image_pieces`.
+`table_pieces`, a figure by `image_pieces`; what every strategy adds (one script to a chunk, a
+summary of each table, a chunk of each definition, the terms a chunk uses) is added by `pieces`, after
+the strategy (`additions`).
 
 A unit that `numbered-paragraphs`, `sections` or `question-answer` splits repeats its anchor (the
 paragraph's number, the section's heading, the question) at the start of every piece after the
@@ -14,13 +16,15 @@ before it when none follows (rulings R21, R22)."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from itertools import count
+from itertools import count, groupby
 
-from ..export.chunks import citation
+from ..anchors import JsonAnchor, XmlAnchor
+from ..export.citing import citation
 from ..model import Line
 from ..semantic.paragraphs import Para, numbering
 from ..semantic.rules import STRATEGIES
-from ..semantic.shape import _is_question
+from ..semantic.shape import _is_question, record_key
+from .additions import with_additions
 from .pieces import (
     BETWEEN_PARAGRAPHS,
     Parent,
@@ -72,10 +76,13 @@ def single(context: StrategyContext) -> list[Piece]:
     return made
 
 
-def sentences(context: StrategyContext) -> list[Piece]:
+def _flow(
+    context: StrategyContext, table_parent: Callable[[Para, Parent], Parent] | None = None
+) -> list[Piece]:
     """Paragraphs joined up to `max_chars` under one heading path (a heading starts a new piece, as
     in 0.3); a paragraph over it split between sentences, one sentence repeated; a piece under
-    `min_chars` joined to its neighbour under the same heading when the two fit."""
+    `min_chars` joined to its neighbour under the same heading when the two fit. A table is cut by
+    `table_pieces` under `table_parent` (the document's parent unless given)."""
     parent = document_parent(context)
     made: list[Piece] = []
     run: list[Para] = []
@@ -91,12 +98,19 @@ def sentences(context: StrategyContext) -> list[Piece]:
             flush()
         elif para.kind == "table":
             flush()
-            made.extend(table_pieces(context, para, parent))
+            made.extend(table_pieces(context, para, table_parent(para, parent) if table_parent else parent))
         elif found := image_pieces(context, para, parent):
             flush()
             made.extend(found)
     flush()
     return join_small(context, made, key=lambda piece: (piece.parent, piece.heading_path))
+
+
+def sentences(context: StrategyContext) -> list[Piece]:
+    """Paragraphs joined up to `max_chars` under one heading path (a heading starts a new piece, as
+    in 0.3); a paragraph over it split between sentences, one sentence repeated; a piece under
+    `min_chars` joined to its neighbour under the same heading when the two fit."""
+    return _flow(context)
 
 
 # --- shared by numbered-paragraphs, sections and question-answer -----------------------------------------
@@ -609,22 +623,178 @@ def question_answer(context: StrategyContext) -> list[Piece]:
     return made
 
 
+# --- table-rows -------------------------------------------------------------------------------------------
+
+
+def _table_parent(context: StrategyContext, para: Para, fallback: Parent) -> Parent:
+    """A table as a parent: keyed by its id, cited by its cells; a table with no grid has the document."""
+    unit = context.table_unit(para)
+    if para.table is None or unit is None:
+        return fallback
+    return Parent(f"table:{para.table.id}", citation([line for line in unit.lines if not line.excluded]))
+
+
+def table_rows(context: StrategyContext) -> list[Piece]:
+    """Tables as 0.3 cut them (`table_pieces`: groups of rows under the header row, each cell
+    labelled with its header in the text to embed; a PDF table whole), the table being the parent of its
+    rows and of its summary; the text around them packed like `sentences`. The summary pieces come
+    from `with_additions`, as for every strategy."""
+    return _flow(context, lambda para, fallback: _table_parent(context, para, fallback))
+
+
+# --- slides ---------------------------------------------------------------------------------------------------
+
+
+def _slide(context: StrategyContext, paras: list[Para], parent: Parent) -> list[Piece]:
+    """One slide: its title, text and speaker notes whole when they fit, else split between paragraphs
+    then sentences, the title repeated at the start of each piece where it fits (R19; `_headed`). A table
+    or a figure on the slide is a piece of its own, after the text: its rows are the table's, not the
+    slide's text, and a table chunk starts with its header row."""
+    text = [para for para in paras if para.kind in TEXT_KINDS]
+    made: list[Piece] = []
+    if text and _size(text) <= context.max_chars:
+        made.append(text_piece(context, _whole(text), parent))
+    elif text:
+        title = text[0] if text[0].kind == "heading" and text[0] is paras[0] else None
+        if title is None:
+            made.extend(join_small(context, _packed(context, text, parent)))
+        else:
+            made.extend(
+                _headed(context, [title], text[1:], parent, title.heading_path)
+                or pack_paras(context, [title], parent)
+            )
+    for para in paras:
+        if para.kind == "table":
+            made.extend(table_pieces(context, para, parent))
+        elif para.kind == "image":
+            made.extend(image_pieces(context, para, parent))
+    return made
+
+
+def slides(context: StrategyContext) -> list[Piece]:
+    """One piece per slide (a part of the document), the slide being its parent: its title, its text
+    and its speaker notes in reading order. A slide over `max_chars` is split between paragraphs, then
+    sentences, each piece starting with the title where it fits. Slides never join: each is a parent."""
+    made: list[Piece] = []
+    for page, group in groupby(context.paras, key=lambda para: para.page):
+        paras = list(group)
+        parent = Parent(f"slide:{page}", citation(_lines(context, paras)))
+        made.extend(_slide(context, paras, parent))
+    return made
+
+
+# --- records --------------------------------------------------------------------------------------------------
+
+
+def _label(context: StrategyContext, para: Para, key: str | None) -> str:
+    """What a record is called: its JSON pointer or its XPath; for lines that are in no record, the
+    path of the first of them, or its citation when it has no path."""
+    if key:
+        return key
+    line = para.spans[0].line if para.spans else None
+    anchor = line.anchor if line else None
+    if isinstance(anchor, JsonAnchor):
+        return anchor.pointer or "/"
+    if isinstance(anchor, XmlAnchor):
+        return anchor.path
+    return citation(_lines(context, [para])) or "document"
+
+
+def _labelled(context: StrategyContext, piece: Piece, label: str) -> Piece:
+    """The piece with its record's path on the first line, then its lines one to a line."""
+    text, previous = [], None
+    for para, start, end in piece.parts:
+        if previous is not None:
+            text.append(" " if para is previous else "\n")
+        text.append(para.text[start:end])
+        previous = para
+    body = label + "\n" + "".join(text)
+    return replace(piece, text=body, embedding_text=embedding(context.document, piece.heading_path, body))
+
+
+def _record(context: StrategyContext, key: str | None, paras: list[Para], parent: Parent) -> list[Piece]:
+    """One record (or the lines that are in none): its path, then its lines, whole when they fit. A record
+    over `max_chars` is cut between its lines (a line wider than the room, between its sentences), every
+    piece starting with the path, under the record as parent, `part_of` counting them (rule R19: the
+    path stands in place of a repeated sentence only between lines). A path wider than three quarters of
+    `max_chars` leaves a quarter for the lines, and the pieces run over by the path."""
+    label = _label(context, paras[0], key)
+    limit = context.max_chars
+    size = len(label) + 1 + _size(paras) - len(BETWEEN_PARAGRAPHS) * (len(paras) - 1) + len(paras) - 1
+    if size <= limit:
+        return [_labelled(context, text_piece(context, _whole(paras), parent), label)]
+    own = Parent(f"record:{label}", citation(_lines(context, paras)))
+    room = max(limit - len(label) - 1, limit // 4)
+    made = join_small(context, pack_paras(context, paras, own, max_chars=room), max_chars=room)
+    return [_labelled(context, piece, label) for piece in _counted(made)]
+
+
+def records(context: StrategyContext) -> list[Piece]:
+    """One piece per record: for JSON, each value of the top-level array or object; for XML, each child
+    of the root when the children repeat one element (`Shape.records`). The text starts with the
+    record's path and goes on with its lines. A record shorter than `min_chars` joins the next
+    record under the same parent (the document, a whole record's parent), not one of a record that was
+    cut; a long record is cut between its lines (`_record`). Tables and figures are pieces of
+    their own. Headings that belong to no record (the root element of an XML file) are never a piece
+    alone (R22): they lead the next record's lines, or trail the last piece when none follows."""
+    document = document_parent(context)
+    known = set(context.shape.records)
+    made: list[Piece] = []
+    run: list[Para] = []
+    current: str | None = None
+    carry: list[Para] = []
+
+    def flush():
+        nonlocal carry
+        if not run:
+            return
+        if current is None and all(para.kind == "heading" for para in run) and known:
+            carry = [*carry, *run]  # headings of no record lead the next one
+        else:
+            made.extend(_record(context, current, [*carry, *run], document))
+            carry = []
+        run.clear()
+
+    for para in context.paras:
+        if para.kind in TEXT_KINDS:
+            key = record_key(para.spans[0].line) if para.spans else None
+            key = key if key in known else None
+            if run and key != current:
+                flush()
+            current = key
+            run.append(para)
+        elif para.kind == "table":
+            flush()
+            made.extend(table_pieces(context, para, document))
+        elif found := image_pieces(context, para, document):
+            flush()
+            made.extend(found)
+    flush()
+    if carry:
+        made[-1:] = [with_tail(context, made[-1], carry)] if made else _record(context, None, carry, document)
+    return join_small(context, made, key=lambda piece: (piece.parent, piece.part_of is None))
+
+
 STRATEGY_FUNCTIONS: dict[str, Callable[[StrategyContext], list[Piece]]] = {
     "single": single,
     "question-answer": question_answer,
     "numbered-paragraphs": numbered_paragraphs,
     "sections": sections,
+    "table-rows": table_rows,
+    "slides": slides,
+    "records": records,
     "sentences": sentences,
 }
 
 
 def strategy_of(name: str) -> str:
-    """The strategy that cuts a document planned for `name`. Until all eight are built, one not yet
-    registered falls back to `sentences` (ruling R4); a name that is not a strategy is refused."""
-    if name not in STRATEGIES:
+    """The strategy that cuts a document planned for `name`; a name that is not one of the eight is
+    refused (ruling R4: nothing falls back to `sentences` now that all are registered)."""
+    if name not in STRATEGY_FUNCTIONS:
         raise ValueError(f"{name!r} is not a chunking strategy; the strategies are {', '.join(STRATEGIES)}")
-    return name if name in STRATEGY_FUNCTIONS else "sentences"
+    return name
 
 
 def pieces(context: StrategyContext) -> list[Piece]:
-    return STRATEGY_FUNCTIONS[strategy_of(context.choice.strategy)](context)
+    """The strategy's pieces, with what every strategy adds (`with_additions`)."""
+    return with_additions(context, STRATEGY_FUNCTIONS[strategy_of(context.choice.strategy)](context))

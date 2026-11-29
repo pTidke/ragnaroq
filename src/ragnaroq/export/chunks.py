@@ -15,21 +15,19 @@ turns the strategy's pieces into chunks.
 import json
 import re
 import uuid
-from collections import deque
-from typing import TYPE_CHECKING
 
-from ..anchors import Anchor, PdfAnchor, XlsxAnchor, cite
+from ..anchors import PdfAnchor, cite
+from ..chunking.pieces import Piece, StrategyContext
+from ..chunking.strategies import pieces, strategy_of
 from ..config import Config
-from ..model import SCHEMA_VERSION, Document, Line, Table
+from ..model import SCHEMA_VERSION, Document, Line
 from ..semantic import find
+from ..semantic.describe import describe
 from ..semantic.model import Chunking, DocumentMetadata
-from ..semantic.paragraphs import locate
-from ..semantic.rules import CHUNK_LIST_LIMIT
-from . import Unit, grid_cell, grid_markdown, layout
-
-if TYPE_CHECKING:
-    from ..chunking.pieces import Piece
-    from ..semantic.paragraphs import Para
+from ..semantic.paragraphs import Para, locate, paragraphs
+from ..semantic.rules import CHUNK_LIST_LIMIT, choose
+from ..semantic.shape import shape
+from .citing import anchor_json, chunk_anchors, citation
 
 NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/pTidke/ragnaroq")
 
@@ -70,115 +68,7 @@ LIST_KEYS = ("dates", "periods", "references", "terms")
 
 ANCHORS_JSON_LIMIT = 20_000  # UTF-8 bytes
 TRUNCATED = "chunk.anchors-truncated"
-CELL = re.compile(r"([A-Z]+)(\d+)")
 REMOTE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.\-]*:|//)")  # a URL a figure keeps, never fetched
-
-
-def _dump(anchor: Anchor) -> dict:
-    return anchor.model_dump(mode="json", exclude_none=True)
-
-
-def _number(letters: str) -> int:
-    total = 0
-    for letter in letters:
-        total = total * 26 + ord(letter) - 64
-    return total
-
-
-def _letters(number: int) -> str:
-    letters = ""
-    while number:
-        number, rest = divmod(number - 1, 26)
-        letters = chr(65 + rest) + letters
-    return letters
-
-
-def _bounding_range(group: list[Line]) -> XlsxAnchor | None:
-    """The range covering a table's cells, or None when the lines are not all table cells of one sheet."""
-    anchors = [line.anchor for line in group]
-    if not group or not all(isinstance(a, XlsxAnchor) for a in anchors):
-        return None
-    if not all(line.table_id for line in group) or len({a.sheet for a in anchors}) != 1:
-        return None
-    cells = [(_number(m[1]), int(m[2])) for a in anchors for m in CELL.finditer(a.cell)]
-    if not cells:
-        return None
-    columns, rows = [c[0] for c in cells], [c[1] for c in cells]
-    first, last = (min(columns), min(rows)), (max(columns), max(rows))
-    corner = [f"{_letters(column)}{row}" for column, row in (first, last)]
-    return XlsxAnchor(sheet=anchors[0].sheet, cell=corner[0] if first == last else ":".join(corner))
-
-
-def _groups(lines: list[Line]) -> list[list[Line]]:
-    """Lines with an anchor, one list per part (page, sheet or slide), in order."""
-    parts: dict[int, list[Line]] = {}
-    for line in lines:
-        if line.anchor is not None:
-            parts.setdefault(line.page, []).append(line)
-    return [parts[number] for number in sorted(parts)]
-
-
-def _span(group: list[Line]) -> tuple[Anchor, Anchor]:
-    bound = _bounding_range(group)
-    return (bound, bound) if bound else (group[0].anchor, group[-1].anchor)
-
-
-def _with_chars(anchor: dict, line: Line, chars: dict[str, tuple[int, int]]) -> dict:
-    if line.id in chars:
-        anchor["from_char"], anchor["to_char"] = chars[line.id]
-    return anchor
-
-
-def chunk_anchors(lines: list[Line], chars: dict[str, tuple[int, int]] | None = None) -> list[dict]:
-    """Where a chunk came from, built from each line's anchor and never from a box.
-
-    A PDF gives one anchor per page, with the box around that page's lines. An xlsx table gives one
-    anchor, the range its cells cover. Anything else gives {"from", "to"} per part. `chars` names
-    the lines the chunk holds only in part, with the `(from, to)` offsets into each one's text: a
-    PDF page's anchor lists them under "chars"; a "from" or "to" anchor gets `from_char` and
-    `to_char` when its line is one of them."""
-    chars = chars or {}
-    anchors: list[dict] = []
-    for group in _groups(lines):
-        first, last = _span(group)
-        if isinstance(first, PdfAnchor):
-            boxes = [line.anchor.box for line in group if isinstance(line.anchor, PdfAnchor)]
-            anchor = {
-                "page": first.page,
-                "box": [
-                    round(min(b[0] for b in boxes), 2),
-                    round(min(b[1] for b in boxes), 2),
-                    round(max(b[2] for b in boxes), 2),
-                    round(max(b[3] for b in boxes), 2),
-                ],
-                "line_ids": [line.id for line in group],
-            }
-            partial = {line.id: list(chars[line.id]) for line in group if line.id in chars}
-            if partial:
-                anchor["chars"] = partial
-            anchors.append(anchor)
-        elif _bounding_range(group):
-            anchors.append(_dump(first))
-        else:
-            anchors.append(
-                {
-                    "from": _with_chars(_dump(first), group[0], chars),
-                    "to": _with_chars(_dump(last), group[-1], chars),
-                }
-            )
-    return anchors
-
-
-def citation(lines: list[Line]) -> str:
-    """A short citation for the lines, as a chunk carries it."""
-    groups = _groups(lines)
-    if not groups:
-        return ""
-    first, last = _span(groups[0])[0], _span(groups[-1])[1]
-    if isinstance(first, PdfAnchor):
-        pages = sorted({line.page for group in groups for line in group})
-        return f"p. {pages[0]}" if len(pages) == 1 else f"pp. {pages[0]}–{pages[-1]}"
-    return cite(first) if first == last else f"{cite(first)}–{cite(last)}"
 
 
 def _json(value) -> str:
@@ -200,23 +90,15 @@ def _limited(anchors: list[dict]) -> tuple[str, bool]:
     return _json(anchors[:kept]), True
 
 
-def _model_label(figure) -> str:
-    return f"(model) {figure.model_description.strip()}" if figure.model_description else ""
+def _part_names(document: Document) -> dict[int, str]:
+    """The name of each part (sheet or slide) by its number, found once: a chunk looks its part up."""
+    names: dict[int, str] = {}
+    for page in document.pages:
+        names.setdefault(page.number, page.name or "")
+    return names
 
 
-def _figure_embedding(figure) -> str:
-    """The description, then the model's sentence marked "(model)": only the embedding sees it."""
-    return "\n".join(part for part in (figure.description.strip(), _model_label(figure)) if part)
-
-
-def _part(document: Document, number: int) -> str:
-    if document.source.format == "pdf":
-        return f"p. {number}"
-    page = next((page for page in document.pages if page.number == number), None)
-    return (page.name if page and page.name else "") or ""
-
-
-def _lines_of(piece: "Piece", position: dict[int, int]) -> list[tuple[Line, int, int]]:
+def _lines_of(piece: Piece, position: dict[int, int]) -> list[tuple[Line, int, int]]:
     """The lines a piece holds, in reading order, each with the `(from, to)` range of its text the
     piece holds (two ranges of one line become the range that covers both). The lines of its text
     parts are found by `locate`; the lines of its table groups are held whole."""
@@ -257,7 +139,12 @@ def _day(iso: str) -> int:
 
 
 def _chunk(
-    document: Document, path: str, piece: "Piece", strategy: str, position: dict[int, int]
+    document: Document,
+    path: str,
+    piece: Piece,
+    strategy: str,
+    position: dict[int, int],
+    names: dict[int, str],
 ) -> dict | None:
     """A piece as a chunk, or None when it holds no line and no figure (nothing to cite)."""
     figure = next((unit.figure for unit in piece.units if unit.figure), None)
@@ -272,7 +159,7 @@ def _chunk(
         anchors = [
             {"page": figure.anchor.page, "box": list(figure.anchor.box), "line_ids": []}
             if isinstance(figure.anchor, PdfAnchor)
-            else {"from": _dump(figure.anchor), "to": _dump(figure.anchor)}
+            else {"from": anchor_json(figure.anchor), "to": anchor_json(figure.anchor)}
         ]
         cited, numbers = cite(figure.anchor), [figure.page]
     else:
@@ -291,8 +178,10 @@ def _chunk(
     file_id = str(uuid.uuid5(NAMESPACE, path))
     if figure:
         what = figure.id
+    elif piece.what_key is not None:
+        what = piece.what_prefix + piece.what_key
     else:
-        what = ",".join(
+        what = piece.what_prefix + ",".join(
             f"{line.id}:{chars[line.id][0]}-{chars[line.id][1]}" if line.id in chars else line.id
             for line in lines
         )
@@ -309,7 +198,7 @@ def _chunk(
         "rules": ",".join(sorted(rules)),
         "sources": ",".join(sorted(sources)),
         "cite": f"{path}, {cited}" if cited else path,
-        "part": _part(document, numbers[0]) if numbers else "",
+        "part": (f"p. {numbers[0]}" if pdf else names.get(numbers[0], "")) if numbers else "",
         "part_index": numbers[0] if numbers else 0,
         "page_first": numbers[0] if pdf and numbers else 0,
         "page_last": numbers[-1] if pdf and numbers else 0,
@@ -341,93 +230,7 @@ def _chunk(
     }
 
 
-def _key(anchor: Anchor | None) -> str:
-    return anchor.model_dump_json() if anchor is not None else ""
-
-
-def _line_rows(unit: Unit) -> dict[int, list[Line]]:
-    """The table's lines by the row of the cell each belongs to (0 is the header row). A line is
-    matched to a cell by anchor, in order: two cells may share one (a Markdown row, a JSON header
-    and its first value), and several lines one cell (Word's paragraphs and nested tables)."""
-    waiting: dict[str, deque[int]] = {}
-    for cell in unit.table.cells:
-        waiting.setdefault(_key(cell.anchor), deque()).append(cell.row)
-    last: dict[str, int] = {}
-    rows: dict[int, list[Line]] = {}
-    row = 0
-    for line in unit.lines:
-        key = _key(line.anchor)
-        if waiting.get(key):
-            row = last[key] = waiting[key].popleft()
-        elif key in last:
-            row = last[key]
-        rows.setdefault(row, []).append(line)  # a line no cell names stays with the line before it
-    return rows
-
-
-def _row_chars(widths: dict[int, int], columns: int) -> int:
-    """The length of "| a | b |" in a grid of `columns`, from the lengths of the cells it holds."""
-    return 4 + sum(widths.values()) + 3 * (columns - 1) if columns else 2
-
-
-def _table_groups(unit: Unit, limit: int) -> list[Unit]:
-    """A table of a file that is not a PDF, as groups of rows whose Markdown fits in `limit`, each
-    with the header row (row 1) above its rows. The header's lines belong to the first group and
-    are context to the others; a row that alone is over the limit is a group of its own. Only the
-    rows and columns that hold a cell are laid out (`layout`), so the work follows the cells, not
-    the span of a sheet; every group is laid out in the whole table's columns."""
-    table = unit.table
-    if len(unit.text) <= limit:
-        return [unit]
-    lines = _line_rows(unit)
-    shown, places = layout(table)
-    columns = len(places)
-    cells: dict[int, list] = {}
-    for cell in table.cells:
-        cells.setdefault(cell.row, []).append(cell.model_copy(update={"column": places[cell.column]}))
-    sizes = {}
-    for row, members in cells.items():
-        # of two cells at one place, the last shows
-        sizes[row] = _row_chars({cell.column: len(grid_cell(cell.text)) for cell in members}, columns)
-    base = sizes.get(0, _row_chars({}, columns)) + 1 + 1 + 6 * columns  # the header, then "| --- |…"
-    groups: deque[list[int]] = deque()
-    current, size = [], base
-    for row in shown[1:]:
-        cost = 1 + sizes.get(row, _row_chars({}, columns))  # a row is empty only in a table with no cells
-        if current and size + cost > limit:
-            groups.append(current)
-            current, size = [], base
-        current.append(row)
-        size += cost
-    groups.append(current)
-    header, heads = cells.get(0, []), lines.get(0, [])
-    status = table.status if table.flags else "accepted"  # an exact table's status is its lines'
-    made: list[Unit] = []
-    while groups:
-        rows = groups.popleft()
-        moved = [c.model_copy(update={"row": i}) for i, row in enumerate(rows, 1) for c in cells.get(row, [])]
-        text = grid_markdown(len(rows) + 1, columns, [*header, *moved])
-        if len(rows) > 1 and len(text) > limit:  # a grid too large is written cell by cell
-            groups.extendleft([row] for row in reversed(rows))
-            continue
-        grid = Table(
-            id=table.id,
-            page=table.page,
-            rows=len(rows) + 1,
-            columns=columns,
-            cells=[*header, *moved],
-            status=status,
-            flags=table.flags,
-        )
-        own = [line for row in rows for line in lines.get(row, [])]
-        if not made:
-            own = [*heads, *own]
-        if own:  # rows with no text have nothing to show or cite
-            made.append(Unit("table", unit.page, own, grid, context=heads if made else [], markdown=text))
-    return made
-
-
-def _kept(paras: list["Para"], include: tuple[str, ...], pdf: bool) -> list["Para"]:
+def _kept(paras: list[Para], include: tuple[str, ...], pdf: bool) -> list[Para]:
     """The paragraphs of a status in `include` (a table of a file that is not a PDF is kept: its
     groups of rows are decided alone), with each heading path made again from the headings kept."""
     kept = [p for p in paras if p.status in include or (p.kind == "table" and p.table and not pdf)]
@@ -453,14 +256,6 @@ def to_chunks(
     """The document's chunks, cut by the strategy of `choice`; without one, by the plan in `meta`,
     else by the rules over `meta` (described here when not given). Lines of a status not in
     `include` are left out with the paragraph or group of rows that holds them."""
-    # imported here: these modules import this one (citation, _table_groups)
-    from ..chunking.pieces import StrategyContext
-    from ..chunking.strategies import pieces, strategy_of
-    from ..semantic.describe import describe
-    from ..semantic.paragraphs import paragraphs
-    from ..semantic.rules import choose
-    from ..semantic.shape import shape
-
     path = path or document.source.filename
     if choice is None:
         meta = meta or describe(document, path=path)
@@ -473,7 +268,8 @@ def to_chunks(
     kept = _kept(paras, include, document.source.format == "pdf")
     context = StrategyContext(document, kept, found, meta, choice, config, include)
     position = {id(line): i for i, line in enumerate(document.lines())}
-    chunks = [_chunk(document, path, piece, strategy, position) for piece in pieces(context)]
+    names = _part_names(document)
+    chunks = [_chunk(document, path, piece, strategy, position, names) for piece in pieces(context)]
     return [chunk for chunk in chunks if chunk and chunk["metadata"]["status"] in include]
 
 

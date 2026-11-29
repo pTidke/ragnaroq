@@ -388,7 +388,7 @@ def test_a_sheet_with_a_value_in_the_far_corner_is_cut_in_time_proportional_to_i
     table = document.pages[0].tables[0]
     assert (table.rows, table.columns) == (1_048_576, 16_384)
     started = time.perf_counter()
-    (chunk,) = to_chunks(document, Config())
+    (chunk,) = [c for c in to_chunks(document, Config()) if c["metadata"]["kind"] == "table"]
     assert time.perf_counter() - started < 2  # 126 seconds before
     assert chunk["metadata"]["cite"] == "corner.xlsx, Sheet!A1:XFD1048576"
     assert chunk["text"].endswith("| --- | --- |\n|  | corner |")  # the rows and columns that hold a cell
@@ -532,7 +532,11 @@ def test_every_chunk_has_the_0_4_keys_and_list_keys_are_never_empty():
         assert_flat(chunk)
         assert json.loads(chunk["metadata"]["anchors_json"]) == chunk["anchors"]
     assert LIST_KEYS == ("dates", "periods", "references", "terms")
-    assert {c["metadata"]["terms"] == [""] for c in chunks} == {True}  # terms come with definitions
+    defined = [c for c in chunks if c["metadata"]["kind"] == "definition"]
+    assert defined and all(
+        len(c["metadata"]["terms"]) == 1 and c["metadata"]["terms"] != [""] for c in defined
+    )
+    assert any(c["metadata"]["terms"] != [""] for c in chunks if c["metadata"]["kind"] == "text")
 
 
 def test_two_pieces_of_one_line_have_different_ids_and_their_char_ranges():
@@ -618,10 +622,16 @@ def test_dates_and_bounds_are_filters():
     assert (chunk["metadata"]["date_first"], chunk["metadata"]["date_last"]) == (20000101, 20590101)
 
 
-def test_the_scripts_key_joins_the_scripts_of_the_chunks_lines():
+def test_no_chunk_mixes_scripts_and_a_single_line_of_two_scripts_names_both():
     from ragnaroq import read_bytes
 
     document = read_bytes("Hello world.\n\nनमस्ते दुनिया".encode(), "s.md", Config(), engines=[]).document
+    first, second = to_chunks(document, Config())  # a change of script starts a new chunk (spec section 5)
+    assert (first["metadata"]["scripts"], second["metadata"]["scripts"]) == ("Latn", "Deva")
+    assert first["metadata"]["parent_id"] == second["metadata"]["parent_id"]
+    assert first["text"] == "Hello world." and second["text"] == "नमस्ते दुनिया"
+    # one line that holds both scripts cannot be cut: its chunk names both, joined by "+"
+    document = read_bytes("Hello नमस्ते".encode(), "t.md", Config(), engines=[]).document
     (chunk,) = to_chunks(document, Config())
     assert chunk["metadata"]["scripts"] == "Deva+Latn"
 

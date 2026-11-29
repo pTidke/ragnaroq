@@ -1,7 +1,9 @@
 """Paragraphs with the lines and characters they come from."""
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Literal
 
 from ..export import Unit, table_markdown, units
@@ -61,6 +63,11 @@ class Para:
     figure: Figure | None = None
     status: Status = "accepted"
 
+    @cached_property
+    def tops(self) -> list[int]:
+        """Where each span ends in `text`, in order: `locate` finds a range's first span by bisection."""
+        return [span.offset + (span.end - span.start) for span in self.spans]
+
 
 def _spans(unit: Unit) -> tuple[str, list[Span]]:
     spans, parts, offset = [], [], 0
@@ -118,10 +125,15 @@ def paragraphs(document: Document) -> list[Para]:
 
 def locate(para: Para, start: int, end: int) -> list[tuple[Line, int, int]]:
     """The lines and `(from_char, to_char)` offsets into each line's text that cover
-    `para.text[start:end]`; lines the range does not touch are skipped."""
+    `para.text[start:end]`; lines the range does not touch are skipped. The spans are in order, so
+    the first one the range reaches is found by bisection: a call costs the lines it returns."""
     found = []
-    for span in para.spans:
-        top = span.offset + (span.end - span.start)
+    spans = para.spans
+    for k in range(bisect_right(para.tops, start), len(spans)):
+        span = spans[k]
+        if span.offset >= end:
+            break
+        top = para.tops[k]
         low, high = max(start, span.offset), min(end, top)
         if low < high:
             found.append((span.line, span.start + low - span.offset, span.start + high - span.offset))

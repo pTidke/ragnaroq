@@ -5,7 +5,7 @@ excluded; each names the lines it came from."""
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..export.chunks import citation
+from ..export.citing import citation
 from ..model import Document, Flag, Line, Status
 from ..structure import script_of
 from . import find

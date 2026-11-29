@@ -13,14 +13,15 @@ from typing import Literal
 
 from ..config import Config
 from ..export import Unit, units
-from ..export.chunks import _figure_embedding, _table_groups, citation
-from ..model import Document
+from ..export.citing import citation
+from ..model import Document, Page
 from ..semantic import find
 from ..semantic.model import Chunking, DocumentMetadata
 from ..semantic.paragraphs import Para
 from ..semantic.rules import REFERENCE_OVERRUN
 from ..semantic.shape import Shape
 from .sentences import Cut, pack, sentences
+from .tables import figure_embedding, labelled, table_groups
 
 LONG_SENTENCE = "chunk.long-sentence"
 BETWEEN_PARAGRAPHS = "\n\n"
@@ -45,6 +46,9 @@ class Piece:
     rules: list[str] = field(default_factory=list)
     terms: list[str] = field(default_factory=list)
     units: list[Unit] = field(default_factory=list)
+    what_prefix: str = ""  # in front of what the chunk's id is made from (R14: "definition:", "summary:")
+    what_key: str | None = None  # what the id is made from, when not the ids of the lines the piece holds
+    embed_body: str = ""  # the text to embed when it is not `text` (a table's labelled rows)
 
 
 @dataclass(frozen=True)
@@ -84,8 +88,24 @@ class StrategyContext:
         lines = [line for line in self.document.lines() if not line.excluded and line.text.strip()]
         return Parent(DOCUMENT, citation(lines))
 
+    @cached_property
+    def _pages(self) -> dict[int, Page]:
+        return {page.number: page for page in self.document.pages}
+
+    def caption(self, para: Para) -> str:
+        """What a table is called: its sheet's name, else the nearest heading above it, else its slide's
+        title, else the document's title, else the file's name."""
+        page = self._pages.get(para.page)
+        if page is not None and page.kind == "sheet" and page.name:
+            return page.name
+        if para.heading_path:
+            return para.heading_path[-1]
+        if page is not None and page.kind == "slide" and page.name:
+            return page.name
+        return self.document.title or self.document.source.filename
+
     def table_unit(self, para: Para) -> Unit | None:
-        """The table as 0.3 cut it: its lines (matched to its cells by `_table_groups`) and its grid."""
+        """The table as 0.3 cut it: its lines (matched to its cells by `table_groups`) and its grid."""
         return self._tables.get((para.page, para.table.id)) if para.table else None
 
 
@@ -357,13 +377,14 @@ def with_head(context: StrategyContext, piece: Piece, head: list[Para], path: tu
     figure = (
         next((unit.figure for unit in piece.units if unit.figure), None) if piece.kind == "image" else None
     )
-    body = _figure_embedding(figure) if figure else piece.text
+    body = figure_embedding(figure) if figure else piece.embed_body or piece.text
     return replace(
         piece,
         parts=[*((p, 0, len(p.text)) for p in head), *piece.parts],
         text=lead + piece.text,
         embedding_text=embedding(context.document, path, lead + body),
         heading_path=path,
+        embed_body=lead + body if piece.embed_body else "",
     )
 
 
@@ -374,12 +395,13 @@ def with_tail(context: StrategyContext, piece: Piece, tail: list[Para]) -> Piece
     figure = (
         next((unit.figure for unit in piece.units if unit.figure), None) if piece.kind == "image" else None
     )
-    body = _figure_embedding(figure) if figure else piece.text
+    body = figure_embedding(figure) if figure else piece.embed_body or piece.text
     return replace(
         piece,
         parts=[*piece.parts, *((p, 0, len(p.text)) for p in tail)],
         text=piece.text + trail,
         embedding_text=embedding(context.document, piece.heading_path, body + trail),
+        embed_body=body + trail if piece.embed_body else "",
     )
 
 
@@ -527,28 +549,35 @@ def table_pieces(
     """A table as 0.3 cut it: a table of a file that is not a PDF in groups of rows under its header
     row (each group in `max_chars`, the plan's unless given), each decided alone (`include`); a PDF
     table whole, its lines not being matched to its cells; a table the reader gave no grid for, as its
-    lines' text."""
+    lines' text. The text of a group is its Markdown grid; the text to embed labels each cell with its
+    column's header and the table's caption ("Rates › Price: 12")."""
     if para.table is None:
         return [text_piece(context, [(para, 0, len(para.text))], parent, kind="table")] if para.spans else []
     unit = context.table_unit(para)
     if unit is None or not unit.text:
         return []
     pdf = context.document.source.format == "pdf"
-    groups = [unit] if pdf else _table_groups(unit, max_chars or context.max_chars)
-    return [
-        Piece(
-            "table",
-            [(para, 0, len(para.text))],
-            group.text,
-            embedding(context.document, para.heading_path, group.text),
-            parent.key,
-            parent.cite,
-            para.heading_path,
-            units=[group],
+    groups = [unit] if pdf else table_groups(unit, max_chars or context.max_chars)
+    caption = context.caption(para)
+    made = []
+    for group in groups:
+        if not group.lines or group.status not in context.include:
+            continue
+        body = labelled(caption, group.table, group.text) if group.table else group.text
+        made.append(
+            Piece(
+                "table",
+                [(para, 0, len(para.text))],
+                group.text,
+                embedding(context.document, para.heading_path, body),
+                parent.key,
+                parent.cite,
+                para.heading_path,
+                units=[group],
+                embed_body=body,
+            )
         )
-        for group in groups
-        if group.lines and group.status in context.include
-    ]
+    return made
 
 
 def image_pieces(context: StrategyContext, para: Para, parent: Parent) -> list[Piece]:
@@ -562,7 +591,7 @@ def image_pieces(context: StrategyContext, para: Para, parent: Parent) -> list[P
             "image",
             [(para, 0, len(para.text))],
             figure.description.strip(),
-            embedding(context.document, para.heading_path, _figure_embedding(figure)),
+            embedding(context.document, para.heading_path, figure_embedding(figure)),
             parent.key,
             parent.cite,
             para.heading_path,

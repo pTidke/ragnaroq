@@ -1,5 +1,5 @@
-"""What the chunking strategies cut a document into: `single`, `sentences`, `numbered-paragraphs`,
-`sections` and `question-answer` (spec sections 3 and 5)."""
+"""What the chunking strategies cut a document into: all eight, and what every strategy adds (tables'
+summaries, definitions, terms, one script to a chunk): spec sections 3 and 5."""
 
 import uuid
 from pathlib import Path
@@ -37,13 +37,16 @@ def plan(document, strategy, max_chars=None, min_chars=None):
     return choose(describe(document), Config(), Override("*", strategy, max_chars, min_chars))
 
 
-def chunks_of(document, strategy=None, **limits):
+def chunks_of(document, strategy=None, summaries=False, **limits):
+    """The chunks of the document. The summary of each table (Task 14) is left out unless asked for:
+    the tests of the earlier tasks count the chunks of a table by kind."""
     choice = plan(document, strategy, **limits) if strategy else None
-    return to_chunks(document, Config(), path=document.source.filename, choice=choice)
+    chunks = to_chunks(document, Config(), path=document.source.filename, choice=choice)
+    return chunks if summaries else [c for c in chunks if c["metadata"]["kind"] != "summary"]
 
 
-def chunks_of_md(text, strategy=None, **limits):
-    return chunks_of(md(text), strategy, **limits)
+def chunks_of_md(text, strategy=None, summaries=False, **limits):
+    return chunks_of(md(text), strategy, summaries, **limits)
 
 
 def all_chunks(folder):
@@ -88,14 +91,6 @@ def pdf_document(texts, name="a.pdf"):
 
 
 # --- the registry --------------------------------------------------------------------------------------
-
-
-def test_single_and_sentences_are_registered_and_a_strategy_not_yet_built_falls_back_to_sentences():
-    assert {"single", "sentences"} <= set(STRATEGY_FUNCTIONS) <= set(STRATEGIES)
-    document = read(GENERATED, "essay.md")
-    for name in STRATEGIES:
-        (first, *_) = chunks_of(document, name)
-        assert first["metadata"]["strategy"] == (name if name in STRATEGY_FUNCTIONS else "sentences")
 
 
 def test_an_unknown_strategy_is_refused():
@@ -1263,3 +1258,612 @@ def test_a_unit_of_question_then_table_pairs_is_chunked_in_linear_time(monkeypat
     start = time.perf_counter()
     chunks_of(document, "question-answer", max_chars=300, min_chars=100)
     assert time.perf_counter() - start < 3
+
+
+# --- Task 14: table-rows, slides, records, and what every strategy adds --------------------------------
+
+from ragnaroq.anchors import PptxAnchor, XlsxAnchor  # noqa: E402
+from ragnaroq.model import Cell, Table  # noqa: E402
+
+PY_SOURCES = ROOT / "src" / "ragnaroq"
+
+
+def default_chunks(name):
+    document = read(GENERATED, name)
+    return to_chunks(document, Config(), path=name), document
+
+
+def of_kind(chunks, kind):
+    return [c for c in chunks if c["metadata"]["kind"] == kind]
+
+
+def file_id(path):
+    return str(uuid.uuid5(NAMESPACE, path))
+
+
+def chunk_id(path, document, what):
+    return str(uuid.uuid5(NAMESPACE, f"{file_id(path)}|{document.source.sha256}|{what}"))
+
+
+def test_every_strategy_is_registered_and_an_unknown_name_is_refused():
+    assert set(STRATEGY_FUNCTIONS) == set(STRATEGIES)  # R4: no fallback to sentences any more
+    document = read(GENERATED, "essay.md")
+    for name in STRATEGIES:
+        (first, *_) = chunks_of(document, name)
+        assert first["metadata"]["strategy"] == name
+    from ragnaroq.chunking.strategies import strategy_of
+
+    with pytest.raises(ValueError, match="paragraphs"):
+        strategy_of("paragraphs")
+
+
+def test_table_chunks_keep_the_grid_text_and_embed_labelled_cells():
+    chunks, document = default_chunks("rates.xlsx")
+    tables = of_kind(chunks, "table")
+    assert len(tables) > 10 and {c["metadata"]["strategy"] for c in chunks} == {"table-rows"}
+    header = "| Code | Product | Length | Depot | Price per piece |\n| --- | --- | --- | --- | --- |\n"
+    for chunk in tables:
+        assert chunk["text"].startswith(header)  # the text stays the Markdown grid
+        assert len(chunk["text"]) <= 1200
+        assert "Rates › Code: R" in chunk["embedding_text"]
+        assert "Rates › Price per piece: " in chunk["embedding_text"]
+        assert "| --- |" not in chunk["embedding_text"]
+    first = tables[0]
+    assert (
+        "Rates › Code: R001; Rates › Product: Spruce plank Grade A; Rates › Length: 2.4 metres"
+        in (first["embedding_text"])
+    )
+    # every row once, labelled: 300 data rows
+    labelled = sum(c["embedding_text"].count("Rates › Code: R") for c in tables)
+    assert labelled == 300
+    assert len({c["metadata"]["parent_id"] for c in tables}) == 1  # the table is the parent
+
+
+def test_every_table_has_one_summary_chunk():
+    chunks, document = default_chunks("rates.xlsx")
+    (summary,) = of_kind(chunks, "summary")
+    assert summary["text"] == (
+        "Rates: 300 rows; columns Code, Product, Length, Depot, Price per piece; range Rates!A1:E301"
+    )
+    meta = summary["metadata"]
+    assert meta["cite"] == "rates.xlsx, Rates!A1:E301" and meta["strategy"] == "table-rows"
+    assert meta["parent_id"] == of_kind(chunks, "table")[0]["metadata"]["parent_id"]
+    assert summary["id"] == chunk_id("rates.xlsx", document, "summary:p1-t1")  # R14
+    # a summary is no neighbour of anything: the rows around it keep their own text
+    assert all("columns Code" not in c["text"] for c in of_kind(chunks, "table"))
+    # in any strategy, a table has a summary: caption is the nearest heading outside a sheet
+    text = "# Rates\n\n| a | b |\n|---|---|\n" + "".join(f"| {'x' * 40} | {i} |\n" for i in range(60))
+    sections = chunks_of_md(text + "\n# Other\n\nSome words here.", "sections", summaries=True)
+    (summary,) = of_kind(sections, "summary")
+    assert summary["text"].startswith("Rates: 60 rows; columns a, b; range ")
+    assert len(of_kind(sections, "table")) > 1
+    assert all(len(c["text"]) <= 1200 for c in of_kind(sections, "table"))
+    assert of_kind(chunks_of_md(text, "sentences", summaries=True), "summary")
+    # a table chunk's embedding labels its cells with the caption in every strategy
+    assert "Rates › a: " + "x" * 40 in of_kind(sections, "table")[0]["embedding_text"]
+
+
+def pdf_table_document(rows=40):
+    lines, cells = [], []
+    for r in range(rows + 1):
+        for c in range(3):
+            text = ("Head" if r == 0 else f"cell {r} {c} " + "word " * 12).strip() + (
+                f" {c}" if r == 0 else ""
+            )
+            n = len(lines)
+            lines.append(
+                Line(
+                    id=f"l{n}",
+                    page=1,
+                    order=n,
+                    raw=text,
+                    text=text,
+                    source="native",
+                    paragraph=n,
+                    status="accepted",
+                    scripts=["Latn"],
+                    role="table",
+                    table_id="t1",
+                    anchor=PdfAnchor(page=1, box=(10 * c, 10 * r, 10 * c + 9, 10 * r + 9)),
+                )
+            )
+            cells.append(Cell(row=r, column=c, text=text))
+    table = Table(id="t1", page=1, rows=rows + 1, columns=3, cells=cells, status="accepted")
+    return Document(
+        source=Source(sha256="0", bytes=1, filename="t.pdf", pages=1, format="pdf"),
+        engine=Engine(name="t", version="0", policy_version="0.6", config_sha256="0", components={}),
+        created_at="2026-01-01T00:00:00Z",
+        pages=[Page(number=1, kind="native", lines=lines, tables=[table])],
+    )
+
+
+def test_a_pdf_table_stays_one_chunk():
+    document = pdf_table_document()
+    chunks = chunks_of(document, "table-rows", summaries=True)
+    (table,) = of_kind(chunks, "table")
+    assert len(table["text"]) > 1200 and table["text"].count("\n") == 41  # the whole grid, one chunk
+    (summary,) = of_kind(chunks, "summary")
+    assert summary["text"].startswith("t.pdf: 40 rows; columns Head 0, Head 1, Head 2; range ")
+    assert summary["metadata"]["parent_id"] == table["metadata"]["parent_id"]
+    assert summary["id"] != table["id"]
+
+
+def test_one_chunk_per_slide_with_its_notes():
+    chunks, document = default_chunks("deck.pptx")
+    assert {c["metadata"]["strategy"] for c in chunks} == {"slides"}
+    assert len(chunks) == 11
+    first, second = chunks[0], chunks[1]
+    assert first["text"].startswith("Welcome to Customer Care Training")
+    assert "Today we learn how to help every caller well." in first["text"]
+    assert "Greet the room and explain that the session lasts ninety" in first["text"]  # the notes
+    assert "Listen before you answer" in second["text"] and "Greet the room" not in second["text"]
+    parents = [c["metadata"]["parent_id"] for c in chunks]
+    assert len(set(parents)) == 11  # the slide is the parent
+    assert first["metadata"]["parent_cite"].startswith("deck.pptx, slide 1")
+    assert first["metadata"]["cite"] == "deck.pptx, slide 1, Title 1–slide 1 notes"
+    assert [c["metadata"]["part_index"] for c in chunks] == list(range(1, 12))
+
+
+def pptx_document(slides):
+    """`slides`: per slide, a title and the paragraphs of its text (the last may be notes)."""
+    pages, n = [], 0
+    for number, (title, body, notes) in enumerate(slides, 1):
+        lines = []
+        for k, (text, role, shape_name, is_notes) in enumerate(
+            [(title, "heading", "Title 1", False)]
+            + [(t, "body", "Content", False) for t in body]
+            + [(t, "body", "Notes", True) for t in notes]
+        ):
+            n += 1
+            lines.append(
+                Line(
+                    id=f"p{number}-l{k + 1}",
+                    page=number,
+                    order=n,
+                    raw=text,
+                    text=text,
+                    source="native",
+                    paragraph=n,
+                    status="accepted",
+                    scripts=["Latn"],
+                    role=role,
+                    level=1 if role == "heading" else 0,
+                    anchor=PptxAnchor(slide=number, shape=shape_name, paragraph=k, notes=is_notes),
+                )
+            )
+        pages.append(Page(number=number, kind="slide", name=title, lines=lines))
+    return Document(
+        source=Source(sha256="0", bytes=1, filename="d.pptx", pages=len(pages), format="pptx"),
+        engine=Engine(name="t", version="0", policy_version="0.6", config_sha256="0", components={}),
+        created_at="2026-01-01T00:00:00Z",
+        pages=pages,
+    )
+
+
+def test_a_long_slide_is_split_between_paragraphs_each_piece_repeating_the_title():
+    para = lambda tag: f"{tag} " + "word " * 120 + "end."  # noqa: E731
+    document = pptx_document(
+        [("Overview", [para("A"), para("B"), para("C")], [para("N")]), ("Short", ["tiny"], [])]
+    )
+    chunks = chunks_of(document, "slides", max_chars=1000)
+    slide_one = [c for c in chunks if c["metadata"]["part_index"] == 1]
+    assert len(slide_one) >= 3 and all(len(c["text"]) <= 1000 for c in slide_one)
+    assert slide_one[0]["text"].startswith("Overview\n\nA ")
+    assert all(c["text"].startswith("Overview\n\n") for c in slide_one)  # the title is the anchor (R19)
+    assert [c["metadata"]["part_of"] for c in slide_one] == [
+        f"{n}/{len(slide_one)}" for n in range(1, len(slide_one) + 1)
+    ]
+    assert len({c["metadata"]["parent_id"] for c in slide_one}) == 1
+    (last,) = [c for c in chunks if c["metadata"]["part_index"] == 2]
+    assert (
+        last["text"] == "Short\n\ntiny"
+        and last["metadata"]["parent_id"] != slide_one[0]["metadata"]["parent_id"]
+    )
+    assert "N word" in "".join(c["text"] for c in slide_one)  # the notes are kept
+
+
+def test_records_are_labelled_with_their_path_and_small_ones_join():
+    chunks, document = default_chunks("records.json")
+    assert {c["metadata"]["strategy"] for c in chunks} == {"records"}
+    labels = [c["text"].split("\n")[0] for c in chunks]
+    assert set(labels) == {"/equipment", "/operators"}  # the two values of the top-level object
+    assert labels.count("/operators") == 1 and labels.count("/equipment") >= 3
+    assert all(len(c["text"]) <= 1200 for c in chunks)
+    # the record parent is the document for a whole record; the pieces of a cut record share the record
+    equipment = [c for c in chunks if c["text"].startswith("/equipment")]
+    assert len({c["metadata"]["parent_id"] for c in equipment}) == 1
+    assert [c["metadata"]["part_of"] for c in equipment] == [
+        f"{n}/{len(equipment)}" for n in range(1, len(equipment) + 1)
+    ]
+    # small records join their neighbours under the same parent
+    data = (
+        b'{"alpha": {"name": "A", "note": "n"}, "beta": {"name": "B", "note": "m"}, "gamma": {"name": "C"}}'
+    )
+    small = read_bytes(data, "s.json", Config(), engines=[]).document
+    (joined,) = chunks_of(small, "records")
+    assert (
+        joined["text"].count("/alpha") == joined["text"].count("/beta") == joined["text"].count("/gamma") == 1
+    )
+    xml = b"<root><item><name>A</name></item><item><name>B</name></item><item><name>C</name></item></root>"
+    document = read_bytes(xml, "i.xml", Config(), engines=[]).document
+    (joined,) = chunks_of(document, "records")
+    assert "/root/item[1]\n" in joined["text"] and "/root/item[3]\n" in joined["text"]
+    apart = chunks_of(document, "records", min_chars=0)
+    assert [c["text"].split("\n")[0] for c in apart] == ["/root/item[1]", "/root/item[2]", "/root/item[3]"]
+
+
+def test_a_record_longer_than_max_chars_is_cut_between_its_lines_each_piece_labelled():
+    document = read(GENERATED, "records.json")
+    original = {p.text for p in paragraphs(document)}
+    for limit in (1200, 400, 200):
+        chunks = chunks_of(document, "records", max_chars=limit, min_chars=0)
+        assert all(len(c["text"]) <= limit for c in chunks), limit
+        for chunk in chunks:
+            label, *body = chunk["text"].split("\n")
+            assert label in ("/equipment", "/operators") and body
+            assert all(line in original for line in body), (limit, body)  # between lines, never inside
+        seen = {line for c in chunks for line in c["text"].split("\n")[1:]}
+        assert {p for p in original if ": " in p} <= seen  # every line of every record, once cut
+    # a line wider than the room is cut between sentences, every piece labelled
+    long_line = " ".join(f"Sentence number {i} says something plain." for i in range(30))
+    wide = read_bytes(
+        f'{{"a": {{"x": "{long_line}", "y": "short"}}}}'.encode(), "w.json", Config(), engines=[]
+    ).document
+    chunks = chunks_of(wide, "records", max_chars=300, min_chars=0)
+    assert len(chunks) >= 4 and all(len(c["text"]) <= 300 and c["text"].startswith("/a\n") for c in chunks)
+    assert "short" in chunks[-1]["text"]
+
+
+def test_each_definition_is_its_own_chunk_and_others_list_the_terms_they_use():
+    chunks, document = default_chunks("contract.docx")
+    path = "contract.docx"
+    meta = describe(document, path=path)
+    definitions = of_kind(chunks, "definition")
+    assert [c["metadata"]["terms"] for c in definitions] == [[d.term] for d in meta.structure.definitions]
+    assert len(definitions) == 6
+    client = definitions[0]
+    assert (
+        client["text"] == '"Client" means Harbour Dental Practice, the business that receives the Services.'
+    )
+    assert client["id"] == chunk_id(path, document, "definition:p1-l4")  # R14
+    assert client["metadata"]["cite"] == "contract.docx, ¶4"
+    # the text it defines stays in its ordinary chunk too
+    ordinary = [c for c in chunks if c["metadata"]["kind"] == "text"]
+    assert any(client["text"] in c["text"] for c in ordinary)
+    # a chunk that uses defined terms lists them (whole words, any case), never empty, at most 50
+    payment = next(c for c in ordinary if "pay the Fee" in c["text"])
+    assert payment["metadata"]["terms"] == ["Client", "Fee", "Contractor"]  # in order of use
+    assert "Services" not in payment["metadata"]["terms"]
+    assert all(c["metadata"]["terms"] for c in chunks)
+    assert len({c["id"] for c in chunks}) == len(chunks)
+    # every definition chunk comes right after the chunk that holds its sentence
+    order = [c["id"] for c in chunks]
+    assert order.index(client["id"]) > min(
+        i for i, c in enumerate(chunks) if client["text"] in c["text"] and c is not client
+    )
+
+
+def test_terms_are_whole_words_in_any_case_and_at_most_fifty():
+    text = (
+        '"Fee" means the sum due.\n\n"Net Amount" means the fee less tax.\n\n'
+        "# One\n\nThe fee is due. FEE again.\n\n# Two\n\nThe feeder is not a term.\n\n"
+        "# Three\n\nThe NET   amount is small.\n\n# Four\n\nThe net is not a term."
+    )
+    chunks = chunks_of_md(text, "sections", max_chars=300, min_chars=0)
+    by_text = {c["text"]: c["metadata"]["terms"] for c in chunks if c["metadata"]["kind"] == "text"}
+    pick = lambda needle: next(t for text, t in by_text.items() if needle in text)  # noqa: E731
+    assert pick("FEE again") == ["Fee"]  # any case
+    assert pick("feeder") == [""]  # a whole word only, and an empty list is [""]
+    assert pick("amount is small") == ["Net Amount"]  # two words, any case and spacing
+    assert pick("net is not") == [""]
+    many = "".join(f'"Term{i:02d}" means thing {i}.\n\n' for i in range(60))
+    many += "# Uses\n\nUses " + " ".join(f"term{i:02d}" for i in range(60)) + "."
+    chunks = chunks_of_md(many, "sections", max_chars=4000, min_chars=0)
+    user = next(c for c in chunks if c["metadata"]["kind"] == "text" and "Uses term00" in c["text"])
+    assert len(user["metadata"]["terms"]) == 50 and user["metadata"]["terms"][0] == "Term00"
+
+
+def scripted_document(items, name="s.pdf"):
+    lines = [
+        Line(
+            id=f"l{i}",
+            page=1,
+            order=i,
+            raw=text,
+            text=text,
+            source="native",
+            paragraph=i,
+            status="accepted",
+            scripts=scripts,
+            anchor=PdfAnchor(page=1, box=(0, 10 * i, 100, 10 * i + 9)),
+        )
+        for i, (text, scripts) in enumerate(items)
+    ]
+    return Document(
+        source=Source(sha256="0", bytes=1, filename=name, pages=1, format="pdf"),
+        engine=Engine(name="t", version="0", policy_version="0.6", config_sha256="0", components={}),
+        created_at="2026-01-01T00:00:00Z",
+        pages=[Page(number=1, kind="native", lines=lines)],
+    )
+
+
+@pytest.mark.parametrize("strategy", sorted(STRATEGIES))
+def test_no_chunk_mixes_scripts(strategy):
+    latin, hindi = "The assessee files a return.", "करदाता विवरणी दाखिल करता है।"
+    items = [(latin, ["Latn"]), (hindi, ["Deva"]), ("2024", []), ("Another English line here.", ["Latn"])]
+    document = scripted_document(items)
+    chunks = chunks_of(document, strategy)
+    assert [c["metadata"]["scripts"] for c in chunks] == ["Latn", "Deva", "Latn"]
+    for chunk in chunks:
+        assert chunk["metadata"]["scripts"] in ("Latn", "Deva"), (strategy, chunk["text"])
+    assert len({c["metadata"]["parent_id"] for c in chunks}) == 1  # the same parent
+    text = "\n".join(c["text"] for c in chunks)
+    assert all(part in text for part in (latin, hindi, "Another English line here."))
+
+
+def test_a_line_with_no_script_does_not_break_a_piece():
+    items = [("Total", ["Latn"]), ("2024", []), ("12,50,000", []), ("amount", ["Latn"])]
+    chunks = chunks_of(scripted_document(items), "sentences")
+    assert len(chunks) == 1 and chunks[0]["metadata"]["scripts"] == "Latn"
+    assert chunks[0]["text"] == "Total\n\n2024\n\n12,50,000\n\namount"
+    # a line of two scripts is one line: it cannot be cut, and its chunk names both
+    (one,) = chunks_of(scripted_document([("Hello नमस्ते", ["Deva", "Latn"])]), "sentences")
+    assert one["metadata"]["scripts"] == "Deva+Latn"
+    # numbers lead the first script that follows them
+    chunks = chunks_of(
+        scripted_document([("2024", []), ("नमस्ते", ["Deva"]), ("Hello", ["Latn"])]), "sentences"
+    )
+    assert [c["metadata"]["scripts"] for c in chunks] == ["Deva", "Latn"] and chunks[0][
+        "text"
+    ] == "2024\n\nनमस्ते"
+
+
+# --- carried items C1 to C5 --------------------------------------------------------------------------------
+
+
+def test_locate_uses_the_span_offsets_and_agrees_with_a_scan():
+    import random
+    import time
+
+    from ragnaroq.semantic.paragraphs import Para, Span, locate
+
+    lines = [
+        Line(id=f"l{i}", page=1, order=i, raw="x", text=f"  word{i}  ", source="native", paragraph=0)
+        for i in range(50_000)
+    ]
+    spans, offset, parts = [], 0, []
+    for line in lines:
+        stripped = line.text.strip()
+        spans.append(Span(line, 2, 2 + len(stripped), offset))
+        parts.append(stripped)
+        offset += len(stripped) + 1
+    para = Para("body", 1, " ".join(parts), spans)
+
+    def scan(start, end):
+        found = []
+        for span in para.spans:
+            top = span.offset + (span.end - span.start)
+            low, high = max(start, span.offset), min(end, top)
+            if low < high:
+                found.append((span.line, span.start + low - span.offset, span.start + high - span.offset))
+        return found
+
+    rng = random.Random(7)
+    size = len(para.text)
+    for _ in range(300):
+        a = rng.randrange(0, size + 5)
+        b = a + rng.choice([0, 1, 3, 12, 200, 5000])
+        assert locate(para, a, b) == scan(a, b)
+    assert locate(para, 10, 5) == [] and locate(para, size, size + 9) == []
+    started = time.perf_counter()
+    for k in range(3000):
+        locate(para, k * 100, k * 100 + 1200)
+    assert time.perf_counter() - started < 1.0  # each call read every one of the 50,000 spans before
+
+
+def test_chunking_a_paragraph_of_many_lines_finds_each_pieces_lines_in_linear_time():
+    import time
+
+    def run(n):
+        items = [(f"Word number {i} sits here and is plain.", ["Latn"]) for i in range(n)]
+        document = scripted_document(items)
+        for line in document.pages[0].lines:
+            line.paragraph = 1  # one paragraph of n printed lines
+        best = None
+        for _ in range(2):
+            start = time.perf_counter()
+            made = chunks_of(document, "sentences")
+            took = time.perf_counter() - start
+            best = took if best is None else min(best, took)
+        return best, made
+
+    small, _ = run(4_000)
+    big, made = run(16_000)
+    assert len(made) > 400
+    assert big / small < 8, (small, big)
+
+
+def test_the_helpers_pieces_needs_live_in_the_chunking_package_and_the_import_cycle_is_gone():
+    import subprocess
+    import sys
+
+    from ragnaroq.chunking import tables
+    from ragnaroq.export import chunks as exported
+
+    assert callable(tables.table_groups) and callable(tables.figure_embedding)
+    assert not hasattr(exported, "_table_groups") and not hasattr(exported, "_figure_embedding")
+    source = (PY_SOURCES / "export" / "chunks.py").read_text()
+    assert not [
+        line
+        for line in source.splitlines()
+        if line.startswith((" ", "\t")) and "chunking" in line and "import" in line
+    ]
+    pieces_source = (PY_SOURCES / "chunking" / "pieces.py").read_text()
+    assert "_table_groups" not in pieces_source and "_figure_embedding" not in pieces_source
+    for module in ("ragnaroq.chunking.pieces", "ragnaroq.export.chunks", "ragnaroq.chunking.strategies"):
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", f"import {module}"], capture_output=True, text=True
+        )
+        assert done.returncode == 0, (module, done.stderr[-400:])
+    # the frozen 0.3 baseline keeps its own copies (R1)
+    from ragnaroq.chunkeval import baseline
+
+    assert baseline._table_groups is not tables.table_groups
+
+
+def test_a_piece_names_its_own_id_prefix_and_chunk_does_not_special_case_kinds():
+    from dataclasses import fields
+
+    assert {"what_prefix", "what_key"} <= {f.name for f in fields(Piece)}
+    source = (PY_SOURCES / "export" / "chunks.py").read_text()
+    assert '"definition"' not in source and '"summary"' not in source
+    chunks, document = default_chunks("rates.xlsx")
+    (summary,) = of_kind(chunks, "summary")
+    assert summary["id"] == chunk_id("rates.xlsx", document, "summary:p1-t1")
+    chunks, document = default_chunks("contract.docx")
+    ids = {c["id"] for c in of_kind(chunks, "definition")}
+    assert ids == {chunk_id("contract.docx", document, f"definition:p1-l{n}") for n in range(4, 10)}
+
+
+# --- linear time ---------------------------------------------------------------------------------------------
+
+
+def timed(make, strategy=None, best=1, **limits):
+    """The seconds `to_chunks` takes for the document `make()` builds, its plan and metadata made first
+    (they are not under test). The collector is off while it runs: on a heap that grows with the
+    document, Python's generational collector costs more than linear time that is no fault of the code."""
+    import gc
+    import time
+
+    document = make()
+    choice = plan(document, strategy, **limits) if strategy else None
+    meta = describe(document)
+    gc.collect()
+    gc.disable()
+    try:
+        took = []
+        for _ in range(best):  # the fastest of several runs: a short run is easily disturbed
+            start = time.perf_counter()
+            made = to_chunks(document, Config(), path="d", choice=choice, meta=meta)
+            took.append(time.perf_counter() - start)
+        return min(took), made
+    finally:
+        gc.enable()
+
+
+def test_a_sheet_of_20000_rows_is_cut_in_linear_time():
+    def sheet(rows):
+        lines, cells = [], []
+        for r in range(rows + 1):
+            for c in range(3):
+                text = f"H{c}" if r == 0 else f"v{r}-{c} text"
+                ref = f"{'ABC'[c]}{r + 1}"
+                lines.append(
+                    Line(
+                        id=f"c{len(lines)}",
+                        page=1,
+                        order=len(lines),
+                        raw=text,
+                        text=text,
+                        source="native",
+                        paragraph=len(lines),
+                        status="accepted",
+                        scripts=["Latn"],
+                        role="table",
+                        table_id="t1",
+                        anchor=XlsxAnchor(sheet="Rates", cell=ref),
+                    )
+                )
+                cells.append(Cell(row=r, column=c, text=text, anchor=XlsxAnchor(sheet="Rates", cell=ref)))
+        table = Table(id="t1", page=1, rows=rows + 1, columns=3, cells=cells, status="accepted")
+        return Document(
+            source=Source(sha256="0", bytes=1, filename="r.xlsx", pages=1, format="xlsx"),
+            engine=Engine(name="t", version="0", policy_version="0.6", config_sha256="0", components={}),
+            created_at="2026-01-01T00:00:00Z",
+            pages=[Page(number=1, kind="sheet", name="Rates", lines=lines, tables=[table])],
+        )
+
+    small, made = timed(lambda: sheet(5_000), "table-rows")
+    big, made = timed(lambda: sheet(20_000), "table-rows")
+    assert (
+        len(of_kind(made, "summary")) == 1
+        and sum(c["text"].count("\n") - 1 for c in of_kind(made, "table")) == 20_000
+    )
+    assert big / small < 5.5, (small, big)
+
+
+def test_a_deck_of_2000_slides_is_chunked_in_linear_time():
+    def deck(n):
+        return pptx_document(
+            [
+                (f"Slide {i}", [f"First point of {i}.", f"Second point of {i}."], [f"Say hello {i}."])
+                for i in range(n)
+            ]
+        )
+
+    small, made = timed(lambda: deck(500), "slides", best=5)
+    big, made = timed(lambda: deck(2_000), "slides", best=5)
+    assert len(made) == 2_000
+    assert big / small < 5.5, (small, big)
+
+
+def test_1000_definitions_against_2000_pieces_is_fast_and_linear():
+    def terms_doc(definitions, pieces):
+        text = "".join(f'"Zed{i:04d}" means item number {i}.\n\n' for i in range(definitions))
+        for k in range(pieces):
+            text += (
+                f"Paragraph {k} uses zed{k % definitions:04d} and zed{(k * 7) % definitions:04d} in "
+                + "plain words " * 14
+                + "\n\n"
+            )
+        return md(text)
+
+    small, made = timed(lambda: terms_doc(250, 500), "sections", max_chars=300, min_chars=0)
+    big, made = timed(lambda: terms_doc(1000, 2000), "sections", max_chars=300, min_chars=0)
+    users = [c for c in made if c["metadata"]["kind"] == "text" and c["text"].startswith("Paragraph 1999 ")]
+    assert users and users[0]["metadata"]["terms"] == ["Zed0999", "Zed0993"]
+    assert len(of_kind(made, "definition")) == 1000
+    assert big < 20 and big / small < 5.5, (small, big)
+
+
+def test_part_of_counts_the_pieces_again_after_a_script_split():
+    latin = ["Alpha " + "word " * 40 + f"end {n}." for n in range(3)]
+    hindi = ["नमस्ते " * 30 + f"{n}।" for n in range(2)]
+    items = [("Section", ["Latn"])] + [(t, ["Latn"]) for t in latin] + [(t, ["Deva"]) for t in hindi]
+    document = scripted_document(items)
+    chunks = chunks_of(document, "sentences", max_chars=300, min_chars=0)
+    assert {c["metadata"]["scripts"] for c in chunks} == {"Latn", "Deva"}
+    by_parent = {}
+    for chunk in chunks:
+        by_parent.setdefault(chunk["metadata"]["parent_id"], []).append(chunk["metadata"]["part_of"])
+    for parts in by_parent.values():
+        counted = [p for p in parts if p]
+        assert counted == [f"{n}/{len(counted)}" for n in range(1, len(counted) + 1)] or not counted
+    # a unit that was one piece and is cut by script is counted n/m too, under one parent
+    one = chunks_of(scripted_document([("Hello there.", ["Latn"]), ("नमस्ते", ["Deva"])]), "single")
+    assert [c["metadata"]["part_of"] for c in one] == ["1/2", "2/2"]
+
+
+def test_a_slide_with_a_table_has_its_text_chunk_and_the_table_chunks_start_with_the_header():
+    import io
+
+    pptx = pytest.importorskip("pptx")
+    from pptx.util import Inches
+
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "Rates"
+    table = slide.shapes.add_table(30, 2, Inches(0.5), Inches(1.5), Inches(8), Inches(4)).table
+    for r in range(30):
+        table.cell(r, 0).text = "Item" if r == 0 else f"item {r} " + "x" * 30
+        table.cell(r, 1).text = "Fee" if r == 0 else str(r)
+    buffer = io.BytesIO()
+    deck.save(buffer)
+    document = read_bytes(buffer.getvalue(), "t.pptx", Config(), engines=[]).document
+    chunks = chunks_of(document, "slides", summaries=True)
+    tables = of_kind(chunks, "table")
+    assert len(tables) > 1 and all(c["text"].startswith("| Item | Fee |\n") for c in tables)
+    assert [c["text"] for c in chunks if c["metadata"]["kind"] == "text"] == ["Rates"]
+    (summary,) = of_kind(chunks, "summary")
+    assert summary["text"].startswith("Rates: 29 rows; columns Item, Fee; range ")
+    assert len({c["metadata"]["parent_id"] for c in chunks}) == 1  # the slide is the parent of all
