@@ -1,0 +1,227 @@
+cuad:CUAD_v1/full_contract_pdf/Part_I/Affiliate_Agreements/TubeMediaCorp_20060310_8-K_EX-10.1_513921_EX-10.1_Affiliate Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Affiliate_Agreements/SteelVaultCorp_20081224_10-K_EX-10.16_3074935_EX-10.16_Affiliate Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Co_Branding/2ThemartComInc_19990826_10-12G_EX-10.10_6700288_EX-10.10_Co-Branding Agreement_ Agency Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Co_Branding/HealthcentralCom_19991108_S-1A_EX-10.27_6623292_EX-10.27_Co-Branding Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Development/ReedsInc_20191113_10-Q_EX-10.4_11888303_EX-10.4_Development Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Development/ArcaUsTreasuryFund_20200207_N-2_EX-99.K5_11971930_EX-99.K5_Development Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Distributor/ScansourceInc_20190822_10-K_EX-10.39_11793959_EX-10.39_Distributor Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Distributor/GentechHoldingsInc_20190808_1-A_EX1A-6 MAT CTRCT_11776814_EX1A-6 MAT CTRCT_Distributor Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_II/Commercial Contracts (Part II-A)/Distributor/NETGEAR,INC_04_21_2003-EX-10.16-AMENDMENT TO THE DISTRIBUTOR AGREEMENT BETWEEN INGRAM MICRO AND NETGEAR-.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Endorsement/LifewayFoodsInc_20160316_10-K_EX-10.24_9489766_EX-10.24_Endorsement Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Endorsement/BizzingoInc_20120322_8-K_EX-10.17_7504499_EX-10.17_Endorsement Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Franchise/SoupmanInc_20150814_8-K_EX-10.1_9230148_EX-10.1_Franchise Agreement3.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Franchise/RgcResourcesInc_20151216_8-K_EX-10.3_9372751_EX-10.3_Franchise Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Hosting/PareteumCorp_20081001_8-K_EX-99.1_2654808_EX-99.1_Hosting Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Hosting/Freecook_20180605_S-1_EX-10.3_11233807_EX-10.3_Hosting Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/IP/CerenceInc_20191002_8-K_EX-10.4_11827494_EX-10.4_Intellectual Property Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/IP/RareElementResourcesLtd_20171019_SC 13D_EX-99.4_10897534_EX-99.4_Intellectual Property Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/License_Agreements/XinhuaSportsEntertainmentLtd_20070221_F-1_EX-99.4_645553_EX-99.4_Content License Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/License_Agreements/LejuHoldingsLtd_20140121_DRS (on F-1)_EX-10.26_8473102_EX-10.26_Content License Agreement2.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Maintenance/CardlyticsInc_20180112_S-1_EX-10.16_11002987_EX-10.16_Maintenance Agreement4.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Maintenance/CardlyticsInc_20180112_S-1_EX-10.16_11002987_EX-10.16_Maintenance Agreement3.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Manufacturing/BellringBrandsInc_20190920_S-1_EX-10.12_11817081_EX-10.12_Manufacturing Agreement2.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Manufacturing/BellringBrandsInc_20190920_S-1_EX-10.12_11817081_EX-10.12_Manufacturing Agreement4.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Marketing/VertexEnergyInc_20200113_8-K_EX-10.1_11943624_EX-10.1_Marketing Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Marketing/TodosMedicalLtd_20190328_20-F_EX-4.10_11587157_EX-4.10_Marketing Agreement_ Reseller Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Outsourcing/ImperialGardenResortInc_20161028_DRS (on F-1)_EX-10.13_9963189_EX-10.13_Outsourcing Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Outsourcing/PhotronicsInc_20171219_10-QA_EX-10.28_10982650_EX-10.28_Outsourcing Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Promotion/VnueInc_20150914_8-K_EX-10.1_9259571_EX-10.1_Promotion Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Reseller/SalesforcecomInc_20171122_10-Q_EX-10.1_10961535_EX-10.1_Reseller Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Reseller/EhaveInc_20190515_20-F_EX-4.44_11678816_EX-4.44_License Agreement_ Reseller Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Service/GpaqAcquisitionHoldingsInc_20200123_S-4A_EX-10.8_11951679_EX-10.8_Service Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Service/IntegrityFunds_20200121_485BPOS_EX-99.E UNDR CONTR_11948727_EX-99.E UNDR CONTR_Service Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_II/Commercial Contracts (Part II-A)/Service/FEDERATEDGOVERNMENTINCOMESECURITIESINC_04_28_2020-EX-99.SERV AGREE-SERVICES AGREEMENT_AMENDMENT.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Sponsorship/EcoScienceSolutionsInc_20180406_8-K_EX-10.1_11135398_EX-10.1_Sponsorship Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Sponsorship/ArcGroupInc_20171211_8-K_EX-10.1_10976103_EX-10.1_Sponsorship Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Supply/WestPharmaceuticalServicesInc_20200116_8-K_EX-10.1_11947529_EX-10.1_Supply Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Supply/AgapeAtpCorp_20191202_10-KA_EX-10.1_11911128_EX-10.1_Supply Agreement.pdf	heldout-a
+cuad:CUAD_v1/full_contract_pdf/Part_I/Transportation/PenntexMidstreamPartnersLp_20150416_S-1A_EX-10.4_9042833_EX-10.4_Transportation Agreement.pdf	heldout-b
+cuad:CUAD_v1/full_contract_pdf/Part_I/Transportation/ZtoExpressCaymanInc_20160930_F-1_EX-10.10_9752871_EX-10.10_Transportation Agreement.pdf	heldout-b
+fr:2026-22890	unused
+fr:2026-22900	unused
+fr:2026-22901	unused
+fr:2026-22908	unused
+fr:2026-22920	unused
+fr:2026-22921	unused
+fr:2026-22925	unused
+fr:2026-22930	unused
+fr:2026-22931	unused
+fr:2026-22932	unused
+fr:2026-22933	heldout-a
+fr:2026-22945	heldout-b
+fr:2026-22961	unused
+fr:2026-22963	unused
+fr:2026-22966	unused
+fr:2026-22972	unused
+fr:2026-22975	unused
+fr:2026-22991	heldout-a
+fr:2026-23018	unused
+fr:2026-23025	unused
+fr:2026-23028	unused
+fr:2026-23030	heldout-b
+fr:2026-23042	unused
+fr:2026-23046	unused
+fr:2026-23062	heldout-b
+fr:2026-23065	heldout-b
+fr:2026-23071	heldout-a
+fr:2026-23077	unused
+fr:2026-23085	unused
+fr:2026-23087	heldout-b
+fr:2026-23088	unused
+fr:2026-23108	unused
+fr:2026-23110	unused
+fr:2026-23122	unused
+fr:2026-23125	unused
+fr:2026-23144	unused
+fr:2026-23149	unused
+fr:2026-23151	heldout-a
+fr:2026-23152	unused
+fr:2026-23166	unused
+fr:2026-23178	unused
+fr:2026-23182	unused
+fr:2026-23199	heldout-b
+fr:2026-23203	unused
+fr:2026-23210	unused
+fr:2026-23211	unused
+fr:2026-23222	unused
+fr:2026-23254	unused
+fr:2026-23259	unused
+fr:2026-23296	unused
+fr:2026-23316	unused
+fr:2026-23325	unused
+fr:2026-23345	heldout-a
+fr:2026-23352	unused
+fr:2026-23353	unused
+fr:2026-23371	unused
+fr:2026-23380	heldout-b
+fr:2026-23382	heldout-b
+fr:2026-23387	unused
+fr:2026-23389	unused
+fr:2026-23391	heldout-a
+fr:2026-23398	unused
+fr:2026-23409	unused
+fr:2026-23411	unused
+fr:2026-23412	unused
+fr:2026-23428	unused
+fr:2026-23451	unused
+fr:2026-23457	heldout-a
+fr:2026-23458	unused
+fr:2026-23464	unused
+fr:2026-23469	unused
+fr:2026-23472	unused
+fr:2026-23476	unused
+fr:2026-23498	heldout-a
+fr:2026-23520	unused
+fr:2026-23523	heldout-b
+fr:2026-23527	unused
+fr:2026-23531	unused
+fr:2026-23539	unused
+fr:2026-23542	unused
+fr:2026-23558	unused
+fr:2026-23570	unused
+fr:2026-23582	unused
+fr:2026-23585	unused
+fr:2026-23589	unused
+fr:2026-23591	unused
+fr:2026-23592	unused
+fr:2026-23594	unused
+fr:2026-23598	unused
+fr:2026-23600	unused
+fr:2026-23602	heldout-b
+fr:2026-23620	unused
+fr:2026-23636	unused
+fr:2026-23654	unused
+fr:2026-23655	heldout-b
+fr:2026-23671	heldout-b
+fr:2026-23678	heldout-b
+fr:2026-23683	heldout-a
+fr:2026-23694	unused
+fr:2026-23699	unused
+fr:2026-23701	heldout-a
+fr:2026-23702	unused
+fr:2026-23704	heldout-b
+fr:2026-23714	unused
+fr:2026-23719	unused
+fr:2026-23722	unused
+fr:2026-23735	heldout-a
+fr:2026-23737	unused
+fr:2026-23738	unused
+fr:2026-23739	unused
+fr:2026-23753	unused
+fr:2026-23755	heldout-b
+fr:2026-23757	unused
+fr:2026-23759	unused
+fr:2026-23760	unused
+fr:2026-23761	unused
+fr:2026-23779	unused
+fr:2026-23780	unused
+fr:2026-23787	heldout-a
+fr:2026-23797	heldout-a
+fr:2026-23814	unused
+fr:2026-23822	heldout-a
+fr:2026-23826	unused
+fr:2026-23888	unused
+fr:2026-23899	unused
+fr:2026-23904	unused
+fr:2026-23905	heldout-a
+fr:2026-23931	unused
+fr:2026-23947	unused
+fr:2026-23949	unused
+fr:2026-23958	heldout-a
+fr:2026-23964	unused
+fr:2026-23967	unused
+fr:2026-23972	unused
+fr:2026-23991	unused
+fr:2026-24001	unused
+fr:2026-24041	unused
+fr:2026-24045	unused
+fr:2026-24049	unused
+fr:2026-24050	unused
+fr:2026-24054	heldout-b
+fr:2026-24079	unused
+fr:2026-24089	unused
+fr:2026-24090	unused
+fr:2026-24111	unused
+fr:2026-24115	unused
+fr:2026-24116	unused
+fr:2026-24132	unused
+fr:2026-24145	unused
+fr:2026-24153	unused
+fr:2026-24159	unused
+fr:2026-24163	unused
+irs:https://www.irs.gov/pub/irs-drop/a-24-03.pdf	heldout-a
+irs:https://www.irs.gov/pub/irs-drop/a-24-04.pdf	heldout-a
+irs:https://www.irs.gov/pub/irs-drop/a-24-05.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/a-24-10.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/a-25-02.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/a-25-05.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/a-25-06.pdf	heldout-b
+irs:https://www.irs.gov/pub/irs-drop/a-25-08.pdf	heldout-b
+irs:https://www.irs.gov/pub/irs-drop/a-26-01.pdf	heldout-a
+irs:https://www.irs.gov/pub/irs-drop/a-26-02.pdf	heldout-a
+irs:https://www.irs.gov/pub/irs-drop/a-26-07.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/a-26-15.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-24-01.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-24-02.pdf	heldout-b
+irs:https://www.irs.gov/pub/irs-drop/n-24-03.pdf	heldout-b
+irs:https://www.irs.gov/pub/irs-drop/n-24-04.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-25-01.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-25-02.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-25-03.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-25-04.pdf	heldout-a
+irs:https://www.irs.gov/pub/irs-drop/n-26-01.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-26-02.pdf	heldout-b
+irs:https://www.irs.gov/pub/irs-drop/n-26-03.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/n-26-04.pdf	heldout-b
+irs:https://www.irs.gov/pub/irs-drop/rp-24-09.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-24-12.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-24-13.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-24-14.pdf	heldout-a
+irs:https://www.irs.gov/pub/irs-drop/rp-25-06.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-25-08.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-25-09.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-25-10.pdf	heldout-b
+irs:https://www.irs.gov/pub/irs-drop/rp-26-06.pdf	heldout-a
+irs:https://www.irs.gov/pub/irs-drop/rp-26-08.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-26-09.pdf	unused
+irs:https://www.irs.gov/pub/irs-drop/rp-26-10.pdf	unused
