@@ -19,13 +19,14 @@ from .model import Document
 from .ocr import EngineUnavailable, available
 from .pipeline import ConversionError, convert, write
 from .policy import needs_review
-from .readers import FORMATS, ReaderRefused, ReaderUnavailable, detect
+from .readers import ReaderRefused, ReaderUnavailable, detect
 from .reference import PROFILES
 from .semantic.overrides import Override
-from .semantic.rules import STRATEGIES
+from .semantic.rules import MAX_CHARS_LIMITS, STRATEGIES
 
-# Names that say a file is meant for one of the readers (detect() decides by content first).
-_READ_SUFFIXES = {
+# Every extension a reader takes, as the formats message lists them (detect() decides by content first).
+_EXTENSIONS = (
+    "pdf",
     "docx",
     "xlsx",
     "pptx",
@@ -38,7 +39,21 @@ _READ_SUFFIXES = {
     "xml",
     "csv",
     "tsv",
-}
+)
+# Names that say a file is meant for one of the readers other than the PDF one.
+_READ_SUFFIXES = set(_EXTENSIONS) - {"pdf"}
+
+
+def _chunk_chars(text: str) -> int:
+    """`--chunk-chars`: a whole number in the range ragnaroq.toml allows for max_chars."""
+    low, high = MAX_CHARS_LIMITS
+    try:
+        value = int(text)
+    except ValueError:
+        value = None
+    if value is None or not low <= value <= high:
+        raise argparse.ArgumentTypeError(f"must be a whole number from {low} to {high}")
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -143,7 +158,12 @@ def main(argv: list[str] | None = None) -> int:
             "--third-reader-budget", type=float, help="Seconds the third reader may spend on each document"
         )
     for command in (run, idx):
-        command.add_argument("--chunk-chars", type=int, default=1200, help="Longest chunk (default 1200)")
+        command.add_argument(
+            "--chunk-chars",
+            type=_chunk_chars,
+            default=1200,
+            help="Longest chunk, 200 to 4000 (default 1200)",
+        )
         command.add_argument(
             "--trust-native",
             action="store_true",
@@ -303,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
         suffix = Path(name).suffix.lower().lstrip(".")
         if fmt is None and suffix not in _READ_SUFFIXES and suffix != "pdf":
             print(
-                json.dumps({"error": f"{name} is not a format RAGnaroq reads: {', '.join(FORMATS)}."}),
+                json.dumps({"error": f"{name} is not a format RAGnaroq reads: {', '.join(_EXTENSIONS)}."}),
                 file=sys.stderr,
             )
             return 1
@@ -327,8 +347,17 @@ def main(argv: list[str] | None = None) -> int:
     except MemoryError:
         print(json.dumps({"error": "Reading the file ran out of memory."}), file=sys.stderr)
         return 1
-    override = Override(pattern="*", strategy=args.strategy) if args.strategy else None
-    files = write(document, args.out, config, images, override=override)
+    override = (
+        Override(pattern=f"--strategy {args.strategy}", strategy=args.strategy) if args.strategy else None
+    )
+    try:
+        files = write(document, args.out, config, images, override=override)
+    except OSError as error:
+        print(
+            json.dumps({"error": f"{args.out} cannot be written ({error.strerror or error})."}),
+            file=sys.stderr,
+        )
+        return 1
     print(json.dumps({"summary": document.summary, "files": {k: str(v) for k, v in files.items()}}))
     return 2 if needs_review(document) else 0
 
@@ -421,6 +450,8 @@ def _chunking(args, config) -> int:
     except (OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
+    for name, why in report.unread.items():
+        print(json.dumps({"error": f"{name} was not read: {why}"}), file=sys.stderr)
     files = chunkeval.write_chunking(report, Path(args.out))
     scores = {
         name: {"top1": s.top1, "top3": s.top3, "top10": s.top10, "mrr": round(s.mrr, 3)}
@@ -428,10 +459,15 @@ def _chunking(args, config) -> int:
     }
     print(
         json.dumps(
-            {"scores": scores, "missing": report.missing, "files": {k: str(v) for k, v in files.items()}}
+            {
+                "scores": scores,
+                "missing": report.missing,
+                **({"unread": list(report.unread)} if report.unread else {}),
+                "files": {k: str(v) for k, v in files.items()},
+            }
         )
     )
-    return 1 if report.missing else 0
+    return 1 if report.missing or report.unread else 0
 
 
 if __name__ == "__main__":

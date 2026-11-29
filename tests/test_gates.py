@@ -745,15 +745,32 @@ def reading_of(document: Document) -> dict:
     data = json.loads(document.model_dump_json())
     for key in ("created_at", "engine"):
         data.pop(key)
-    return data
+    return rounded(data)
+
+
+def rounded(value):
+    """Every float to two decimals: pdfminer.six's raw positions (121.58879999999999) differ in the last
+    digits between its releases, while a real change in a reading moves a position by far more."""
+    if isinstance(value, float):
+        return round(value, 2)
+    if isinstance(value, list):
+        return [rounded(item) for item in value]
+    if isinstance(value, dict):
+        return {key: rounded(item) for key, item in value.items()}
+    return value
 
 
 @pytest.mark.parametrize(("folder_name", "name"), PDFS)
 def test_the_reading_of_a_pdf_is_the_one_made_at_121ee9f(folder_name, name):
     base = FOLDERS[folder_name]
     document = read_bytes((base / name).read_bytes(), name, CONFIG, engines=[], base=base).document
-    expected = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf8"))
+    expected = rounded(json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf8")))
     assert reading_of(document) == expected
+
+
+def test_the_reading_golden_ignores_the_last_digits_of_a_float_but_not_a_real_move():
+    assert rounded({"x": [121.58879999999999, 3]}) == rounded({"x": [121.5888000000001, 3]})
+    assert rounded({"x": 121.58}) != rounded({"x": 121.6})
 
 
 def test_the_demo_folder_holds_no_pdf():

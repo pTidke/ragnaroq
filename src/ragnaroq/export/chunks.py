@@ -256,6 +256,8 @@ def to_chunks(
     """The document's chunks, cut by the strategy of `choice`; without one, by the plan in `meta`,
     else by the rules over `meta` (described here when not given). Lines of a status not in
     `include` are left out with the paragraph or group of rows that holds them."""
+    if config.chunk_chars < 1:
+        raise ValueError(f"chunk_chars must be at least 1, not {config.chunk_chars}")
     path = path or document.source.filename
     if choice is None:
         meta = meta or describe(document, path=path)

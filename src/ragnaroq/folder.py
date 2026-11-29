@@ -718,6 +718,7 @@ def _fail_output(
     )
     shutil.rmtree(out, ignore_errors=True)
     write(document, out, config, path=found.path)
+    (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
     _write_mentions(document, out)
     (out / "images").mkdir(exist_ok=True)
 
@@ -830,6 +831,8 @@ def _rechunk(held: _State, entry: FileEntry, override: Override | None, config: 
         document = Document.model_validate_json(data)
         structure.levels(document)  # a 0.3 PDF's headings gain their levels from their font sizes
         write(document, out, config, override=override, path=entry.path)
+        if entry.status == "failed":
+            (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
         _write_mentions(document, out)
         (out / "images").mkdir(exist_ok=True)
         renewed = entry.model_copy(deep=True)

@@ -1,7 +1,7 @@
 """Measure chunkers: rank each chunker's chunks for a set of questions and score where the answer lands."""
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from ..config import Config
@@ -34,6 +34,7 @@ class ChunkingReport:
     questions: list[Question]
     scores: dict[str, ChunkerScore]
     missing: list[int]
+    unread: dict[str, str] = field(default_factory=dict)  # path -> why a file could not be read
 
 
 def load_questions(path: Path) -> list[Question]:
@@ -48,10 +49,12 @@ def load_questions(path: Path) -> list[Question]:
         if not isinstance(row, dict):
             raise ValueError(f"line {number}: expected a JSON object")
         values = {}
-        for field in ("question", "path", "answer"):
-            if not isinstance(row.get(field), str):
-                raise ValueError(f"line {number}: missing field {field!r}")
-            values[field] = row[field]
+        for key in ("question", "path", "answer"):
+            if not isinstance(row.get(key), str):
+                raise ValueError(f"line {number}: missing field {key!r}")
+            if not row[key].split():
+                raise ValueError(f"line {number}: empty {key}")
+            values[key] = row[key]
         questions.append(Question(**values))
     return questions
 
@@ -93,7 +96,10 @@ def _score(chunks: list[dict], questions: list[Question]) -> ChunkerScore:
 
 def run_chunking(folder: Path, questions: Path, config: Config) -> ChunkingReport:
     folder = Path(folder)
+    if not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder.")
     asked = load_questions(questions)
+    unread: dict[str, str] = {}
     old: list[dict] = []
     new: list[dict] = []
     for path, name in _files(folder):
@@ -104,11 +110,14 @@ def run_chunking(folder: Path, questions: Path, config: Config) -> ChunkingRepor
             document = read_bytes(data, name, config, engines=[], base=folder).document
         except ReaderRefused:
             continue
+        except Exception as error:  # a missing library or a corrupt file loses that file, not the run
+            unread[name] = str(getattr(error, "message", None) or error) or type(error).__name__
+            continue
         old.extend(baseline_chunks(document, config, path=name))
         new.extend(to_chunks(document, config, path=name))
     missing = [i for i, q in enumerate(asked) if not any(is_hit(c, q) for c in new)]
     scores = {"0.3": _score(old, asked), "0.4": _score(new, asked)}
-    return ChunkingReport(questions=asked, scores=scores, missing=missing)
+    return ChunkingReport(questions=asked, scores=scores, missing=missing, unread=unread)
 
 
 def _share(count: int, total: int) -> str:
@@ -123,6 +132,7 @@ def write_chunking(report: ChunkingReport, out: Path) -> dict[str, Path]:
         "questions": [asdict(q) for q in report.questions],
         "scores": {name: asdict(score) for name, score in report.scores.items()},
         "missing": report.missing,
+        "unread": report.unread,
     }
     lines = [
         "# Chunking evaluation",
@@ -137,6 +147,9 @@ def write_chunking(report: ChunkingReport, out: Path) -> dict[str, Path]:
             f"| {name} | {_share(s.top1, total)} | {_share(s.top3, total)} | {_share(s.top10, total)} "
             f"| {s.mrr:.3f} | {s.mean_chars:.0f} | {s.chunks} |"
         )
+    if report.unread:
+        lines += ["", "## Files not read", ""]
+        lines += [f"- {name}: {why}" for name, why in report.unread.items()]
     lines += ["", "## Questions", ""]
     for i, q in enumerate(report.questions):
         ranks = ", ".join(

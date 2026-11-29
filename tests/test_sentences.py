@@ -151,3 +151,11 @@ def test_a_long_sentence_is_cut_at_any_kind_of_whitespace_not_inside_a_word():
         assert len(cuts) > 1 and all(c.long for c in cuts)
         got = [w for c in cuts for w in text[c.start : c.end].split()]
         assert [w.rstrip(".") for w in got] == words, repr(sep)
+
+
+def test_pack_refuses_a_limit_below_one_instead_of_looping():
+    import pytest
+
+    for limit in (0, -5):
+        with pytest.raises(ValueError, match="max_chars"):
+            pack("a long sentence here.", [(0, 21)], limit)

@@ -304,6 +304,40 @@ def test_index_command_exit_codes(tmp_path, capsys):
     capsys.readouterr()
 
 
+def test_a_failed_file_has_no_metadata_json_of_its_own(demo):
+    report = run(demo)
+    bomb = entries(report)["bomb.xml"]
+    assert bomb.status == "failed"
+    own = demo / STATE / "files" / bomb.file_id
+    assert (own / "document.json").exists() and not (own / "metadata.json").exists()
+    master = json.loads((demo / STATE / "metadata.json").read_text(encoding="utf8"))
+    assert "bomb.xml" not in json.dumps(master["documents"])
+    ok = entries(report)["notice.xml"]
+    assert (demo / STATE / "files" / ok.file_id / "metadata.json").exists()
+
+
+def test_a_file_that_goes_from_ok_to_failed_loses_its_metadata_json(tmp_path):
+    root = tmp_path / "f"
+    root.mkdir()
+    (root / "a.json").write_text('{"a": 1}', encoding="utf8")
+    first = entries(run(root))["a.json"]
+    own = root / STATE / "files" / first.file_id
+    assert first.status == "ok" and (own / "metadata.json").exists()
+    (root / "a.json").write_bytes(b'{"a": ' + b"[" * 100_000)  # not valid, so the file fails
+    second = entries(run(root))["a.json"]
+    assert second.status == "failed" and second.file_id == first.file_id
+    assert not (own / "metadata.json").exists()
+
+
+def test_a_failed_file_stays_without_metadata_json_when_rechunked(demo):
+    run(demo)
+    bomb = entries(run(demo, replace(Config(), chunk_chars=600)))[
+        "bomb.xml"
+    ]  # re-chunks from the stored output
+    assert bomb.status == "failed"
+    assert not (demo / STATE / "files" / bomb.file_id / "metadata.json").exists()
+
+
 # ---------------------------------------------------------------- R21
 
 
@@ -1683,10 +1717,12 @@ def test_a_0_3_index_keeps_its_pdf_readings(tmp_path, monkeypatch):
     assert found["circular.pdf"].sha256 == entries(report)["circular.pdf"].sha256
     assert found["circular.pdf"].strategy and found["circular.pdf"].chunk_ids
     assert found["broken.pdf"].status == "failed" and found["broken.pdf"].rule == "pdf.unreadable"
-    # Every per-file folder, of a failed file too, holds metadata.json and mentions.json now.
+    # Every per-file folder holds metadata.json and mentions.json now; a failed file has no metadata.json.
     for entry in found.values():
-        for name in ("document.json", "metadata.json", "mentions.json", "chunks.jsonl"):
+        names = ("document.json", "mentions.json", "chunks.jsonl")
+        for name in names if entry.status == "failed" else (*names, "metadata.json"):
             assert (file_folder(root, entry) / name).is_file(), (entry.path, name)
+        assert (file_folder(root, entry) / "metadata.json").exists() == (entry.status != "failed")
     mentions = json.loads((file_folder(root, found["circular.pdf"]) / "mentions.json").read_text("utf8"))
     assert [m["text"] for m in mentions] == ["memo.docx"]
     # The index is whole, and a second run changes nothing.

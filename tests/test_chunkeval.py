@@ -1,5 +1,6 @@
 import functools
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -169,3 +170,72 @@ def test_a_sheet_question_asks_one_thing_and_its_answer_is_one_cell():
 def test_no_generated_question_asks_two_things():
     for q in load_questions(GENERATED / "../generated.questions.jsonl"):
         assert " and who " not in q.question and " and what " not in q.question, q.question
+
+
+def test_a_question_with_an_empty_or_blank_answer_is_refused_naming_its_line(tmp_path):
+    for blank in ("", "   ", "\\t"):
+        q = tmp_path / "q.jsonl"
+        q.write_text(
+            '{"question": "a", "path": "a.md", "answer": "b"}\n'
+            '{"question": "parking", "path": "a.md", "answer": "' + blank + '"}\n'
+        )
+        with pytest.raises(ValueError, match="line 2: empty answer"):
+            load_questions(q)
+    q.write_text('{"question": " ", "path": "a.md", "answer": "b"}\n')
+    with pytest.raises(ValueError, match="line 1: empty question"):
+        load_questions(q)
+
+
+def test_evaluate_chunking_of_a_folder_that_is_not_there_says_so(tmp_path, capsys):
+    _, q = _folder(tmp_path)
+    out = tmp_path / "out"
+    nowhere = tmp_path / "nowhere"
+    assert main(["evaluate", str(nowhere), "--chunking", str(q), "--out", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "nowhere" in json.loads(captured.err)["error"]
+    assert not out.exists()
+    (tmp_path / "afile").write_text("x", encoding="utf8")
+    assert main(["evaluate", str(tmp_path / "afile"), "--chunking", str(q), "--out", str(out)]) == 1
+    assert "is not a folder" in json.loads(capsys.readouterr().err)["error"]
+    with pytest.raises(ValueError, match="is not a folder"):
+        run_chunking(nowhere, q, Config())
+
+
+def test_a_file_whose_reader_is_missing_is_said_and_its_questions_are_missing(tmp_path, capsys, monkeypatch):
+    from ragnaroq import chunkeval
+    from ragnaroq.readers import ReaderUnavailable
+
+    docs, q = _folder(tmp_path)
+
+    def unavailable(data, name, config, **kwargs):
+        raise ReaderUnavailable("The md reader needs markdown-it: pip install 'ragnaroq[formats]'")
+
+    monkeypatch.setattr(chunkeval, "read_bytes", unavailable)
+    out = tmp_path / "out"
+    assert main(["evaluate", str(docs), "--chunking", str(q), "--out", str(out)]) == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "a.md" in captured.err and "ragnaroq[formats]" in captured.err
+    printed = json.loads(captured.out)
+    assert printed["missing"] == [0] and printed["unread"] == ["a.md"]
+    report = run_chunking(docs, q, Config())
+    assert report.missing == [0] and report.unread == {
+        "a.md": "The md reader needs markdown-it: pip install 'ragnaroq[formats]'"
+    }
+
+
+def test_a_corrupt_file_in_the_folder_does_not_stop_the_evaluation(tmp_path, monkeypatch):
+    from ragnaroq import chunkeval
+
+    docs, q = _folder(tmp_path)
+    (docs / "b.md").write_text("# B\n\nsomething else\n")
+    real = chunkeval.read_bytes
+
+    def broken(data, name, config, **kwargs):
+        if name == "b.md":
+            raise KeyError("corrupt")
+        return real(data, name, config, **kwargs)
+
+    monkeypatch.setattr(chunkeval, "read_bytes", broken)
+    report = run_chunking(docs, q, Config())
+    assert report.missing == [] and list(report.unread) == ["b.md"]

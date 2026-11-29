@@ -214,7 +214,7 @@ def test_the_plan_entry_names_its_reasons_parameters_and_filters():
     }
     assert plan.reasons[0].startswith("kind = numbered (numbered_paragraphs = ")
     assert plan.reasons[1].startswith("length.chars = ") and plan.reasons[1].endswith("> 1500")
-    assert plan.filters == [f for f in ("dates", "periods", "references") if plan.filters.count(f)]
+    assert plan.filters == ["dates", "periods", "references"]
 
 
 def test_a_short_document_is_single_whatever_its_kind():

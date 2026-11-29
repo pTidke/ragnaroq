@@ -448,6 +448,15 @@ def test_strategy_overrides_the_rules(tmp_path):
     assert chunks and {c["metadata"]["strategy"] for c in chunks} == {"sentences"}
 
 
+def test_the_plan_reason_of_strategy_names_the_option_not_a_pattern(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out, "--strategy", "sentences") in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.reasons == ["override: --strategy sentences"]
+
+
 @pytest.mark.parametrize("name", STRATEGY_NAMES)
 def test_strategy_accepts_each_of_the_eight_names(name, tmp_path):
     out = tmp_path / "out"
@@ -540,6 +549,62 @@ def test_a_corrupt_office_file_gets_the_readers_refusal_not_a_pdf_error(tmp_path
     assert "not a PDF" not in error and "bad.docx" in error
 
 
+def test_convert_to_an_existing_file_says_so_and_exits_1(tmp_path, capsys):
+    taken = tmp_path / "taken"
+    taken.write_text("hi", encoding="utf8")
+    assert run_convert(GENERATED / "essay.md", taken) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "taken" in error and taken.read_text(encoding="utf8") == "hi"
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "199", "4001", "abc", "300.5"])
+def test_chunk_chars_outside_200_to_4000_is_refused_before_a_file_is_read(value, tmp_path, capsys):
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as stop:
+        run_convert(GENERATED / "essay.md", out, "--chunk-chars", value)
+    assert stop.value.code == 2
+    error = capsys.readouterr().err
+    assert "--chunk-chars" in error and "200" in error and "4000" in error
+    assert not out.exists()
+    with pytest.raises(SystemExit):
+        main(["index", str(tmp_path), "--chunk-chars", value])
+    assert not (tmp_path / ".ragnaroq").exists()
+
+
+@pytest.mark.parametrize("value", ["200", "4000"])
+def test_chunk_chars_takes_the_ends_of_its_range(value, tmp_path):
+    assert run_convert(GENERATED / "essay.md", tmp_path / "o", "--chunk-chars", value) in (0, 2)
+
+
+def test_the_library_refuses_a_chunk_size_below_one(native_pdf):
+    for size in (0, -5):
+        with pytest.raises(ValueError, match="chunk_chars"):
+            to_chunks(convert(native_pdf, config=TRUSTING, engines=[]), replace(TRUSTING, chunk_chars=size))
+
+
+def test_a_file_of_no_supported_format_names_every_extension_it_reads(tmp_path, capsys):
+    odd = tmp_path / "notes.txt"
+    odd.write_text("plain words", encoding="utf8")
+    assert main(["convert", str(odd), "--out", str(tmp_path / "out")]) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    for extension in (
+        "pdf",
+        "docx",
+        "xlsx",
+        "pptx",
+        "html",
+        "htm",
+        "xhtml",
+        "md",
+        "markdown",
+        "json",
+        "xml",
+        "csv",
+        "tsv",
+    ):
+        assert f"{extension}" in error.replace(",", " ").replace(".", " ").split()
+
+
 def test_a_file_of_no_supported_format_names_the_formats(tmp_path, capsys):
     odd = tmp_path / "notes.txt"
     odd.write_text("plain words", encoding="utf8")
@@ -572,6 +637,26 @@ def test_a_non_pdf_file_stopped_for_memory_is_an_error(tmp_path, capsys):
     assert not (tmp_path / "o" / "chunks.jsonl").exists()
 
 
+def test_a_file_worker_that_runs_out_of_memory_receiving_a_request_answers_without_a_traceback(monkeypatch):
+    from ragnaroq import isolation
+
+    sent = []
+    steps = iter([Config(), MemoryError])
+
+    def receive(stream):
+        step = next(steps)
+        if step is MemoryError:
+            raise MemoryError
+        return step
+
+    monkeypatch.setattr(isolation, "_receive", receive)
+    monkeypatch.setattr(isolation, "_limit_memory", lambda mb: None)
+    monkeypatch.setattr(isolation, "_send", lambda stream, message: sent.append(message))
+    isolation._answer_files(None, None)  # returns, with no exception for the worker to print
+    assert sent[0] == ("ready", None)
+    assert sent[1][0] == "budget" and sent[1][1][0] == "file.memory"
+
+
 def test_no_isolation_reads_a_non_pdf_file_in_this_process(tmp_path):
     out = tmp_path / "o"
     assert run_convert(GENERATED / "records.json", out, "--no-isolation", "--file-timeout", "0.001") in (0, 2)
@@ -593,9 +678,9 @@ def test_min_chars_default_is_at_most_half_of_a_small_max_chars(tmp_path):
     from ragnaroq.semantic.model import DocumentMetadata
 
     out = tmp_path / "o"
-    assert run_convert(NOTICE, out, "--chunk-chars", "100", "--strategy", "sentences") in (0, 2)
+    assert run_convert(NOTICE, out, "--chunk-chars", "200", "--strategy", "sentences") in (0, 2)
     meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
-    assert meta.chunking.parameters["max_chars"] == 100 and meta.chunking.parameters["min_chars"] == 50
+    assert meta.chunking.parameters["max_chars"] == 200 and meta.chunking.parameters["min_chars"] == 100
     out = tmp_path / "p"
     run_convert(NOTICE, out, "--chunk-chars", "400", "--strategy", "sentences")
     meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))

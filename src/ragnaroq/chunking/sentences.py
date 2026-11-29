@@ -105,6 +105,8 @@ def pack(
     before it counts as long. A sentence whose index is in `alone` is a cut of its own, whole, whatever
     its length (the caller has seen that it fits where it goes), with no overlap before or after it.
     """
+    if max_chars < 1:
+        raise ValueError(f"max_chars must be at least 1, not {max_chars}")
     count = len(ranges)
     stretched = int(max_chars * (1 + REFERENCE_OVERRUN))
     ends = [stop - (len(text[start:stop]) - len(text[start:stop].rstrip())) for start, stop in ranges]
