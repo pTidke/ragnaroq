@@ -407,6 +407,12 @@ GENERATED_FILES = [
 ]  # fmt: skip
 
 
+STRATEGY_NAMES = [
+    "single", "question-answer", "numbered-paragraphs", "sections", "table-rows", "slides", "records",
+    "sentences",
+]  # fmt: skip
+
+
 def run_convert(path, out, *extra):
     code = main(["convert", str(path), "--out", str(out), "--ocr", "none", "--trust-native", *extra])
     return code
@@ -442,13 +448,25 @@ def test_strategy_overrides_the_rules(tmp_path):
     assert chunks and {c["metadata"]["strategy"] for c in chunks} == {"sentences"}
 
 
-def test_strategy_accepts_only_the_eight_names(tmp_path, capsys):
-    from ragnaroq.semantic.rules import STRATEGIES
+@pytest.mark.parametrize("name", STRATEGY_NAMES)
+def test_strategy_accepts_each_of_the_eight_names(name, tmp_path):
+    out = tmp_path / "out"
+    assert run_convert(NOTICE, out, "--strategy", name) in (0, 2)
+    assert {p.name for p in out.iterdir()} == {
+        "document.json",
+        "document.md",
+        "chunks.jsonl",
+        "metadata.json",
+    }
 
-    with pytest.raises(SystemExit):
+
+def test_strategy_rejects_an_unknown_name_and_help_names_the_four_files(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stop:
         run_convert(NOTICE, tmp_path / "out", "--strategy", "magic")
-    help_text = capsys.readouterr().err
-    assert all(name in help_text for name in STRATEGIES)
+    assert stop.value.code == 2
+    error = capsys.readouterr().err
+    assert "invalid choice: 'magic'" in error and "--strategy" in error
+    assert not (tmp_path / "out").exists()
     with pytest.raises(SystemExit):
         main(["--help"])
     shown = " ".join(capsys.readouterr().out.split())
@@ -512,3 +530,67 @@ def test_convert_still_refuses_what_it_cannot_read(tmp_path):
     odd = tmp_path / "odd.bin"
     odd.write_bytes(b"\x00\x01\x02 not a format")
     assert main(["convert", str(odd), "--out", str(tmp_path / "out")]) == 1
+
+
+def test_a_corrupt_office_file_gets_the_readers_refusal_not_a_pdf_error(tmp_path, capsys):
+    bad = tmp_path / "bad.docx"
+    bad.write_bytes(b"PK\x03\x04junk")
+    assert main(["convert", str(bad), "--out", str(tmp_path / "out")]) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "not a PDF" not in error and "bad.docx" in error
+
+
+def test_a_file_of_no_supported_format_names_the_formats(tmp_path, capsys):
+    odd = tmp_path / "notes.txt"
+    odd.write_text("plain words", encoding="utf8")
+    assert main(["convert", str(odd), "--out", str(tmp_path / "out")]) == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "pdf" in error and "docx" in error and "csv" in error
+
+
+def test_a_non_pdf_file_is_read_in_the_worker_within_the_file_timeout(tmp_path, capsys):
+    code = main(
+        ["convert", str(GENERATED / "records.json"), "--out", str(tmp_path / "o"), "--file-timeout", "0.001"]
+    )
+    assert code == 1
+    error = json.loads(capsys.readouterr().err)["error"]
+    assert "took longer than" in error and "stopped" in error
+    assert not (tmp_path / "o").exists()
+
+
+def test_a_non_pdf_file_stopped_for_memory_is_an_error(tmp_path, capsys):
+    code = main(
+        ["convert", str(GENERATED / "records.json"), "--out", str(tmp_path / "o"), "--page-memory-mb", "1"]
+    )
+    assert code == 1
+    assert "error" in json.loads(capsys.readouterr().err)
+
+
+def test_no_isolation_reads_a_non_pdf_file_in_this_process(tmp_path):
+    out = tmp_path / "o"
+    assert run_convert(GENERATED / "records.json", out, "--no-isolation", "--file-timeout", "0.001") in (0, 2)
+    assert (out / "metadata.json").exists()
+
+
+def test_the_ocr_engines_are_not_built_for_a_file_that_is_not_a_pdf(tmp_path, monkeypatch):
+    import ragnaroq.cli as cli
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("engines were built")
+
+    monkeypatch.setattr(cli, "available", forbidden)
+    code = main(["convert", str(GENERATED / "essay.md"), "--out", str(tmp_path / "o"), "--trust-native"])
+    assert code in (0, 2)
+
+
+def test_min_chars_default_is_at_most_half_of_a_small_max_chars(tmp_path):
+    from ragnaroq.semantic.model import DocumentMetadata
+
+    out = tmp_path / "o"
+    assert run_convert(NOTICE, out, "--chunk-chars", "100", "--strategy", "sentences") in (0, 2)
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.parameters["max_chars"] == 100 and meta.chunking.parameters["min_chars"] == 50
+    out = tmp_path / "p"
+    run_convert(NOTICE, out, "--chunk-chars", "400", "--strategy", "sentences")
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    assert meta.chunking.parameters["min_chars"] == 200

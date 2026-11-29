@@ -143,7 +143,11 @@ def choose(meta: DocumentMetadata, config: Config, override: "Override | None" =
         (strategy, reasons), chosen_by = _strategy(meta, config), "rules"
     parent, keep = _FIXED[strategy]
     max_chars = override.max_chars if override and override.max_chars is not None else config.chunk_chars
-    min_chars = override.min_chars if override and override.min_chars is not None else DEFAULT_MIN_CHARS
+    min_chars = (
+        override.min_chars
+        if override and override.min_chars is not None
+        else min(DEFAULT_MIN_CHARS, max_chars // 2)
+    )
     filters = [name for name in ("dates", "periods", "references") if getattr(meta, name)]
     return Chunking(
         strategy=strategy,

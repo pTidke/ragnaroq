@@ -12,16 +12,33 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from . import __version__, evaluate, folder, reference
+from . import __version__, evaluate, folder, isolation, reference
 from .config import Config
+from .isolation import BudgetExceeded
 from .model import Document
 from .ocr import EngineUnavailable, available
 from .pipeline import ConversionError, convert, write
 from .policy import needs_review
-from .readers import ReaderRefused, ReaderUnavailable, detect, read_bytes
+from .readers import FORMATS, ReaderRefused, ReaderUnavailable, detect
 from .reference import PROFILES
 from .semantic.overrides import Override
 from .semantic.rules import STRATEGIES
+
+# Names that say a file is meant for one of the readers (detect() decides by content first).
+_READ_SUFFIXES = {
+    "docx",
+    "xlsx",
+    "pptx",
+    "html",
+    "htm",
+    "xhtml",
+    "md",
+    "markdown",
+    "json",
+    "xml",
+    "csv",
+    "tsv",
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -57,7 +74,12 @@ def main(argv: list[str] | None = None) -> int:
     idx.add_argument("--lang", default="eng", help="OCR languages joined by +, for example eng+hin")
     idx.add_argument("--dpi", type=int, default=200)
     idx.add_argument("--exclude-script", action="append", default=[], help="For example Deva")
-    idx.add_argument("--file-timeout", type=float, help="Seconds a file may take to read (default 120)")
+    for command in (run, idx):
+        command.add_argument(
+            "--file-timeout",
+            type=float,
+            help="Seconds a file that is not a PDF may take to read (default 120)",
+        )
     idx.add_argument(
         "--max-cells",
         type=int,
@@ -274,17 +296,36 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_isolation:
         config = replace(config, isolate_pages=False)
     config = with_budget(config)
+    name = Path(args.pdf).name
     try:
-        engines = engines_here(config.languages) if args.ocr == "auto" else []
         data = Path(args.pdf).read_bytes()
+        fmt = detect(name, data)
+        suffix = Path(name).suffix.lower().lstrip(".")
+        if fmt is None and suffix not in _READ_SUFFIXES and suffix != "pdf":
+            print(
+                json.dumps({"error": f"{name} is not a format RAGnaroq reads: {', '.join(FORMATS)}."}),
+                file=sys.stderr,
+            )
+            return 1
         images = None
-        if detect(Path(args.pdf).name, data) in (None, "pdf"):  # None: convert says why it is not a PDF
-            document = convert(args.pdf, config=config, engines=engines, third_reader=third_reader)
-        else:
-            result = read_bytes(data, Path(args.pdf).name, config)
+        if fmt == "pdf" or (fmt is None and suffix == "pdf"):  # the latter: convert says why it is not
+            engines = engines_here(config.languages) if args.ocr == "auto" else []
+            document = convert(data, config=config, engines=engines, filename=name, third_reader=third_reader)
+        else:  # a name that says a supported format goes to its reader, which may refuse the bytes
+            result = isolation.read_file(data, name, config, base=None)
             document, images = result.document, result.images
-    except (ConversionError, EngineUnavailable, ReaderRefused, ReaderUnavailable, OSError) as error:
-        print(json.dumps({"error": str(error)}), file=sys.stderr)
+    except (
+        BudgetExceeded,
+        ConversionError,
+        EngineUnavailable,
+        ReaderRefused,
+        ReaderUnavailable,
+        OSError,
+    ) as error:
+        print(json.dumps({"error": getattr(error, "message", None) or str(error)}), file=sys.stderr)
+        return 1
+    except MemoryError:
+        print(json.dumps({"error": "Reading the file ran out of memory."}), file=sys.stderr)
         return 1
     override = Override(pattern="*", strategy=args.strategy) if args.strategy else None
     files = write(document, args.out, config, images, override=override)
@@ -303,6 +344,8 @@ def _output_options(args, config: Config) -> Config:
         config = replace(config, page_timeout_seconds=args.page_timeout)
     if args.page_memory_mb is not None:
         config = replace(config, page_memory_mb=args.page_memory_mb)
+    if args.file_timeout is not None:
+        config = replace(config, file_timeout_seconds=args.file_timeout)
     return config
 
 
@@ -316,8 +359,6 @@ def _index(args, with_budget, engines_here, third_reader, describer=None) -> int
         dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
     )
     config = _output_options(args, config)
-    if args.file_timeout is not None:
-        config = replace(config, file_timeout_seconds=args.file_timeout)
     if args.max_cells is not None:
         config = replace(config, max_cells=args.max_cells)
     config = with_budget(config)
