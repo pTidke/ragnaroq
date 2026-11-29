@@ -1,0 +1,325 @@
+{
+  "schema_version": "0.3.0",
+  "source": {
+    "sha256": "04c3b3409fa19ce06c0aed90bff629335be7beaf623b94e9a6692a8c41158ded",
+    "bytes": 1763,
+    "filename": "circular.pdf",
+    "pages": 1,
+    "format": "pdf"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.3.0",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "pdfplumber": "0.11.11",
+      "pypdf": "6.21.4",
+      "pypdfium2": "5.15.2",
+      "pydantic": "2.14.4",
+      "Pillow": "13.0.0",
+      "python": "3.13.18"
+    }
+  },
+  "created_at": "2026-11-29T07:20:57+00:00",
+  "title": "Circular 7/2026 on filing",
+  "pages": [
+    {
+      "number": 1,
+      "width": 595.2756,
+      "height": 841.8898,
+      "rotation": 0,
+      "kind": "native",
+      "name": null,
+      "lines": [
+        {
+          "id": "p1-l1",
+          "page": 1,
+          "order": 0,
+          "box": {
+            "x0": 72.0,
+            "top": 46.02980000000002,
+            "x1": 297.6400000000001,
+            "bottom": 66.02980000000002
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              46.03,
+              297.64,
+              66.03
+            ]
+          },
+          "value": null,
+          "raw": "Circular 7/2026 on filing",
+          "text": "Circular 7/2026 on filing",
+          "source": "native",
+          "readings": [],
+          "font_size": 20.0,
+          "bold": true,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "paragraph": 0,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l2",
+          "page": 1,
+          "order": 1,
+          "box": {
+            "x0": 72.0,
+            "top": 90.78780000000006,
+            "x1": 163.784,
+            "bottom": 104.78780000000006
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              90.79,
+              163.78,
+              104.79
+            ]
+          },
+          "value": null,
+          "raw": "Who must file",
+          "text": "Who must file",
+          "source": "native",
+          "readings": [],
+          "font_size": 14.0,
+          "bold": true,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "paragraph": 1,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l3",
+          "page": 1,
+          "order": 2,
+          "box": {
+            "x0": 72.0,
+            "top": 115.16680000000008,
+            "x1": 506.05999999999995,
+            "bottom": 126.16680000000008
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              115.17,
+              506.06,
+              126.17
+            ]
+          },
+          "value": null,
+          "raw": "Every resident individual with income above the limit must file a return by 31st July, 2026.",
+          "text": "Every resident individual with income above the limit must file a return by 31st July, 2026.",
+          "source": "native",
+          "readings": [],
+          "font_size": 11.0,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "paragraph": 2,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l4",
+          "page": 1,
+          "order": 3,
+          "box": {
+            "x0": 72.0,
+            "top": 129.16680000000008,
+            "x1": 350.19000000000017,
+            "bottom": 140.16680000000008
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              129.17,
+              350.19,
+              140.17
+            ]
+          },
+          "value": null,
+          "raw": "See memo.docx for the form and section 139 for the rule.",
+          "text": "See memo.docx for the form and section 139 for the rule.",
+          "source": "native",
+          "readings": [],
+          "font_size": 11.0,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "paragraph": 2,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l5",
+          "page": 1,
+          "order": 4,
+          "box": {
+            "x0": 72.0,
+            "top": 170.78780000000006,
+            "x1": 142.784,
+            "bottom": 184.78780000000006
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              170.79,
+              142.78,
+              184.79
+            ]
+          },
+          "value": null,
+          "raw": "How to file",
+          "text": "How to file",
+          "source": "native",
+          "readings": [],
+          "font_size": 14.0,
+          "bold": true,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "paragraph": 3,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l6",
+          "page": 1,
+          "order": 5,
+          "box": {
+            "x0": 72.0,
+            "top": 195.16680000000008,
+            "x1": 361.1900000000001,
+            "bottom": 206.16680000000008
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              195.17,
+              361.19,
+              206.17
+            ]
+          },
+          "value": null,
+          "raw": "Returns are filed online. The fee is Rs. 500 for a late return.",
+          "text": "Returns are filed online. The fee is Rs. 500 for a late return.",
+          "source": "native",
+          "readings": [],
+          "font_size": 11.0,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "paragraph": 4,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        }
+      ],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {
+        "native_characters": 260.0,
+        "image_fraction": 0.0,
+        "tables": 0.0
+      }
+    }
+  ],
+  "flags": [],
+  "summary": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 6,
+    "accepted": 0,
+    "flagged": 6,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0
+  }
+}

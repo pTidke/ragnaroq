@@ -113,11 +113,20 @@ class Config:
     def reading_sha256(self) -> str:
         """The settings that change what is read, leaving out the decision policy: a
         reading can be decided again under another policy without reading it again."""
+        return self._reading()
+
+    def folder_reading_sha256(self) -> str:
+        """`reading_sha256()` without `chunk_chars`, which a folder keeps in its chunking key: a
+        file's reading is not made again when only the chunk size changes."""
+        return self._reading(also_ignored={"chunk_chars"})
+
+    def _reading(self, also_ignored: frozenset[str] | set[str] = frozenset()) -> str:
         # The safety limits decide whether a page is read, not how: left out too.
         ignored = {"policy", "third_reader", "isolate_pages", "page_timeout_seconds", "page_memory_mb"}
         ignored |= {"file_timeout_seconds"}
         # The limits for JSON, CSV, XML and zip-based files do not change how a PDF is read.
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}
         ignored |= {"max_figure_ocr_lines"}
+        ignored |= set(also_ignored)
         settings = {key: value for key, value in asdict(self).items() if key not in ignored}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()

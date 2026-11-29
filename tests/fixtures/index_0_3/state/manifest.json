@@ -1,0 +1,90 @@
+{
+  "schema_version": "0.3.0",
+  "ragnaroq": "0.3.0",
+  "files": [
+    {
+      "path": "broken.pdf",
+      "file_id": "9f69a4c0-f952-5454-b71f-a4d79defd90b",
+      "sha256": "7a42ff857e914e5c41b2f71fb7e1e8c771216b8166e204486bb721acc483e6a0",
+      "bytes": 26,
+      "format": "pdf",
+      "reader": "pdfplumber 0.11.11, pypdf 6.21.4, pypdfium2 5.15.2",
+      "settings": "92a53120e389264806bbd7ec40117fca4a1a8637383ba2cbb7a1023dd0f52b88",
+      "status": "failed",
+      "counts": {},
+      "chunk_ids": [],
+      "error": "The PDF could not be parsed.",
+      "skipped": "",
+      "rule": "pdf.unreadable",
+      "attempts": 0,
+      "limit": 0.0
+    },
+    {
+      "path": "circular.pdf",
+      "file_id": "707d81af-f858-549e-aff6-4091092d256a",
+      "sha256": "04c3b3409fa19ce06c0aed90bff629335be7beaf623b94e9a6692a8c41158ded",
+      "bytes": 1763,
+      "format": "pdf",
+      "reader": "pdfplumber 0.11.11, pypdf 6.21.4, pypdfium2 5.15.2",
+      "settings": "92a53120e389264806bbd7ec40117fca4a1a8637383ba2cbb7a1023dd0f52b88",
+      "status": "review",
+      "counts": {
+        "pages": 1,
+        "pages_failed": 0,
+        "pages_scanned": 0,
+        "lines": 6,
+        "accepted": 0,
+        "flagged": 6,
+        "blocked": 0,
+        "excluded": 0,
+        "tables": 0,
+        "figures": 0,
+        "figures_flagged": 0,
+        "figures_blocked": 0,
+        "chunks": 2
+      },
+      "chunk_ids": [
+        "87e02411-dcb0-5e16-9698-3dfd84687d10",
+        "c6d0f237-0564-5a27-a29e-156e517c3b98"
+      ],
+      "error": "",
+      "skipped": "",
+      "rule": "",
+      "attempts": 0,
+      "limit": 0.0
+    },
+    {
+      "path": "memo.docx",
+      "file_id": "5a2905c4-5c2f-590a-a90d-1278d3a4f2dd",
+      "sha256": "3b799f68fb491e34a4f069c499f89e40c5f6a88f94d993308fa29cf07257f52c",
+      "bytes": 36641,
+      "format": "docx",
+      "reader": "python-docx 1.2.0",
+      "settings": "3619149634749bee78b8ce2882bad951a0f568f838e5af4a00a4a018b5185608",
+      "status": "ok",
+      "counts": {
+        "pages": 1,
+        "pages_failed": 0,
+        "pages_scanned": 0,
+        "lines": 2,
+        "accepted": 2,
+        "flagged": 0,
+        "blocked": 0,
+        "excluded": 0,
+        "tables": 0,
+        "figures": 0,
+        "figures_flagged": 0,
+        "figures_blocked": 0,
+        "chunks": 1
+      },
+      "chunk_ids": [
+        "84cbe9ce-2ea3-5afc-b9d3-9a681929f948"
+      ],
+      "error": "",
+      "skipped": "",
+      "rule": "",
+      "attempts": 0,
+      "limit": 0.0
+    }
+  ]
+}
