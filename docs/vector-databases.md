@@ -8,16 +8,17 @@
 
 - `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids, so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids.
 - `embedding_text` is what to embed. `text` is what to show. `text` is the file's own text, raw: escape it before you render it as Markdown or HTML.
-- `metadata` is flat: every value is a string, integer, float or boolean, never null, and every chunk has the same keys. It loads into stores that reject nested or null metadata.
+- `metadata` is flat: every value is a string, integer, float or boolean, or, for four keys (`dates`, `periods`, `references`, `terms`), a non-empty list of strings. There are no nulls, no nesting, and every chunk has the same keys. It loads into stores that reject nested or null metadata. In 0.3 every value was a scalar; the four lists are new in 0.4, so a store can filter on them.
 - `anchors` is the full list of places the chunk came from. `metadata["anchors_json"]` holds the same list as a string. It is cut to 20,000 bytes if needed, by dropping whole anchors from the end, so it is always valid JSON; a cut chunk carries the rule `chunk.anchors-truncated` in `metadata["rules"]`.
 - `metadata["cite"]` is a citation you can show as it is: `native.pdf, p. 1`, `rates.xlsx, Rates!A1:D12`, `guide.docx, ¶18–¶24`.
-- A table chunk of a file that is not a PDF holds a group of rows that fits `chunk_chars` (1,200 characters by default), with the table's header row repeated above it, so a long CSV or sheet never makes one record too large for Pinecone's 40 KB metadata limit. Only a single row longer than `chunk_chars` is a larger chunk. Only the rows and columns that hold a cell are shown, so a stray value far across a sheet does not widen every chunk. A PDF table is one chunk.
+- A table chunk of a file that is not a PDF holds a group of rows that fits `chunk_chars` (1,200 characters by default), with the table's header row repeated above it, so a long CSV or sheet never makes one record too large for Pinecone's 40 KB metadata limit. Only a single row longer than `chunk_chars` is a larger chunk. Only the rows and columns that hold a cell are shown, so a stray value far across a sheet does not widen every chunk. A PDF table is one chunk. Each table also has a `summary` chunk. Its `embedding_text` labels each cell with its header (`Sheet › Column: value`); `text` stays the Markdown grid.
+- A text chunk is one of the pieces its document's strategy cuts: never a cut word, and a sentence only when it is longer than `chunk_chars`. The metadata is well under Pinecone's limit: `anchors_json` is capped at 20,000 bytes and each list at 50 values.
 
 | Key | Meaning |
 | --- | --- |
 | `schema_version`, `file_type` | Output version; `pdf`, `xlsx`, `docx` … |
 | `file_id`, `path`, `file_sha256` | The file: a UUID made from its path, its path, its content hash |
-| `kind` | `text`, `table` or `image` |
+| `kind` | `text`, `table`, `image`, `definition` (a defined term and its definition) or `summary` (a short description of a table) |
 | `status`, `rules`, `sources` | `accepted`, `flagged` or `blocked`; the rules that fired and the readers used, comma-separated. Filter on `status` |
 | `cite` | Short citation |
 | `part`, `part_index` | The page, sheet or slide: its name (`p. 3` for a PDF) and its number |
@@ -26,6 +27,31 @@
 | `chars` | Length of `text` |
 | `anchors_json` | The anchors as JSON text |
 | `image_path` | The saved image on an `image` chunk, else `""` |
+| `strategy` | The chunking strategy that made the chunk (`sentences`, `numbered-paragraphs`, …) |
+| `parent_id`, `parent_cite` | The chunk's parent (section, numbered paragraph, question, table, slide or record): a UUID and a citation, the same on every chunk of that parent. Match a small chunk, then fetch its siblings by `parent_id` |
+| `heading_path` | The headings above the chunk, `Part II › Section 4`; `""` when there is none |
+| `dates` | List of the ISO dates in the chunk, in order, each once; `[""]` when there are none. A date that cannot be written as ISO without guessing (`05/01/2026`) is not in it |
+| `date_first`, `date_last` | The earliest and latest of those dates as integers, `YYYYMMDD`; `0` when there is none. Use them for range filters |
+| `periods` | List of the normalised periods (`2026/2027`, `2026-04-01/2027-03-31`); `[""]` when none |
+| `references` | List of the normalised references (`section 10(46)`, `Notification No. 1/2026`); `[""]` when none |
+| `terms` | List of the defined terms the chunk uses; `[""]` when none |
+| `scripts` | The chunk's script (`Latn`, `Deva`). A table, and a chunk led by a heading in another script, may name two: `Deva+Latn` |
+| `part_of` | `2/3` when a unit was split into three pieces and this is the second, else `""` |
+
+A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has nothing to say.
+
+### Filtering on the lists
+
+An empty list is written `[""]`, not `[]`, because Chroma refuses an empty list and every chunk keeps the same keys. So a filter that asks for a value never matches an empty list, and to keep only the chunks that have a value, leave `[""]` out. For dates, `date_first > 0` does it on every store.
+
+The filters below pick the chunks that mention the date `2026-01-05` (swap the key for `periods`, `references` or `terms`). The Chroma and Qdrant lines were run against the chunks of the generated reference folder (Chroma 1.5.9, Qdrant's in-memory client); the Pinecone and pgvector lines were not run against a live service.
+
+- **Pinecone**: `$in` matches a list when any of its values is in the array. `index.query(vector=v, top_k=5, filter={"dates": {"$in": ["2026-01-05"]}})`. For a range, `{"date_first": {"$gte": 20260101}, "date_last": {"$lte": 20261231}}`. Pinecone takes a list of strings only, which is why the four lists hold strings.
+- **Chroma**: `$contains` checks a list for one value. `collection.query(query_embeddings=[v], n_results=5, where={"dates": {"$contains": "2026-01-05"}})`. Only chunks that have a date: `where={"dates": {"$not_contains": ""}}`. A range: `where={"$and": [{"date_first": {"$gte": 20260101}}, {"date_last": {"$lte": 20261231}}]}`.
+- **Qdrant**: `MatchAny` on an array payload field matches when any of its values is in the list. `client.query_points("chunks", query=v, limit=5, query_filter=models.Filter(must=[models.FieldCondition(key="dates", match=models.MatchAny(any=["2026-01-05"]))]))`. Without the empty ones: `models.Filter(must_not=[models.FieldCondition(key="dates", match=models.MatchAny(any=[""]))])`.
+- **pgvector**: with `metadata` as a `jsonb` column, `?|` is true when any of the strings is a value of the array. `db.execute("SELECT id, text FROM chunks WHERE metadata->'dates' ?| %s::text[] ORDER BY embedding <=> %s LIMIT 5", (["2026-01-05"], v))`. Without the empty ones: `WHERE NOT (metadata->'dates' ? '')`. An index on the key (`CREATE INDEX ON chunks USING gin ((metadata->'dates'))`) makes it quick.
+
+**Chroma releases.** Chroma accepts a list as a metadata value from release 1.5.0 (9 February 2026). Chroma's own changelog announces it in its February 2026 entry, [Metadata arrays](https://www.trychroma.com/changelog/metadata-arrays) (trychroma.com/changelog/metadata-arrays), with `$contains` and `$not_contains` for arrays; that page does not name a release number, so the number comes from running it: `chromadb` 1.4.1, the release before 1.5.0, refuses a chunk's metadata (`Expected metadata value to be a str, int, float, bool, SparseVector, or None, got [...] which is a list`), and 1.5.0 takes it and answers `$contains`. Before 1.5.0, load `chunks.jsonl` into Chroma with each list joined into a string, or upgrade.
 
 ## Keeping a database in step
 
@@ -43,7 +69,7 @@ A second `ragnaroq index` writes `changes.json`, which says what differs from th
 }
 ```
 
-- **Upsert** `chunks_added` and `chunks_changed`. A changed chunk keeps its id because its path, its file's content and its lines are the same; the file was read again (other settings, another reader version) and the chunk's text, status, rules or other metadata may differ. A file whose content changed gets new ids: its old ones are in `chunks_removed` and its new ones in `chunks_added`.
+- **Upsert** `chunks_added` and `chunks_changed`. A changed chunk keeps its id because its path, its file's content and its lines are the same; the file was read again (other settings, another reader version), or only re-chunked (the file is not read again; its chunks are made again from the stored `document.json` because of another `--chunk-chars`, an override in `ragnaroq.toml` or a new chunking rule), and the chunk's text, status, rules or other metadata may differ. A chunk whose lines or cut changed has a new id: its old id is in `chunks_removed` and the new one in `chunks_added`. A file whose content changed gets new ids: its old ones are in `chunks_removed` and its new ones in `chunks_added`.
 - **Delete** `chunks_removed`.
 - **On `reset`, drop every chunk whose id is not in `chunks.jsonl`.** `reset` is `true` when there was no usable last run to compare with (the first run, or a manifest that is missing or cannot be read), so `changes.json` cannot list what to delete.
 - Every chunk also carries `file_id`, so a store can delete a file's chunks by filter.

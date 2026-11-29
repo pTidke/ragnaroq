@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.4.0 — 29 November 2026
+
+Metadata and chunking strategies, by rule. Every document is described in `metadata.json`, and that description chooses how the document is cut into chunks. No language model is involved: the rules are plain Python, offline and deterministic. The PDF engine and its numbers are unchanged.
+
+### Added
+
+- **`metadata.json`.** One for each document and one for a folder. A document's entry holds its title, `kind`, `dates`, `periods`, `amounts`, `references`, `files` (other files of the folder it names), `structure` (counts of headings, numbered paragraphs, provisos, explanations, question-answer pairs, definitions, tables, figures, slides and records), `length`, `scripts`, `trust` and the chunking choice. Every value is grounded: it carries the words as they stand in the line (`text`), a normalised `value`, the `line_ids` and citation it came from, and the lowest `status` of those lines. A value that cannot be normalised without guessing has `value` `""` (`05/01/2026` is one). Lines that are excluded never give a value. A list field holds at most 1,000 values; past that it is cut and the entry carries the flag `metadata.list-limit` naming the field.
+  - **The folder's file**, `.ragnaroq/metadata.json`, holds a `catalogue` (every file with its title, kind and status), the `documents` (each entry), `links` (from a file to the file it names, and from a reference to a numbered instrument to the document whose title holds the same reference) and a `glossary` (every defined term, sorted by term, then path). Each file's own entry is also in `files/<file-id>/metadata.json`; `ragnaroq convert` writes `metadata.json` beside `document.json`.
+  - **`mentions.json`**, in each file's folder, lists the file names a document names. The folder's links are made from them at the end of every run, so a file that did not change is not read again for them.
+  - `ragnaroq schema --metadata` prints the schema (`schemas/metadata.schema.json`).
+- **Seven kinds and eight strategies, chosen by fixed rules.** A document's `kind` is `spreadsheet`, `slides`, `data`, `faq`, `numbered`, `sectioned` or `prose`. Its strategy is `single` (under 1,500 characters), `question-answer` (a `faq`), `numbered-paragraphs` (a `numbered` document), `sections` (a `sectioned` one), `table-rows` (a `spreadsheet`), `slides`, `records` (`data`) or `sentences` (the rest). A table in a document of any strategy is cut as `table-rows` cuts it. The rules and their thresholds are in the README and in `docs/chunking.md`.
+- **`chunking-plan.json` and `chunking-plan.md`**, in `.ragnaroq/`: for every document, its strategy, its parameters, whether the rules or an override chose it, and the reasons, each naming the metadata value behind it. `convert` puts the plan in the document's `metadata.json`.
+- **`ragnaroq.toml` overrides.** A file at the folder's root may name a strategy for a file or a pattern (`fnmatch` on the path from the root; the first match wins), and may set `max_chars` (200 to 4,000; default `chunk_chars`) and `min_chars` (0 to half of `max_chars`; default 200). Nothing else can be set. An unknown strategy or key, or a value outside its limits, stops the run before any file is read, with a message that names the line. Changing an override re-chunks the files it matches and no others.
+- **`ragnaroq convert --strategy NAME`** cuts one file with the named strategy.
+- **`ragnaroq evaluate --chunking`** (`ragnaroq evaluate FOLDER --chunking QUESTIONS --out DIR`) ranks the chunks of the folder with a built-in BM25 keyword search (k1 1.2, b 0.75) for each question of a JSON Lines file, and reports where the passage that answers it lands, for 0.4's chunks and for 0.3's on the same documents (0.3's chunker is kept inside the evaluation as the baseline): hits in the top 1, 3 and 10, the mean reciprocal rank, the mean chunk length and the number of chunks. It exits 1 when an answer is held whole by no 0.4 chunk. The reference sets are in `references/chunking/`: ten generated documents with 61 questions (the set the rules were tuned on) and five public documents with 64 questions (held out).
+- **New chunk keys.** Every chunk has 12 more metadata keys, the same on every chunk: `strategy`, `parent_id`, `parent_cite`, `heading_path`, `dates`, `date_first`, `date_last`, `periods`, `references`, `terms`, `scripts` and `part_of`. `dates`, `periods`, `references` and `terms` are lists of strings, the one change to the rule that every metadata value is a scalar, so a store can filter on them. A list holds at most 50 values, and an empty one is `[""]`, because Chroma refuses an empty list. Two new chunk kinds: `definition` (a defined term and its definition, whole sentences) and `summary` (a short description of a table: its sheet or caption, columns, rows and range). Every chunk has a parent (a section, numbered paragraph, question, table, slide or record) for small-to-big retrieval.
+- **Chunks that do not cut a word or a sentence.** A paragraph is split between sentences, with the last sentence of the piece before repeated at the start of the next; a split numbered paragraph, answer or section repeats its number, question or heading instead. A sentence that holds a reference is not split. A piece under `min_chars` joins its neighbour. A heading with nothing under it is never a chunk alone, unless the document holds nothing else. A single sentence longer than the limit is cut at a space and flagged `chunk.long-sentence`. A chunk that holds part of a line records `from_char` and `to_char` in its anchors.
+- **The chunk text of a table labels each cell** with its header in `embedding_text` (`Sheet › Column: value`), while `text` stays the Markdown grid.
+
+### Changed
+
+- **Schema, chunk format, metadata format and manifest are `0.4.0`.** `document.json` gains `Line.level`, the heading level (1 the highest, 0 for a line that is not a heading). The readers of Word, HTML, Markdown, PowerPoint, JSON and XML set it. For a PDF it is worked out when the document is chunked, from the `font_size` of the lines marked as headings, so a PDF read by 0.3 gains levels without being read again. A 0.1 to 0.3 `document.json` still loads and is restamped `0.4.0`.
+- **`CHUNKING_VERSION` is `1`.** A file's metadata, plan entry and chunks are a function of its `document.json`, `chunk_chars`, the override that applies to it and `CHUNKING_VERSION`; that is its chunking key in the manifest. Same folder and settings give byte-identical `metadata.json`, plan files and chunks.
+- **The reading key no longer holds the package version or `chunk_chars`.** In 0.3 both did, so an upgrade, or a change of chunk size, read every file again, OCR included. Now it holds a reading version for each format, raised only when that format's reading changes. A change of `chunk_chars` or of an override re-chunks a file from its stored `document.json` without reading again.
+- **Upgrading a 0.3 index reads no PDF, xlsx or csv again** when the settings are the same. The other formats are read again once, because their readers now set `Line.level`; they need no OCR.
+- **`changes.json`** also lists re-chunked chunks: a chunk that keeps its id in a file whose chunking changed is in `chunks_changed`; one whose cut changed has a new id, so the old id is in `chunks_removed` and the new one in `chunks_added`.
+- **Chunks are cut by strategy.** A paragraph is no longer left whole however long it is, and a document's `kind` and `strategy` are in each chunk's metadata. A PDF table is still one chunk.
+- **`ragnaroq.toml` errors name their line**, for a TOML syntax error as well as for a wrong key or value.
+- **A table, PDF or not, is never cut by script.** Its chunks, and its summary chunk, list every script of its cells (`scripts` is `Deva+Latn` for a table in Hindi and English). Text is cut into runs by each line's dominant script, and a heading belongs to the run that follows it, so a heading-led chunk may name two scripts. No other chunk mixes scripts.
+- **No strategy loses a heading-only section** (a heading with nothing under it before the next heading of the same or a higher level, a slide with only a title). It leads the next piece, or trails the last one when nothing follows.
+- **Doubtful lines stay in chunks, as in 0.3**; blocked and excluded lines do not. Each chunk's `status` and `rules` say what it holds.
+
+### Measured
+
+Questions were written by hand; a question counts as answered when a chunk of the right file holds the passage that answers it, whitespace aside. The same test is used for 0.3's chunks and 0.4's.
+
+On the 61 questions of the generated documents, the set the rules were tuned on (`references/results/2026-11-27-chunking-generated.md`):
+
+| Chunker | Top 1 | Top 3 | Top 10 | MRR | Mean chars | Chunks |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.3 | 40 (66%) | 51 (84%) | 58 (95%) | 0.764 | 429 | 117 |
+| 0.4 | 44 (72%) | 57 (93%) | 60 (98%) | 0.830 | 614 | 86 |
+
+On the 64 questions of the held-out public documents, scored once, after the rules were frozen (`references/results/2026-11-27-chunking-public.md`):
+
+| Chunker | Top 1 | Top 3 | Top 10 | MRR | Mean chars | Chunks |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.3 | 38 (59%) | 51 (80%) | 58 (91%) | 0.701 | 609 | 484 |
+| 0.4 | 43 (67%) | 53 (83%) | 60 (94%) | 0.760 | 580 | 541 |
+
+The gate was that, on the held-out documents, 0.4's mean reciprocal rank and top-3 hits are at least 0.3's. It holds: MRR 0.760 against 0.701, and 53 questions in the top 3 against 51. The held-out score was taken once, and the questions were committed before the strategies were written. The PDF reading numbers do not move, because reading did not change.
+
+### Known limits
+
+- **PDF tables are one piece, not cut into rows.** A PDF's lines are not matched to its table's cells, so a PDF table is one chunk (with a summary chunk) however long it is. Tables of other files are cut into groups of rows.
+- **No LangExtract fields and no second opinion yet.** Issuer, parties, entities, topics and the document's own type need a language model, and so does the model's second opinion on the plan. Both are the next release. `metadata.json` holds what rules can find and ground.
+- **The held-out documents are committed, not fetched**, so no command downloads them. Two things differ from the design: Publication 501 (`p501`) is the HTML edition (the PDF's two columns are read interleaved), and Revenue Procedure 2024-40 stands in for a section of the US Code, which could not be reached. See `references/chunking/README.md`.
+- **Two held-out questions are answered by neither chunker.** Their answers are table rows written as running text in a PDF (`Heads of Households (§ 1(j)(2)(B)) $22,500`), while a table chunk's text is a Markdown grid, so no chunk holds the passage whole. Both chunkers hold the row. `evaluate --chunking` exits 1 on that set for this reason.
+- **Two windows in packing.** An anchor (a number, question or heading) of at least `max_chars - 1` characters is not repeated, and the first piece is packed to `max_chars` after it. A sentence that holds a reference may be stretched up to 1.5 times the room that is left, and may take the sentences after it up to that stretch. No text is lost or cut in either.
+- **A split numbered paragraph or answer may leave out its repeated number or question** on a piece whose first sentence fits alone but not beside it.
+- **`single` may exceed `max_chars`.** It takes a document under 1,500 characters whole, so with `max_chars` of 1,200 a document of 1,300 characters is one chunk.
+- **Only the HTML reader records table captions**, so only an HTML table's summary names its caption.
+- **`ragnaroq index` stays POSIX-only** (Linux and macOS); it does not run on Windows. `ragnaroq convert` works anywhere.
+- From 0.3: charts, PDF images, and the old `.doc`, `.xls` and `.ppt` are not read; see the 0.3.0 entry below.
+
 ## 0.3.0 — 27 November 2026
 
 Folders and formats. `ragnaroq index ./folder` reads a folder of mixed files and writes `.ragnaroq/`, ready for a vector database. The PDF engine and its numbers are unchanged.
