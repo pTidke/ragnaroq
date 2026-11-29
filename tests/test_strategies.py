@@ -2506,3 +2506,28 @@ def test_a_definition_over_max_chars_is_cut_at_whole_sentences_fix_round_2():
     assert definitions and all(len(c["text"]) <= 1200 for c in definitions)
     assert definitions[0]["text"].startswith("In these rules the term “income”")
     assert all(c["text"][-1] in ".;" for c in definitions)
+
+
+def test_an_anchor_is_repeated_only_where_its_room_holds_the_widest_word_of_the_text_r34():
+    # a 255-character question leaves 43 characters beside it at 300; a 60-character word does not
+    # fit there, so the question is not repeated (the word would be cut), and no later piece starts with it
+    question = "Q. " + ("Why does the office need this " * 12)[:250].rstrip() + "?"
+    assert 300 - len(question) - 2 < 60
+    word = "x" * 60
+    answer = "A. " + " ".join(f"{word}{i}" if i % 5 == 0 else f"word{i}" for i in range(60)) + "."
+    chunks = chunks_of_md(f"{question}\n\n{answer}\n", "question-answer", max_chars=300, min_chars=100)
+    assert chunks[0]["text"].startswith(question)
+    assert not any(c["text"].startswith(question) for c in chunks[1:])
+    assert all(c["metadata"]["chars"] <= 300 + len(question) for c in chunks[:1])
+    assert all(c["metadata"]["chars"] <= 300 for c in chunks[1:])
+    joined = " ".join(c["text"] for c in chunks)
+    assert all(token in joined.split() for token in answer.split())  # no word cut
+
+    # a room under 12 characters repeats nothing, whatever the words
+    short = "Q. " + ("Why does the office need this " * 12)[:287].rstrip() + "?"
+    assert 300 - len(short) - 2 < 12
+    chunks = chunks_of_md(
+        f"{short}\n\nA. " + " ".join(["word"] * 80) + ".\n", "question-answer", max_chars=300, min_chars=100
+    )
+    assert len(chunks) < 8
+    assert not any(c["text"].startswith(short) for c in chunks[1:])

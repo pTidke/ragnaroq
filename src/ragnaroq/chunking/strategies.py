@@ -279,6 +279,9 @@ def _starts(piece: Piece, wide: frozenset[tuple[int, int]]) -> bool:
     return piece.kind == "text" and (id(para), start) in wide
 
 
+MIN_ANCHOR_ROOM = 12  # R34: the least room an anchor may leave beside the text of a later piece
+
+
 def _headed(
     context: StrategyContext, head: list[Para], body: list[Para], parent: Parent, path: tuple[str, ...]
 ) -> list[Piece]:
@@ -294,13 +297,19 @@ def _headed(
     sentence, over `max_chars`, except that a sentence holding a reference wider than the room is
     stretched as `pack` stretches it and may take the sentences after it up to that stretch (R26). A
     body with no text gets the head as the first line of its first table or figure piece; with nothing
-    at all, no piece is made. An anchor that leaves no room in `max_chars` is not repeated, and `head`
-    leads a first piece packed to `max_chars`, so over it by the head (R26)."""
+    at all, no piece is made. An anchor whose room beside it cannot hold the widest word of the body, or
+    is under `MIN_ANCHOR_ROOM`, is not repeated, and `head` leads a first piece packed to `max_chars`,
+    so over it by the head (R26, R34)."""
     limit = context.max_chars
     anchor = head[-1]
     later = limit - len(anchor.text) - len(BETWEEN_PARAGRAPHS)  # room beside the anchor
     ahead = _size(head) - len(anchor.text)  # what leads the first piece besides the anchor
-    if later < 0:  # no room to leave: nothing is repeated and the head leads the first piece
+    widest = max(
+        (len(word) for para in body if para.kind in TEXT_KINDS for word in para.text.split()), default=0
+    )
+    if later < (max(widest, MIN_ANCHOR_ROOM) if widest else 0):
+        # (R34) the room beside the anchor cannot hold the widest word of the body, or is under
+        # MIN_ANCHOR_ROOM: nothing is repeated and the head leads the first piece
         made = join_small(context, _packed(context, body, parent))
         k = next((i for i, piece in enumerate(made) if piece.kind == "text"), 0)
         return _counted([*made[:k], with_head(context, made[k], head, path), *made[k + 1 :]]) if made else []

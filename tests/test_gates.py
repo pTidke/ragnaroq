@@ -982,3 +982,36 @@ def test_the_gates_fixtures_are_what_their_builder_makes(tmp_path):
     module.make_gates(tmp_path)
     for name in ("notice.md", "notice.docx", "notice.pdf", "faq.md"):
         assert (tmp_path / name).read_bytes() == (FOLDERS["gates"] / name).read_bytes(), name
+
+
+# --- R34: an anchor that leaves little room is not repeated, so no word is cut because of it ---------
+
+_ANSWER = " ".join(f"word{i}" for i in range(80)) + "."
+
+
+def _faq_with_question_of(length: int) -> str:
+    question = "Q. " + ("Why does the tax office need this " * 40)[: length - 4].rstrip() + "?"
+    other = "Another question here for the faq?\n\nYes, it is fine and allowed under the rules of filing.\n\n"
+    return f"{question}\n\n{_ANSWER}\n\n" + other * 6
+
+
+def _sections_with_heading_of(length: int) -> str:
+    heading = "## " + ("Heading words go here " * 40)[: length - 4].rstrip() + "x"
+    return f"# Doc\n\n{heading}\n\n{_ANSWER}\n\n" + "## Other\n\nShort text here ok fine.\n\n" * 20
+
+
+@pytest.mark.parametrize("max_chars", [200, 300, 1200])
+@pytest.mark.parametrize("strategy", ["question-answer", "sections"])
+def test_an_anchor_that_leaves_little_room_never_cuts_a_word_or_multiplies_the_chunks(
+    strategy, max_chars, tmp_path
+):
+    make = _faq_with_question_of if strategy == "question-answer" else _sections_with_heading_of
+    config = Config(chunk_chars=max_chars)
+    for length in range(max_chars - 100, max_chars + 1):
+        name = "a.md"
+        document = read_text(tmp_path, name, make(length))
+        subject = make_subject("a", document, name, strategy, config=config)
+        assert word_cuts(subject.pieces) == [], (length, word_cuts(subject.pieces)[:2])
+        # room 13 (the least R34 repeats the anchor in) gives about 80 small pieces, a known limit;
+        # under the floor the anchor is dropped and the unit is a few chunks
+        assert len(subject.chunks) <= (16 if length >= max_chars - 8 else 90), (length, len(subject.chunks))
