@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from ragnaroq.semantic.overrides import Override, OverrideError, load, load_file, match
@@ -41,8 +43,58 @@ def test_invalid_toml_stops_with_its_line():
         load('[chunking]\n"x" = = 1\n')
 
 
-def test_a_file_without_a_chunking_table_has_no_overrides():
-    assert load("[other]\nx = 1\n") == []
+@pytest.mark.parametrize("text", ["", "\n\n", "# only a comment\n", "# a\n\n# b\n"])
+def test_an_empty_file_or_one_of_comments_has_no_overrides(text):
+    assert load(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "what"),
+    [
+        ('[chunkin]\n"a.pdf" = "sentences"\n', 1, "unknown table [chunkin]"),
+        ('[chunkings]\n"a.pdf" = "sentences"\n', 1, "unknown table [chunkings]"),
+        ('"a.pdf" = "sentences"\n', 1, "unknown key 'a.pdf'"),
+        ("# note\n\n[other]\nx = 1\n", 3, "unknown table [other]"),
+        ('[chunking]\n"a" = "single"\n[other]\nx = 1\n', 3, "unknown table [other]"),
+        ('x = 1\n[chunking]\n"a" = "single"\n', 1, "unknown key 'x'"),
+        ("[[tool]]\nx = 1\n", 1, "unknown table [tool]"),
+        ("[tool.sub]\nx = 1\n", 1, "unknown table [tool]"),
+    ],
+)
+def test_a_table_or_key_other_than_chunking_is_an_error_naming_its_line(text, line, what):
+    with pytest.raises(OverrideError, match=f"^line {line}: {re.escape(what)}") as caught:
+        load(text)
+    assert "only a [chunking] table" in str(caught.value)
+
+
+def test_a_near_miss_of_the_table_name_says_so():
+    with pytest.raises(OverrideError, match=r"did you mean \[chunking\]"):
+        load('[chunkin]\n"a.pdf" = "sentences"\n')
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[chunking]\nfaq.pdf = "sentences"\n',
+        '[chunking]\n"a.md" = "single"\nfaq.pdf = "sentences"\n',
+        '[chunking]\nfaq.pdf = { strategy = "sentences" }\n',
+    ],
+)
+def test_an_unquoted_pattern_with_a_dot_says_it_must_be_quoted(text):
+    with pytest.raises(OverrideError, match=r"must be quoted") as caught:
+        load(text)
+    assert caught.value.args[0].startswith("line ")
+
+
+def test_an_unquoted_pattern_with_a_slash_says_it_must_be_quoted():
+    with pytest.raises(OverrideError, match=r"^line 2: .*must be quoted"):
+        load('[chunking]\nfaq/*.pdf = "sentences"\n')
+
+
+def test_a_toml_error_outside_chunking_has_no_quoting_hint():
+    with pytest.raises(OverrideError) as caught:
+        load('x y = 1\n[chunking]\n"a" = "single"\n')
+    assert "quoted" not in str(caught.value)
 
 
 def test_a_missing_file_has_no_overrides(tmp_path):
@@ -99,9 +151,9 @@ def test_load_file_passes_chunk_chars(tmp_path):
         ('# note\n\n[chunking]\n"a" = "single"\nnotes = "bad"\n', 5),
         ('[chunking]\n"a" = "single"\na.b = "bad"\n', 3),
         ('[chunking]\n"a" = "single"\n"é".b = "bad"\n', 3),
-        ('[other]\n"x" = 1\n[chunking]\n"a" = "single"\n[chunking."pat/*.md"]\nstrategy = "bad"\n', 5),
+        ('[chunking]\n"a" = "single"\n[chunking."pat/*.md"]\nstrategy = "bad"\n', 3),
         ('[chunking]\n"a" = "single"\n[chunking.bare]\nstrategy = "bad"\n', 3),
-        ('[other]\n"x" = "bad"\n[chunking]\n"x" = "bad"\n', 4),
+        ('# other\n\n[chunking]\n"x" = "bad"\n', 4),
     ],
 )
 def test_the_line_of_a_bad_key_is_found_in_every_shape(text, line):
