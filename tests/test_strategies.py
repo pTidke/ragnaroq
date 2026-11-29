@@ -2396,8 +2396,8 @@ def test_single_over_many_tables_runs_in_linear_time_fix3_e():
             )
         )
 
-    small, _ = timed(make(800), "single", best=2, max_chars=300)
-    large, made = timed(make(3200), "single", best=2, max_chars=300)
+    small, _ = timed(make(800), "single", best=3, max_chars=300)
+    large, made = timed(make(3200), "single", best=3, max_chars=300)
     assert large < small * 6.5, (small, large)  # quadratic time gives about 14
     assert len(of_kind(made, "summary")) == 3200
 
@@ -2482,10 +2482,13 @@ def test_many_definitions_in_one_paragraph_cost_linear_time_fix_round_1():
     def took(k):
         text = "# T\n\n" + " ".join(f"“term{i}” means item number {i} of the set." for i in range(k)) + "\n"
         document = md(text)
-        start = time.perf_counter()
-        chunks = to_chunks(document, Config(), path="t.md")
-        assert len(of_kind(chunks, "definition")) == k
-        return time.perf_counter() - start
+        runs = []
+        for _ in range(3):  # the fastest of three runs: a short run is easily disturbed
+            start = time.perf_counter()
+            chunks = to_chunks(document, Config(), path="t.md")
+            runs.append(time.perf_counter() - start)
+            assert len(of_kind(chunks, "definition")) == k
+        return min(runs)
 
     small, large = took(250), took(1000)
     assert large < 8 * max(small, 0.02)  # linear is about 4x; the quadratic work was about 16x

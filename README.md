@@ -517,7 +517,7 @@ ragnaroq schema > schemas/document.schema.json
 ragnaroq schema --metadata > schemas/metadata.schema.json
 ```
 
-A few tests measure time. They run with Python's garbage collector off, take the fastest of several runs, and compare ratios (a large input against a small one, each the fastest of three runs), not seconds, so a slow machine alone does not fail them. A few instead have an absolute ceiling of a few seconds, set at several times what they take on an idle machine. A machine that is heavily loaded can still make one fail by chance: run that test again alone before looking for a cause.
+A few tests measure time. Most compare ratios (a large input against a small one, each the fastest of at least three runs, five for a few), not seconds, so a slow machine alone does not fail them; most of those run with Python's garbage collector off. A few instead have an absolute ceiling of a few seconds, set at several times what they take on an idle machine. A machine that is heavily loaded can still make one fail by chance: run that test again alone before looking for a cause.
 
 ## Licence
 

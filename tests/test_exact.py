@@ -359,9 +359,9 @@ def test_ten_thousand_one_cell_tables_decide_and_export_in_seconds():
         return doc, tables
 
     def seconds(doc):
-        """The fastest of two runs: a short run is easily disturbed by a loaded machine."""
+        """The fastest of three runs: a short run is easily disturbed by a loaded machine."""
         took = []
-        for _ in range(2):
+        for _ in range(3):
             started = time.monotonic()
             for _ in range(3):  # a file is decided three times on its way through index
                 decide(doc, Policy())

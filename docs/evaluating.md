@@ -142,7 +142,7 @@ Both reports are in `references/results/`. Held out, 0.4's MRR is 0.760 against 
 
 ## Timing tests
 
-A few tests of the suite measure time, to catch code that has become slower than linear. They run with Python's garbage collector off, take the fastest of several runs (three for most), and compare ratios (the time for a large input over the time for a small one, four times larger), not seconds, with a bound well above what linear code measures and well below quadratic. A few have an absolute ceiling of a few seconds instead, set at several times what the test takes on an idle machine. A slow machine alone does not fail the ratio tests, and a machine that is heavily loaded while they run can still make one fail by chance; run that test again by itself before looking for a cause.
+A few tests of the suite measure time, to catch code that has become slower than linear. Most compare ratios (the time for a large input over the time for a small one, four times larger), not seconds, each input timed as the fastest of at least three runs (five for a few) and most with Python's garbage collector off, with a bound well above what linear code measures and well below quadratic. A few have an absolute ceiling of a few seconds instead, set at several times what the test takes on an idle machine. A slow machine alone does not fail the ratio tests, and a machine that is heavily loaded while they run can still make one fail by chance; run that test again by itself before looking for a cause.
 
 ## Limits of synthetic references
 
