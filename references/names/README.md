@@ -33,6 +33,34 @@ Use is restricted. Nothing in Tasks 2-15 of the 0.4.1 plan may open, print, scor
 
 `chosen.txt` lists every source considered, with the set it went to or `unused`. `fetch_heldout.py` records how each file was fetched and split.
 
+## Tuning set
+
+`tuning/` is the set the names stage is tuned on: cues, the prompt, the examples and the model are chosen against it and against nothing else. It is disjoint from `heldout-a/` and `heldout-b/` (a test compares SHA-256 and source ids), and `tuning.labels.jsonl` labels it in the format of the Labels section above, with paths relative to `tuning/` (`generated/notice-water.docx`, `real/fr-2026-22890.html`).
+
+- `tuning/generated/` holds 20 invented documents (6 Word, 5 PDF, 5 Markdown, 4 HTML) about invented organisations, written to carry one case each that the real documents carry rarely. They are made by `python references/names/make_generated.py`, byte for byte (fixed zip entry dates, reportlab `invariant=1`), and a test makes them again and compares. Their labels were written by hand from the text as `ragnaroq convert --ocr none --trust-native` reads it. The "&" is avoided in names because the Word reader writes it as `\&`.
+- `tuning/real/` holds 12 CUAD contracts, 8 irs.gov documents and 8 Federal Register notices (govinfo single-notice HTML), none of them in a held-out set. Their sources are in the Sources table below under the set `tuning`; the generated files are not in it. They were fetched by `fetch_tuning.py`, which takes only sources `chosen.txt` marks `unused` and marks them `tuning`.
+
+The cases and the generated documents that carry them (each case at least twice):
+
+| Case | Documents |
+| --- | --- |
+| Authority next to the issuer ("issued by ... under the authority of ...") | notice-water.docx (Regional Infrastructure Board), notice-roadworks.pdf (Northern Transport Commission), circular-schools.html (Eastern Schools Commission), circular-clinics.md (Lower Fenland Health Ministry); the authority is not labelled |
+| Non-party in the between-clause sentence | mou-council.docx (Ravenscar Holdings plc), mou-port.md (Gamma plc), services-agreement.docx (Delta Facilities Ltd), supply-agreement.pdf (Gamma plc), maintenance-agreement.html (Delta Systems Ltd), licence-oyelaran.html (Pixel Barn Ltd) |
+| Acronym with its spelled-out form | notice-roadworks.pdf (PBC), circular-schools.html (CVET), letter-credit.pdf (KCU), mou-port.md (TPA) |
+| Acronym without a spelled-out form | circular-clinics.md (NVRA, issuer), maintenance-agreement.html (GNS, party) |
+| Bracketed (the "X") | mou-council.docx, services-agreement.docx, maintenance-agreement.html, employment-pryce.docx, consultancy-rao.pdf |
+| Bracketed (hereinafter "the X") | mou-council.docx, mou-port.md, supply-agreement.pdf, maintenance-agreement.html |
+| Bracketed ("X") | supply-agreement.pdf ("Buyer"), licence-brandt.md, licence-oyelaran.html (both "Licensor"/"Licensee") |
+| Issuer only in the signature | notice-opening-hours.md (Alder Brook Foundation, "Signed for and on behalf of", with By: Jane Roe, Director), memo-river.docx (Marlow Rivers Authority, signed by Priya Nair, Chief Executive) |
+| No issuer | guidance-filing.md, leaflet-recycling.pdf, template-letter.docx (no parties either); all nine contracts and MoUs (mou-*, services-agreement, supply-agreement, maintenance-agreement, licence-*, employment-pryce, consultancy-rao) have parties and no issuer |
+| Person as a party | licence-brandt.md (Tessa Brandt), licence-oyelaran.html (Marcus Oyelaran), employment-pryce.docx (Imogen Pryce), consultancy-rao.pdf (Dr Nikhil Rao) |
+| Person who only signs ("By: X, Title") | notice-opening-hours.md (Jane Roe), mou-council.docx (Helen Okafor, Prof. Dara Lindqvist), mou-port.md (Ines Calloway, Owen Beck), services-agreement.docx (Colm Ashdown, Mei Tanaka), supply-agreement.pdf (Gareth Lund, Sofia Reyes), maintenance-agreement.html (Daniel Frost, Alice Mbeki), licence-brandt.md (Hugo Vance), licence-oyelaran.html and employment-pryce.docx (Jane Roe), consultancy-rao.pdf (Samuel Doe); none labelled. Also letter-supplier.docx (Anna Kowal) and letter-credit.pdf (Rhys Penrose) are signers, not labelled |
+| Letterhead | notice-water.docx (HARBOUR VALLEY WATER AUTHORITY), notice-roadworks.pdf, letter-supplier.docx, letter-credit.pdf (KESTREL CREDIT UNION), circular-clinics.md (NVRA) |
+| ALL CAPS form of a name | notice-water.docx, letter-credit.pdf, supply-agreement.pdf (NORTHGATE FOODS PLC in a signature line); listed in names |
+| Document types | notices: notice-water, notice-roadworks, notice-opening-hours; circulars: circular-schools, circular-clinics; letters: letter-supplier, letter-credit; memo: memo-river; MoUs: mou-council, mou-port; contracts: services-agreement, supply-agreement, maintenance-agreement, licence-brandt, licence-oyelaran, employment-pryce, consultancy-rao |
+
+Judgement calls in the real labels: a sub-agency alone is the issuer unless the notice says the parent issues it (IMLS, not the National Foundation on the Arts and the Humanities); Treasury is a second issuer of an irs.gov announcement only when it says Treasury and the IRS announce it together (`irs-a-25-02`); a name that does not occur in the text is not listed, so `irs-a-24-05.pdf` and `irs-rp-25-06.pdf`, which never name the Internal Revenue Service as issuer, have `"issuer": []`; footer "Source:" lines that name a filer who is not a party are not labelled; unfilled placeholders (`<<enter Company Name>>`) are not names.
+
 ## Sources
 
 CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0, Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.
@@ -126,3 +154,31 @@ irs.gov documents and Federal Register notices are works of the United States go
 | irs-n-26-02.pdf | heldout-b | https://www.irs.gov/pub/irs-drop/n-26-02.pdf | 5b3cf75ac589e52e7a65b70bf8000ccc59ba6fa10f3123418958e3d8cf7c9e7c | 2026-11-29 |
 | irs-n-26-04.pdf | heldout-b | https://www.irs.gov/pub/irs-drop/n-26-04.pdf | a740381c8b285c7869a9fc1ed60b3bff0b2462d1f14c5d37d8ac74e4d5a3b78c | 2026-11-29 |
 | irs-rp-25-10.pdf | heldout-b | https://www.irs.gov/pub/irs-drop/rp-25-10.pdf | 516b3bd7338e2c74715039e96fafa546e7604f20b673c26e68cb85a1267e09e2 | 2026-11-29 |
+| cuad-agency-agreements-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_II/Commercial Contracts (Part II-A)/Agency Agreements/OLDAPIWIND-DOWNLTD_01_08_2016-EX-1.3-AGENCY AGREEMENT2.pdf | 5887262732ce60cc55b7b86c8c3413a701b95ada83cbfa84ee02a1073d9e6b46 | 2026-11-29 |
+| cuad-co-branding-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Co_Branding/PaperexchangeComInc_20000322_S-1A_EX-10.4_5202103_EX-10.4_Co-Branding Agreement.pdf | a36c0e93ad85a759bace823a2a888ec12f36c8fa09b8ab9d27258a7689df0e7f | 2026-11-29 |
+| cuad-development-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Development/PelicanDeliversInc_20200211_S-1_EX-10.3_11975895_EX-10.3_Development Agreement2.pdf | 1338a48b6fb2c762619462dc43c7d4435e85359d7fe46aae238dfe8f077243be | 2026-11-29 |
+| cuad-distributor-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Distributor/ScansourceInc_20190509_10-Q_EX-10.2_11661422_EX-10.2_Distributor Agreement.pdf | c2ec2d43629350167a8c546c83749db9af830f84bd81455136af8db33f564975 | 2026-11-29 |
+| cuad-hosting-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_II/Commercial Contracts (Part II-A)/Hosting/HEALTHGATEDATACORP_11_24_1999-EX-10.1-HOSTING AND MANAGEMENT AGREEMENT - Escrow Agreement.pdf | 6cea0f3bf3f61e2fbdd57388b97571423e58b83b5a9e46ca4fd32653bd1df050 | 2026-11-29 |
+| cuad-ip-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/IP/GarrettMotionInc_20181001_8-K_EX-2.4_11364532_EX-2.4_Intellectual Property Agreement.pdf | f92c484e33943e0adb94e80e52fa17d6dcef3126ad355db4b1307d22a4185d51 | 2026-11-29 |
+| cuad-license-agreements-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/License_Agreements/GluMobileInc_20070319_S-1A_EX-10.09_436630_EX-10.09_Content License Agreement4.pdf | fda483c622a73682e4b3d7c27db09bd7a6c51ed080f8ee0029b8a1f690682132 | 2026-11-29 |
+| cuad-maintenance-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Maintenance/CardlyticsInc_20180112_S-1_EX-10.16_11002987_EX-10.16_Maintenance Agreement2.pdf | f651b297eaeefeee64a7a23f991a6cf45a7be0cbbbcbd4cfcc3ab58abc2246cc | 2026-11-29 |
+| cuad-outsourcing-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Outsourcing/FerroglobePlc_20150624_F-4A_EX-10.20_9154746_EX-10.20_Outsourcing Agreement.pdf | 9d8734bf7d20fe8e2e2503c7608e5f19f4ebf5858c65a26ef38cb84bc79eeaa3 | 2026-11-29 |
+| cuad-reseller-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Reseller/HealthcareIntegratedTechnologiesInc_20190812_8-K_EX-10.1_11776966_EX-10.1_Reseller Agreement.pdf | 7c8b2686abcb9c1418b46b6c6972ed676272965fb4bedb91a84f4dffa353e14b | 2026-11-29 |
+| cuad-sponsorship-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Sponsorship/AlliedEsportsEntertainmentInc_20190815_8-K_EX-10.34_11788308_EX-10.34_Sponsorship Agreement.pdf | cf48c00dd85b521cb397d45960bbc1b24e7eac0f7bf8ec896ad5c4d185b316a0 | 2026-11-29 |
+| cuad-supply-11.pdf | tuning | CUAD CUAD_v1/full_contract_pdf/Part_I/Supply/LohaCompanyltd_20191209_F-1_EX-10.16_11917878_EX-10.16_Supply Agreement.pdf | 4540f4a8bb7090552517312efef883eddc3e5ba87efcbff65f93b9287ec2032e | 2026-11-29 |
+| fr-2026-22890.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22890.htm | 49b1094ddbded1cdfb500875dcec15c2caa2daa5a57d330a91929b4402fe3d40 | 2026-11-29 |
+| fr-2026-22900.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-10/html/2026-22900.htm | e4515b255c7f33e1792290239c1310413b15eb4bb2657768303ac8205f13a684 | 2026-11-29 |
+| fr-2026-22972.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-12/html/2026-22972.htm | 7934c3a3514cc089193691d53b1e365167ead6b532150c93a37b2d76b992e091 | 2026-11-29 |
+| fr-2026-23088.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-13/html/2026-23088.htm | e563cfb98c8e4491b18646c74522cab3983aefe3df6910ae97ca9b7a98b8eaab | 2026-11-29 |
+| fr-2026-23203.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-16/html/2026-23203.htm | 6efdb30866944d97233bb48ba4b5327a884de03779c5cb64b8232423f714eb3f | 2026-11-29 |
+| fr-2026-23325.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-17/html/2026-23325.htm | 35ac1bcb4ae3dd103825e853bbc67441b2954da7265f1ba87c3a23018485d92c | 2026-11-29 |
+| fr-2026-24115.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-27/html/2026-24115.htm | ac8ef20fb0d6aa59676f98848e3364853e57033182d15fd1f30940bacc173bbe | 2026-11-29 |
+| fr-2026-24163.html | tuning | https://www.govinfo.gov/content/pkg/FR-2026-11-27/html/2026-24163.htm | 06a0b9386ff78ece528adbe8e45b689eb28de8ee588ab9760bd9a85bacbf9fc6 | 2026-11-29 |
+| irs-a-24-05.pdf | tuning | https://www.irs.gov/pub/irs-drop/a-24-05.pdf | 6f45619005c6b12b2f61f20bb95fc4fb7b118d6465a32de8364aaa7dcc85fb8f | 2026-11-29 |
+| irs-a-25-02.pdf | tuning | https://www.irs.gov/pub/irs-drop/a-25-02.pdf | 083d6e5ba005f0a4f77e634cb53d8935b93e39b67d85f2bbff560ae482bff16a | 2026-11-29 |
+| irs-n-26-01.pdf | tuning | https://www.irs.gov/pub/irs-drop/n-26-01.pdf | 1799147df290bc563ec450220f799634a29d96e4d3ca902f16eb3d60b7079790 | 2026-11-29 |
+| irs-rp-25-06.pdf | tuning | https://www.irs.gov/pub/irs-drop/rp-25-06.pdf | 4339246308eb7c150837a9d24b0fa958f38bd3f129eb9d1319e515c322f498df | 2026-11-29 |
+| irs-rp-25-08.pdf | tuning | https://www.irs.gov/pub/irs-drop/rp-25-08.pdf | 9a4b2559d3570e7f8c8a2332e897cdf1ddd4a3254a12e64106f5a95dbb63693e | 2026-11-29 |
+| irs-rp-25-09.pdf | tuning | https://www.irs.gov/pub/irs-drop/rp-25-09.pdf | 337a30bfe9d9b8534d3dbcaac681a6f5ddeb28dadf546a79007b944beb3c3e65 | 2026-11-29 |
+| irs-rp-26-09.pdf | tuning | https://www.irs.gov/pub/irs-drop/rp-26-09.pdf | 34ad2adbf380af32da70a23f0c28e2be4e786b84e22d878eaa3c3edc5b45ac7e | 2026-11-29 |
+| irs-rp-26-10.pdf | tuning | https://www.irs.gov/pub/irs-drop/rp-26-10.pdf | 126a9d72fb82084dd5b71615009d17128d68b787bef1f752050193a6e2cad63c | 2026-11-29 |
