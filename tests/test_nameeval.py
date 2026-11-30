@@ -688,6 +688,22 @@ def test_a_value_whose_own_spelling_no_label_lists_is_wrong(tmp_path):
     assert [m["id"] for m in report.missed] == ["acme"]
 
 
+def test_a_value_spelled_as_another_entitys_label_is_wrong(tmp_path):
+    """[names] "Beta Corp" = ["Acme Ltd"]: the group holds only acme's spelling, but its name is the label
+    of beta (on another file), so the value is no spelling of acme (R24: key(V) must be a label key of e)."""
+    root, labels = make(
+        tmp_path,
+        {
+            "c.md": "Services Agreement\n\nThis Agreement is made between Acme Ltd and Delta Ltd.\n",
+            "ragnaroq.toml": '[names]\n"Beta Corp" = ["Acme Ltd"]\n',
+        },
+        {"c.md": ([], [ACME, DELTA]), "x.md": ([], [BETA])},
+    )
+    report = run_names(root, labels, Config(), FakeNamer(lambda t: reply(parties=["Acme Ltd", "Delta Ltd"])))
+    assert {w["value"] for w in report.wrong} == {"Beta Corp"}
+    assert report.parties.right == 1 and report.parties.wrong == 1
+
+
 HOLDINGS = "Resale Agreement\n\nThis Agreement is made between Acme Holdings Ltd and Delta Ltd.\n"
 
 
