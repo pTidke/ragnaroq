@@ -31,7 +31,6 @@ from .places import (
     _between,
     _dotted_ok,
     _find_word,
-    _follows,
     _quoted,
     _suffix,
     read_passages,
@@ -51,9 +50,11 @@ BACKING = (
     "party.signature",
 )
 LETTERHEAD_REST_CHARS = 80  # the rest of a letterhead line after the name
+# the links a letterhead line may hold, but not end in: a line that ends in one runs on into the next (R28 d)
+LETTERHEAD_LINKS = frozenset("of the for and at in on".split())
 # the lower-case words the rest of a letterhead line may hold: links and contact words (R27 d; "&", also
 # allowed, has no letter)
-LETTERHEAD_WORDS = frozenset("of the for and at in on tel fax email phone mobile web www".split())
+LETTERHEAD_WORDS = LETTERHEAD_LINKS | frozenset("tel fax email phone mobile web www".split())
 _NEXT_WORD = re.compile(r"\s*(\S+)")
 _ENUMERATOR = re.compile(r"\((?:\d+|[A-Za-z]|[ivxlcdmIVXLCDM]+)\)|(?:\d+|[A-Za-z])\.")
 ROLE_WORDS = frozenset(
@@ -74,25 +75,30 @@ ROLE_QUALIFIERS = frozenset(
     indemnified relevant each either both""".split()
 )
 # a document's title or type ("Services Agreement", "Memorandum", "Revenue Procedure"): a name whose first or
-# last word is one of these is no name (R25 b), and a between sentence that starts with "This" and holds one
-# before its "between" is a formation sentence (R27 c)
+# last word is one of these is no name (R25 b)
 DOCUMENT_WORDS = frozenset(
     """agreement contract memorandum licence license procedure notice circular letter template schedule
     exhibit annex appendix addendum amendment report deed lease announcement ruling bulletin guidance
     regulation regulations order statement form terms conditions minutes invoice""".split()
 )
-# a between sentence that forms a contract has one of these words before its "between" (R27 c), or "by and
-# between", or "This" first and a document word before its "between"
-FORMATION_CUES = ("made", "entered into", "executed", "dated")
+# the document words of a contract: a formation sentence's first document word is one (R28 a); "memorandum"
+# counts only before "of understanding" or "of agreement", and "letter" only before "agreement"
+CONTRACT_WORDS = frozenset(
+    """agreement contract licence license lease deed amendment addendum schedule exhibit annex appendix terms
+    conditions statement""".split()
+)
+# the lower-case words a title may hold before its document word (R28 a ii; "&", also allowed, has no letter)
+TITLE_LINKS = frozenset("of to and for the".split())
 # a trade-name or former-name marker ("Acme Inc. d/b/a Beta Shops", "F/K/A Acme"): a name that holds one as a
-# whole word is dropped (R26 c ii, R27 b)
-TRADE_MARKERS = frozenset("dba d/b/a d.b.a. oba fka f/k/a aka a/k/a t/a".split())
+# whole word is dropped (R26 c ii, R27 b, R28 c)
+TRADE_MARKERS = frozenset(
+    "dba d/b/a d.b.a. oba fka f/k/a aka a/k/a t/a n/k/a nka a.k.a. f.k.a. n.k.a. o.b.a. formerly".split()
+)
+# ... and so is a name that holds one of these as whole words (R28 c)
+TRADE_PHRASES = ("known as", "doing business as", "trading as", "operating as")
 _ARTICLES = frozenset({"the", "a", "an"})
 _MARKER_LEFT = "([{\"'\u201c\u2018"  # stripped before a word that may be a marker ...
 _MARKER_RIGHT = ")]}\"'\u201d\u2019,;:."  # ... and after it
-_LEADING_QUOTES = "\"'\u201c\u201d\u2018\u2019"  # skipped before the "This" of a formation sentence
-_THIS = re.compile(r"this(?![^\W_])")
-_LETTERS = re.compile(r"[^\W\d_]+")
 _QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}  # opening mark -> closing mark
 _CLOSING_QUOTES = "\"\u201d\u2019'"
 _BRACKETED_WORD = re.compile(r"\s*\([^()\s]+\)\s+(\S+)")  # "(UK) Ltd"
@@ -221,17 +227,20 @@ def _letterhead(text: str, start: int, end: int) -> bool:
     """The occurrence starts the line or follows only "From:"; the rest of the line has no sentence end, is at
     most `LETTERHEAD_REST_CHARS` characters, and holds no all-letter word that starts in lower case other than a
     link or contact word of `LETTERHEAD_WORDS` (R27 d, superseding R26 c v): a line that goes on in prose ("...
-    announce that Canada", "registered in England") is the first line of a sentence, not a letterhead."""
+    announce that Canada", "registered in England") is the first line of a sentence, not a letterhead. Nor does
+    the rest end in a link of `LETTERHEAD_LINKS` or "&" (R28 d): such a line runs on into the next ("Government
+    of Canada and the")."""
     if _collapse(text[:start]).casefold() not in ("", "from:"):
         return False
     rest = text[end:]
     if len(rest.strip()) > LETTERHEAD_REST_CHARS or _sentence_ends(rest):
         return False
-    for token in rest.split():
+    tokens = rest.split()
+    for token in tokens:
         word = _bare_word(token)
         if word.isalpha() and word[0].islower() and word.casefold() not in LETTERHEAD_WORDS:
             return False
-    return True
+    return not tokens or (tokens[-1] != "&" and _bare_word(tokens[-1]).casefold() not in LETTERHEAD_LINKS)
 
 
 def _before(text: str, start: int) -> str:
@@ -321,37 +330,55 @@ def _side_by_side(text: str) -> bool:
     return len(_NAME_CUE.findall(_collapse(text).casefold())) >= 2
 
 
+def _same_cue(below: str, after: str) -> bool:
+    """`after`, the line directly after the cue line `below`, starts with the same "By:" or "Name:" cue: two
+    blocks side by side, staggered (R28 e)."""
+    low = _collapse(below[:60]).casefold()
+    cue = "by:" if low.startswith("by:") else "name:"
+    return _collapse(after[:60]).casefold().startswith(cue)
+
+
 def _document_word(word: str) -> bool:
     """A listed document word, or one with a final "s" (`word` is case-folded; R25 b)."""
     return word in DOCUMENT_WORDS or (word.endswith("s") and word[:-1] in DOCUMENT_WORDS)
 
 
+def _contract_word(words: list[str], k: int) -> bool:
+    """`words[k]`, a document word (case-folded), is a contract word (`CONTRACT_WORDS`, a final "s" allowed): a
+    "memorandum" only when the next two words are "of understanding" or "of agreement", a "letter" only when the
+    next word is "agreement" (R28 a)."""
+    word = words[k] if words[k] in DOCUMENT_WORDS else words[k][:-1]
+    after = words[k + 1 : k + 3]
+    if word == "memorandum":
+        return after in (["of", "understanding"], ["of", "agreement"])
+    if word == "letter":
+        return after[:1] == ["agreement"]
+    return word in CONTRACT_WORDS
+
+
 def _formation(text: str) -> bool:
-    """A formation sentence (R27 c): a between sentence (`places._between`) that holds "by and between", or
-    "made", "entered into", "executed" or "dated" anywhere before its "between", or that starts (after an
-    enumerator or a quote) with "This" in any case and holds a document word (R25 b) before its "between".
-    The comparison is on whitespace-collapsed, lower-cased text, on word boundaries; linear."""
-    low = _collapse(text).lower()
-    if not _between(low):
+    """A formation sentence (R28 a, superseding R27 c): a between sentence (`places._between`) that, after an
+    optional enumerator ("1.", "(a)"), either starts with "This" in any case, or starts with a title: every word
+    up to and including the first document word starts with a capital letter or a digit or is a link of
+    `TITLE_LINKS`, and the first word is no article ("The", "A", "An" in any case). Either way the first document
+    word (R25 b, a final "s" allowed) stands before the sentence's last "between" and is a contract word
+    (`_contract_word`). A word is a whitespace token without the characters that are not letters or digits at
+    either end (`_bare_word`, so an opening quote is no part of it); an empty one is skipped. Linear."""
+    tokens = text.split()
+    if not _between(" ".join(tokens).lower()):
         return False
-    betweens = []
-    at = _find_word(low, "between")
-    while at >= 0:
-        betweens.append(at)
-        at = _find_word(low, "between", at + 7)
-    last = betweens[-1]
-    if any(_follows(low, _follows(low, b, "and"), "by") >= 0 for b in betweens):
-        return True
-    if any(0 <= _find_word(low, cue, 0, last) for cue in FORMATION_CUES):
-        return True
-    head = low.lstrip(_LEADING_QUOTES)
-    first = head.split(" ", 1)
-    if len(first) == 2 and _ENUMERATOR.fullmatch(first[0]):
-        head = first[1].lstrip(_LEADING_QUOTES)
-    start = len(low) - len(head)
-    if not _THIS.match(head) or start >= last:
+    last = max(k for k, token in enumerate(tokens) if _find_word(token.lower(), "between") >= 0)
+    skip = 1 if tokens and _ENUMERATOR.fullmatch(tokens[0]) else 0
+    words = [(k, word) for k in range(skip, len(tokens)) if (word := _bare_word(tokens[k]))]
+    folded = [word.casefold() for _, word in words]
+    found = next((j for j, word in enumerate(folded) if _document_word(word)), None)
+    if found is None or words[found][0] >= last or not _contract_word(folded, found):
         return False
-    return any(_document_word(m.group()) for m in _LETTERS.finditer(low, start, last))
+    if folded[0] == "this":
+        return True
+    if folded[0] in _ARTICLES:
+        return False
+    return all(_capital(word[0]) or word in TITLE_LINKS for _, word in words[: found + 1])
 
 
 @dataclass
@@ -362,8 +389,10 @@ class _Info:
     kinds: set[str] = field(default_factory=set)
     ranges: set[tuple[int, int]] = field(default_factory=set)  # the role definitions' name ranges
     above: bool = False  # the line directly above a "By:" or "Name:" line in a signature
-    beside: bool = False  # ... above one that holds two or more such cues: two blocks side by side (R26 c i)
-    formation: bool = False  # a formation sentence (R27 c): the only passage where party.between backs
+    beside: bool = False  # ... above one that holds two or more such cues, or one directly followed by a line
+    # that starts with the same cue: two blocks side by side (R26 c i, R28 e)
+    formation: bool = False  # a formation sentence of a between or issued-by place: party.between backs only
+    # inside one (R28 a, b)
     _depth: list[int] | None = None
     _spans: list[tuple[int, int]] | None = None
 
@@ -433,7 +462,7 @@ class _Context:
         live = [line for line in document.lines() if not line.excluded and line.text.strip()]
         index = {line.id: k for k, line in enumerate(live)}
         for _, passage in read_passages(found):
-            self.infos[(passage.line_ids, passage.text)] = _Info(passage, formation=_formation(passage.text))
+            self.infos[(passage.line_ids, passage.text)] = _Info(passage)
         self.definitions: list[tuple[RoleDefinition, Passage]] = []
         for place in found:
             for i, passage in enumerate(place.passages):
@@ -453,17 +482,31 @@ class _Context:
                         and below.line_ids
                         and index.get(below.line_ids[0], -2) == index.get(passage.line_ids[-1], -3) + 1
                     ):
-                        if _side_by_side(below.text):
+                        k = index[below.line_ids[-1]] + 1
+                        if _side_by_side(below.text) or (
+                            k < len(live) and _same_cue(below.text, live[k].text)
+                        ):
                             info.beside = True
                         else:
                             info.above = True
-        # a contract: a role definition, or a formation sentence among the sentences party.between may back in
-        # (R27 c); a between sentence with no formation cue ("open between nine and three") is none
-        self.contract = any(place.definitions for place in found) or any(
-            _formation(passage.text)
+        # the party test (R28 b): a formation sentence in a between or issued-by place makes parties, and
+        # party.between backs only inside one; a role definition alone ('X Corp. ("X")') makes none
+        formations = {
+            (passage.line_ids, passage.text)
             for place in found
             if place.kind in ("between", "issued-by")
             for passage in place.passages
+            if _formation(passage.text)
+        }
+        for key in formations & self.infos.keys():
+            self.infos[key].formation = True
+        self.parties = bool(formations)
+        # the issuer gate (R28 b): issuer.issued-by and issuer.signature back only in a document with no between
+        # place, no role definition and no formation sentence; R18 f asks the same
+        self.contract = (
+            any(place.kind == "between" for place in found)
+            or any(place.definitions for place in found)
+            or self.parties
         )
         self.terms: set[str] = set()
         for info in self.infos.values():
@@ -512,6 +555,12 @@ class _Context:
         found.sort(key=lambda o: o.rank)
         return found
 
+    def letterhead(self, occurrence: _Occurrence) -> bool:
+        """The occurrence is a whole name on a letterhead line of the opening (`_letterhead`)."""
+        info, s, e = occurrence.info, occurrence.start, occurrence.end
+        text = info.passage.text
+        return "opening" in info.kinds and not _runs_on(text, e) and _letterhead(text, s, e)
+
     def backers(self, role: Role, occurrence: _Occurrence, letterhead: bool = True) -> list[str]:
         """The rules of `role` that back this occurrence, in `BACKING` order; `letterhead` False leaves out
         issuer.letterhead (a party of the contract is not its issuer by letterhead, R18 f)."""
@@ -522,7 +571,8 @@ class _Context:
         signing = "signature" in info.kinds
         sentence = not info.kinds.isdisjoint(_SENTENCE_KINDS)  # a sentence passage, not one line of a place
         if role == "issuer":
-            if letterhead and whole and "opening" in info.kinds and _letterhead(text, s, e):
+            # a document that makes parties has no issuer by letterhead (R28 b)
+            if letterhead and not self.parties and self.letterhead(occurrence):
                 found.append("issuer.letterhead")
             if whole and sentence and not self.contract and _issued_by(text, s):
                 found.append("issuer.issued-by")
@@ -530,12 +580,13 @@ class _Context:
                 prefix = _collapse(text[:s]).casefold()
                 if _whole_line(text, s, e) or prefix == "for" or _BEHALF_ALONE.fullmatch(prefix):
                     found.append("issuer.signature")
-        else:
+        else:  # only a document with a formation sentence makes parties (R28 b)
+            # `info.formation` marks a formation sentence that a between or issued-by place holds
             if whole and sentence and info.formation and info.between(s, e) and _left_edge(text, s):
                 found.append("party.between")
-            if (s, e) in info.ranges:
+            if self.parties and (s, e) in info.ranges:
                 found.append("party.definition")
-            if whole and signing and self.contract and not info.beside:
+            if whole and signing and self.parties and not info.beside:
                 prefix = _collapse(text[:s]).casefold().rstrip(" :")
                 if _FOR_AND_BEHALF.fullmatch(prefix) or (info.above and _whole_line(text, s, e)):
                     found.append("party.signature")
@@ -600,14 +651,16 @@ def _document_type(name: str) -> bool:
 
 def _trade_marked(name: str) -> bool:
     """A word of the name, case-folded, is a trade-name or former-name marker ("OBA Seattle Software
-    Developers", "Summit Outdoor Holdings, Inc. d/b/a TrailPeak Gear"; an opening bracket or quote before it and
-    a closing one, ",", ":", ";" or a full stop after it are ignored): the marker joins another name of a party
-    to it, so the reply is not one name as the text writes it (R26 c ii, R27 b)."""
+    Developers", "Summit Outdoor Holdings, Inc. d/b/a TrailPeak Gear", "formerly"; an opening bracket or quote
+    before it and a closing one, ",", ":", ";" or a full stop after it are ignored), or the name holds a phrase
+    of `TRADE_PHRASES` as whole words in any case ("trading as"): the marker joins another name of a party to
+    it, so the reply is not one name as the text writes it (R26 c ii, R27 b, R28 c)."""
     markers = {marker.rstrip(".") for marker in TRADE_MARKERS}
     for word in name.split():
         if word.casefold().lstrip(_MARKER_LEFT).rstrip(_MARKER_RIGHT) in markers:
             return True
-    return False
+    low = name.casefold()  # the name is cleaned, so its whitespace is collapsed (`_clean`)
+    return any(_find_word(low, phrase) >= 0 for phrase in TRADE_PHRASES)
 
 
 def _no_name(name: str) -> bool:
@@ -819,9 +872,7 @@ def name_document(
                     propose(role, occurrence.text, occurrence.lines, f"line {status}")
                 continue
             signing = [o for o in occurrences if _signatory(o.info.passage.text, o.start)]
-            heads = [
-                o for o in occurrences if issuer_of_party and "issuer.letterhead" in context.backers(role, o)
-            ]
+            heads = [o for o in occurrences if issuer_of_party and context.letterhead(o)]
             if heads:  # a party of the contract is not its issuer by its letterhead (R18 f)
                 occurrence = _first(heads)
                 reason = "a party of this contract"

@@ -133,15 +133,22 @@ The model's input is at most 4,000 characters for a document: the places in docu
 
 The model says which role each name has. A rule must then back that same role at one of the name's occurrences. The rule's name is recorded in `backed_by`.
 
+**Two contract tests** (set on 2026-11-30, in tuning round 4):
+- **A formation sentence** is a `between` sentence that forms the document. After an optional enumerator ("1.", "(a)") and opening quotes, it either starts with "This" in any case, or starts with a title: every word up to and including its first document word starts with a capital letter or a digit or is one of the links of, to, and, for, the, "&", and its first word is not "The", "A" or "An". Either way, that first document word stands before the sentence's last "between" and is a contract word. A document word is one of the words the names rules drop as a document's title or type (agreement, memorandum, notice, letter, procedure and the others), a final "s" allowed. The contract words among them are agreement, contract, licence, license, lease, deed, amendment, addendum, schedule, exhibit, annex, appendix, terms, conditions and statement; "memorandum" counts only in "memorandum of understanding" or "memorandum of agreement", and "letter" only in "letter agreement".
+  - These form the document: "This Agreement is made between ...", "THIS SOFTWARE DEVELOPMENT AGREEMENT ... by and between ...", "Supply Agreement dated ... between ...".
+  - These do not, because they describe an agreement between others: "This revenue procedure provides the form of closing agreement entered into between ...", "The proposed Consent Decree, entered into between ...", "This memorandum summarises the Supply Agreement dated ... between ...". Neither does "Reference is hereby made to that certain ... Agreement ... between ...", the cost of the test.
+- **The party test:** a document makes parties only when one of its `between` or `issued-by` places holds a formation sentence. A bracketed role definition alone does not make parties: a notice defines short names (`Acme Advisers LLC (the "Adviser")`).
+- **The issuer gate:** a document passes it only when it has no `between` place, no bracketed role definition and no formation sentence. A document that fails it is treated as a contract for the issuer rules.
+
 **Issuer:**
-- `issuer.letterhead`: in `opening`, on a line that holds the name and at most an address or contact part, not a sentence. No cue of another role ("under", "to", "Dear", "Attention", "for") may stand before it on that line.
-- `issuer.issued-by`: straight after an issuing cue in its sentence.
-- `issuer.signature`: in `signature`, in a document with no `between` place and no bracketed role definition (not a contract). It must stand on a line of its own, or after "For" or "On behalf of".
+- `issuer.letterhead`: in `opening`, on a line that holds the name and at most an address or contact part, not a sentence. No cue of another role ("under", "to", "Dear", "Attention", "for") may stand before it on that line. It backs nothing in a document that makes parties (the party test): a contract normally has no issuer. In a document that fails the issuer gate, it does not back a name the reply also gives as a party, or a role definition's name.
+- `issuer.issued-by`: straight after an issuing cue in its sentence, in a document that passes the issuer gate.
+- `issuer.signature`: in `signature`, in a document that passes the issuer gate: no `between` place, no bracketed role definition and no formation sentence (not a contract). It must stand on a line of its own, or after "For" or "On behalf of".
 
 **Party:**
-- `party.between`: inside the span of a between-clause, as one of the things it joins.
-- `party.definition`: the name of a bracketed role definition.
-- `party.signature`: in `signature`, in a document with a between-clause or a bracketed role definition. It must follow "For and on behalf of" or "By:", or stand on its own line above "By:" or "Name:".
+- `party.between`: inside the span of a formation sentence that a `between` or `issued-by` place holds, as one of the things it joins.
+- `party.definition`: the name of a bracketed role definition, in a document that makes parties (the party test).
+- `party.signature`: in `signature`, in a document that makes parties (the party test). It must follow "For and on behalf of" or "By:", or stand on its own line above "By:" or "Name:".
 
 **What happens to the result:**
 - A backed value goes into `issuers` or `parties` of the document's entry.

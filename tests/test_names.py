@@ -243,6 +243,8 @@ def proposed(names):
 BETWEEN = (
     "This Agreement is made between Acme Ltd and Beta Corp, which replaces its agreement with Gamma plc."
 )
+# a formation sentence: a document that holds one makes parties (R28 b)
+FORMS = "This Agreement is made between Gamma plc and Delta Inc."
 
 
 def test_the_constants_are_the_specified_ones():
@@ -350,7 +352,8 @@ def test_bracketed_text_in_a_between_span_is_skipped():
 
 
 def test_a_role_term_becomes_its_defined_name_when_the_reply_gives_the_name_too():
-    text = 'Acme Ltd (the "Contractor") shall supply goods to Beta Corp.'
+    # the formation sentence after the definition lets the document make parties (R28 b)
+    text = 'Acme Ltd (the "Contractor") shall supply goods to Beta Corp.\n\n' + FORMS
     names = named(text, Reply((), ("the Contractor", "Acme Ltd")))
     assert [(n.text, n.backed_by) for n in names.parties] == [("Acme Ltd", "party.definition")]
     assert names.proposed == []
@@ -549,18 +552,19 @@ def test_a_party_signature_follows_for_and_on_behalf_of_or_stands_above_by_or_na
 
 
 def test_a_definition_names_a_party_only_at_its_exact_range():
-    text = 'Acme Ltd (the "Contractor") shall pay. Issued by Beta Corp.'
+    text = 'Acme Ltd (the "Contractor") shall pay. Issued by Beta Corp.\n\n' + FORMS  # R28(b)
     names = named(text, Reply((), ("Acme Ltd", "Acme")))
     assert [(n.text, n.backed_by) for n in names.parties] == [("Acme Ltd", "party.definition")]
     assert proposed(names) == ["Acme"] and names.proposed[0].reason.startswith("no rule backs party")
 
 
 def test_a_definition_passage_read_under_another_marker_still_backs_a_party():
-    text = 'Prepared by Gamma plc, Acme Ltd (the "Contractor") shall pay.'
+    text = 'Prepared by Gamma plc, Acme Ltd (the "Contractor") shall pay.\n\n' + FORMS  # R28(b)
     document = doc(text)
     found = places(document)
     reads = read_passages(found)
-    assert [place.kind for place, _ in reads] == ["opening"]  # read once, under the first marker
+    # each read once, under the first marker
+    assert [place.kind for place, _ in reads] == ["opening", "opening"]
     assert [p.kind for p in found if p.definitions] == ["definition"]
     names = named(document, Reply((), ("Acme Ltd",)))
     assert [(n.text, n.backed_by) for n in names.parties] == [("Acme Ltd", "party.definition")]
@@ -720,7 +724,7 @@ def test_the_left_edge_of_a_between_party():  # R16(a)
     the = "This Agreement is made between The Acme Ltd and the Beta Corp, THE Gamma plc."
     assert backed_parties(named(the, Reply((), ("Beta Corp", "Gamma plc")))) == ["Beta Corp", "Gamma plc"]
     assert backed_parties(
-        named("It is made between: Acme Ltd, Beta Corp.", Reply((), ("Acme Ltd", "Beta Corp")))
+        named("This Agreement is made between: Acme Ltd, Beta Corp.", Reply((), ("Acme Ltd", "Beta Corp")))
     ) == [
         "Acme Ltd",
         "Beta Corp",
@@ -1097,18 +1101,19 @@ def test_stacked_letterhead_lines_are_separate_parts():  # R17(d)
     assert issuer_pairs(names) == [("INTERNAL REVENUE SERVICE", "issuer.letterhead")]
 
 
-def test_an_issuer_is_backed_in_a_notice_only_when_it_has_no_formation_sentence():  # R17(d), R26(c)(iv), R27(c)
+def test_an_issuer_is_backed_in_a_notice_only_when_it_has_no_between_place():  # R17(d), R26(c)(iv), R28(b)
     notice = "This notice is issued by Harbour Valley Water Authority."
     names = named(notice, Reply(("Harbour Valley Water Authority",), ()))
     assert issuer_pairs(names) == [("Harbour Valley Water Authority", "issuer.issued-by")]
-    # a sentence with "between ... and ..." is a between place, but only a formation sentence makes the
-    # document a contract, whose issuing cues back no issuer (R26 c iv, R27 c)
-    text = notice + "\n\nThe office is open between nine in the morning and three in the afternoon."
-    names = named(text, Reply(("Harbour Valley Water Authority",), ()))
-    assert issuer_pairs(names) == [("Harbour Valley Water Authority", "issuer.issued-by")]
-    text = notice + "\n\nThe office lease is made between the Authority and its landlord."
-    names = named(text, Reply(("Harbour Valley Water Authority",), ()))
-    assert names.issuers == [] and proposed(names) == ["Harbour Valley Water Authority"]
+    # a sentence with "between ... and ..." is a between place, and a document with one passes no issuer gate:
+    # its issuing cues back no issuer (R26 c iv, R28 b restores f1cfe21's test): the cost on a notice that says
+    # "between"
+    for line in (
+        "The office is open between nine in the morning and three in the afternoon.",
+        "The office lease is made between the Authority and its landlord.",
+    ):
+        names = named(f"{notice}\n\n{line}", Reply(("Harbour Valley Water Authority",), ()))
+        assert names.issuers == [] and proposed(names) == ["Harbour Valley Water Authority"], line
 
 
 # --- R17 item 5: rules that no test failed without --------------------------------------------------------------
@@ -1485,8 +1490,10 @@ def test_a_role_definitions_name_is_not_an_issuer_by_its_letterhead():  # R18(f)
     assert [(p.text, p.reason) for p in names.proposed] == [("Acme Ltd", "a party of this contract")]
 
 
-def test_a_letterhead_issuer_that_is_not_a_party_of_the_contract_stays_backed():  # R18(f)
-    text = "Gamma plc\n\nThis Agreement is made between Acme Ltd and Beta Corp."
+def test_a_letterhead_issuer_that_is_not_a_party_of_the_contract_stays_backed():  # R18(f), R28(b)
+    # a between place and no formation sentence: R18(f) asks, and a document that makes parties would back no
+    # letterhead at all (R28 b)
+    text = "Gamma plc\n\nThe Agreement between Acme Ltd and Beta Corp is attached."
     names = named(text, Reply(("Gamma plc",), ("Acme Ltd",)))
     assert issuer_pairs(names) == [("Gamma plc", "issuer.letterhead")]
 
@@ -1650,13 +1657,9 @@ def test_the_rules_digest_follows_the_document_words_and_trade_markers(monkeypat
         (names_module, "DOCUMENT_WORDS", names_module.DOCUMENT_WORDS | {"zzz"}),
         (names_module, "TRADE_MARKERS", names_module.TRADE_MARKERS | {"zzz"}),
         (names_module, "_NAME_CUE", re.compile(r"(?:by|name):")),
-        (names_module, "FORMATION_CUES", (*names_module.FORMATION_CUES, "zzz")),
         (names_module, "LETTERHEAD_WORDS", names_module.LETTERHEAD_WORDS | {"zzz"}),
         (names_module, "_MARKER_LEFT", names_module._MARKER_LEFT + "<"),
         (names_module, "_MARKER_RIGHT", names_module._MARKER_RIGHT + ">"),
-        (names_module, "_LEADING_QUOTES", names_module._LEADING_QUOTES + "`"),
-        (names_module, "_THIS", re.compile(r"this")),
-        (names_module, "_LETTERS", re.compile(r"[a-z]+")),
     ):
         monkeypatch.setattr(module, attribute, value)
         assert rules_digest() != first, attribute
@@ -1754,10 +1757,10 @@ DEVELOPMENT = [
 TRADE_NAME_MARKERS = "dba d/b/a d.b.a. oba fka f/k/a aka a/k/a t/a".split()
 
 
-def test_the_trade_name_markers_are_the_specified_ones():  # R26(c)(ii)
+def test_the_trade_name_markers_are_the_specified_ones():  # R26(c)(ii); R28(c) adds more (see round 4)
     from ragnaroq.semantic import names as names_module
 
-    assert names_module.TRADE_MARKERS == frozenset(TRADE_NAME_MARKERS)
+    assert frozenset(TRADE_NAME_MARKERS) < names_module.TRADE_MARKERS
 
 
 def test_a_reply_name_that_starts_with_oba_is_dropped():  # R26(c)(ii)
@@ -1959,41 +1962,45 @@ CAR_PARK = [
     "The car park will be closed between 6 January and 28 February 2027 for resurfacing.",
     "Dated 2 December 2026",
 ]
+# R28(a) supersedes R27(c)'s definition: the formation cues made, entered into, executed, dated and "by and
+# between" are gone, a memorandum alone is no contract word, and a title is a formation sentence's start too.
 FORMATION = [
-    "This Agreement is made between Acme Ltd and Beta Corp.",  # "made" before "between"
-    "The parties entered into it on 1 May 2020 between Acme Ltd and Beta Corp.",
-    "The parties executed it on 1 May 2020 between Acme Ltd and Beta Corp.",
-    "Supply terms dated 1 May 2020 between Acme Ltd and Beta Corp.",
-    "Supply terms by and between Acme Ltd and Beta Corp.",
+    "This Agreement is made between Acme Ltd and Beta Corp.",  # "This" first and a contract word
     "THIS DEED OF LEASE IS MADE BETWEEN Acme Ltd and Beta Corp.",
-    "This Agreement is between Acme Ltd and Beta Corp.",  # "This" first and a document word before "between"
+    "This Agreement is between Acme Ltd and Beta Corp.",
     "this agreement is between Acme Ltd and Beta Corp.",
     "“This Licence” is between Acme Ltd and Beta Corp.",  # after a quote
     "1. This Contract is between Acme Ltd and Beta Corp.",  # a numbered list item
-    '(a) "This Memorandum" is between Acme Ltd and Beta Corp.',  # after an enumerator and a quote
+    '(a) "This Lease" is between Acme Ltd and Beta Corp.',  # after an enumerator and a quote
     "This deal, with its Schedules, is between Acme Ltd and Beta Corp.",  # a plural document word
+    "Supply Agreement dated 1 May 2020 between Acme Ltd and Beta Corp.",  # a title (R28 a ii)
+    "Agreement between Acme Ltd and Beta Corp.",  # a title of one document word
 ]
 NOT_FORMATION = [
     "The premium agreed between Acme Ltd and Beta Corp is due.",
     "Fees are shared between Acme Ltd and Beta Corp.",
     "This is between Acme Ltd and Beta Corp.",  # "This" with no document word before "between"
-    "Agreement between Acme Ltd and Beta Corp.",  # a document word with no "This" first
     "This fee is set between Acme Ltd and Beta Corp under the Agreement.",  # the document word after "between"
-    "Thistle Agreement is between Acme Ltd and Beta Corp.",  # "This" is a whole word
-    "Fees between Acme Ltd and Beta Corp were made public.",  # the cue comes after "between"
-    "Fees remade and redated between Acme Ltd and Beta Corp.",  # cues are whole words
+    "Thistle agreement is between Acme Ltd and Beta Corp.",  # "This" is a whole word; a lower-case title word
+    "Fees between Acme Ltd and Beta Corp were made public.",
+    "Fees remade and redated between Acme Ltd and Beta Corp.",
+    "The parties entered into it on 1 May 2020 between Acme Ltd and Beta Corp.",  # R27's cues are gone
+    "The parties executed it on 1 May 2020 between Acme Ltd and Beta Corp.",
+    "Supply terms dated 1 May 2020 between Acme Ltd and Beta Corp.",
+    "Supply terms by and between Acme Ltd and Beta Corp.",
+    '(a) "This Memorandum" is between Acme Ltd and Beta Corp.',  # a memorandum alone is no contract word
     "The office is open between nine and three, by and large.",
 ]
 
 
 @pytest.mark.parametrize("sentence", FORMATION)
-def test_a_formation_sentence_backs_its_parties(sentence):  # R27(c)
+def test_a_formation_sentence_backs_its_parties(sentence):  # R27(c), R28(a)
     names = named(f"{sentence}\n\n{FILL}", Reply((), ("Acme Ltd", "Beta Corp")))
     assert party_pairs(names) == [("Acme Ltd", "party.between"), ("Beta Corp", "party.between")]
 
 
 @pytest.mark.parametrize("sentence", NOT_FORMATION[:-1])
-def test_a_between_sentence_that_forms_no_contract_backs_no_party(sentence):  # R27(c)
+def test_a_between_sentence_that_forms_no_contract_backs_no_party(sentence):  # R27(c), R28(a)
     document = doc(f"{sentence}\n\n{FILL}")
     found = places(document)
     assert [p.kind for p in found if p.kind == "between"] == ["between"]  # the between place is unchanged
@@ -2016,26 +2023,27 @@ def test_a_letter_naming_the_parties_of_another_agreement_has_no_parties():  # R
 
 
 @pytest.mark.parametrize("sentence", NOT_FORMATION)
-def test_a_document_with_no_formation_sentence_and_no_role_definition_is_no_contract(sentence):  # R27(c)
+def test_a_document_with_a_between_place_and_no_formation_sentence(sentence):  # R27(c), R28(b)
     body = " ".join(["word"] * 40) + " end."
-    # an issuing cue backs an issuer (R26 c iv)
+    # it makes no parties: party.signature backs nothing
+    text = f"{sentence}\n\n{body}\n\nFor and on behalf of Gamma Bank plc\n\nDelta Inc\n\nBy: ____"
+    assert named(text, Reply((), ("Gamma Bank plc", "Delta Inc"))).parties == []
+    # its between place closes the issuer gate: no issuing cue and no signature line backs an issuer
     names = named(
         f"Notice\n\nThis notice is issued by Gamma Bank plc today. {sentence}", Reply(("Gamma Bank plc",), ())
     )
-    assert issuer_pairs(names) == [("Gamma Bank plc", "issuer.issued-by")]
-    # issuer.signature backs a name on its own line
+    assert names.issuers == [] and proposed(names) == ["Gamma Bank plc"]
     names = named(f"{sentence}\n\n{body}\n\nSincerely\n\nGamma Bank plc", Reply(("Gamma Bank plc",), ()))
-    assert issuer_pairs(names) == [("Gamma Bank plc", "issuer.signature")]
-    # party.signature backs nothing
-    text = f"{sentence}\n\n{body}\n\nFor and on behalf of Gamma Bank plc\n\nDelta Inc\n\nBy: ____"
-    assert named(text, Reply((), ("Gamma Bank plc", "Delta Inc"))).parties == []
-    # a party the reply gives is still an issuer by its letterhead (R18 f asks only in a contract)
-    names = named(f"Acme Ltd\n\n{body}\n\n{sentence}", Reply(("Acme Ltd",), ("Acme Ltd",)))
+    assert names.issuers == []
+    # its letterhead backs an issuer, unless the reply gives the name as a party too (R18 f)
+    names = named(f"Acme Ltd\n\n{body}\n\n{sentence}", Reply(("Acme Ltd",), ()))
     assert issuer_pairs(names) == [("Acme Ltd", "issuer.letterhead")]
+    names = named(f"Acme Ltd\n\n{body}\n\n{sentence}", Reply(("Acme Ltd",), ("Acme Ltd",)))
+    assert names.issuers == [] and names.proposed[0].reason == "a party of this contract"
 
 
 @pytest.mark.parametrize("sentence", FORMATION[:1] + ['Acme Ltd (the "Seller") sells. The fee is due.'])
-def test_a_formation_sentence_or_a_role_definition_makes_a_contract(sentence):  # R27(c)
+def test_a_formation_sentence_or_a_role_definition_closes_the_issuer_gate(sentence):  # R27(c), R28(b)
     body = " ".join(["word"] * 40) + " end."
     names = named(
         f"Notice\n\nThis notice is issued by Gamma Bank plc today. {sentence}", Reply(("Gamma Bank plc",), ())
@@ -2045,14 +2053,17 @@ def test_a_formation_sentence_or_a_role_definition_makes_a_contract(sentence):  
     assert names.issuers == []
     text = f"{sentence}\n\n{body}\n\nFor and on behalf of Gamma Bank plc\n\nDelta Inc\n\nBy: ____"
     pairs = party_pairs(named(text, Reply((), ("Gamma Bank plc", "Delta Inc"))))
-    assert pairs == [("Gamma Bank plc", "party.signature"), ("Delta Inc", "party.signature")]
+    # only a formation sentence makes parties (R28 b)
+    backed = [("Gamma Bank plc", "party.signature"), ("Delta Inc", "party.signature")]
+    assert pairs == (backed if sentence in FORMATION else [])
     names = named(f"Gamma Bank plc\n\n{body}\n\n{sentence}", Reply(("Gamma Bank plc",), ("Gamma Bank plc",)))
     assert names.issuers == [] and names.proposed[0].reason == "a party of this contract"
 
 
-def test_a_notice_whose_between_sentence_gives_dates_keeps_its_issuer():  # R27(c)
+def test_a_notice_whose_between_sentence_gives_dates_backs_no_issuer_by_its_cue():  # R27(c), R28(b)
+    # R27(c) backed it; R28(b) restores f1cfe21's issuer gate: a between place closes it
     names = named("\n\n".join(CAR_PARK), Reply(("Ashworth District Council",), ()))
-    assert issuer_pairs(names) == [("Ashworth District Council", "issuer.issued-by")]
+    assert names.issuers == [] and proposed(names) == ["Ashworth District Council"]
 
 
 # R27(d): the rest of a letterhead line holds no lower-case word but links and contact words. Round 2's skeptic's
@@ -2133,18 +2144,19 @@ def test_a_letterhead_line_that_ends_in_a_comma_is_a_letterhead():  # R27(d), su
     assert issuer_pairs(names) == [("Fenwick and Marsh Ltd", "issuer.letterhead")]
 
 
-def test_the_formation_cues_and_letterhead_words_are_the_specified_ones():  # R27(c), R27(d)
+def test_the_letterhead_words_are_the_specified_ones():  # R27(d), R28(d); R27(c)'s cues are gone (R28 a)
     from ragnaroq.semantic import names as names_module
 
-    assert names_module.FORMATION_CUES == ("made", "entered into", "executed", "dated")
+    assert not hasattr(names_module, "FORMATION_CUES")
     assert names_module.LETTERHEAD_WORDS == frozenset(
         "of the for and at in on tel fax email phone mobile web www".split()
     )
+    assert names_module.LETTERHEAD_LINKS == frozenset("of the for and at in on".split())
 
 
-def test_a_sentence_that_is_no_between_sentence_is_no_formation_sentence():  # R27(c)
-    # "This", a document word and "between", but no "and" after it, no "by and between" and no made form
-    text = "Notice\n\nThis notice is issued by Gamma Bank plc, effective between 1 May."
+def test_a_sentence_that_is_no_between_sentence_is_no_formation_sentence():  # R27(c), R28(a)
+    # "This", a contract word and "between", but no "and" after it, no "by and between" and no made form
+    text = "Notice\n\nThis Agreement is issued by Gamma Bank plc, effective between 1 May."
     names = named(text, Reply(("Gamma Bank plc",), ()))
     assert issuer_pairs(names) == [("Gamma Bank plc", "issuer.issued-by")]
 
@@ -2161,3 +2173,665 @@ def test_a_formation_sentence_the_between_place_has_no_room_for_still_makes_a_co
     names = name_document(document, found, Reply(("Gamma Bank plc",), ("Acme Ltd", "Beta Corp")), model="m")
     assert names.issuers == [] and proposed(names) == ["Gamma Bank plc"]
     assert party_pairs(names) == [("Acme Ltd", "party.between"), ("Beta Corp", "party.between")]
+
+
+# --- Task 15, tuning round 4 (R28) ------------------------------------------------------------------------------
+
+CONTRACT_WORDS = """agreement contract licence license lease deed amendment addendum schedule exhibit annex appendix
+    terms conditions statement""".split()
+
+
+def is_formation(sentence):
+    """The sentence, alone in a document, makes its two parties parties (party.between backs them)."""
+    names = named(f"{sentence}\n\n{FILL}", Reply((), ("Acme Ltd", "Beta Corp")))
+    pairs = party_pairs(names)
+    assert pairs in ([], [("Acme Ltd", "party.between"), ("Beta Corp", "party.between")]), (sentence, pairs)
+    return pairs != []
+
+
+def test_the_contract_words_are_the_specified_ones():  # R28(a)
+    from ragnaroq.semantic import names as names_module
+
+    assert names_module.CONTRACT_WORDS == frozenset(CONTRACT_WORDS)
+    assert names_module.CONTRACT_WORDS < names_module.DOCUMENT_WORDS
+
+
+# R28(a)(i): "This" first, and the first document word after it a contract word before the last "between"
+@pytest.mark.parametrize("word", CONTRACT_WORDS)
+def test_this_and_a_contract_word_make_a_formation_sentence(word):  # R28(a)(i)
+    assert is_formation(f"This {word.title()} is made between Acme Ltd and Beta Corp.")
+    assert is_formation(f"THIS SUPPLY {word.upper()} IS ENTERED INTO BETWEEN Acme Ltd and Beta Corp.")
+    assert is_formation(f"this {word} is between Acme Ltd and Beta Corp.")
+
+
+@pytest.mark.parametrize("word", sorted(set(DOCUMENT_TYPE_WORDS) - set(CONTRACT_WORDS)))
+def test_a_first_document_word_that_is_no_contract_word_makes_no_formation_sentence(word):  # R28(a)
+    # the first document word decides: a contract word after it does not count
+    assert not is_formation(f"This {word} concerns the Supply Agreement between Acme Ltd and Beta Corp.")
+    assert not is_formation(f"{word.title()} of the Supply Agreement between Acme Ltd and Beta Corp.")
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "This Memorandum of Understanding is made between Acme Ltd and Beta Corp.",
+        "This Memorandum of Agreement is made between Acme Ltd and Beta Corp.",
+        "MEMORANDUM OF UNDERSTANDING between Acme Ltd and Beta Corp.",
+        "This Letter Agreement is made between Acme Ltd and Beta Corp.",
+        "LETTER AGREEMENT between Acme Ltd and Beta Corp.",
+    ],
+)
+def test_a_memorandum_of_understanding_or_agreement_and_a_letter_agreement_are_contract_words(sentence):
+    assert is_formation(sentence)  # R28(a)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        # round 3's skeptic's memo
+        "This memorandum summarises the Supply Agreement dated 1 May 2020 between Acme Ltd and Beta Corp, which "
+        "our subsidiary took over in June.",
+        "This Memorandum of Law sets out the dispute between Acme Ltd and Beta Corp.",
+        "This memorandum sets out the terms of agreement between Acme Ltd and Beta Corp.",  # not directly after
+        "This letter confirms the agreement between Acme Ltd and Beta Corp.",
+        "This Letter of Intent records the talks between Acme Ltd and Beta Corp.",
+        "This letter records our agreement between Acme Ltd and Beta Corp.",  # not directly after
+    ],
+)
+def test_a_memorandum_or_a_letter_otherwise_is_no_contract_word(sentence):  # R28(a)
+    assert not is_formation(sentence)
+
+
+def test_this_must_be_the_first_word():  # R28(a)(i), R28(f): the start anchor of "This"
+    assert not is_formation("Fees under this Agreement are shared between Acme Ltd and Beta Corp.")
+    assert not is_formation("Fees payable under this agreement are shared between Acme Ltd and Beta Corp.")
+    assert not is_formation("Thistle agreement is between Acme Ltd and Beta Corp.")  # "This" is a whole word
+
+
+def test_the_first_document_word_must_stand_before_the_last_between():  # R28(a)
+    # after the first "between" but before the last
+    assert is_formation(
+        "This, as agreed between the parties, is the Supply Agreement between Acme Ltd and Beta Corp."
+    )
+    # after the last
+    assert not is_formation("This fee is set between Acme Ltd and Beta Corp under the Agreement.")
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Supply Agreement dated 1 May 2020 between Acme Ltd and Beta Corp.",
+        "AGREEMENT made as of 1 May 2020 between Acme Ltd and Beta Corp.",
+        "Heads of Terms between Acme Ltd and Beta Corp.",  # the links of, to, and, for, the
+        "Right to Use Agreement between Acme Ltd and Beta Corp.",
+        "Purchase and Sale Agreement between Acme Ltd and Beta Corp.",
+        "Option for Purchase Agreement between Acme Ltd and Beta Corp.",
+        "Sale of the Business Agreement between Acme Ltd and Beta Corp.",
+        "Sale & Purchase Agreement between Acme Ltd and Beta Corp.",  # "&" has no letter: it is skipped
+        "2026 Supply Agreement between Acme Ltd and Beta Corp.",  # a digit
+        "Agreement between Acme Ltd and Beta Corp.",  # the document word first
+        "These Terms and Conditions are made between Acme Ltd and Beta Corp.",
+    ],
+)
+def test_a_title_and_a_contract_word_make_a_formation_sentence(sentence):  # R28(a)(ii)
+    assert is_formation(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "The Supply Agreement between Acme Ltd and Beta Corp is amended.",  # an article first
+        "A Supply Agreement between Acme Ltd and Beta Corp is attached.",
+        "An Agreement between Acme Ltd and Beta Corp is attached.",
+        "THE SUPPLY AGREEMENT BETWEEN Acme Ltd and Beta Corp IS AMENDED.",  # in any case
+        "Fees agreed under the Agreement between Acme Ltd and Beta Corp are due.",  # a lower-case word
+        "Any agreement between Acme Ltd and Beta Corp must be in writing.",  # the document word in lower case
+        "Supply terms between Acme Ltd and Beta Corp.",
+        "Reference is hereby made to that certain Supply Agreement between Acme Ltd and Beta Corp.",
+        "The parties entered into it on 1 May 2020 between Acme Ltd and Beta Corp.",  # R27's cues are no more
+        "The parties executed it on 1 May 2020 between Acme Ltd and Beta Corp.",
+        "Goods made between Acme Ltd and Beta Corp are covered.",
+        "Fees were set by and between Acme Ltd and Beta Corp.",
+        "Supply terms dated 1 May 2020 between Acme Ltd and Beta Corp.",
+    ],
+)
+def test_a_sentence_with_no_title_and_no_this_makes_no_formation_sentence(sentence):  # R28(a)(ii)
+    assert not is_formation(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "1. This Contract is between Acme Ltd and Beta Corp.",
+        "1. this agreement is between Acme Ltd and Beta Corp.",  # the enumerator is skipped, not a title word
+        "(a) This Lease is between Acme Ltd and Beta Corp.",
+        '(a) "This Lease" is between Acme Ltd and Beta Corp.',  # an enumerator and an opening quote
+        "“This Licence” is between Acme Ltd and Beta Corp.",
+        "(iv) Supply Agreement between Acme Ltd and Beta Corp.",
+        "This deal, with its Schedules, is between Acme Ltd and Beta Corp.",  # a final "s"
+    ],
+)
+def test_an_enumerator_opening_quotes_and_a_plural_are_allowed(sentence):  # R28(a)
+    assert is_formation(sentence)
+
+
+# R28(a): round 3's skeptic's documents, each a between sentence that describes an agreement between others. The
+# replies are qwen3-1.7b's, recorded with the stage's model input; at 91afee0 party.between backed each.
+SKEPTIC_NOT_FORMATION = [
+    (
+        [
+            "DEPARTMENT OF JUSTICE",
+            "Notice of Lodging of Proposed Settlement Agreement Under the Comprehensive Environmental Response, "
+            "Compensation, and Liability Act",
+            "Notice is hereby given that on October 28, 2026, the Department of Justice lodged a proposed "
+            "Settlement Agreement, dated October 27, 2026, between the United States and Riverbend Chemical "
+            "Corporation with the United States Bankruptcy Court for the District of Delaware.",
+            "The Settlement Agreement resolves the claims of the United States against Riverbend Chemical "
+            "Corporation for response costs at the Mill Creek Superfund Site.",
+            "Susan M. Akers,",
+        ],
+        ("United States", "Riverbend Chemical Corporation"),
+    ),
+    (
+        [
+            "DEPARTMENT OF ENERGY",
+            "Federal Energy Regulatory Commission",
+            "Ridgeline Pipeline, LLC; Notice of Filing",
+            "Take notice that on October 30, 2026, Ridgeline Pipeline, LLC submitted an executed Firm "
+            "Transportation Service Agreement between Ridgeline Pipeline, LLC and Calloway Energy Marketing, Inc. "
+            "for filing as a non-conforming agreement.",
+            "Debbie-Anne A. Reese,",
+        ],
+        ("Ridgeline Pipeline, LLC", "Calloway Energy Marketing, Inc."),
+    ),
+    (
+        [
+            "DEPARTMENT OF JUSTICE",
+            "Notice of Lodging of Proposed Consent Decree Under the Clean Air Act",
+            "The proposed Consent Decree, entered into between the United States and Delta Metals Corp., requires "
+            "the company to install pollution controls at its Toledo smelter.",
+            "Jeffrey Sands,",
+        ],
+        ("United States", "Delta Metals Corp."),
+    ),
+    (
+        [
+            "Part III - Administrative, Procedural, and Miscellaneous",
+            "Rev. Proc. 2026-31",
+            "SECTION 1. PURPOSE",
+            "This revenue procedure provides the form of closing agreement entered into between the Internal "
+            "Revenue Service and a sponsor of a pre-approved plan.",
+            "SECTION 2. EFFECTIVE DATE",
+        ],
+        ("Internal Revenue Service",),
+    ),
+    (
+        [
+            "MEMORANDUM",
+            "To: Board of Directors",
+            "From: Group Legal, Halden Group plc",
+            "This memorandum summarises the Supply Agreement dated 1 May 2020 between Acme Components Ltd and "
+            "Beta Logistics GmbH, which our subsidiary took over in June.",
+            "We recommend that the Board approves the renewal at its November meeting.",
+        ],
+        ("Acme Components Ltd", "Beta Logistics GmbH"),
+    ),
+    (
+        [
+            "MEMORANDUM",
+            "TO: Executive Committee",
+            "FROM: Treasury Department, Lakeside Holdings Inc.",
+            "We have reviewed the credit agreement made between Lakeside Holdings Inc. and First Harbor Bank, N.A. "
+            "on June 1, 2023.",
+            "We recommend extending the facility by two years.",
+        ],
+        ("First Harbor Bank, N.A.",),
+    ),
+    (
+        [
+            "Harrow & Finch Solicitors LLP",
+            "Dear Ms Patel,",
+            "We act for Mill Lane Estates Limited, the landlord under the lease made between Mill Lane Estates "
+            "Limited and Patel Foods Ltd dated 1 May 2019.",
+            "Yours sincerely,",
+        ],
+        ("Mill Lane Estates Limited", "Patel Foods Ltd"),
+    ),
+]
+
+
+@pytest.mark.parametrize("lines, parties", SKEPTIC_NOT_FORMATION)
+def test_a_notice_memo_or_letter_about_an_agreement_between_others_makes_no_parties(lines, parties):  # R28(a)
+    names = named("\n\n".join(lines), Reply((), parties))
+    assert names.parties == [] and proposed(names) == list(parties)
+
+
+# R28(b): two contract tests. The party test: a formation sentence in a between or issued-by place.
+FR_DEFINED = [
+    "SECURITIES AND EXCHANGE COMMISSION",
+    "[Release No. IC-35512; File No. 812-15601]",
+    'Acme Advisers LLC (the "Adviser") and Beta Fund Trust (the "Trust") filed an application for an order '
+    "under section 6(c) of the Act.",
+    "For the Commission, by the Division of Investment Management, under delegated authority.",
+    "For and on behalf of Acme Advisers LLC",
+    "By: ____",
+]
+
+
+def test_a_role_definition_alone_makes_no_parties():  # R28(b)
+    # a Federal Register notice defines short names: party.definition and party.signature back nothing
+    names = named("\n\n".join(FR_DEFINED), Reply((), ("Acme Advisers LLC", "Beta Fund Trust")))
+    assert names.parties == [] and proposed(names) == ["Acme Advisers LLC", "Beta Fund Trust"]
+    # with a formation sentence, both back again
+    text = "\n\n".join(["This Agreement is made between Gamma plc and Delta Inc.", *FR_DEFINED])
+    names = named(text, Reply((), ("Acme Advisers LLC", "Beta Fund Trust")))
+    assert party_pairs(names) == [
+        ("Acme Advisers LLC", "party.definition"),
+        ("Beta Fund Trust", "party.definition"),
+    ]
+
+
+def test_party_signature_backs_only_in_a_document_with_a_formation_sentence():  # R28(b)
+    tail = "\n\nFor and on behalf of Gamma Bank plc\n\nDelta Inc\n\nBy: ____"
+    body = " ".join(["word"] * 40) + " end."
+    for head in (
+        'Acme Ltd (the "Seller") sells. The fee is due.',  # a role definition
+        "The office is open between nine and three.",  # a between place
+    ):
+        names = named(f"{head}\n\n{body}{tail}", Reply((), ("Gamma Bank plc", "Delta Inc")))
+        assert names.parties == [], head
+    names = named(f"{FORMATION[0]}\n\n{body}{tail}", Reply((), ("Gamma Bank plc", "Delta Inc")))
+    assert party_pairs(names) == [("Gamma Bank plc", "party.signature"), ("Delta Inc", "party.signature")]
+
+
+def test_a_formation_sentence_read_only_as_a_definition_makes_no_parties():  # R28(b)
+    # the between place holds three sentences; the fourth, a formation sentence, is read only as a definition
+    dates = "\n\n".join(f"Office {i} is open between nine and three." for i in range(3))
+    text = f'{dates}\n\nThis Agreement is made between Acme Ltd ("Seller") and Beta Corp ("Buyer").'
+    document = doc(text)
+    found = places(document)
+    assert [len(p.passages) for p in found if p.kind == "between"] == [3]
+    assert not any("This Agreement" in p.text for p in found if p.kind in ("between", "issued-by"))
+    names = name_document(document, found, Reply((), ("Acme Ltd", "Beta Corp")), model="m")
+    assert names.parties == [] and proposed(names) == ["Acme Ltd", "Beta Corp"]
+
+
+def test_party_between_backs_only_in_the_formation_sentence_a_between_or_issued_by_place_holds():  # R28(b)
+    # the document makes parties by its first sentence; a later formation sentence, which the full between place
+    # does not hold, is read only as a definition: only the definition's own name is backed there
+    dates = "\n\n".join(f"Office {i} is open between nine and three." for i in range(2))
+    text = f'{FORMS}\n\n{dates}\n\nThis Lease is made between Acme Ltd ("Landlord") and Beta Corp.'
+    names = named(text, Reply((), ("Acme Ltd", "Beta Corp")))
+    assert party_pairs(names) == [("Acme Ltd", "party.definition")] and proposed(names) == ["Beta Corp"]
+
+
+def test_a_formation_sentence_only_an_issued_by_place_holds_closes_the_issuer_gate():  # R28(b)
+    # page 6 is past the first fifth and past page 3: no between place, no role definition
+    from test_places import paged
+
+    sentence = "This Agreement is made between Acme Ltd and Beta Corp, and is issued by Gamma Bank plc."
+    document = paged(*[("native", "f" * 100)] * 5, ("native", sentence))
+    found = places(document)
+    assert sorted(p.kind for p in found) == ["issued-by", "opening", "signature"]
+    names = name_document(document, found, Reply(("Gamma Bank plc",), ("Acme Ltd", "Beta Corp")), model="m")
+    assert names.issuers == [] and proposed(names) == ["Gamma Bank plc"]
+    assert party_pairs(names) == [("Acme Ltd", "party.between"), ("Beta Corp", "party.between")]
+    other = sentence.replace("This Agreement is made", "Fees are shared")  # no formation sentence
+    document = paged(*[("native", "f" * 100)] * 5, ("native", other))
+    names = name_document(document, places(document), Reply(("Gamma Bank plc",), ()), model="m")
+    assert issuer_pairs(names) == [("Gamma Bank plc", "issuer.issued-by")]
+
+
+# R28(b): the issuer gate: no between place, no role definition and no formation sentence
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "The office is open between nine and three.",  # a between place (f1cfe21's test restored)
+        'Acme Ltd (the "Seller") sells. The fee is due.',  # a role definition
+        FORMATION[0],  # a formation sentence
+    ],
+)
+def test_an_issuing_cue_and_issuer_signature_back_only_outside_the_issuer_gate(sentence):  # R28(b)
+    body = " ".join(["word"] * 40) + " end."
+    names = named(
+        f"Notice\n\nThis notice is issued by Gamma Bank plc today. {sentence}", Reply(("Gamma Bank plc",), ())
+    )
+    assert names.issuers == [] and proposed(names) == ["Gamma Bank plc"], sentence
+    names = named(f"{sentence}\n\n{body}\n\nSincerely\n\nGamma Bank plc", Reply(("Gamma Bank plc",), ()))
+    assert names.issuers == [], sentence
+    # without the sentence both back
+    names = named("Notice\n\nThis notice is issued by Gamma Bank plc today.", Reply(("Gamma Bank plc",), ()))
+    assert issuer_pairs(names) == [("Gamma Bank plc", "issuer.issued-by")]
+    names = named(f"Notice\n\n{body}\n\nSincerely\n\nGamma Bank plc", Reply(("Gamma Bank plc",), ()))
+    assert issuer_pairs(names) == [("Gamma Bank plc", "issuer.signature")]
+
+
+# round 3's skeptic's amendments and variation: a between sentence that is no formation sentence, and replies that
+# give a party as the issuer (qwen3-0.6b for the first two, qwen3-1.7b for the third)
+AMEND_CLAUSES = "\n\n".join(
+    f"{i}. Section {i} of the Agreement is amended as set out in Schedule {i} to this Amendment."
+    for i in range(12)
+)
+AMENDMENT_UK = [
+    "AMENDMENT AGREEMENT",
+    "Amendment to the distribution agreement between Kestrel Tools plc and Hollis Brothers Limited",
+    AMEND_CLAUSES,
+    "Signed for and on behalf of Kestrel Tools plc",
+    "Director",
+    "Signed for and on behalf of Hollis Brothers Limited",
+    "Director",
+]
+VARIATION = [
+    "DEED OF VARIATION",
+    "Variation of the distribution agreement between Kestrel Tools plc and Hollis Brothers Limited of 2 March "
+    "2019.",
+    AMEND_CLAUSES,
+    "Executed as a deed by Kestrel Tools plc acting by a director in the presence of a witness:",
+    "Signed for and on behalf of Kestrel Tools plc",
+    "Director",
+    "Signed for and on behalf of Hollis Brothers Limited",
+    "Director",
+]
+AMENDMENT_CAPS = [
+    "Exhibit 10.4",
+    "AMENDMENT NO. 2 TO LICENSE AGREEMENT",
+    "The License Agreement between ACME SOFTWARE INC. and BETA RETAIL LLC, effective May 1, 2018, is hereby "
+    "amended as follows:",
+    AMEND_CLAUSES,
+    "IN WITNESS WHEREOF, the parties have signed this Amendment No. 2 on June 30, 2021.",
+    "ACME SOFTWARE INC.",
+    "By: /s/ Laura Chen",
+    "Name: Laura Chen",
+    "BETA RETAIL LLC",
+    "By: /s/ Mark Ortiz",
+    "Name: Mark Ortiz",
+]
+
+
+@pytest.mark.parametrize(
+    "lines, issuers",
+    [
+        (VARIATION, ("Kestrel Tools plc", "Hollis Brothers Limited")),
+        (AMENDMENT_CAPS, ("ACME SOFTWARE INC.", "BETA RETAIL LLC")),
+    ],
+)
+def test_an_amendment_whose_between_sentence_forms_nothing_has_no_issuer(lines, issuers):  # R28(b)
+    names = named("\n\n".join(lines), Reply(issuers, ()))
+    assert names.issuers == [] and proposed(names) == list(issuers)
+
+
+def test_an_amendment_whose_title_is_a_formation_sentence_has_parties_and_no_issuer():  # R28(a), R28(b)
+    parties = ("Kestrel Tools plc", "Hollis Brothers Limited")
+    names = named("\n\n".join(AMENDMENT_UK), Reply(parties, parties))
+    assert names.issuers == []
+    assert party_pairs(names) == [(p, "party.between") for p in parties]
+
+
+def test_a_letterhead_backs_no_issuer_in_a_document_that_makes_parties():  # R28(b)
+    # round 3's skeptic's contract on a party's letterhead: qwen3-0.6b gave the letterhead name as the issuer only
+    lines = [
+        "ORBIT LABS INC.",
+        "1200 Harbor Way, Seattle, WA 98101",
+        "SUPPLY AGREEMENT",
+        'This Supply Agreement (the "Agreement") is made as of March 1, 2021 by and between Orbit Labs Inc., a '
+        'Delaware corporation ("Orbit"), and Nimbus Devices LLC, a Texas limited liability company ("Nimbus").',
+    ]
+    names = named("\n\n".join(lines), Reply(("ORBIT LABS INC.",), ("Nimbus Devices LLC",)))
+    assert names.issuers == [] and proposed(names) == ["ORBIT LABS INC."]
+    assert names.proposed[0].reason == "no rule backs issuer: the name stands at the start of its passage"
+    assert party_pairs(names) == [("Nimbus Devices LLC", "party.between")]
+    # a document with a between place but no formation sentence keeps its letterhead
+    names = named(
+        "ACME HOLDINGS\n\nThe office is open between nine and three.", Reply(("ACME HOLDINGS",), ())
+    )
+    assert issuer_pairs(names) == [("ACME HOLDINGS", "issuer.letterhead")]
+
+
+def test_a_party_on_the_letterhead_of_a_document_with_a_between_place_is_no_issuer():  # R18(f) under R28(b)
+    # round 3's skeptic's short amendment: its signature lines are in the opening, and qwen3-1.7b gave each party as
+    # an issuer too; the between sentence forms nothing, but the document has a between place
+    lines = [
+        "Exhibit 10.4",
+        "AMENDMENT NO. 2 TO LICENSE AGREEMENT",
+        "The License Agreement between Acme Software Inc. and Beta Retail LLC, effective May 1, 2018, is hereby "
+        "amended as follows:",
+        "1. Section 4.2 of the License Agreement is deleted and replaced with: Licensee shall pay a royalty of five "
+        "percent of net sales.",
+        "2. All other terms of the License Agreement remain in full force and effect.",
+        "IN WITNESS WHEREOF, the parties have signed this Amendment No. 2 on June 30, 2021.",
+        "ACME SOFTWARE INC.",
+        "By: /s/ Laura Chen",
+        "BETA RETAIL LLC",
+        "By: /s/ Mark Ortiz",
+    ]
+    reply = ("ACME SOFTWARE INC.", "BETA RETAIL LLC")
+    names = named("\n\n".join(lines), Reply(reply, reply))
+    assert names.issuers == [] and names.parties == []
+    assert [(p.role, p.text, p.reason) for p in names.proposed if p.role == "issuer"] == [
+        ("issuer", name, "a party of this contract") for name in reply
+    ]
+
+
+# R28(c): trade and former names
+NEW_TRADE_MARKERS = "n/k/a nka a.k.a. f.k.a. n.k.a. o.b.a. formerly".split()
+TRADE_PHRASES = ["known as", "doing business as", "trading as", "operating as"]
+
+
+def test_the_trade_markers_and_phrases_are_the_specified_ones():  # R28(c)
+    from ragnaroq.semantic import names as names_module
+
+    assert names_module.TRADE_MARKERS == frozenset(TRADE_NAME_MARKERS + NEW_TRADE_MARKERS)
+    assert names_module.TRADE_PHRASES == tuple(TRADE_PHRASES)
+
+
+def marked_out(name):
+    """`name` is backed by nothing: as a party of a contract, an issuer after a cue and a letterhead."""
+    for text, reply in (
+        (f"This Agreement is made between {name}, and Gamma plc.", Reply((), (name,))),
+        (f"Notice\n\nThis notice is issued by {name} today.", Reply((name,), ())),
+        (headed(name), Reply((name,), ())),
+    ):
+        if not nothing(named(text, reply)):
+            return False
+    return True
+
+
+@pytest.mark.parametrize("marker", NEW_TRADE_MARKERS + [m.upper() for m in NEW_TRADE_MARKERS] + ["Formerly"])
+def test_each_new_trade_or_former_name_marker_drops_a_name(marker):  # R28(c)
+    assert marked_out(f"Harbor Point Capital LLC {marker} Harbor Point Partners LLC")
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    TRADE_PHRASES
+    + [p.upper() for p in TRADE_PHRASES]
+    + ["also known as", "Trading As", "doing  business as"],
+)
+def test_a_name_holding_a_trade_name_phrase_is_dropped(phrase):  # R28(c)
+    assert marked_out(f"Hollis Brothers Limited {phrase} Hollis Hardware")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Well Known Assets Ltd", "Trading Ashford Ltd", "Operating Associates Ltd", "Doing Business Ascot Ltd"],
+)
+def test_a_trade_name_phrase_must_be_whole_words(name):  # R28(c)
+    text = f"Notice\n\nThis notice is issued by {name} today."
+    assert issuer_pairs(named(text, Reply((name,), ()))) == [(name, "issuer.issued-by")]
+
+
+# round 3's skeptic's contracts, whose replies glued a party's two names (qwen3-0.6b and qwen3-1.7b)
+NKA = (
+    "This Services Agreement is entered into by and between Harbor Point Capital LLC n/k/a Harbor Point Partners LLC "
+    '("Client") and Ledgerline Advisors Inc. ("Advisor").'
+)
+NKA2 = (
+    "THIS CONSULTING AGREEMENT is made and entered into as of July 1, 2019, by and between Pinnacle Bancorp, Inc. "
+    'n/k/a Pinnacle Financial Group, Inc., a Georgia corporation (the "Company"), and Alder Advisory LLC '
+    '("Consultant").'
+)
+
+
+@pytest.mark.parametrize(
+    "sentence, glued, other",
+    [
+        (NKA, "Harbor Point Capital LLC n/k/a Harbor Point Partners LLC", "Ledgerline Advisors Inc."),
+        (NKA2, "Pinnacle Bancorp, Inc. n/k/a Pinnacle Financial Group, Inc.", "Alder Advisory LLC"),
+    ],
+)
+def test_a_reply_that_glues_a_party_and_its_new_name_is_dropped(sentence, glued, other):  # R28(c)
+    names = named(f"{sentence}\n\n{FILL}", Reply((), (glued, other)))
+    assert backed_parties(names) == [other] and glued not in proposed(names)
+
+
+# R28(f): the marker's left and right characters, each on its own
+@pytest.mark.parametrize("left", list("([{\"'“‘"))
+def test_a_marker_after_an_opening_bracket_or_quote_is_a_marker(left):  # R28(f)
+    from ragnaroq.semantic.names import _trade_marked
+
+    assert _trade_marked(f"Acme Holdings {left}dba Beta Shops")
+    assert not _trade_marked(f"Acme Holdings {left}dbase Beta Shops")
+
+
+@pytest.mark.parametrize("right", list(")]}\"'”’,;:."))
+def test_a_marker_before_a_closing_bracket_quote_or_stop_is_a_marker(right):  # R28(f)
+    from ragnaroq.semantic.names import _trade_marked
+
+    assert _trade_marked(f"Acme Holdings dba{right} Beta Shops")
+    assert not _trade_marked(f"Acme Holdings dbas{right} Beta Shops")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        'Acme Holdings "dba Beta Shops" Ltd',
+        "Acme Holdings [fka Beta Shops] Ltd",
+        "Acme Holdings {aka Beta Shops} Ltd",
+        "Acme Holdings (Beta Shops dba) Ltd",
+        "Acme Holdings fka, Beta Shops Ltd",
+        "Acme Holdings aka; Beta Shops Ltd",
+    ],
+)
+def test_a_name_with_a_bracketed_or_quoted_marker_is_dropped(name):  # R28(f)
+    text = f"Notice\n\nThis notice is issued by {name} today."
+    assert nothing(named(text, Reply((name,), ())))
+
+
+# R28(f): _bare_word strips both ends
+def test_a_bare_word_strips_what_is_not_a_letter_or_digit_at_either_end():  # R28(f)
+    from ragnaroq.semantic.names import _bare_word
+
+    assert _bare_word("(formerly") == "formerly"
+    assert _bare_word("liquidation)") == "liquidation"
+    assert _bare_word("“This") == "This"
+    assert _bare_word("e-mail:") == "e-mail"
+    assert _bare_word("&") == ""
+
+
+@pytest.mark.parametrize(
+    "line", ["Acme Ltd (in liquidation)", "Acme Ltd, Leeds, registered:", "Acme Ltd [members]"]
+)
+def test_a_lower_case_word_with_a_closing_mark_refuses_a_letterhead(line):  # R27(d), R28(f)
+    names = named(headed(line), Reply(("Acme Ltd",), ()))
+    assert names.issuers == [] and proposed(names) == ["Acme Ltd"], line
+
+
+# R28(d): a letterhead line whose rest ends in a link runs on into the next line
+@pytest.mark.parametrize(
+    "line, name",
+    [
+        ("Government of Canada and the", "Government of Canada"),
+        ("Acme Ltd, Unit 4 of", "Acme Ltd"),
+        ("Acme Ltd, for", "Acme Ltd"),
+        ("Acme Ltd and", "Acme Ltd"),
+        ("Acme Ltd, 12 High Street at", "Acme Ltd"),
+        ("Acme Ltd, Leeds in", "Acme Ltd"),
+        ("Acme Ltd on", "Acme Ltd"),
+        ("Acme Ltd, Smith &", "Acme Ltd"),
+        ("ACME LTD AND THE", "ACME LTD"),  # in any case
+        ("Acme Ltd, of,", "Acme Ltd"),  # a closing mark is no word
+    ],
+)
+def test_a_letterhead_line_whose_rest_ends_in_a_link_backs_no_issuer(line, name):  # R28(d)
+    lines = [line, "Government of the United States" if name.startswith("Government") else "Beta Corp"]
+    names = named("\n\n".join([*lines, BODY, FILL]), Reply((name,), ()))
+    assert names.issuers == [] and proposed(names) == [name], line
+
+
+def test_a_link_inside_the_rest_of_a_letterhead_line_keeps_it():  # R28(d)
+    for line in (
+        "Acme Ltd, Unit 4 of the Old Mill, in Leeds",
+        "Acme Ltd at 12 High Street and on Market Square",
+    ):
+        assert issuer_pairs(named(headed(line), Reply(("Acme Ltd",), ()))) == [
+            ("Acme Ltd", "issuer.letterhead")
+        ]
+
+
+# R28(e): a staggered two-column signature. Round 2's skeptic's distribution agreement and round 3's.
+@pytest.mark.parametrize(
+    "lines, glued",
+    [
+        (
+            [
+                "AURORA FOODS GROUP CASCADIA TRADING PARTNERS",
+                "By: /s/ Anne Lund",
+                "By: /s/ Mark Holt",
+                "Name: Anne Lund Name: Mark Holt",
+            ],
+            "AURORA FOODS GROUP CASCADIA TRADING PARTNERS",
+        ),
+        (
+            [
+                "ORBIT LABS INC. NIMBUS DEVICES LLC",
+                "By: /s/ Ana Lima",
+                "By: /s/ Raj Patel",
+                "Name: Ana Lima Name: Raj Patel",
+            ],
+            "ORBIT LABS INC. NIMBUS DEVICES LLC",
+        ),
+        (["ACME HOLDINGS BETA CORP", "Name: Jane Roe", "Name: John Doe"], "ACME HOLDINGS BETA CORP"),
+        (["ACME HOLDINGS BETA CORP", "BY: ____", "by:  ____"], "ACME HOLDINGS BETA CORP"),  # any case
+    ],
+)
+def test_the_line_above_a_staggered_two_column_signature_backs_no_party(lines, glued):  # R28(e)
+    for above in (glued, f"For and on behalf of {glued}"):
+        names = named(signed([above, *lines[1:]]), Reply((), (glued,)))
+        assert names.parties == [] and proposed(names) == [glued], above
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["Acme Holdings", "By: ____", "Name: Jane Roe", "Title: Director"],  # a block: By: then Name:
+        ["Acme Holdings", "Name: Jane Roe", "By: ____"],
+        [
+            "Acme Holdings",
+            "By: ____",
+            "Name: Jane Roe",
+            "Beta Corp",
+            "By: ____",
+            "Name: John Doe",
+        ],  # two blocks
+    ],
+)
+def test_a_cue_line_followed_by_another_cue_or_a_block_backs_the_line_above(lines):  # R28(e)
+    names = named(signed(lines), Reply((), ("Acme Holdings",)))
+    assert party_pairs(names) == [("Acme Holdings", "party.signature")], lines
+
+
+def test_the_rules_digest_follows_round_four_constants(monkeypatch):  # R28
+    from ragnaroq.semantic import names as names_module
+    from ragnaroq.semantic.stage import rules_digest
+
+    first = rules_digest()
+    for attribute, value in (
+        ("CONTRACT_WORDS", names_module.CONTRACT_WORDS | {"zzz"}),
+        ("TITLE_LINKS", names_module.TITLE_LINKS | {"zzz"}),
+        ("TRADE_PHRASES", (*names_module.TRADE_PHRASES, "zzz")),
+        ("LETTERHEAD_LINKS", names_module.LETTERHEAD_LINKS | {"zzz"}),
+    ):
+        monkeypatch.setattr(names_module, attribute, value)
+        assert rules_digest() != first, attribute
+        monkeypatch.undo()
+    assert rules_digest() == first
