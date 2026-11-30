@@ -65,7 +65,7 @@ from .semantic.folder import CatalogueEntry, PlanEntry, folder_metadata, plan_en
 from .semantic.groups import Groups, group
 from .semantic.model import DocumentMetadata, Grounded
 from .semantic.overrides import Override, OverrideError, Settings
-from .semantic.rules import CHUNKING_VERSION
+from .semantic.rules import CHUNK_LIST_LIMIT, CHUNKING_VERSION
 from .semantic.stage import (
     Budget,
     Cached,
@@ -839,9 +839,8 @@ def _carry(
         return None
     if ids == old.chunk_ids and stored.settings == old.settings and stored.chunking == old.chunking:
         carried = old.model_copy(deep=True)
-        carried.names = (
-            stored.names
-        )  # `entry.json` is written before the manifest and says what the metadata holds
+        # `entry.json` is written before the manifest and says what the metadata and the chunks hold
+        carried.names, carried.labels = stored.names, stored.labels
     elif (
         stored.settings in keys
         and stored.file_id == old.file_id
@@ -1247,9 +1246,9 @@ def _name_files(
 
 
 def _labels_of(groups: Groups, meta: DocumentMetadata) -> tuple[list[str], list[str], str]:
-    """The two lists a document's chunks carry and their key; `""` for two empty lists, as a file
-    that was never named has no `names`."""
-    issuer, parties = groups.labels(meta)
+    """The two lists a document's chunks carry (after the `CHUNK_LIST_LIMIT` cut) and their key; `""`
+    for two empty lists, as a file that was never named has no `names`."""
+    issuer, parties = (values[:CHUNK_LIST_LIMIT] for values in groups.labels(meta))
     return issuer, parties, labels_key(issuer, parties) if issuer or parties else ""
 
 
@@ -1274,14 +1273,19 @@ def _relabel(
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
     groups: Groups,
     before: dict[str, FileEntry],
+    carried: set[str],
     notes: list[str],
 ) -> set[str]:
     """The relabel pass: each ok or review file whose chunks do not carry the group names of its
     confirmed values has the `issuer` and `parties` keys of its `chunks.jsonl` set (nothing else in
     a chunk changes, and no file is read), then its `labels` stamped in `entry.json`. Returns the
     ids of the chunks to list as changed: every chunk of a file whose labels in the last manifest
-    (`""` for a file new to it) differ from its labels now, which also lists those of a relabel that
-    an interrupted run wrote but never recorded, and every chunk whose bytes this pass changed."""
+    (`""` for a file new to it) differ from its labels now, and, for a file in `carried` (neither read
+    again nor re-chunked this run, so its chunk bytes are a run's output, possibly an interrupted one),
+    every chunk whose bytes this pass changed. For any other file the chunks start fresh, and only the
+    comparison with the last manifest says what consumers hold.
+    The writes: `labels` `RETRY` in `entry.json`, then `chunks.jsonl` (only if its bytes change), then
+    `entry.json` with the key, so an interruption anywhere leaves `RETRY` and the next run acts."""
     relabelled: set[str] = set()
     for entry in entries:
         if entry.status not in ("ok", "review") or entry.file_id not in outputs or not entry.chunk_ids:
@@ -1298,7 +1302,10 @@ def _relabel(
                 finally:
                     os.close(folder)
                 text, changed = relabel_jsonl(text, list(issuer), list(parties))
-                relabelled.update(changed)
+                retry = entry.model_copy(update={"labels": RETRY})
+                _rewrite_at(held, entry.file_id, "entry.json", retry.model_dump_json(indent=2).encode("utf8"))
+                if entry.file_id in carried:
+                    relabelled.update(changed)
                 if changed:
                     _rewrite_at(held, entry.file_id, "chunks.jsonl", text.encode("utf8"))
                 stamped = entry.model_copy(update={"labels": digest})
@@ -1429,6 +1436,7 @@ def _run(
     settings = _settings(config, engines, third_reader, describer)
     entries: list[FileEntry] = []
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
+    kept: set[str] = set()  # files carried from the last run, neither read again nor re-chunked
 
     def done(entry: FileEntry) -> None:
         entries.append(entry)
@@ -1533,9 +1541,12 @@ def _run(
             entry = None
             if carried is not None:
                 try:
-                    if carried.chunking != chunking:
+                    again = carried.chunking != chunking
+                    if again:
                         carried = _rechunk(held, carried, override, config)
                     entry = settled(carried, required=True)
+                    if not again:
+                        kept.add(entry.file_id)
                 except Exception:  # its stored output cannot be used: the file is read again
                     entry = None
             if entry is None:
@@ -1550,7 +1561,7 @@ def _run(
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
     ordered = [outputs[entry.file_id][0] for entry in entries if entry.file_id in outputs]
     groups = group(ordered, chosen.names if namer is not None else {})
-    relabelled = _relabel(held, entries, outputs, groups, before, notes)
+    relabelled = _relabel(held, entries, outputs, groups, before, kept, notes)
     manifest = Manifest(files=entries)
     changes = compare(old, manifest, leftover, relabelled)
     _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))

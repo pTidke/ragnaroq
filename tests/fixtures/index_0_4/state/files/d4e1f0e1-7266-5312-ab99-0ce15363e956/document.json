@@ -1,8 +1,8 @@
 {
   "schema_version": "0.4.0",
   "source": {
-    "sha256": "0959b22da502093a6d987c2f3191dddecfbfaae7f520f51c8315d111b06a7dde",
-    "bytes": 36682,
+    "sha256": "dac03b1bd734298ed99458ef1f84550606caa70bdc525f2dfe4198816fdd4b34",
+    "bytes": 36690,
     "filename": "contract.docx",
     "pages": 1,
     "format": "docx"
@@ -17,7 +17,7 @@
       "reader:docx": "python-docx 1.2.0"
     }
   },
-  "created_at": "2026-11-30T09:30:28+00:00",
+  "created_at": "2026-01-01T00:00:00+00:00",
   "title": "Services Agreement",
   "pages": [
     {

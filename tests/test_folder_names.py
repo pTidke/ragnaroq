@@ -756,11 +756,12 @@ def test_the_stamp_is_written_retry_first_then_names_json_and_metadata_then_the_
     run(root, namer=FakeNamer(EVERY))
     mine = [(name, json.loads(data)["names"] if name == "entry.json" else None)
             for file_id, name, data in written if file_id == folder.file_id("contract.md")]  # fmt: skip
-    # the names pass, then the relabel pass: the chunks, then the labels stamped in entry.json
+    # the names pass, then the relabel pass: labels retry, the chunks, then the labels key in entry.json
     assert [name for name, _ in mine] == [
         "entry.json",
         "names.json",
         "metadata.json",
+        "entry.json",
         "entry.json",
         "chunks.jsonl",
         "entry.json",
@@ -1335,3 +1336,151 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
     assert report.manifest.files
     run(root, namer=FakeNamer(CBDT) if stage == "on" else None)
     assert changes(root)["chunks_changed"] == [] and reads.paths == []
+
+
+# ---------------------------------------------------------------- fix round 1 (R23)
+
+
+class Interrupted(BaseException):
+    pass
+
+
+def stop_after_chunks_of(monkeypatch, victim):
+    """Hook `_rewrite_at` to raise once `victim`'s chunks.jsonl is written."""
+    real = folder._rewrite_at
+
+    def hook(held, file_id, name, data):
+        real(held, file_id, name, data)
+        if name == "chunks.jsonl" and file_id == victim:
+            raise Interrupted
+
+    monkeypatch.setattr(folder, "_rewrite_at", hook)
+    return real
+
+
+def test_an_interrupted_relabel_is_acted_on_again_whatever_the_groups_are_then(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(
+        root,
+        **{
+            "x1.md": "Notice 1\n\nIssued by the CBDT.\n\nOne.\n",
+            "x3.md": f"Notice 3\n\nIssued by the {FULL}.\n\nThree.\n",
+        },
+    )
+    namer = FakeNamer(CBDT)
+    run(root, namer=namer)
+    assert issuers_on(root, "x1.md") == {("CBDT",)}
+    (root / "ragnaroq.toml").write_text(f'[names]\n"{FULL}" = ["CBDT"]\n', encoding="utf8")
+    real = stop_after_chunks_of(monkeypatch, folder.file_id("x1.md"))
+    with pytest.raises(Interrupted):
+        run(root, namer=namer)
+    monkeypatch.setattr(folder, "_rewrite_at", real)
+    own = json.loads(stored(root, "x1.md", "entry.json").read_text())
+    assert own["labels"] == folder.RETRY  # chunks.jsonl was written while the stamp said retry
+    (root / "ragnaroq.toml").unlink()  # the groups are the first run's again
+    reads = count_reads(monkeypatch)
+    run(root, namer=namer)
+    assert reads.paths == []
+    assert (
+        issuers_on(root, "x1.md")
+        == {("CBDT",)}
+        == {
+            tuple(c["metadata"]["issuer"])
+            for c in map(json.loads, stored(root, "x1.md", "chunks.jsonl").open())
+        }
+    )
+    assert set(entry_of(root, "x1.md").chunk_ids) <= set(changes(root)["chunks_changed"])
+    assert entry_of(root, "x1.md").labels not in ("", folder.RETRY)
+
+
+def test_the_labels_stamp_is_retry_before_the_chunks_and_the_digest_after(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(
+        root,
+        **{
+            "x1.md": "Notice 1\n\nIssued by the CBDT.\n\nOne.\n",
+            "x3.md": f"Notice 3\n\nIssued by the {FULL}.\n\nThree.\n",
+        },
+    )
+    run(root, namer=FakeNamer(CBDT))
+    (root / "ragnaroq.toml").write_text(f'[names]\n"{FULL}" = ["CBDT"]\n', encoding="utf8")
+    written = recording(monkeypatch)
+    run(root, namer=FakeNamer(CBDT))
+    mine = [
+        (name, json.loads(data).get("labels") if name == "entry.json" else None)
+        for file_id, name, data in written
+        if file_id == folder.file_id("x1.md")
+    ]
+    assert [name for name, _ in mine] == ["entry.json", "chunks.jsonl", "entry.json"]
+    assert mine[0][1] == folder.RETRY and mine[2][1] == entry_of(root, "x1.md").labels
+
+
+def test_fresh_on_an_unchanged_named_folder_lists_no_chunk(named):
+    namer = FakeNamer(CBDT)
+    run(named, namer=namer)
+    run(named, namer=namer, fresh=True)
+    assert changes(named)["chunks_changed"] == []
+    assert changes(named)["chunks_added"] == changes(named)["chunks_removed"] == []
+
+
+def test_a_carried_file_whose_stored_output_is_unusable_and_re_made_lists_no_chunk(named):
+    namer = FakeNamer(CBDT)
+    run(named, namer=namer)
+    stored(named, "b.md", "document.json").unlink()  # not carried: read again
+    run(named, namer=namer)
+    assert changes(named)["chunks_changed"] == []
+    assert issuers_on(named, "b.md") == {(FULL,)}
+
+
+class Capped:
+    """The real groups, with the parties of every document replaced by `names()`."""
+
+    def __init__(self, real, names):
+        self._real, self._names = real, names
+
+    def labels(self, meta):
+        return [], list(self._names())
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def test_a_change_past_the_chunk_list_limit_lists_no_chunk_and_relabels_nothing(root, monkeypatch):
+    parties = [f"Party {n} Ltd" for n in range(60)]
+    run(root)
+    real = folder.group
+    monkeypatch.setattr(folder, "group", lambda docs, aliases: Capped(real(docs, aliases), lambda: parties))
+    run(root)
+    assert changes(root)["chunks_changed"]  # the first labels: every chunk of the files
+    assert len(chunks_of(root)[0]["metadata"]["parties"]) == 50
+    parties[54] = "Another Ltd"  # only the 55th, which no chunk carries
+    written = recording(monkeypatch)
+    run(root)
+    assert changes(root)["chunks_changed"] == []
+    assert [name for _, name, _ in written if name in ("chunks.jsonl", "entry.json")] == []
+
+
+def test_a_relabel_whose_bytes_do_not_change_writes_no_chunks_jsonl(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(
+        root,
+        **{
+            "x1.md": "Notice 1\n\nIssued by the CBDT.\n\nOne.\n",
+            "x3.md": f"Notice 3\n\nIssued by the {FULL}.\n\nThree.\n",
+        },
+    )
+    namer = FakeNamer(CBDT)
+    run(root, namer=namer)
+    (root / "ragnaroq.toml").write_text(f'[names]\n"{FULL}" = ["CBDT"]\n', encoding="utf8")
+    real = stop_after_chunks_of(monkeypatch, folder.file_id("x1.md"))
+    with pytest.raises(Interrupted):
+        run(root, namer=namer)
+    monkeypatch.setattr(folder, "_rewrite_at", real)
+    written = recording(monkeypatch)
+    run(root, namer=namer)  # x1's chunks already hold the new labels: stamped, not rewritten
+    mine = [name for file_id, name, _ in written if file_id == folder.file_id("x1.md")]
+    assert mine == ["entry.json", "entry.json"]
+    assert issuers_on(root, "x1.md") == {(FULL,)}
