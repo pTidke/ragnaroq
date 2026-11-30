@@ -46,6 +46,7 @@ SUFFIXES = frozenset(
 )  # fmt: skip
 QUOTES = '"“”'
 _WORD = re.compile(r"\S+")
+_LABEL_ENDS = (":", ";", "!", "?")
 _ACRONYM = re.compile(r"[A-Z]{2,8}")
 _KIND_ORDER = ("opening", "issued-by", "between", "definition", "signature")
 
@@ -130,11 +131,32 @@ def _suffix(word: str) -> bool:
     return word.lower().replace(".", "").strip(",") in SUFFIXES  # "N.A." is "na"
 
 
+_NAME_ABBREVIATIONS = frozenset(
+    {"mfg", "mfrs", "bros", "intl", "assn", "assoc", "ind", "inds", "dept", "univ", "natl", "svcs", "mgmt", "hldgs", "cos", "grp"}
+)  # fmt: skip
+
+
+def _name_sentence_starts(window: str) -> set[int]:
+    """Where sentences begin in `window`, except after a dotted legal suffix or a name abbreviation or initialism
+    that `sentences` does not know ("Mfg. Co", "U.S. Steel"): those words end no sentence inside a name."""
+    starts = set()
+    for a, _ in sentences(window):
+        before = window[:a].split()
+        previous = before[-1] if before else ""
+        base = previous.rstrip(".").lower()
+        initialism = "." in base and all(len(part) == 1 and part.isalpha() for part in base.split("."))
+        if previous.endswith(".") and (initialism or base in _NAME_ABBREVIATIONS or _suffix(previous)):
+            continue
+        starts.add(a)
+    return starts
+
+
 def _name_before(text: str, stop: int) -> tuple[int, int] | None:
     """The range of the name that ends just before `text[stop]`: words are taken backwards, at most ten
     and within 200 characters, while each starts with a capital, or is `&`, `of`, `the` or `for`, or is a
-    legal suffix. A comma, "and" and any other lower-case word stop the scan (a word ending in a full stop
-    does not: "Bros.", "U.S." and "N.A." belong to names).
+    legal suffix. A comma, "and" and any other lower-case word stop the scan, as does a word ending in ":", ";", "!" or "?", a line
+    break, and a sentence start (found by `sentences`): a name never begins before the sentence it is in.
+    A word ending in a full stop does not stop it: "Bros.", "U.S." and "N.A." belong to names.
     Leading `of`, `the`, `for` and `&` are dropped."""
     low = max(0, stop - NAME_CHARS)
     window = text[low:stop]
@@ -144,10 +166,15 @@ def _name_before(text: str, stop: int) -> tuple[int, int] | None:
         cut = True
     else:
         cut = False
+    starts = _name_sentence_starts(window) if words else set()
     taken: list[tuple[int, int]] = []
     for start, end in reversed(words):
         word = text[start:end]
         bare = word.rstrip(",")
+        if bare[-1:] in _LABEL_ENDS:
+            break  # a label colon, ";", "!" or "?" ends what came before
+        if taken and "\n" in text[end : taken[-1][0]]:
+            break  # a line break
         comma = bare != word
         if comma and taken and not _suffix(text[taken[-1][0] : taken[-1][1]]):
             break
@@ -158,8 +185,8 @@ def _name_before(text: str, stop: int) -> tuple[int, int] | None:
         if not (bare[0].isupper() or bare.lower() in LINKS or bare == "&" or _suffix(bare)):
             break
         taken.append((start, end))
-        if len(taken) == NAME_WORDS:
-            break
+        if len(taken) == NAME_WORDS or start - low in starts:
+            break  # the name begins where a sentence does
     if not taken:
         return None
     if len(taken) == len(words) and cut:

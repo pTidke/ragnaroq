@@ -583,3 +583,52 @@ def test_the_definition_passage_holds_the_bracket_even_after_a_dotted_suffix():
         assert '(the "Seller")' in passage.text, name
         assert passage.text[d.start : d.end] == d.name and d.name.endswith(name.split()[-1]), name
         assert d.term == "Seller"
+
+
+_BOUNDARY_CASES = [
+    ('Parties: Acme Ltd ("A")', "Acme Ltd"),
+    ('Title: Acme Ltd ("A")', "Acme Ltd"),
+    ('Agreement. Acme Ltd ("A")', "Acme Ltd"),
+    ('Signed. Acme Ltd ("A")', "Acme Ltd"),
+    ('Dated 5 May. Acme Ltd ("A")', "Acme Ltd"),
+    ('Hello World! Acme Ltd ("A")', "Acme Ltd"),
+    ('Dear Sirs; Acme Ltd ("A")', "Acme Ltd"),
+    ('The Seller. Beta Corp ("B")', "Beta Corp"),
+    ('Dear Sirs. Beta Corp. ("Buyer") agrees.', "Beta Corp."),
+    ('Contact Mr. Smith. Acme Ltd (the "Seller") agrees.', "Acme Ltd"),
+    ('Is it Acme? Beta Corp ("B")', "Beta Corp"),
+    ('Division Name:\nNumber of Employees:\nCompany Job Website ("C")', "Company Job Website"),
+]
+
+
+def test_a_name_never_crosses_a_sentence_end_a_label_or_a_line_break():
+    for text, name in _BOUNDARY_CASES:
+        assert [d.name for d in role_definitions(text)] == [name], text
+
+
+def test_a_definition_name_in_places_is_clean_and_the_passage_starts_at_its_sentence():
+    for text, name in (
+        ('1. Definitions. Acme Ltd (the "Contractor") agrees.', "Acme Ltd"),
+        ('Notices. Acme Ltd ("Seller") shall pay.', "Acme Ltd"),
+        ('Dear Sirs. Beta Corp. ("Buyer") agrees.', "Beta Corp."),
+        ('Contact Mr. Smith. Acme Ltd (the "Seller") agrees.', "Acme Ltd"),
+        ('Parties: Acme Ltd (the "Seller")', "Acme Ltd"),
+    ):
+        found = kind(places(md_document(text)), "definition")
+        d, passage = found.definitions[0], found.passages[0]
+        assert d.name == name, text
+        assert passage.text[d.start : d.end] == name
+        assert ":" in text or passage.text.startswith(name), text  # a label stays in its sentence
+
+
+def test_spelled_out_names_never_hold_a_label_or_a_line_break():
+    got = [f for f, *_ in spelled_out("Division Name:\nNumber of Employees:\nCompany Job Website (CJW)")]
+    assert got == ["Company Job Website"]
+    got = [
+        f for f, *_ in spelled_out("Authorized Source of Supply: MISSISSIPPI INDUSTRIES FOR THE BLIND (MIFB)")
+    ]
+    assert got == ["MISSISSIPPI INDUSTRIES FOR THE BLIND"]
+    got = [
+        f for f, *_ in spelled_out("OMB \nReview; Comment Request; Revision: Ombudsman Matter System (OMS)")
+    ]
+    assert got == ["Ombudsman Matter System"]
