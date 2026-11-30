@@ -1,0 +1,473 @@
+"""The names stage: the reader protocol, the per-file cache and the run budget."""
+
+import hashlib
+import json
+from dataclasses import FrozenInstanceError, replace
+
+import pytest
+from conftest import FakeNamer, reply
+from test_describe import md_document
+
+from ragnaroq.config import Config, NamesSettings
+from ragnaroq.model import Document
+from ragnaroq.semantic import stage
+from ragnaroq.semantic.names import parse_reply
+from ragnaroq.semantic.overrides import RoleValues
+from ragnaroq.semantic.places import model_input, places
+from ragnaroq.semantic.stage import (
+    NAMES_VERSION,
+    Budget,
+    Cached,
+    ReaderTimeout,
+    labels_key,
+    names_key,
+    reader_identity,
+    result_key,
+    rules_digest,
+    run_stage,
+)
+
+TEXT = "Contract\n\nThis Agreement is made between Acme Ltd and Beta Corp."
+GOOD = reply(parties=["Acme Ltd", "Beta Corp"])
+SETTINGS = NamesSettings()
+
+
+def doc(text=TEXT):
+    return md_document(text)
+
+
+def input_sha(document):
+    return hashlib.sha256(model_input(places(document)).encode("utf8")).hexdigest()
+
+
+def run(document, reader, *, cached=None, budget=None, settings=SETTINGS, key="k1", **kw):
+    return run_stage(document, reader, settings, key=key, cached=cached, budget=budget or Budget(None), **kw)
+
+
+def rules(names):
+    return [(f.rule, f.severity) for f in names.flags]
+
+
+def test_a_reply_is_read_cached_and_its_names_are_grounded():
+    document, reader = doc(), FakeNamer(GOOD)
+    names, cached = run(document, reader)
+    assert [n.text for n in names.parties] == ["Acme Ltd", "Beta Corp"]
+    assert names.parties[0].model == "fake fake 1"
+    assert (cached.key, cached.model, cached.reply) == ("k1", "fake fake 1", GOOD)
+    assert (cached.failure, cached.limit) == (None, SETTINGS.seconds)
+    assert cached.input_sha256 == input_sha(document)
+    assert cached.seconds >= 0 and reader.calls == [model_input(places(document))]
+    assert names.flags == []
+
+
+def test_a_cached_reply_is_not_asked_again():
+    document = doc()
+    first = FakeNamer(GOOD)
+    names, cached = run(document, first)
+    second = FakeNamer("this reader must not be called")
+    again, kept = run(document, second, cached=cached)
+    assert second.calls == []
+    assert kept == cached and kept.seconds == cached.seconds  # the stored seconds are reused
+    assert [n.text for n in again.parties] == [n.text for n in names.parties]
+    assert again.flags == names.flags == []
+
+
+def test_a_cached_reply_comes_back_through_names_json_bytes():
+    document = doc()
+    _, cached = run(document, FakeNamer(GOOD))
+    reader = FakeNamer("unused")
+    names, _ = run(document, reader, cached=Cached.from_json(cached.to_json()))
+    assert reader.calls == [] and [n.text for n in names.parties] == ["Acme Ltd", "Beta Corp"]
+
+
+def test_a_different_key_asks_again():
+    document = doc()
+    _, cached = run(document, FakeNamer(GOOD))
+    reader = FakeNamer(GOOD)
+    _, fresh = run(document, reader, cached=cached, key="k2")
+    assert len(reader.calls) == 1 and fresh.key == "k2"
+
+
+def test_a_changed_model_input_asks_again():
+    document = doc()
+    _, cached = run(document, FakeNamer(GOOD))
+    other = doc("Contract\n\nThis Agreement is made between Gamma Ltd and Delta Corp.")
+    reader = FakeNamer(reply(parties=["Gamma Ltd"]))
+    names, fresh = run(other, reader, cached=cached)  # same key, other input
+    assert len(reader.calls) == 1
+    assert fresh.input_sha256 == input_sha(other) != cached.input_sha256
+    assert [n.text for n in names.parties] == ["Gamma Ltd"]
+
+
+def test_a_timeout_is_cached_and_flagged():
+    def slow(places, seconds):
+        raise ReaderTimeout("too slow")
+
+    reader = FakeNamer(GOOD)
+    reader.read = slow
+    settings = NamesSettings(seconds=2.5)
+    names, cached = run(doc(), reader, settings=settings)
+    assert (cached.failure, cached.reply, cached.limit) == ("timeout", None, 2.5)
+    assert names.parties == [] and names.issuers == []
+    (flag,) = names.flags
+    assert (flag.rule, flag.severity) == ("names.timeout", "review")
+    assert flag.message == "The model took longer than 2.5 seconds; no names were taken."
+    # the cached timeout is flagged on every use and never calls the reader again
+    again = FakeNamer(GOOD)
+    names2, kept = run(doc(), again, cached=cached, settings=settings)
+    assert again.calls == [] and kept == cached
+    assert [f.rule for f in names2.flags] == ["names.timeout"]
+
+
+def test_a_longer_limit_asks_a_timed_out_document_again():
+    document = doc()
+    timed_out = Cached("k1", "fake fake 1", input_sha(document), None, "timeout", 5.0, 5.1)
+    same = FakeNamer(GOOD)
+    run(document, same, cached=timed_out, settings=NamesSettings(seconds=5))
+    shorter = FakeNamer(GOOD)
+    run(document, shorter, cached=timed_out, settings=NamesSettings(seconds=1))
+    assert same.calls == [] and shorter.calls == []
+    longer = FakeNamer(GOOD)
+    names, fresh = run(document, longer, cached=timed_out, settings=NamesSettings(seconds=30))
+    assert len(longer.calls) == 1 and (fresh.failure, fresh.limit, fresh.reply) == (None, 30.0, GOOD)
+    assert [n.text for n in names.parties] == ["Acme Ltd", "Beta Corp"] and names.flags == []
+
+
+def test_a_cached_reply_is_not_asked_again_when_the_limit_grows():
+    document = doc()
+    _, cached = run(document, FakeNamer(GOOD))
+    reader = FakeNamer(GOOD)
+    run(document, reader, cached=cached, settings=NamesSettings(seconds=600))
+    assert reader.calls == []
+
+
+def test_a_failing_reader_is_not_cached():
+    def broken(places, seconds):
+        raise ValueError("the model fell over")
+
+    reader = FakeNamer(GOOD)
+    reader.read = broken
+    budget = Budget(100.0)
+    names, cached = run(doc(), reader, budget=budget)
+    assert cached is None and names.parties == []
+    (flag,) = names.flags
+    assert (flag.rule, flag.severity) == ("names.failed", "review")
+    assert "ValueError: the model fell over" in flag.message
+    assert budget.spent >= 0
+
+
+def test_a_failure_does_not_replace_a_cached_timeout():
+    document = doc()
+    timed_out = Cached("k1", "fake fake 1", input_sha(document), None, "timeout", 5.0, 5.1)
+    reader = FakeNamer(GOOD)
+    reader.read = lambda places, seconds: (_ for _ in ()).throw(OSError("disk"))
+    names, cached = run(document, reader, cached=timed_out, settings=NamesSettings(seconds=30))
+    assert cached == timed_out
+    assert [f.rule for f in names.flags] == ["names.timeout", "names.failed"]
+
+
+def test_a_spent_budget_skips_and_says_so():
+    budget = Budget(1.0)
+    budget.spend(1.0)
+    reader = FakeNamer(GOOD)
+    names, cached = run(doc(), reader, budget=budget)
+    assert reader.calls == [] and cached is None and names.parties == []
+    (flag,) = names.flags
+    assert (flag.rule, flag.severity) == ("names.budget", "review")
+    assert "budget" in flag.message.lower() and "1" in flag.message
+
+
+def test_a_spent_budget_still_uses_a_cached_reply():
+    document = doc()
+    _, cached = run(document, FakeNamer(GOOD))
+    spent = Budget(1.0)
+    spent.spend(5.0)
+    reader = FakeNamer(GOOD)
+    names, kept = run(document, reader, cached=cached, budget=spent)
+    assert reader.calls == [] and kept == cached and names.flags == []
+    assert [n.text for n in names.parties] == ["Acme Ltd", "Beta Corp"]
+
+
+def test_the_budget_adds_the_seconds_of_each_call():
+    budget = Budget(10.0)
+    assert (budget.spent, budget.left()) == (0.0, True)
+    budget.spend(4.0)
+    budget.spend(5.5)
+    assert (budget.spent, budget.left()) == (9.5, True)
+    budget.spend(0.5)
+    assert budget.left() is False
+    assert Budget(None).left() is True
+    unlimited = Budget(None)
+    unlimited.spend(1e9)
+    assert unlimited.left() is True and unlimited.spent == 1e9
+    assert Budget(0).left() is False
+
+
+def test_the_stage_spends_the_measured_seconds_of_each_call(monkeypatch):
+    clock = iter([100.0, 103.0, 200.0, 207.0])
+    monkeypatch.setattr(stage.time, "monotonic", lambda: next(clock))
+    budget = Budget(None)
+    _, first = run(doc(), FakeNamer(GOOD), budget=budget)
+    assert (first.seconds, budget.spent) == (3.0, 3.0)
+    _, second = run(doc(), FakeNamer(GOOD), budget=budget, key="k2")
+    assert (second.seconds, budget.spent) == (7.0, 10.0)
+
+
+def test_a_timeout_spends_its_seconds_too(monkeypatch):
+    clock = iter([0.0, 4.0])
+    monkeypatch.setattr(stage.time, "monotonic", lambda: next(clock))
+    reader = FakeNamer(GOOD)
+    reader.read = lambda places, seconds: (_ for _ in ()).throw(ReaderTimeout())
+    budget = Budget(None)
+    _, cached = run(doc(), reader, budget=budget)
+    assert (cached.seconds, budget.spent) == (4.0, 4.0)
+
+
+def test_the_reader_is_given_the_places_and_the_limit():
+    seen = []
+
+    class Spy(FakeNamer):
+        def read(self, found, seconds):
+            seen.append((found, seconds))
+            return super().read(found, seconds)
+
+    document = doc()
+    run(document, Spy(GOOD), settings=NamesSettings(seconds=7))
+    ((found, seconds),) = seen
+    assert seconds == 7 and [p.kind for p in found] == [p.kind for p in places(document)]
+
+
+def test_an_unreadable_reply_is_cached_and_flagged_every_time():
+    document = doc()
+    names, cached = run(document, FakeNamer("not json at all"))
+    assert cached.reply == "not json at all" and cached.failure is None
+    assert names.parties == [] and rules(names) == [("names.unreadable", "review")]
+    again = FakeNamer("unused")
+    names2, kept = run(document, again, cached=cached)
+    assert again.calls == [] and kept == cached and rules(names2) == [("names.unreadable", "review")]
+    assert parse_reply("not json at all") is None
+
+
+def test_a_document_with_no_place_is_not_sent():
+    empty = Document.model_validate({**doc().model_dump(), "pages": []})
+    assert places(empty) == []
+    reader = FakeNamer(GOOD)
+    names, cached = run(empty, reader)
+    assert reader.calls == []
+    assert cached == Cached("k1", "fake fake 1", hashlib.sha256(b"").hexdigest(), None, None, 60.0, 0.0)
+    assert names.issuers == names.parties == names.proposed == [] and names.flags == []
+    # a second run is a hit, still without a call
+    again, kept = run(empty, reader, cached=cached)
+    assert reader.calls == [] and kept == cached
+
+
+def test_confirm_and_reject_apply_to_every_outcome():
+    document = doc()
+    confirm = RoleValues(parties=("Acme Ltd",))
+    reader = FakeNamer("garbled")
+    names, _ = run(document, reader, confirm=confirm)
+    assert [n.text for n in names.parties] == ["Acme Ltd"] and names.parties[0].backed_by == "ragnaroq.toml"
+    names, _ = run(document, FakeNamer(GOOD), reject=RoleValues(parties=("Beta Corp",)))
+    assert [n.text for n in names.parties] == ["Acme Ltd"]
+
+
+def test_the_model_is_the_reader_name_and_version():
+    class NoVersion:
+        name = "odd"
+
+        def version(self):
+            raise RuntimeError("no")
+
+        def read(self, places, seconds):
+            return GOOD
+
+    assert reader_identity(FakeNamer("x")) == ["fake", "fake 1"]
+    assert reader_identity(NoVersion()) == ["odd", "unknown"]
+    names, cached = run(doc(), NoVersion())
+    assert cached.model == "odd unknown" and names.parties[0].model == "odd unknown"
+
+
+# --- keys ------------------------------------------------------------------------------------------------------
+
+
+def test_the_names_key_follows_the_model_and_not_the_chunk_size():
+    reading = Config().folder_reading_sha256()
+    base = names_key("f" * 64, reading, ["fake", "1"])
+    assert (
+        base
+        == hashlib.sha256(
+            json.dumps(
+                {"file": "f" * 64, "reading": reading, "model": ["fake", "1"], "version": NAMES_VERSION},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf8")
+        ).hexdigest()
+    )
+    assert names_key("f" * 64, reading, ("fake", "1")) == base  # a tuple is the same identity
+    assert names_key("f" * 64, reading, ["fake", "2"]) != base
+    assert names_key("e" * 64, reading, ["fake", "1"]) != base
+    assert names_key("f" * 64, Config(dpi=300).folder_reading_sha256(), ["fake", "1"]) != base
+    other = Config(chunk_chars=300)
+    assert names_key("f" * 64, other.folder_reading_sha256(), ["fake", "1"]) == base
+
+
+def test_names_settings_are_not_in_the_reading_key_or_the_config_hash():
+    other = Config(names=NamesSettings(seconds=5))
+    assert (
+        other.folder_reading_sha256() == Config().folder_reading_sha256()
+        and other.sha256() == Config().sha256()
+    )
+    assert other.reading_sha256() == Config().reading_sha256()
+    budgeted = Config(names=NamesSettings(budget_seconds=9))
+    assert budgeted.sha256() == Config().sha256()
+    assert Config(dpi=300).sha256() != Config().sha256()  # the hash still follows the other settings
+
+
+def test_the_names_settings_defaults():
+    assert NamesSettings() == NamesSettings(seconds=60.0, budget_seconds=None)
+    assert Config().names == NamesSettings()
+    with pytest.raises(FrozenInstanceError):
+        NamesSettings().seconds = 1  # frozen
+
+
+def test_the_result_key_covers_the_names_key_and_the_confirm_and_reject_values():
+    base = result_key("n1", None, None)
+    assert result_key("n1", RoleValues(), RoleValues()) == base  # None and empty are the same
+    assert result_key("n2", None, None) != base
+    assert result_key("n1", RoleValues(issuer=("A",)), None) != base
+    assert result_key("n1", RoleValues(parties=("A",)), None) != result_key(
+        "n1", RoleValues(issuer=("A",)), None
+    )
+    assert result_key("n1", None, RoleValues(parties=("A",))) != base
+    assert result_key("n1", RoleValues(parties=("A",)), None) != result_key(
+        "n1", None, RoleValues(parties=("A",))
+    )
+    assert result_key("n1", RoleValues(parties=("A", "B")), None) != result_key(
+        "n1", RoleValues(parties=("B", "A")), None
+    )
+    assert len(base) == 64
+
+
+def test_the_labels_key_covers_the_two_lists_in_order():
+    base = labels_key(["A"], ["B", "C"])
+    assert labels_key(["A"], ["B", "C"]) == base and len(base) == 64
+    assert labels_key(["A"], ["C", "B"]) != base
+    assert labels_key(["B", "C"], ["A"]) != base
+    assert labels_key([], []) == labels_key([], [])
+    assert labels_key(["A", "B"], []) != labels_key(["A"], ["B"])
+
+
+# --- names.json ------------------------------------------------------------------------------------------------
+
+
+def test_names_json_is_the_same_bytes_for_the_same_cached():
+    cached = Cached("k", "m 1", "a" * 64, '{"issuer": [], "parties": []}', None, 60.0, 1.25)
+    data = cached.to_json()
+    assert data == Cached.from_json(data).to_json() == replace(cached).to_json()
+    assert data.endswith(b"\n") and not data.endswith(b"\n\n")
+    parsed = json.loads(data)
+    assert list(parsed) == sorted(parsed) and set(parsed) == {
+        "key", "model", "input_sha256", "reply", "failure", "limit", "seconds",
+    }  # fmt: skip
+    assert Cached.from_json(data) == cached
+
+
+def test_names_json_keeps_non_ascii_and_none():
+    cached = Cached("k", "m", "a" * 64, None, "timeout", 5.0, 5.0)
+    assert Cached.from_json(cached.to_json()) == cached
+    odd = replace(cached, reply="Zoë é", failure=None)
+    assert Cached.from_json(odd.to_json()) == odd
+
+
+GOOD_JSON = {
+    "key": "k", "model": "m", "input_sha256": "a" * 64, "reply": None, "failure": None, "limit": 60, "seconds": 0,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b"not json",
+        b"\xff\xfe",
+        b"[]",
+        b"null",
+        b'"text"',
+        json.dumps({k: v for k, v in GOOD_JSON.items() if k != "seconds"}).encode(),
+        json.dumps({**GOOD_JSON, "extra": 1}).encode(),
+        json.dumps({**GOOD_JSON, "key": 1}).encode(),
+        json.dumps({**GOOD_JSON, "model": None}).encode(),
+        json.dumps({**GOOD_JSON, "input_sha256": []}).encode(),
+        json.dumps({**GOOD_JSON, "reply": 3}).encode(),
+        json.dumps({**GOOD_JSON, "failure": 3}).encode(),
+        json.dumps({**GOOD_JSON, "failure": "crash"}).encode(),
+        json.dumps({**GOOD_JSON, "limit": "60"}).encode(),
+        json.dumps({**GOOD_JSON, "limit": True}).encode(),
+        json.dumps({**GOOD_JSON, "seconds": None}).encode(),
+        b'{"key": "k", "model": "m", "input_sha256": "a", "reply": null, "failure": null, '
+        b'"limit": NaN, "seconds": 0}',
+    ],
+)
+def test_names_json_that_is_not_exactly_this_shape_is_none(data):
+    assert Cached.from_json(data) is None
+
+
+def test_names_json_of_the_right_shape_reads_back_with_float_numbers():
+    cached = Cached.from_json(json.dumps(GOOD_JSON).encode())
+    assert cached == Cached("k", "m", "a" * 64, None, None, 60.0, 0.0)
+    assert isinstance(cached.limit, float) and isinstance(cached.seconds, float)
+
+
+def test_an_unreadable_names_json_is_asked_again_by_the_caller():
+    assert Cached.from_json(b"{") is None  # the caller then passes cached=None and the reader is asked
+    reader = FakeNamer(GOOD)
+    run(doc(), reader, cached=Cached.from_json(b"{"))
+    assert len(reader.calls) == 1
+
+
+# --- the pinned rules ------------------------------------------------------------------------------------------
+
+
+def test_the_names_version_pins_the_rules():
+    # A changed cue, cap or word list changes the digest and fails this test until both values are updated
+    # here. Before 0.4.1 is released the digest is updated and NAMES_VERSION stays "1"; after it, a changed
+    # rule bumps NAMES_VERSION. Task 12 adds the prompt, the examples and the recipe to the digest.
+    assert (NAMES_VERSION, rules_digest()) == (
+        "1",
+        "374b0ef97541dbaaa3f1f068af6154a04c318f1289ab83c0c7246aee3e3b71b5",
+    )
+
+
+def test_the_rules_digest_is_stable_and_follows_a_constant(monkeypatch):
+    first = rules_digest()
+    assert first == rules_digest() and len(first) == 64
+    from ragnaroq.semantic import names
+    from ragnaroq.semantic import places as places_module
+
+    monkeypatch.setattr(places_module, "OPENING_LINES", places_module.OPENING_LINES + 1)
+    assert rules_digest() != first
+    monkeypatch.undo()
+    monkeypatch.setattr(names, "ROLE_WORDS", names.ROLE_WORDS | {"zzz"})
+    assert rules_digest() != first
+    monkeypatch.undo()
+    monkeypatch.setattr(places_module, "ISSUING_CUES", (*places_module.ISSUING_CUES, "zzz"))
+    assert rules_digest() != first
+    monkeypatch.undo()
+    assert rules_digest() == first
+
+
+def test_the_rules_digest_does_not_depend_on_the_hash_seed():
+    import os
+    import subprocess
+    import sys
+
+    code = "from ragnaroq.semantic.stage import rules_digest; print(rules_digest())"
+    out = set()
+    for seed in ("0", "1", "12345"):
+        env = {**os.environ, "PYTHONHASHSEED": seed}
+        out.add(
+            subprocess.run(
+                [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+            ).stdout
+        )
+    assert len(out) == 1 and out.pop().strip() == rules_digest()

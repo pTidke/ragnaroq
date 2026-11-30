@@ -1,0 +1,283 @@
+"""The names stage: one model reads each document's places and answers with names, and a cache keeps the answer.
+
+The stage reads only the stored document (never the original file). For one document it finds the places,
+writes the model input, asks the reader (unless a cached answer for the same key and the same input holds)
+and hands the reply to `name_document`, which grounds and backs it. Nothing here changes what is read or how
+a file is cut: the keys are separate from the reading key and the chunking key, and `NamesSettings` is left
+out of `Config.sha256()`.
+
+The reader is a small protocol (`name`, `version()`, `read(places, seconds)`) so that tests use stand-ins and
+a later backend plugs in behind it. The stage starts no thread: a reader enforces its own time limit and
+raises `ReaderTimeout`.
+
+What is cached, in the file's `names.json` (`Cached`):
+  - an answer, whether or not it can be read (an unreadable one is flagged on every use);
+  - a timeout, with the limit it was asked under, asked again only under a longer limit;
+  - a document with no place, with no call.
+A reader's exception and a spent budget are never cached. Every `names.*` flag has severity "review" and
+none changes a file's status.
+"""
+
+import hashlib
+import json
+import math
+import re
+import time
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from typing import Any, Protocol
+
+from ..config import NamesSettings
+from ..model import Document, Flag
+from . import names as _names
+from . import places as _places
+from .names import DocumentNames, name_document, parse_reply
+from .overrides import RoleValues
+from .places import Place, model_input, places
+
+NAMES_VERSION = "1"
+
+# Constants and cue lists whose change changes what the model reads or which names a rule backs. Task 12
+# adds namer.PROMPT, namer.EXAMPLES and namer.RECIPE (namer.py does not exist yet).
+_PLACES_RULES = (
+    "OPENING_LINES", "OPENING_CHARS", "OPENING_STOP_WORDS", "ISSUED_BY_SENTENCES", "BETWEEN_SENTENCES",
+    "BETWEEN_SHARE", "BETWEEN_PAGES", "DEFINITIONS", "SIGNATURE_LINES", "SIGNATURE_CHARS",
+    "MODEL_INPUT_CHARS", "ISSUING_CUES", "SIGNATURE_CUES", "NAME_WORDS", "NAME_CHARS", "TERM_CHARS", "LINKS",
+    "PARTICLES", "SUFFIXES", "ABBREVIATIONS", "STOP_WORDS", "CAPS_STOPS", "OPENERS", "SOFT_OPENERS", "QUOTES",
+    "_CLOSERS", "_WORD", "_ACRONYM", "_KIND_ORDER",
+)  # fmt: skip
+_NAMES_RULES = (
+    "MAX_NAMES", "MIN_NAME_CHARS", "MAX_NAME_CHARS", "BACKING", "LETTERHEAD_REST_CHARS", "_NEXT_WORD",
+    "_ENUMERATOR", "ROLE_WORDS", "ROLE_QUALIFIERS", "_ARTICLES", "_QUOTE_PAIRS", "_CLOSING_QUOTES",
+    "_BRACKETED_WORD", "_CUE_START", "_COMMA_LOWER", "_SENTENCE_KINDS", "_WINDOW", "_BEHALF_END",
+    "_BEHALF_ALONE", "_FOR_AND_BEHALF", "_SENTENCE_MARK", "_SPAN_END", "_ACRONYM", "_ONE_WORD", "_PARTY_WORDS",
+)  # fmt: skip
+
+
+class ReaderTimeout(RuntimeError):
+    """Raised by a reader that was not done within the seconds it was given."""
+
+
+class NameReader(Protocol):
+    name: str
+
+    def version(self) -> str: ...
+
+    def read(self, places: Sequence[Place], seconds: float) -> str:
+        """The model's raw reply to the places. Raises `ReaderTimeout` when over `seconds`."""
+        ...
+
+
+def reader_identity(reader: NameReader) -> list[str]:
+    """`[name, version]`, or `[name, "unknown"]` when the reader cannot say its version (as
+    `folder._identity` does for engines). Named so as not to clash with `_run`'s local `identity`."""
+    try:
+        return [reader.name, reader.version()]
+    except Exception:  # a reader that cannot say what it is changes nothing but is not trusted
+        return [getattr(reader, "name", "?"), "unknown"]
+
+
+# --- keys ------------------------------------------------------------------------------------------------------
+
+
+def _plain(value: Any) -> Any:
+    """A constant as JSON: sets and frozensets sorted, tuples as lists, patterns as their source and flags."""
+    if isinstance(value, re.Pattern):
+        return ["re", value.pattern, int(value.flags)]
+    if isinstance(value, dict):
+        return [[_plain(k), _plain(v)] for k, v in sorted(value.items(), key=lambda kv: repr(kv[0]))]
+    if isinstance(value, (set, frozenset)):
+        return sorted((_plain(v) for v in value), key=lambda v: json.dumps(v, ensure_ascii=False))
+    if isinstance(value, (tuple, list)):
+        return [_plain(v) for v in value]
+    return value
+
+
+def rules_digest() -> str:
+    """The SHA-256 of the place and backing constants and cue lists, serialised in a fixed order. It does
+    not depend on hash seeds. It fails `test_the_names_version_pins_the_rules` whenever a rule changes."""
+    rules = {
+        "places": [[name, _plain(getattr(_places, name))] for name in _PLACES_RULES],
+        "names": [[name, _plain(getattr(_names, name))] for name in _NAMES_RULES],
+    }
+    return _sha(json.dumps(rules, ensure_ascii=False, separators=(",", ":")))
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf8")).hexdigest()
+
+
+def _key(payload: dict) -> str:
+    return _sha(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+
+
+def names_key(sha256: str, reading: str, identity: Sequence[str]) -> str:
+    """The key of one file's `names.json`: the file's content, how it was read, the reader and the version.
+    It is not the chunking key, so a change of chunk size never asks the model again."""
+    return _key({"file": sha256, "reading": reading, "model": list(identity), "version": NAMES_VERSION})
+
+
+def _values(values: RoleValues | None) -> list[list[str]]:
+    values = values or RoleValues()
+    return [list(values.issuer), list(values.parties)]
+
+
+def result_key(names: str, confirm: RoleValues | None, reject: RoleValues | None) -> str:
+    """What the file's names (and so its chunk labels) were made from: the names key and the `[confirm]` and
+    `[reject]` values for the file. `None` and empty are the same."""
+    return _key({"names": names, "confirm": _values(confirm), "reject": _values(reject)})
+
+
+def labels_key(issuer: list[str], parties: list[str]) -> str:
+    """The two lists a chunk file carries, in order."""
+    return _key({"issuer": list(issuer), "parties": list(parties)})
+
+
+# --- names.json ------------------------------------------------------------------------------------------------
+
+
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+@dataclass
+class Cached:
+    """`names.json`: the model's raw reply for one file. `limit` is the time limit it was asked under and
+    `seconds` the wall-clock time of the read, stored once and reused on a hit (the one difference allowed
+    between two runs). `reply` is None for a timeout and for a document with no place."""
+
+    key: str
+    model: str
+    input_sha256: str
+    reply: str | None
+    failure: str | None
+    limit: float
+    seconds: float
+
+    def to_json(self) -> bytes:
+        return (json.dumps(asdict(self), sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf8")
+
+    @staticmethod
+    def from_json(data: bytes) -> "Cached | None":
+        """None for anything that is not exactly this shape; never raises."""
+        try:
+            raw = json.loads(data.decode("utf8"))
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return None
+        fields = ("key", "model", "input_sha256", "reply", "failure", "limit", "seconds")
+        if not isinstance(raw, dict) or set(raw) != set(fields):
+            return None
+        if not all(isinstance(raw[k], str) for k in ("key", "model", "input_sha256")):
+            return None
+        if not (raw["reply"] is None or isinstance(raw["reply"], str)):
+            return None
+        if raw["failure"] not in (None, "timeout"):
+            return None
+        if not (_number(raw["limit"]) and _number(raw["seconds"])):
+            return None
+        return Cached(
+            raw["key"],
+            raw["model"],
+            raw["input_sha256"],
+            raw["reply"],
+            raw["failure"],
+            float(raw["limit"]),
+            float(raw["seconds"]),
+        )
+
+
+# --- the budget ------------------------------------------------------------------------------------------------
+
+
+class Budget:
+    """Wall-clock seconds the stage may spend on the model in one run; None is no limit."""
+
+    def __init__(self, seconds: float | None):
+        self.seconds = seconds
+        self.spent = 0.0
+
+    def left(self) -> bool:
+        return self.seconds is None or self.spent < self.seconds
+
+    def spend(self, seconds: float) -> None:
+        self.spent += seconds
+
+
+# --- the stage -------------------------------------------------------------------------------------------------
+
+
+def _flag(rule: str, message: str) -> Flag:
+    return Flag(rule=rule, severity="review", message=message)
+
+
+def _timeout_flag(limit: float) -> Flag:
+    return _flag("names.timeout", f"The model took longer than {limit:g} seconds; no names were taken.")
+
+
+def run_stage(
+    document: Document,
+    reader: NameReader,
+    settings: NamesSettings,
+    *,
+    key: str,
+    cached: Cached | None,
+    budget: Budget,
+    confirm: RoleValues | None = None,
+    reject: RoleValues | None = None,
+) -> tuple[DocumentNames, Cached | None]:
+    """The document's names, and the `names.json` to write (None when nothing is to be written: a failing
+    reader or a spent budget is never cached, and the previous file, if any, is kept by the caller)."""
+    found = places(document)
+    text = model_input(found)
+    digest = _sha(text)
+    model = " ".join(reader_identity(reader))
+
+    def build(reply: str | None, flags: list[Flag]) -> DocumentNames:
+        names = name_document(
+            document, found, parse_reply(reply) if reply is not None else None,
+            model=model, confirm=confirm, reject=reject,
+        )  # fmt: skip
+        names.flags.extend(flags)
+        if reply is not None and parse_reply(reply) is None:
+            names.flags.append(
+                _flag("names.unreadable", "The model's reply was not the expected JSON; no names were taken.")
+            )
+        return names
+
+    if not found:  # nothing to read: no call, and the answer is empty
+        return build(None, []), Cached(key, model, digest, None, None, settings.seconds, 0.0)
+
+    hit = cached is not None and cached.key == key and cached.input_sha256 == digest
+    earlier: list[Flag] = []
+    if hit:
+        assert cached is not None
+        if cached.failure != "timeout":
+            return build(cached.reply, []), cached
+        earlier = [_timeout_flag(cached.limit)]
+        if not settings.seconds > cached.limit:  # a timeout is asked again only under a longer limit
+            return build(None, earlier), cached
+    kept = cached if hit else None  # a cached timeout survives a retry that does not give an answer
+
+    if not budget.left():
+        message = (
+            f"The names budget of {budget.seconds:g} seconds is spent; this document was not sent to the "
+            "model and has no names from it."
+        )
+        return build(None, [*earlier, _flag("names.budget", message)]), kept
+
+    start = time.monotonic()
+    try:
+        raw = reader.read(found, settings.seconds)
+    except ReaderTimeout:
+        elapsed = time.monotonic() - start
+        budget.spend(elapsed)
+        entry = Cached(key, model, digest, None, "timeout", settings.seconds, elapsed)
+        return build(None, [_timeout_flag(settings.seconds)]), entry
+    except Exception as error:  # a broken reader must not stop the run; it is asked again next time
+        budget.spend(time.monotonic() - start)
+        message = f"The model failed and no names were taken ({type(error).__name__}: {error})."
+        return build(None, [*earlier, _flag("names.failed", message)]), kept
+    elapsed = time.monotonic() - start
+    budget.spend(elapsed)
+    entry = Cached(key, model, digest, raw, None, settings.seconds, elapsed)
+    return build(raw, []), entry

@@ -1,6 +1,8 @@
 """Synthetic PDFs only. Nothing here is an official document."""
 
 import io
+import json
+from collections.abc import Callable
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -11,6 +13,7 @@ from reportlab.pdfgen import canvas
 from reportlab.platypus import Table, TableStyle
 
 from ragnaroq.ocr import OcrLine
+from ragnaroq.semantic.places import model_input
 
 BODY = [
     "This notification shall come into force on the 1st day of April, 2026.",
@@ -123,3 +126,26 @@ class FakeLineReader:
         if isinstance(answer, BaseException):
             raise answer
         return answer
+
+
+class FakeNamer:
+    """A names reader that answers from a string, or from a function of the model input. `calls` holds the
+    model input of each call, so a test can say how often the model was asked and what it read."""
+
+    name = "fake"
+
+    def __init__(self, answer: str | Callable[[str], str], version: str = "fake 1"):
+        self.answer, self._version = answer, version
+        self.calls: list[str] = []
+
+    def version(self):
+        return self._version
+
+    def read(self, places, seconds):
+        text = model_input(places)
+        self.calls.append(text)
+        return self.answer(text) if callable(self.answer) else self.answer
+
+
+def reply(issuer=(), parties=()) -> str:
+    return json.dumps({"issuer": list(issuer), "parties": list(parties)})
