@@ -45,7 +45,7 @@ from pydantic import TypeAdapter, ValidationError, model_serializer
 
 from . import __version__, figures, isolation, structure
 from .config import Config
-from .export.chunks import NAMESPACE
+from .export.chunks import NAMESPACE, relabel_jsonl
 from .isolation import BudgetExceeded, FileReader
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
@@ -62,10 +62,20 @@ from .readers import (
 from .semantic import overrides
 from .semantic.describe import mentions as describe_mentions
 from .semantic.folder import CatalogueEntry, PlanEntry, folder_metadata, plan_entries, plan_markdown
+from .semantic.groups import Groups, group
 from .semantic.model import DocumentMetadata, Grounded
 from .semantic.overrides import Override, OverrideError, Settings
 from .semantic.rules import CHUNKING_VERSION
-from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identity, result_key, run_stage
+from .semantic.stage import (
+    Budget,
+    Cached,
+    NameReader,
+    labels_key,
+    names_key,
+    reader_identity,
+    result_key,
+    run_stage,
+)
 
 MANIFEST_VERSION = "0.4.0"
 READABLE_MANIFESTS = ("0.3.0", MANIFEST_VERSION)  # a 0.3 manifest is upgraded, not read again
@@ -979,9 +989,16 @@ def _present(manifest: Manifest | None) -> dict[str, FileEntry]:
     return {e.file_id: e for e in manifest.files if e.status != "skipped"} if manifest else {}
 
 
-def compare(old: Manifest | None, new: Manifest, leftover: set[str] = frozenset()) -> Changes:
+def compare(
+    old: Manifest | None,
+    new: Manifest,
+    leftover: set[str] = frozenset(),
+    relabelled: set[str] = frozenset(),
+) -> Changes:
     """What differs. Without a last manifest everything is added, and `leftover` (ids found in
-    the folders of an earlier run) that are not in the new set are the chunks removed."""
+    the folders of an earlier run) that are not in the new set are the chunks removed. `relabelled`
+    holds the chunks whose `issuer` or `parties` differ from the last run's: they are in
+    `chunks_changed` unless they are new, though their file's content did not change."""
     before, after = _present(old), _present(new)
     changed = [
         key
@@ -1001,12 +1018,13 @@ def compare(old: Manifest | None, new: Manifest, leftover: set[str] = frozenset(
     old_ids = {c for e in before.values() for c in e.chunk_ids} if old else set(leftover)
     new_ids = {c for e in after.values() for c in e.chunk_ids}
     kept = {c for key in changed for c in set(before[key].chunk_ids) & set(after[key].chunk_ids)}
+    chunks_added = sorted(new_ids if old is None else new_ids - old_ids)
     return Changes(
         added=[key for key in after if key not in before],
         changed=changed,
         removed=[key for key in before if key not in after],
-        chunks_added=sorted(new_ids if old is None else new_ids - old_ids),
-        chunks_changed=sorted(kept),
+        chunks_added=chunks_added,
+        chunks_changed=sorted((kept | set(relabelled)) - set(chunks_added)),
         chunks_removed=sorted(old_ids - new_ids),
         reset=old is None,
     )
@@ -1106,7 +1124,10 @@ def index(
 
 
 def _write_folder_files(
-    held: _State, entries: list[FileEntry], outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]]
+    held: _State,
+    entries: list[FileEntry],
+    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
+    groups: Groups | None = None,
 ) -> None:
     """`metadata.json`, `chunking-plan.json` and `chunking-plan.md`, from every ok and review file's
     entry and file mentions. A failed or skipped file is in the catalogue only."""
@@ -1120,7 +1141,7 @@ def _write_folder_files(
             mentions[meta.path] = found
             title, kind = meta.title.text, meta.kind.value
         catalogue.append(CatalogueEntry(path=entry.path, title=title, kind=kind, status=entry.status))
-    master = folder_metadata(documents, mentions, catalogue)
+    master = folder_metadata(documents, mentions, catalogue, groups)
     _write_file(
         held, "metadata.json", lambda h: h.write(master.model_dump_json(indent=2, by_alias=True).encode())
     )
@@ -1223,6 +1244,78 @@ def _name_files(
         unread += any(flag.rule in _NAMES_FAILURES for flag in flags)
     if unread:
         notes.append(f"{unread} documents could not be read by the names model.")
+
+
+def _labels_of(groups: Groups, meta: DocumentMetadata) -> tuple[list[str], list[str], str]:
+    """The two lists a document's chunks carry and their key; `""` for two empty lists, as a file
+    that was never named has no `names`."""
+    issuer, parties = groups.labels(meta)
+    return issuer, parties, labels_key(issuer, parties) if issuer or parties else ""
+
+
+def _carries_the_keys(held: _State, entry: FileEntry) -> bool:
+    """Whether the first chunk of the file's `chunks.jsonl` has the `issuer` and `parties` keys: a
+    0.4.0 chunk has neither, and a file with no labels is told apart from one of those by this."""
+    folder = _existing_dir(entry.file_id, held.files)
+    if folder is None:
+        raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
+    try:
+        with os.fdopen(_open_file("chunks.jsonl", folder, single=True), "rb") as source:
+            first = json.loads(source.readline() or b"{}")
+    finally:
+        os.close(folder)
+    meta = first.get("metadata") if isinstance(first, dict) else None
+    return isinstance(meta, dict) and "issuer" in meta and "parties" in meta
+
+
+def _relabel(
+    held: _State,
+    entries: list[FileEntry],
+    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
+    groups: Groups,
+    before: dict[str, FileEntry],
+    notes: list[str],
+) -> set[str]:
+    """The relabel pass: each ok or review file whose chunks do not carry the group names of its
+    confirmed values has the `issuer` and `parties` keys of its `chunks.jsonl` set (nothing else in
+    a chunk changes, and no file is read), then its `labels` stamped in `entry.json`. Returns the
+    ids of the chunks to list as changed: every chunk of a file whose labels in the last manifest
+    (`""` for a file new to it) differ from its labels now, which also lists those of a relabel that
+    an interrupted run wrote but never recorded, and every chunk whose bytes this pass changed."""
+    relabelled: set[str] = set()
+    for entry in entries:
+        if entry.status not in ("ok", "review") or entry.file_id not in outputs or not entry.chunk_ids:
+            continue
+        issuer, parties, digest = _labels_of(groups, outputs[entry.file_id][0])
+        try:
+            if entry.labels != digest or (digest == "" and not _carries_the_keys(held, entry)):
+                folder = _existing_dir(entry.file_id, held.files)
+                if folder is None:
+                    raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
+                try:
+                    with os.fdopen(_open_file("chunks.jsonl", folder, single=True), "rb") as source:
+                        text = source.read().decode("utf8")
+                finally:
+                    os.close(folder)
+                text, changed = relabel_jsonl(text, list(issuer), list(parties))
+                relabelled.update(changed)
+                if changed:
+                    _rewrite_at(held, entry.file_id, "chunks.jsonl", text.encode("utf8"))
+                stamped = entry.model_copy(update={"labels": digest})
+                _rewrite_at(
+                    held, entry.file_id, "entry.json", stamped.model_dump_json(indent=2).encode("utf8")
+                )
+                entry.labels = digest
+        except (OSError, ValueError) as error:
+            notes.append(
+                f"the chunks of {entry.path} could not be relabelled ({getattr(error, 'strerror', None) or error}); "
+                "they are tried again next run"
+            )
+            continue
+        last = before[entry.file_id].labels if entry.file_id in before else ""
+        if last != entry.labels:
+            relabelled.update(entry.chunk_ids)
+    return relabelled
 
 
 def _mark_failed(held, entry, outputs, error: Exception) -> bool:
@@ -1454,11 +1547,15 @@ def _run(
         notes.append(f"{context.described_failed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
     _name_files(held, entries, outputs, chosen, namer, config, notes)
+    # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
+    ordered = [outputs[entry.file_id][0] for entry in entries if entry.file_id in outputs]
+    groups = group(ordered, chosen.names if namer is not None else {})
+    relabelled = _relabel(held, entries, outputs, groups, before, notes)
     manifest = Manifest(files=entries)
-    changes = compare(old, manifest, leftover)
+    changes = compare(old, manifest, leftover, relabelled)
     _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))
     _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
-    _write_folder_files(held, entries, outputs)
+    _write_folder_files(held, entries, outputs, groups)
     _write_file(held, "manifest.json", lambda h: h.write(manifest.model_dump_json(indent=2).encode()))
     _sweep(held, {entry.file_id for entry in entries if entry.status != "skipped"})
     _remove_at("tmp", held.state)

@@ -1,0 +1,177 @@
+{
+  "schema_version": "0.4.0",
+  "source": {
+    "sha256": "ad7d204cb6e810a4f1d184d8b4bee550723adb29217c27d8f936b198797c0d7e",
+    "bytes": 128,
+    "filename": "notice.md",
+    "pages": 1,
+    "format": "md"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.4.0",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "python": "3.13.18",
+      "reader:md": "markdown-it-py 4.3.0"
+    }
+  },
+  "created_at": "2026-11-30T09:30:28+00:00",
+  "title": "Notice 7",
+  "pages": [
+    {
+      "number": 1,
+      "width": null,
+      "height": null,
+      "rotation": 0,
+      "kind": "body",
+      "name": "notice.md",
+      "lines": [
+        {
+          "id": "p1-l1",
+          "page": 1,
+          "order": 0,
+          "box": null,
+          "anchor": {
+            "type": "md",
+            "lines": [
+              1,
+              1
+            ]
+          },
+          "value": null,
+          "raw": "Notice 7",
+          "text": "Notice 7",
+          "source": "md",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "level": 1,
+          "paragraph": 1,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l2",
+          "page": 1,
+          "order": 1,
+          "box": null,
+          "anchor": {
+            "type": "md",
+            "lines": [
+              3,
+              3
+            ]
+          },
+          "value": null,
+          "raw": "Issued by the Central Board of Direct Taxes (CBDT).",
+          "text": "Issued by the Central Board of Direct Taxes (CBDT).",
+          "source": "md",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 2,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l3",
+          "page": 1,
+          "order": 2,
+          "box": null,
+          "anchor": {
+            "type": "md",
+            "lines": [
+              5,
+              5
+            ]
+          },
+          "value": null,
+          "raw": "The Board sets the rate for the year.",
+          "text": "The Board sets the rate for the year.",
+          "source": "md",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 3,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l4",
+          "page": 1,
+          "order": 3,
+          "box": null,
+          "anchor": {
+            "type": "md",
+            "lines": [
+              7,
+              7
+            ]
+          },
+          "value": null,
+          "raw": "Filing is due in March.",
+          "text": "Filing is due in March.",
+          "source": "md",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 4,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        }
+      ],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {}
+    }
+  ],
+  "flags": [],
+  "summary": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 4,
+    "accepted": 4,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0
+  }
+}

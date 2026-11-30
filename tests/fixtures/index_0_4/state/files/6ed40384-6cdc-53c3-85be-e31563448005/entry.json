@@ -1,0 +1,35 @@
+{
+  "path": "ruling.md",
+  "file_id": "6ed40384-6cdc-53c3-85be-e31563448005",
+  "sha256": "ffa767c38a623e30c4eea66e61fef6281f3d46f41997c77494b8aaacb364816e",
+  "bytes": 68,
+  "format": "md",
+  "reader": "markdown-it-py 4.3.0",
+  "settings": "fa255e0a749933b39a1a88113d1014b6a49b338f53033faac829db765044590f",
+  "chunking": "180f7ce053021f14d45da54d41ebf1e09d3d2d056d6556ef1ce6f61fa2003f74",
+  "strategy": "single",
+  "status": "ok",
+  "counts": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 3,
+    "accepted": 3,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0,
+    "chunks": 1
+  },
+  "chunk_ids": [
+    "350adbc8-400a-5d10-9958-18d1c8d89b6b"
+  ],
+  "error": "",
+  "skipped": "",
+  "rule": "",
+  "attempts": 0,
+  "limit": 0.0
+}

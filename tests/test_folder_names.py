@@ -3,7 +3,9 @@
 import errno
 import json
 import os
+import shutil
 import stat
+from pathlib import Path
 
 import pytest
 from conftest import FakeNamer, reply
@@ -138,7 +140,7 @@ def test_turning_the_stage_on_reads_no_file_and_asks_the_model_once_a_document(r
 
 def test_the_names_reach_the_metadata_with_their_backing_and_the_chunks_are_untouched(root):
     before = run(root)
-    chunks_before = (root / STATE / "chunks.jsonl").read_bytes()
+    chunks_before = chunks_of(root)
     namer = FakeNamer(EVERY)
     report = run(root, namer=namer)
     meta = metadata_of(root, "contract.md")
@@ -152,11 +154,21 @@ def test_the_names_reach_the_metadata_with_their_backing_and_the_chunks_are_unto
     # the document's metadata is also in the catalogue the folder writes
     by_path = {d["path"]: d for d in master(root)["documents"]}
     assert [n["text"] for n in by_path["contract.md"]["parties"]] == ["Acme Ltd", "Beta Corp"]
-    # chunks: ids, text, embedding_text and the bytes of chunks.jsonl never change because of names
-    assert (root / STATE / "chunks.jsonl").read_bytes() == chunks_before
-    assert {tuple(c["metadata"]["issuer"]) for c in chunks_of(root)} == {("",)}
+    # chunks: ids, text and embedding_text never change because of names; only the two keys do, and only
+    # on the chunks of the files that now have a confirmed value
+    after = chunks_of(root)
+    assert [(c["id"], c["text"], c["embedding_text"]) for c in after] == [
+        (c["id"], c["text"], c["embedding_text"]) for c in chunks_before
+    ]
     assert [e.chunk_ids for e in report.manifest.files] == [e.chunk_ids for e in before.manifest.files]
-    assert changes(root)["chunks_changed"] == [] and changes(root)["changed"] == []
+    labelled = {c["metadata"]["path"]: (c["metadata"]["issuer"], c["metadata"]["parties"]) for c in after}
+    assert labelled["contract.md"] == ([""], ["Acme Ltd", "Beta Corp"])
+    assert labelled["notice.md"] == (["Central Board of Direct Taxes"], [""])
+    assert labelled["unbacked.md"] == labelled["plain.md"] == ([""], [""])
+    assert set(changes(root)["chunks_changed"]) == set(
+        entry_of(root, "contract.md").chunk_ids + entry_of(root, "notice.md").chunk_ids
+    )
+    assert changes(root)["changed"] == []
 
 
 def test_the_names_key_is_the_result_key_of_the_file(root):
@@ -744,7 +756,15 @@ def test_the_stamp_is_written_retry_first_then_names_json_and_metadata_then_the_
     run(root, namer=FakeNamer(EVERY))
     mine = [(name, json.loads(data)["names"] if name == "entry.json" else None)
             for file_id, name, data in written if file_id == folder.file_id("contract.md")]  # fmt: skip
-    assert [name for name, _ in mine] == ["entry.json", "names.json", "metadata.json", "entry.json"]
+    # the names pass, then the relabel pass: the chunks, then the labels stamped in entry.json
+    assert [name for name, _ in mine] == [
+        "entry.json",
+        "names.json",
+        "metadata.json",
+        "entry.json",
+        "chunks.jsonl",
+        "entry.json",
+    ]
     assert mine[0][1] == folder.RETRY and mine[3][1] == entry_of(root, "contract.md").names
 
 
@@ -1010,3 +1030,308 @@ def test_a_changed_file_goes_before_files_the_budget_skipped(root):
         root, config, namer=namer
     )  # unbacked.md is new again (tier 1), before notice.md and plain.md (tier 2)
     assert len(namer.calls) == 1 and "supply the parts" in namer.calls[0]
+
+
+# ---------------------------------------------------------------- groups, the relabel pass and changes.json
+
+FULL = "Central Board of Direct Taxes"
+GROUPS = {
+    "a.md": f"Notice 1\n\nIssued by the {FULL} (CBDT).\n\nThe first notice.\n",
+    "b.md": "Notice 2\n\nIssued by the CBDT.\n\nThe second notice.\n",
+}
+
+
+def CBDT(text):
+    """The model's reply: the issuer as the document spells it."""
+    if FULL in text:
+        return reply(issuer=[FULL])
+    return reply(issuer=["CBDT"] if "CBDT" in text else [])
+
+
+def issuers_on(root, path) -> set[tuple[str, ...]]:
+    found = entry_of(root, path)
+    return {tuple(c["metadata"]["issuer"]) for c in chunks_of(root) if c["id"] in set(found.chunk_ids)}
+
+
+def parties_on(root, path) -> set[tuple[str, ...]]:
+    found = entry_of(root, path)
+    return {tuple(c["metadata"]["parties"]) for c in chunks_of(root) if c["id"] in set(found.chunk_ids)}
+
+
+@pytest.fixture
+def named(tmp_path):
+    target = tmp_path / "named"
+    target.mkdir()
+    small(target, **GROUPS)
+    return target
+
+
+def test_files_share_a_group_name_on_their_chunks(named):
+    run(named, namer=FakeNamer(CBDT))
+    assert issuers_on(named, "a.md") == {(FULL,)}
+    assert issuers_on(named, "b.md") == {(FULL,)}  # "CBDT" in b.md, the group's name on its chunks
+    assert [n.text for n in metadata_of(named, "b.md").issuers] == ["CBDT"]  # the document keeps its own text
+    assert parties_on(named, "a.md") == {("",)}
+    for found in chunks_of(named):
+        assert FULL in found["text"] or "CBDT" in found["text"]  # only the two keys carry the group
+
+
+def test_a_new_file_that_spells_out_an_acronym_relabels_another_file(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(
+        root,
+        **{
+            "a.md": "Notice 1\n\nIssued by the Central Board of Direct Taxes.\n\nThe first.\n",
+            **{"b.md": GROUPS["b.md"]},
+        },
+    )
+    namer = FakeNamer(CBDT)
+    run(root, namer=namer)
+    assert issuers_on(root, "b.md") == {("CBDT",)} and issuers_on(root, "a.md") == {(FULL,)}
+    small(root, **{"c.md": GROUPS["a.md"].replace("Notice 1", "Notice 3")})  # spells it out
+    run(root, namer=namer)
+    assert issuers_on(root, "b.md") == {(FULL,)}
+    assert set(changes(root)["chunks_changed"]) == set(entry_of(root, "b.md").chunk_ids)
+    assert changes(root)["changed"] == [] and changes(root)["added"] == [folder.file_id("c.md")]
+    assert set(changes(root)["chunks_added"]) == set(entry_of(root, "c.md").chunk_ids)
+
+
+def test_editing_names_relabels_without_reading_or_asking(named, monkeypatch):
+    small(named, **{"c.md": "Notice 3\n\nIssued by the CBDT.\n\nThe third.\n"})
+    (named / "a.md").write_text("Notice 1\n\nIssued by the Central Board of Direct Taxes.\n", encoding="utf8")
+    namer = FakeNamer(CBDT)
+    first = run(named, namer=namer)
+    assert issuers_on(named, "b.md") == {("CBDT",)} == issuers_on(named, "c.md")
+    calls, reads = len(namer.calls), count_reads(monkeypatch)
+    (named / "ragnaroq.toml").write_text(f'[names]\n"{FULL}" = ["CBDT"]\n', encoding="utf8")
+    second = run(named, namer=namer)
+    assert reads.paths == [] and len(namer.calls) == calls
+    assert issuers_on(named, "b.md") == {(FULL,)} == issuers_on(named, "c.md")
+    assert set(changes(named)["chunks_changed"]) == set(
+        entry_of(named, "b.md").chunk_ids + entry_of(named, "c.md").chunk_ids
+    )
+    assert changes(named)["changed"] == [] and changes(named)["added"] == []
+    assert {e.path: e.names for e in second.manifest.files if e.path != "ragnaroq.toml"} == {
+        e.path: e.names for e in first.manifest.files
+    }
+    assert entry_of(named, "a.md").labels == entries(first)["a.md"].labels
+    assert (
+        json.loads(stored(named, "b.md", "entry.json").read_text())["labels"]
+        == entry_of(named, "b.md").labels
+    )
+    assert (named / STATE / "chunks.jsonl").read_text().count('"issuer": ["Central Board') == len(
+        chunks_of(named)
+    )
+    before = tree(named)
+    run(named, namer=namer)  # nothing edited: nothing is written again
+    assert tree(named) == before and changes(named)["chunks_changed"] == []
+
+
+def test_chunk_ids_and_embedding_text_never_change_because_of_names(named):
+    run(named)
+    before = {c["id"]: (c["text"], c["embedding_text"]) for c in chunks_of(named)}
+    run(named, namer=FakeNamer(CBDT))
+    after = {c["id"]: (c["text"], c["embedding_text"]) for c in chunks_of(named)}
+    assert after == before and {tuple(c["metadata"]["issuer"]) for c in chunks_of(named)} == {(FULL,)}
+    (named / "ragnaroq.toml").write_text(
+        '[names]\n"Direct Tax Board" = ["CBDT", "' + FULL + '"]\n', encoding="utf8"
+    )
+    run(named, namer=FakeNamer(CBDT))
+    assert {c["id"]: (c["text"], c["embedding_text"]) for c in chunks_of(named)} == before
+    assert {tuple(c["metadata"]["issuer"]) for c in chunks_of(named)} == {("Direct Tax Board",)}
+
+
+def test_the_relabel_pass_hands_lists_of_strings_to_relabel_jsonl(named, monkeypatch):
+    seen = []
+    real = folder.relabel_jsonl
+
+    def spy(text, issuer, parties):
+        seen.append((issuer, parties))
+        return real(text, issuer, parties)
+
+    monkeypatch.setattr(folder, "relabel_jsonl", spy)
+    run(named, namer=FakeNamer(CBDT))
+    assert seen
+    for issuer, parties in seen:
+        for values in (issuer, parties):
+            assert type(values) is list and all(type(v) is str for v in values)
+    assert (([FULL], [])) in seen
+
+
+def test_a_file_whose_labels_did_not_change_is_not_opened_again(named, monkeypatch):
+    namer = FakeNamer(CBDT)
+    run(named, namer=namer)
+    seen = []
+    real = folder.relabel_jsonl
+    monkeypatch.setattr(folder, "relabel_jsonl", lambda *a: seen.append(a) or real(*a))
+    (named / "ragnaroq.toml").write_text("[chunking]\n", encoding="utf8")
+    run(named, namer=namer)
+    assert seen == []
+
+
+def test_the_labels_are_stamped_in_the_entry_and_a_never_labelled_file_has_none(named):
+    from ragnaroq.semantic.stage import labels_key
+
+    report = run(named, namer=FakeNamer(CBDT))
+    for entry in report.manifest.files:
+        assert entry.labels == labels_key([FULL], [])
+    manifest = json.loads((named / STATE / "manifest.json").read_text(encoding="utf8"))
+    assert all(item["labels"] == labels_key([FULL], []) for item in manifest["files"])
+    plain = named.parent / "plain"
+    plain.mkdir()
+    small(plain, **{"x.md": "Just notes.\n"})
+    report = run(plain, namer=FakeNamer(CBDT))
+    assert report.manifest.files[0].labels == ""
+    assert '"labels"' not in (plain / STATE / "manifest.json").read_text(encoding="utf8")
+
+
+def test_without_a_namer_names_alone_do_nothing(named):
+    (named / "ragnaroq.toml").write_text(f'[names]\n"{FULL}" = ["CBDT"]\n', encoding="utf8")
+    run(named)
+    assert {tuple(c["metadata"]["issuer"]) for c in chunks_of(named)} == {("",)}
+    assert master(named)["names"] == [] and master(named)["proposals"] == []
+
+
+def test_the_master_file_lists_names_and_proposals(root):
+    (root / "ragnaroq.toml").write_text('[names]\n"Acme Limited" = ["Acme Ltd"]\n', encoding="utf8")
+    small(root, **{"b.md": "Notice 2\n\nIssued by the CBDT.\n"})
+    (root / "notice.md").write_text(
+        f"Notice 7\n\nIssued by the {FULL} (CBDT).\n\nMore text here.\n", encoding="utf8"
+    )
+    run(root, namer=FakeNamer(lambda t: EVERY(t) if "CBDT" not in t else CBDT(t)))
+    found = master(root)
+    by_name = {g["name"]: g for g in found["names"]}
+    assert set(by_name) == {"Acme Limited", "Beta Corp", FULL}
+    assert by_name[FULL]["roles"] == ["issuer"] and by_name[FULL]["variants"] == ["CBDT", FULL]
+    assert {(d["path"], d["text"]) for d in by_name[FULL]["documents"]} == {
+        ("notice.md", FULL),
+        ("b.md", "CBDT"),
+    }
+    proposed = {(p["path"], p["role"], p["text"]) for p in found["proposals"]}
+    assert ("contract.md", "issuer", "Acme Ltd") in proposed
+    assert all(p["path"] != "b.md" for p in found["proposals"])
+    documents = {d["path"]: d for d in found["documents"]}
+    assert [(n["text"], n["value"]) for n in documents["b.md"]["issuers"]] == [("CBDT", FULL)]
+    assert [(n["text"], n["value"]) for n in documents["contract.md"]["parties"]] == [
+        ("Acme Ltd", "Acme Limited"),
+        ("Beta Corp", "Beta Corp"),
+    ]
+    assert [n.text for n in metadata_of(root, "b.md").issuers] == ["CBDT"]
+    assert metadata_of(root, "b.md").issuers[0].value != FULL  # the per-file copy keeps what it had
+
+
+def test_a_proposal_never_reaches_a_chunk(root):
+    run(root, namer=FakeNamer(EVERY))
+    # unbacked.md names Acme Ltd without a rule behind it: a proposal, listed for review only
+    assert {p.text for p in metadata_of(root, "unbacked.md").proposed} == {"Acme Ltd"}
+    assert issuers_on(root, "unbacked.md") == {("",)} and parties_on(root, "unbacked.md") == {("",)}
+    assert any(p["path"] == "unbacked.md" and p["text"] == "Acme Ltd" for p in master(root)["proposals"])
+    # a [names] table cannot make a proposal into a value or merge it with a group
+    (root / "ragnaroq.toml").write_text('[names]\n"Acme Limited" = ["Acme Ltd"]\n', encoding="utf8")
+    run(root, namer=FakeNamer(EVERY))
+    assert issuers_on(root, "unbacked.md") == {("",)}
+    assert not any(p["path"] == "unbacked.md" for g in master(root)["names"] for p in g["documents"])
+    for found in chunks_of(root):
+        if found["metadata"]["path"] == "unbacked.md":
+            assert found["metadata"]["issuer"] == [""] and found["metadata"]["parties"] == [""]
+
+
+def test_two_runs_with_the_stage_on_write_identical_folder_files(named, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    small(other, **GROUPS)
+    run(named, namer=FakeNamer(CBDT))
+    run(other, namer=FakeNamer(CBDT))
+    run(other, namer=FakeNamer(CBDT))  # an incremental run writes the same again
+    for name in ("metadata.json", "chunks.jsonl", "chunking-plan.json", "chunking-plan.md"):
+        assert (named / STATE / name).read_bytes() == (other / STATE / name).read_bytes(), name
+    for path in GROUPS:
+        for name in ("chunks.jsonl", "metadata.json", "entry.json"):
+            assert stored(named, path, name).read_bytes() == stored(other, path, name).read_bytes()
+
+
+def test_an_interrupted_relabel_is_listed_by_the_next_run(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(
+        root,
+        **{
+            "x1.md": "Notice 1\n\nIssued by the CBDT.\n\nOne.\n",
+            "x2.md": "Notice 2\n\nIssued by the CBDT.\n\nTwo.\n",
+            "x3.md": f"Notice 3\n\nIssued by the {FULL}.\n\nThree.\n",
+        },
+    )
+    namer = FakeNamer(CBDT)
+    run(root, namer=namer)
+    assert issuers_on(root, "x1.md") == {("CBDT",)}
+    (root / "ragnaroq.toml").write_text(f'[names]\n"{FULL}" = ["CBDT"]\n', encoding="utf8")
+
+    class Interrupted(BaseException):
+        pass
+
+    real, victim = folder._rewrite_at, folder.file_id("x1.md")
+
+    def stop_after_the_first_chunks(held, file_id, name, data):
+        real(held, file_id, name, data)
+        if name == "chunks.jsonl":
+            assert file_id == victim  # path order: x1.md is relabelled first
+            raise Interrupted
+
+    monkeypatch.setattr(folder, "_rewrite_at", stop_after_the_first_chunks)
+    with pytest.raises(Interrupted):
+        run(root, namer=namer)
+    monkeypatch.setattr(folder, "_rewrite_at", real)
+    assert issuers_on(root, "x1.md") == {("CBDT",)}  # the folder file is the last run's
+    first = [json.loads(line) for line in stored(root, "x1.md", "chunks.jsonl").read_text().splitlines()]
+    assert {tuple(c["metadata"]["issuer"]) for c in first} == {(FULL,)}  # but x1's own file was written
+    reads = count_reads(monkeypatch)
+    run(root, namer=namer)
+    assert reads.paths == []
+    ids = entry_of(root, "x1.md").chunk_ids + entry_of(root, "x2.md").chunk_ids
+    assert set(changes(root)["chunks_changed"]) == set(ids)  # x1's too, though its bytes were already new
+    assert issuers_on(root, "x1.md") == issuers_on(root, "x2.md") == {(FULL,)}
+
+
+@pytest.mark.parametrize("stage", ["off", "on"])
+def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_path, monkeypatch):
+    source = Path(__file__).parent / "fixtures" / "index_0_4"
+    root = tmp_path / "root"
+    shutil.copytree(source / "source", root)
+    shutil.copytree(source / "state", root / STATE)
+    manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    assert manifest["ragnaroq"] == "0.4.0"
+    settings = folder._settings(Config(), [], None)
+    old_ids = set()
+    for item in manifest["files"]:  # the readers installed here, not the ones that made the fixture
+        item["settings"] = folder._hash(settings, item["format"])
+        old_ids.update(item["chunk_ids"])
+        own = root / STATE / "files" / item["file_id"] / "entry.json"
+        kept = json.loads(own.read_text(encoding="utf8"))
+        kept["settings"] = item["settings"]
+        own.write_text(json.dumps(kept), encoding="utf8")
+        if item["chunk_ids"]:
+            lines = (root / STATE / "files" / item["file_id"] / "chunks.jsonl").read_text().splitlines()
+            assert all("issuer" not in json.loads(line)["metadata"] for line in lines)
+    (root / STATE / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
+    assert len(old_ids) >= 4
+    reads = count_reads(monkeypatch)
+    namer = FakeNamer(CBDT) if stage == "on" else None
+    report = run(root, namer=namer)
+    assert reads.paths == []
+    assert changes(root)["chunks_changed"] == sorted(old_ids)
+    assert changes(root)["changed"] == changes(root)["added"] == changes(root)["removed"] == []
+    assert changes(root)["chunks_added"] == changes(root)["chunks_removed"] == []
+    found = chunks_of(root)
+    assert {c["id"] for c in found} == old_ids
+    assert all(
+        isinstance(c["metadata"]["issuer"], list) and isinstance(c["metadata"]["parties"], list)
+        for c in found
+    )
+    if stage == "off":
+        assert {tuple(c["metadata"]["issuer"]) for c in found} == {("",)}
+    else:
+        assert (FULL,) in {tuple(c["metadata"]["issuer"]) for c in found}
+    assert report.manifest.files
+    run(root, namer=FakeNamer(CBDT) if stage == "on" else None)
+    assert changes(root)["chunks_changed"] == [] and reads.paths == []

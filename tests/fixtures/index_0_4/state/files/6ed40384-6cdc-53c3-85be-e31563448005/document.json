@@ -1,0 +1,146 @@
+{
+  "schema_version": "0.4.0",
+  "source": {
+    "sha256": "ffa767c38a623e30c4eea66e61fef6281f3d46f41997c77494b8aaacb364816e",
+    "bytes": 68,
+    "filename": "ruling.md",
+    "pages": 1,
+    "format": "md"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.4.0",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "python": "3.13.18",
+      "reader:md": "markdown-it-py 4.3.0"
+    }
+  },
+  "created_at": "2026-11-30T09:30:28+00:00",
+  "title": "Ruling 3",
+  "pages": [
+    {
+      "number": 1,
+      "width": null,
+      "height": null,
+      "rotation": 0,
+      "kind": "body",
+      "name": "ruling.md",
+      "lines": [
+        {
+          "id": "p1-l1",
+          "page": 1,
+          "order": 0,
+          "box": null,
+          "anchor": {
+            "type": "md",
+            "lines": [
+              1,
+              1
+            ]
+          },
+          "value": null,
+          "raw": "Ruling 3",
+          "text": "Ruling 3",
+          "source": "md",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "level": 1,
+          "paragraph": 1,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l2",
+          "page": 1,
+          "order": 1,
+          "box": null,
+          "anchor": {
+            "type": "md",
+            "lines": [
+              3,
+              3
+            ]
+          },
+          "value": null,
+          "raw": "Issued by the CBDT.",
+          "text": "Issued by the CBDT.",
+          "source": "md",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 2,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l3",
+          "page": 1,
+          "order": 2,
+          "box": null,
+          "anchor": {
+            "type": "md",
+            "lines": [
+              5,
+              5
+            ]
+          },
+          "value": null,
+          "raw": "The ruling applies to every filer.",
+          "text": "The ruling applies to every filer.",
+          "source": "md",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 3,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        }
+      ],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {}
+    }
+  ],
+  "flags": [],
+  "summary": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 3,
+    "accepted": 3,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0
+  }
+}

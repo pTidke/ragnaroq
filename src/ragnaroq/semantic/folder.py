@@ -6,7 +6,7 @@ run. Links are found by lookup (a dict of the paths, one of the base names, one 
 references in titles), so the time is linear in the files and their mentions."""
 
 from collections import defaultdict
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import ConfigDict, Field
 
@@ -14,6 +14,9 @@ from ..model import Flag
 from . import find
 from .model import METADATA_VERSION, DocumentMetadata, Grounded, Model, Role
 from .rules import DOC_LIST_LIMIT, STRATEGIES
+
+if TYPE_CHECKING:  # groups.py imports this module
+    from .groups import Groups
 
 _INSTRUMENTS = ("notification", "circular", "order")
 
@@ -173,12 +176,17 @@ def _title_references(documents: list[DocumentMetadata]) -> dict[str, list[str]]
 
 
 def folder_metadata(
-    entries: list[DocumentMetadata], mentions: dict[str, list[Grounded]], catalogue: list[CatalogueEntry]
+    entries: list[DocumentMetadata],
+    mentions: dict[str, list[Grounded]],
+    catalogue: list[CatalogueEntry],
+    groups: "Groups | None" = None,
 ) -> FolderMetadata:
     """The master file. `entries` are the ok and review documents, `mentions` each one's file-name
     candidates (by path), `catalogue` every file. A mention whose name equals another document's
     path or base name is a link, and goes in that document's `files`; a reference to a numbered
-    instrument links to the documents whose title holds the same normalised reference."""
+    instrument links to the documents whose title holds the same normalised reference. With `groups`
+    the file also lists the folder's `names` and `proposals`, and each issuer and party of a document
+    has as its `value` the name of its group."""
     documents = sorted(entries, key=lambda document: document.path)
     by_path = {document.path for document in documents}
     base_paths: dict[str, list[str]] = defaultdict(list)
@@ -248,7 +256,15 @@ def folder_metadata(
                 )
             )
             files = files[:DOC_LIST_LIMIT]
-        made.append(document.model_copy(update={"files": files, "flags": flags}))
+        update: dict = {"files": files, "flags": flags}
+        if groups is not None:
+            update["issuers"] = [
+                n.model_copy(update={"value": groups.name_of(n.text)}) for n in document.issuers
+            ]
+            update["parties"] = [
+                n.model_copy(update={"value": groups.name_of(n.text)}) for n in document.parties
+            ]
+        made.append(document.model_copy(update=update))
         glossary.extend(
             GlossaryEntry(
                 term=definition.term,
@@ -266,6 +282,8 @@ def folder_metadata(
         documents=made,
         links=links,
         glossary=glossary,
+        names=groups.groups if groups is not None else [],
+        proposals=groups.proposals if groups is not None else [],
     )
 
 

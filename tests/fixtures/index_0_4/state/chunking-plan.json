@@ -1,0 +1,62 @@
+[
+  {
+    "path": "circular.pdf",
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 104 < 1500"
+    ],
+    "filters": []
+  },
+  {
+    "path": "contract.docx",
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 135 < 1500"
+    ],
+    "filters": []
+  },
+  {
+    "path": "notice.md",
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 119 < 1500"
+    ],
+    "filters": []
+  },
+  {
+    "path": "ruling.md",
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 61 < 1500"
+    ],
+    "filters": []
+  }
+]
