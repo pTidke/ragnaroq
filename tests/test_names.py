@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from test_describe import lines_document, md_document
 
 from ragnaroq.semantic.folder import FolderMetadata, NameGroup, NameUse, ProposalEntry
 from ragnaroq.semantic.model import (
@@ -19,6 +20,17 @@ from ragnaroq.semantic.model import (
     Proposal,
     Role,
 )
+from ragnaroq.semantic.names import (
+    BACKING,
+    MAX_NAME_CHARS,
+    MAX_NAMES,
+    MIN_NAME_CHARS,
+    Reply,
+    name_document,
+    parse_reply,
+)
+from ragnaroq.semantic.overrides import RoleValues
+from ragnaroq.semantic.places import MODEL_INPUT_CHARS, places, read_passages
 
 SCHEMA = Path(__file__).parents[1] / "schemas" / "metadata.schema.json"
 GROUNDED = dict(text="Alpha Ltd", line_ids=["p1-l1"], cite="p. 1", status="accepted")
@@ -203,3 +215,449 @@ def test_a_name_refuses_a_backer_that_is_not_one_of_the_seven_rules(bogus):
 def test_the_schema_lists_the_seven_backers_for_a_name():
     schema = json.loads(SCHEMA.read_text())
     assert schema["$defs"]["Name"]["properties"]["backed_by"]["enum"] == BACKERS
+
+
+# --- Task 6: grounding a reply and backing each role ----------------------------------------------------------
+
+
+def doc(text, status="accepted"):
+    return md_document(text, status)
+
+
+def named(text, reply, **kw):
+    document = text if hasattr(text, "pages") else doc(text)
+    return name_document(document, places(document), reply, model="m 1", **kw)
+
+
+def backed_parties(names):
+    return [n.text for n in names.parties]
+
+
+def proposed(names):
+    return [p.text for p in names.proposed]
+
+
+BETWEEN = (
+    "This Agreement is made between Acme Ltd and Beta Corp, which replaces its agreement with Gamma plc."
+)
+
+
+def test_the_constants_are_the_specified_ones():
+    assert (MAX_NAMES, MIN_NAME_CHARS, MAX_NAME_CHARS) == (10, 2, 200)
+    assert BACKING == (
+        "issuer.letterhead",
+        "issuer.issued-by",
+        "issuer.signature",
+        "party.between",
+        "party.definition",
+        "party.signature",
+    )
+
+
+def test_a_name_must_be_quoted_and_only_whitespace_is_forgiven():  # Review Focus 5
+    text = "Contract\n\nThis Agreement is made between Acme  Ltd. and O\u2019Neil Co."
+    names = named(
+        text,
+        Reply(
+            (),
+            (
+                "ACME LTD",  # case
+                "Acme Ltd,",  # punctuation added
+                "O'Neil Co",  # quote style
+                "Acme   Ltd",  # whitespace collapsed: kept
+                "O\u2019Neil Co",  # a substring of "O\u2019Neil Co.": kept
+            ),
+        ),
+    )
+    assert backed_parties(names) == ["Acme  Ltd", "O\u2019Neil Co"]
+    assert names.proposed == []
+    (flag,) = names.flags
+    assert (flag.rule, flag.severity) == ("names.unquoted", "review")
+    assert flag.message == "3 names the model gave are not in the text it read; they were dropped."
+    quiet = named(text, Reply((), ("Acme Ltd",)))
+    assert quiet.flags == []
+
+
+def test_a_name_is_a_whole_word_sequence_in_the_text():
+    text = "Issued by Acme Corporation and Acmeco Holdings. Issued by Beta Ltd."
+    names = named(text, Reply(("Acme Corp", "Acmec", "Corp", "Beta Ltd"), ()))
+    assert [n.text for n in names.issuers] == ["Beta Ltd"]
+    assert names.flags[0].message.startswith("3 names")
+    assert [n.text for n in named(text, Reply(("Acme Corporation",), ())).issuers] == ["Acme Corporation"]
+
+
+def test_a_name_split_across_two_lines_cites_both():
+    document = lines_document(["This Agreement is made between Acme", "Holdings Ltd and Beta Corp."])
+    names = named(document, Reply((), ("Acme Holdings Ltd",)))
+    (party,) = names.parties
+    assert (party.text, party.line_ids, party.backed_by) == (
+        "Acme Holdings Ltd",
+        ["l0", "l1"],
+        "party.between",
+    )
+    assert party.cite and party.status == "accepted"
+    flagged = lines_document(
+        ["This Agreement is made between Acme", "Holdings Ltd and Beta Corp."], ["accepted", "flagged"]
+    )
+    names = named(flagged, Reply((), ("Acme Holdings Ltd",)))
+    assert names.parties == [] and names.proposed[0].reason == "line flagged"
+    assert names.proposed[0].status == "flagged"
+
+
+def test_the_issuer_after_an_issuing_cue_is_backed_and_the_authority_is_a_proposal():
+    text = "Issued by the Central Board of Direct Taxes under the authority of the Ministry of Finance."
+    names = named(text, Reply(("Central Board of Direct Taxes", "Ministry of Finance"), ()))
+    assert [(n.text, n.backed_by) for n in names.issuers] == [
+        ("Central Board of Direct Taxes", "issuer.issued-by")
+    ]
+    assert [p.text for p in names.proposed] == ["Ministry of Finance"]
+    assert names.proposed[0].reason.startswith("no rule backs issuer")
+    assert names.proposed[0].role == "issuer" and names.proposed[0].model == "m 1"
+    assert names.issuers[0].model == "m 1"
+
+
+@pytest.mark.parametrize("cue", ["Issued by", "published by", "PREPARED BY", "By order of", "On behalf of"])
+def test_each_issuing_cue_backs_the_issuer(cue):
+    names = named(f"Notice\n\n{cue} Acme Ltd today.", Reply(("Acme Ltd",), ()))
+    assert [(n.text, n.backed_by) for n in names.issuers] == [("Acme Ltd", "issuer.issued-by")]
+
+
+def test_between_parties_are_backed_and_a_trailing_relative_clause_is_not():
+    names = named(BETWEEN, Reply((), ("Acme Ltd", "Beta Corp", "Gamma plc")))
+    assert backed_parties(names) == ["Acme Ltd", "Beta Corp"]
+    assert proposed(names) == ["Gamma plc"]
+    assert [n.backed_by for n in names.parties] == ["party.between"] * 2
+    assert names.proposed[0].reason.startswith("no rule backs party")
+
+
+@pytest.mark.parametrize("stop", [";", ", who", ", whose", ", that", " whereas", " today."])
+def test_a_between_span_ends_at_each_stop(stop):
+    text = f"This Agreement is made between Acme Ltd and Beta Corp{stop} Gamma plc shall sign."
+    assert backed_parties(named(text, Reply((), ("Acme Ltd", "Beta Corp", "Gamma plc")))) == [
+        "Acme Ltd",
+        "Beta Corp",
+    ]
+
+
+def test_bracketed_text_in_a_between_span_is_skipped():
+    text = "This Agreement is made between Acme Ltd (formerly Old Co; see note) and Beta Corp today. Then Gamma plc."
+    names = named(text, Reply((), ("Acme Ltd", "Beta Corp", "Old Co", "Gamma plc")))
+    assert backed_parties(names) == ["Acme Ltd", "Beta Corp"]
+    assert sorted(proposed(names)) == ["Gamma plc", "Old Co"]
+
+
+def test_a_role_term_becomes_its_defined_name_when_the_reply_gives_the_name_too():
+    text = 'Acme Ltd (the "Contractor") shall supply goods to Beta Corp.'
+    names = named(text, Reply((), ("the Contractor", "Acme Ltd")))
+    assert [(n.text, n.backed_by) for n in names.parties] == [("Acme Ltd", "party.definition")]
+    assert names.proposed == []
+    both = named(text, Reply(("Acme Ltd",), ("The Contractor",)))  # the name is given in the other list
+    assert [(n.text, n.backed_by) for n in both.parties] == [("Acme Ltd", "party.definition")]
+
+
+def test_a_role_term_alone_makes_the_defined_name_a_proposal():
+    text = 'Acme Ltd (the "Contractor") shall supply goods to Beta Corp.'
+    names = named(text, Reply((), ("the Contractor",)))
+    assert names.parties == [] and names.issuers == []
+    (proposal,) = names.proposed
+    assert (proposal.text, proposal.role, proposal.reason) == (
+        "Acme Ltd",
+        "party",
+        "named only by its role term",
+    )
+    assert proposal.line_ids == ["l0"] and proposal.status == "accepted"
+    again = named(text, Reply((), ("the Contractor", "the contractor")))  # de-duplicated
+    assert proposed(again) == ["Acme Ltd"]
+    assert (
+        proposed(named(text, Reply((), ("the Contractor",)), reject=RoleValues(parties=("Acme Ltd",)))) == []
+    )
+
+
+def test_a_role_term_with_no_definition_is_dropped_and_is_no_value_at_all():
+    text = "The Company shall pay the Disclosing Party and The Licensee. Issued by the IRS."
+    names = named(
+        text,
+        Reply(("the IRS",), ("the Company", "The Licensee", "the Disclosing Party", "The Receiving Parties")),
+    )
+    assert names.parties == [] and names.proposed == [] and names.flags == []
+    assert [n.text for n in names.issuers] == ["IRS"]  # an acronym is not a role term
+
+
+def test_a_bracket_term_is_a_role_term_even_when_no_name_was_scanned():
+    text = 'we (the "Seller Group") shall sell. Issued by Acme Ltd.'
+    names = named(text, Reply(("Acme Ltd",), ("Seller Group", "the Seller Group")))
+    assert names.parties == [] and names.proposed == [] and names.flags == []
+
+
+def test_a_term_with_two_different_names_is_ambiguous_and_dropped():
+    text = 'Acme Ltd (the "Contractor") and Beta Corp (the "Contractor") agree. Issued by Zed Inc.'
+    names = named(text, Reply((), ("the Contractor",)))
+    assert names.parties == [] and names.proposed == [] and names.flags == []
+    same = 'Acme Ltd (the "Contractor") agrees. Acme  Ltd (the "Contractor") signs.'
+    assert proposed(named(same, Reply((), ("Contractor",)))) == ["Acme Ltd"]
+
+
+def test_a_leading_lower_case_the_is_removed_and_a_capital_The_stays():
+    for text, given, kept in (
+        (
+            "Issued by the Internal Revenue Service.",
+            "the Internal Revenue Service",
+            "Internal Revenue Service",
+        ),
+        ("Issued by The Hartford Insurance.", "The Hartford Insurance", "The Hartford Insurance"),
+        ("Issued by the IRS.", "the IRS", "IRS"),
+        ("Issued by the IRS.", "IRS", "IRS"),
+    ):
+        assert [n.text for n in named(text, Reply((given,), ())).issuers] == [kept]
+    assert named("Issued by The Hartford Insurance.", Reply(("Hartford Insurance",), ())).issuers[0].text == (
+        "Hartford Insurance"
+    )
+
+
+def test_a_person_is_a_party_but_a_signatory_is_not():
+    text = (
+        "This Agreement is made between Acme Ltd and John Smith.\n\n"
+        "Signed for Acme Ltd\n\nBy: Jane Roe\n\nName: Jane Roe"
+    )
+    names = named(text, Reply((), ("Acme Ltd", "John Smith", "Jane Roe")))
+    assert backed_parties(names) == ["Acme Ltd", "John Smith"]
+    (proposal,) = names.proposed
+    assert (proposal.text, proposal.reason) == ("Jane Roe", "signs for a party")
+
+
+def test_an_issuer_on_a_flagged_line_stays_a_proposal():  # Review Focus 2
+    document = doc("Acme Ltd\n\n12 High Street, London\n\nThis notice concerns your account and is long.")
+    document.pages[0].lines[0].status = "flagged"
+    names = named(document, Reply(("Acme Ltd",), ()))
+    assert names.issuers == []
+    (proposal,) = names.proposed
+    assert (proposal.text, proposal.reason, proposal.status) == ("Acme Ltd", "line flagged", "flagged")
+    document.pages[0].lines[0].status = "blocked"
+    assert named(document, Reply(("Acme Ltd",), ())).proposed[0].reason == "line blocked"
+
+
+def test_the_first_backed_occurrence_on_accepted_lines_grounds_the_value():
+    document = doc("Issued by Acme Ltd here.\n\nPrepared by Acme Ltd there.")
+    document.pages[0].lines[0].status = "flagged"
+    (issuer,) = named(document, Reply(("Acme Ltd",), ())).issuers
+    assert issuer.line_ids == ["l1"] and issuer.status == "accepted"
+    document.pages[0].lines[1].status = "blocked"
+    names = named(document, Reply(("Acme Ltd",), ()))
+    assert names.issuers == [] and names.proposed[0].line_ids == ["l0"]
+    assert names.proposed[0].reason == "line flagged"
+    both = doc("Issued by Acme Ltd here.\n\nPrepared by Acme Ltd there.")
+    assert named(both, Reply(("Acme Ltd",), ())).issuers[0].line_ids == ["l0"]
+
+
+def test_confirm_reject_and_unconfirmed():
+    document = doc(BETWEEN + "\n\nIssued by Delta Inc today.\n\nPrepared by Flag Ltd now.")
+    document.pages[0].lines[2].status = "flagged"
+    names = named(
+        document,
+        Reply(("Delta Inc",), ("Acme Ltd", "Beta Corp", "Gamma plc")),
+        confirm=RoleValues(
+            issuer=("Flag Ltd", "Nowhere Ltd"), parties=("Gamma plc", "Missing Corp", "Acme Ltd")
+        ),
+        reject=RoleValues(issuer=("Delta Inc",), parties=("Beta Corp",)),
+    )
+    assert backed_parties(names) == ["Acme Ltd", "Gamma plc"]
+    assert [(n.text, n.backed_by, n.model) for n in names.parties] == [
+        ("Acme Ltd", "party.between", "m 1"),
+        ("Gamma plc", "ragnaroq.toml", ""),
+    ]
+    assert names.issuers == [] and proposed(names) == []
+    assert names.unconfirmed == [
+        ("issuer", "Flag Ltd", "on a flagged line"),
+        ("issuer", "Nowhere Ltd", "not quoted in a place"),
+        ("party", "Missing Corp", "not quoted in a place"),
+    ]
+    # a confirmed value that is on an accepted line works whether or not the reply gave it
+    names = named(document, Reply((), ()), confirm=RoleValues(issuer=("Delta Inc",)))
+    assert [(n.text, n.backed_by) for n in names.issuers] == [("Delta Inc", "ragnaroq.toml")]
+
+
+def test_a_name_in_both_roles_keeps_each_role():
+    text = 'This Agreement is made between Acme Ltd (the "Seller") and Beta Corp.'
+    names = named(text, Reply(("Acme Ltd",), ("Acme Ltd",)))
+    assert backed_parties(names) == ["Acme Ltd"]
+    assert names.issuers == []
+    assert [(p.role, p.text) for p in names.proposed] == [("issuer", "Acme Ltd")]
+
+
+def test_a_rule_for_the_other_role_does_not_back_it():
+    names = named(BETWEEN, Reply(("Acme Ltd",), ()))
+    assert names.issuers == [] and proposed(names) == ["Acme Ltd"]
+    assert names.proposed[0].reason.startswith("no rule backs issuer")
+    names = named("Issued by Acme Ltd today.", Reply((), ("Acme Ltd",)))
+    assert names.parties == [] and names.proposed[0].reason.startswith("no rule backs party")
+
+
+def test_a_bare_for_does_not_back_a_party():
+    text = "This Agreement is made between Acme Ltd and Beta Corp.\n\nFor the avoidance of doubt, Gamma plc is not a party.\n\nFor Delta Inc\n\nOn behalf of Eta Ltd"
+    names = named(text, Reply((), ("Gamma plc", "Delta Inc", "Eta Ltd")))
+    assert names.parties == [] and sorted(proposed(names)) == ["Delta Inc", "Eta Ltd", "Gamma plc"]
+
+
+def test_letterhead_lines():
+    def issuers(text, name="Acme Ltd"):
+        return [(n.text, n.backed_by) for n in named(text, Reply((name,), ())).issuers]
+
+    long_text = (
+        "Many words follow the name here so that the rest of this line is longer than eighty characters"
+    )
+    body = "\n\n" + " ".join(["word"] * 40) + " end."
+    assert issuers("Acme Ltd, 12 High Street, London" + body) == [("Acme Ltd", "issuer.letterhead")]
+    assert issuers("From: Acme Ltd" + body) == [("Acme Ltd", "issuer.letterhead")]
+    assert issuers("Dear Acme Ltd" + body + "\n\nthe end") == []
+    assert issuers("To: Acme Ltd" + body) == []
+    assert issuers("Acme Ltd " + long_text + body) == []
+    assert issuers("Acme Ltd will pay now. It is due." + body) == []
+    assert issuers("Acme Ltd will pay now." + body) == []
+    assert issuers("Acme Ltd, 5 St. James Road" + body) == [("Acme Ltd", "issuer.letterhead")]
+
+
+def test_an_issuer_signature_is_only_for_a_document_that_is_not_a_contract():
+    body = " ".join(["word"] * 40) + " end."
+    text = f"{body}\n\nSincerely\n\nAcme Ltd"
+    names = named(text, Reply(("Acme Ltd",), ()))
+    assert [(n.text, n.backed_by) for n in names.issuers] == [("Acme Ltd", "issuer.signature")]
+    text = f"{body}\n\nSincerely\n\nFor Acme Ltd"
+    assert [n.backed_by for n in named(text, Reply(("Acme Ltd",), ())).issuers] == ["issuer.signature"]
+    text = f"{body}\n\nSincerely\n\nOn behalf of Acme Ltd"  # also an issuing cue, which comes first
+    assert [n.backed_by for n in named(text, Reply(("Acme Ltd",), ())).issuers] == ["issuer.issued-by"]
+    contract = f"{BETWEEN}\n\n{body}\n\nSincerely\n\nAcme Ltd"
+    assert named(contract, Reply(("Acme Ltd",), ())).issuers == []
+    defined = f'Zed Inc (the "Seller") sells. {body}\n\nSincerely\n\nAcme Ltd'
+    assert named(defined, Reply(("Acme Ltd",), ())).issuers == []
+
+
+def test_a_party_signature_follows_for_and_on_behalf_of_or_stands_above_by_or_name():
+    head = "This Agreement is made between Acme Ltd and Beta Corp. " + " ".join(["word"] * 40) + " end."
+    text = f"{head}\n\nFor and on behalf of Gamma plc\n\nDelta Inc\n\nBy: Jane Roe\n\nEta Ltd\n\nSigned\n\nTheta Ltd\n\nName: Joe"
+    names = named(text, Reply((), ("Gamma plc", "Delta Inc", "Eta Ltd", "Theta Ltd")))
+    assert [(n.text, n.backed_by) for n in names.parties] == [
+        ("Gamma plc", "party.signature"),
+        ("Delta Inc", "party.signature"),
+        ("Theta Ltd", "party.signature"),
+    ]
+    assert proposed(names) == ["Eta Ltd"]
+    plain = "Notice\n\nFor and on behalf of Gamma plc\n\nDelta Inc\n\nBy: Jane Roe"
+    assert named(plain, Reply((), ("Gamma plc", "Delta Inc"))).parties == []  # not a contract
+
+
+def test_a_definition_names_a_party_only_at_its_exact_range():
+    text = 'Acme Ltd (the "Contractor") shall pay. Issued by Beta Corp.'
+    names = named(text, Reply((), ("Acme Ltd", "Acme")))
+    assert [(n.text, n.backed_by) for n in names.parties] == [("Acme Ltd", "party.definition")]
+    assert proposed(names) == ["Acme"] and names.proposed[0].reason.startswith("no rule backs party")
+
+
+def test_a_definition_passage_read_under_another_marker_still_backs_a_party():
+    text = 'Prepared by Gamma plc, Acme Ltd (the "Contractor") shall pay.'
+    document = doc(text)
+    found = places(document)
+    reads = read_passages(found)
+    assert [place.kind for place, _ in reads] == ["opening"]  # read once, under the first marker
+    assert [p.kind for p in found if p.definitions] == ["definition"]
+    names = named(document, Reply((), ("Acme Ltd",)))
+    assert [(n.text, n.backed_by) for n in names.parties] == [("Acme Ltd", "party.definition")]
+
+
+def test_a_name_in_a_passage_the_model_did_not_read_is_unquoted():
+    long = "Issued by Zeta Holdings " + "filler " * 700 + "end."
+    document = doc("Acme Ltd\n\n" + long)
+    assert len(long) > MODEL_INPUT_CHARS
+    read = " ".join(p.text for _, p in read_passages(places(document)))
+    assert "Zeta Holdings" not in read
+    names = named(document, Reply(("Zeta Holdings", "Acme Ltd"), ()))
+    assert [n.text for n in names.issuers] == ["Acme Ltd"]
+    assert names.flags[0].message.startswith("1 names")
+
+
+def test_names_too_short_too_long_or_digits_are_dropped_silently():
+    text = f"Issued by A and 12345 and {'Longname ' * 30}end."
+    names = named(text, Reply(("A", "12345", "12 345", "Longname " * 30), ()))
+    assert names.issuers == [] and names.proposed == [] and names.flags == []
+
+
+def test_values_are_de_duplicated_by_text_within_each_list():
+    names = named("Issued by Acme Ltd.", Reply(("Acme Ltd", "Acme  Ltd", "the Acme Ltd"), ()))
+    assert [n.text for n in names.issuers] == ["Acme Ltd"]
+
+
+def test_aliases_come_from_accepted_lines_and_equal_a_name_or_proposal():
+    text = (
+        "Issued by the Central Board of Direct Taxes (CBDT) today.\n\n"
+        "Bank of America (BOA) said it. Unrelated Widgets Ltd (UWL) too."
+    )
+    names = named(text, Reply(("Central Board of Direct Taxes", "CBDT", "Bank  of America"), ()))
+    assert [(a.full, a.short, a.line_ids) for a in names.aliases] == [
+        ("Central Board of Direct Taxes", "CBDT", ["l0"]),
+        ("Bank of America", "BOA", ["l1"]),
+    ]
+    document = doc(text)
+    document.pages[0].lines[0].status = "flagged"
+    again = named(document, Reply(("Central Board of Direct Taxes",), ()))
+    assert again.aliases == []
+
+
+def test_places_record_each_kinds_line_ids():
+    document = doc("Acme Ltd\n\nIssued by Acme Ltd here.")
+    names = named(document, Reply((), ()))
+    assert [(p.kind, p.line_ids) for p in names.places] == [
+        (p.kind, list(dict.fromkeys(i for q in p.passages for i in q.line_ids))) for p in places(document)
+    ]
+    assert names.places and all(p.line_ids for p in names.places)
+
+
+def test_no_reply_gives_only_confirmed_values():
+    names = named("Issued by Acme Ltd.", None, confirm=RoleValues(issuer=("Acme Ltd",)))
+    assert [(n.text, n.backed_by) for n in names.issuers] == [("Acme Ltd", "ragnaroq.toml")]
+    assert named("Issued by Acme Ltd.", None).issuers == []
+
+
+def test_an_unreadable_reply_is_none():
+    assert parse_reply('{"issuer": ["A"]}') is None
+    assert parse_reply('```json\n{"issuer": [], "parties": ["B"]}\n```') == Reply((), ("B",))
+    assert parse_reply('  {"issuer": [], "parties": []}  ') == Reply((), ())
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "not json",
+        "[]",
+        '{"issuer": [], "parties": [], "extra": []}',
+        '{"issuer": "A", "parties": []}',
+        '{"issuer": [1], "parties": []}',
+        '{"issuer": [null], "parties": []}',
+        '{"issuer": [], "parties": [' + ",".join(['"a"'] * 11) + "]}",
+        '```json\n```json\n{"issuer": [], "parties": []}\n```\n```',
+        "[" * 100000,
+    ],
+)
+def test_parse_reply_is_strict(raw):
+    assert parse_reply(raw) is None
+
+
+def test_parse_reply_takes_ten_names_and_a_bare_fence():
+    ten = ",".join(['"a"'] * 10)
+    assert len(parse_reply('{"issuer": [' + ten + '], "parties": []}').issuer) == 10
+    assert parse_reply('```\n{"issuer": [], "parties": []}\n```') == Reply((), ())
+
+
+def test_a_hostile_reply_and_text_run_in_linear_time():
+    import time
+
+    text = "This Agreement is made between " + "Acme Ltd and " * 300 + "Beta Corp. " + "a " * 1000
+    reply = Reply(tuple("Acme Ltd" for _ in range(5)) + ("a a a a a a a",), ("Acme Ltd", "a " * 90 + "b"))
+    start = time.perf_counter()
+    named(text, reply)
+    assert time.perf_counter() - start < 2
+
+
+def test_naming_is_deterministic():
+    one = named(BETWEEN, Reply(("Acme Ltd",), ("Acme Ltd", "Beta Corp", "Gamma plc")))
+    two = named(BETWEEN, Reply(("Acme Ltd",), ("Acme Ltd", "Beta Corp", "Gamma plc")))
+    assert one == two

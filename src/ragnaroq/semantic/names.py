@@ -1,0 +1,532 @@
+"""Grounding a model's reply in the text it read, and backing each name's role by rule.
+
+The model returns two lists of names, `issuer` and `parties`. A name reaches a document's `issuers` or
+`parties` only when two keys agree: the model quoted it exactly (it occurs in a passage the model read) and a
+rule of that role backs one of its occurrences. Everything else that the text does give becomes a proposal
+with a plain reason, and a name the text does not give is dropped and counted.
+
+Every scan is linear in the passages' length and the reply's size, and nothing here is random."""
+
+import json
+import re
+from bisect import bisect_left
+from dataclasses import dataclass, field
+
+from ..model import Document, Flag, Line
+from .describe import _grounded, _lowest
+from .model import Alias, Name, PlaceRecord, Proposal, Role
+from .overrides import RoleValues
+from .paragraphs import locate, paragraphs
+from .places import (
+    ISSUING_CUES,
+    Passage,
+    Place,
+    RoleDefinition,
+    _dotted_ok,
+    _find_word,
+    _quoted,
+    read_passages,
+    spelled_out,
+)
+
+MAX_NAMES = 10
+MIN_NAME_CHARS = 2
+MAX_NAME_CHARS = 200
+BACKING = (
+    "issuer.letterhead",
+    "issuer.issued-by",
+    "issuer.signature",
+    "party.between",
+    "party.definition",
+    "party.signature",
+)
+LETTERHEAD_REST_CHARS = 80  # the rest of a letterhead line after the name
+_FENCE = re.compile(r"```(?:json)?[ \t]*\n?(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_SENTENCE_MARK = re.compile(r"[.!?]")
+_SPAN_END = re.compile(r";|,\s*(?:which|who|whose|that)(?![^\W_])|\swhereas(?![^\W_])", re.IGNORECASE)
+_ACRONYM = re.compile(r"[A-Z]{2,8}")
+_ONE_WORD = re.compile(r"(?:the|The) (\S+)")
+_PARTY_WORDS = re.compile(r"(?:the|The) \S+ (?:Party|Parties)")
+
+
+@dataclass(frozen=True)
+class Reply:
+    issuer: tuple[str, ...]
+    parties: tuple[str, ...]
+
+
+def parse_reply(raw: str) -> Reply | None:
+    """The reply as a `Reply`: one surrounding ```json fence and whitespace are stripped, and the rest must be
+    a JSON object with exactly the keys `issuer` and `parties`, each a list of at most `MAX_NAMES` strings.
+    Anything else is `None`."""
+    text = raw.strip()
+    if match := _FENCE.fullmatch(text):
+        text = match.group(1).strip()
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or set(data) != {"issuer", "parties"}:
+        return None
+    for value in data.values():
+        if (
+            not isinstance(value, list)
+            or len(value) > MAX_NAMES
+            or not all(isinstance(v, str) for v in value)
+        ):
+            return None
+    return Reply(tuple(data["issuer"]), tuple(data["parties"]))
+
+
+@dataclass
+class DocumentNames:
+    issuers: list[Name] = field(default_factory=list)
+    parties: list[Name] = field(default_factory=list)
+    proposed: list[Proposal] = field(default_factory=list)
+    aliases: list[Alias] = field(default_factory=list)
+    places: list[PlaceRecord] = field(default_factory=list)
+    flags: list[Flag] = field(default_factory=list)
+    unconfirmed: list[tuple[Role, str, str]] = field(default_factory=list)
+
+
+# --- text helpers ---------------------------------------------------------------------------------------------
+
+
+def _collapse(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _term_key(text: str) -> str:
+    """Case-folded, whitespace collapsed, a leading "the " ignored."""
+    text = _collapse(text)
+    if text[:4].lower() == "the ":
+        text = text[4:]
+    return text.casefold()
+
+
+def _punctuation_only(text: str) -> bool:
+    return not any(c.isalnum() for c in text)
+
+
+def _sentence_ends(text: str) -> list[int]:
+    """Where a sentence ends in `text`: a full stop, "!" or "?" followed by whitespace or the end, apart from
+    a dotted name abbreviation ("Ltd.", "St.") and a lone full stop closing the name itself."""
+    found = []
+    for match in _SENTENCE_MARK.finditer(text):
+        i = match.start()
+        j = i + 1
+        while j < len(text) and text[j] in '"”’)]':
+            j += 1
+        if j < len(text) and not text[j].isspace():
+            continue
+        if text[i] == ".":
+            begin = max(text.rfind(" ", 0, i) + 1, i - 30)
+            word = text[begin : i + 1]
+            if word[:1].isupper() and _dotted_ok(word):
+                continue
+            if j >= len(text) and not text[:i].strip():
+                continue
+        found.append(i)
+    return found
+
+
+# --- the backing rules ----------------------------------------------------------------------------------------
+
+
+def _letterhead(text: str, start: int, end: int) -> bool:
+    """The occurrence starts the line or follows only "From:"; the rest of the line has no sentence end and is
+    at most `LETTERHEAD_REST_CHARS` characters."""
+    if text[:start].strip().lower() not in ("", "from:"):
+        return False
+    rest = text[end:]
+    return len(rest.strip()) <= LETTERHEAD_REST_CHARS and not _sentence_ends(rest)
+
+
+def _issued_by(text: str, start: int) -> bool:
+    """An issuing cue, an optional "the ", then the occurrence."""
+    if start == 0 or not text[start - 1].isspace():
+        return False
+    head = text[max(0, start - 40) : start].rstrip().lower()
+    if head.endswith("the") and (len(head) == 3 or head[-4].isspace()):
+        head = head[:-3].rstrip()
+    return any(
+        head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum())
+        for cue in ISSUING_CUES
+    )
+
+
+def _whole_line(text: str, start: int, end: int) -> bool:
+    return _punctuation_only(text[:start]) and _punctuation_only(text[end:])
+
+
+def _signatory(text: str, start: int) -> bool:
+    """The occurrence follows "By:" or "Name:"."""
+    head = text[max(0, start - 12) : start].rstrip().lower()
+    for cue in ("by:", "name:"):
+        if head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum()):
+            return True
+    return False
+
+
+def _is_name_cue(text: str) -> bool:
+    low = text.lower()
+    return low.startswith("by:") or low.startswith("name:")
+
+
+@dataclass
+class _Info:
+    """A passage the model read, with what the rules need to know about it."""
+
+    passage: Passage
+    kinds: set[str] = field(default_factory=set)
+    ranges: set[tuple[int, int]] = field(default_factory=set)  # the role definitions' name ranges
+    above: bool = False  # the line directly above a "By:" or "Name:" line in a signature
+    _depth: list[int] | None = None
+    _spans: list[tuple[int, int]] | None = None
+
+    def _scan(self) -> None:
+        text = self.passage.text
+        depth, level = [], 0
+        for ch in text:
+            depth.append(level)
+            if ch == "(":
+                level += 1
+            elif ch == ")" and level:
+                level -= 1
+        ends = sorted({m.start() for m in _SPAN_END.finditer(text)} | set(_sentence_ends(text)))
+        low = text.lower()
+        spans: list[tuple[int, int]] = []
+        last = -1
+        at = _find_word(low, "between")
+        while at >= 0:
+            if at >= last:
+                begin = at + len("between")
+                k = bisect_left(ends, begin)
+                while k < len(ends) and depth[ends[k]]:
+                    k += 1  # a stop inside brackets does not end the span
+                last = ends[k] if k < len(ends) else len(text)
+                spans.append((begin, last))
+            at = _find_word(low, "between", at + 7)
+        self._depth, self._spans = depth, spans
+
+    def between(self, start: int, end: int) -> bool:
+        """The occurrence lies after "between" and before the earliest stop, outside brackets."""
+        if self._spans is None:
+            self._scan()
+        assert self._depth is not None and self._spans is not None
+        if self._depth[start] or self._depth[end - 1]:
+            return False
+        return any(a <= start and end <= b for a, b in self._spans)
+
+
+@dataclass
+class _Occurrence:
+    info: _Info
+    start: int
+    end: int
+    lines: list[Line]
+    rank: tuple[int, int]
+
+    @property
+    def text(self) -> str:
+        return self.info.passage.text[self.start : self.end]
+
+    @property
+    def accepted(self) -> bool:
+        return _lowest(self.lines) == "accepted"
+
+
+def _first(occurrences: list[_Occurrence]) -> _Occurrence:
+    """The first occurrence on accepted lines, else the first."""
+    return next((o for o in occurrences if o.accepted), occurrences[0])
+
+
+class _Context:
+    """The passages the model read, and everything the rules ask of them."""
+
+    def __init__(self, document: Document, found: list[Place]):
+        self.infos: dict[tuple[tuple[str, ...], str], _Info] = {}
+        self.order = {line.id: k for k, line in enumerate(document.lines())}
+        live = [line for line in document.lines() if not line.excluded and line.text.strip()]
+        index = {line.id: k for k, line in enumerate(live)}
+        for _, passage in read_passages(found):
+            self.infos[(passage.line_ids, passage.text)] = _Info(passage)
+        self.definitions: list[tuple[RoleDefinition, Passage]] = []
+        for place in found:
+            for i, passage in enumerate(place.passages):
+                info = self.infos.get((passage.line_ids, passage.text))
+                if info is None:
+                    continue
+                info.kinds.add(place.kind)
+                if place.kind == "definition" and i < len(place.definitions):
+                    definition = place.definitions[i]
+                    info.ranges.add((definition.start, definition.end))
+                    self.definitions.append((definition, passage))
+                if place.kind == "signature" and i + 1 < len(place.passages):
+                    below = place.passages[i + 1]
+                    if (
+                        _is_name_cue(below.text)
+                        and passage.line_ids
+                        and below.line_ids
+                        and index.get(below.line_ids[0], -2) == index.get(passage.line_ids[-1], -3) + 1
+                    ):
+                        info.above = True
+        kinds = {place.kind for place in found}
+        self.contract = "between" in kinds or any(place.definitions for place in found)
+        self.terms: set[str] = set()
+        for info in self.infos.values():
+            text = info.passage.text
+            at = text.find("(")
+            while at >= 0:
+                if quoted := _quoted(text, at):
+                    self.terms.add(quoted[0].casefold())
+                at = text.find("(", at + 1)
+
+    # -- role terms (R15 a)
+
+    def role_term(self, name: str, given: set[str]):
+        """`("keep",)`, `("drop",)`, `("replace", defined name)` or `("propose", definition, passage)`."""
+        key = _term_key(name)
+        matches = [(d, p) for d, p in self.definitions if _term_key(d.term) == key]
+        if matches:
+            defined = {_collapse(d.name) for d, _ in matches}
+            if len(defined) > 1:
+                return ("drop",)  # two names for one term: ambiguous
+            (only,) = defined
+            if only in given:
+                return ("replace", only)
+            return ("propose", *matches[0])
+        if key in self.terms or _role_shaped(name):
+            return ("drop",)
+        return ("keep",)
+
+    # -- occurrences
+
+    def occurrences(self, name: str) -> list[_Occurrence]:
+        """Every occurrence of `name` in the passages read, in document order: its tokens joined by `\\s+`,
+        case-sensitive, with no letter or digit just before or after."""
+        tokens = name.split()
+        if not tokens:
+            return []
+        pattern = re.compile(r"(?<![^\W_])" + r"\s++".join(re.escape(t) for t in tokens) + r"(?![^\W_])")
+        found = []
+        for info in self.infos.values():
+            for match in pattern.finditer(info.passage.text):
+                pieces = info.passage.resolve(match.start(), match.end())
+                lines = _lines(pieces)
+                if lines:
+                    rank = (self.order.get(pieces[0][0].id, 0), pieces[0][1])
+                    found.append(_Occurrence(info, match.start(), match.end(), lines, rank))
+        found.sort(key=lambda o: o.rank)
+        return found
+
+    def backers(self, role: Role, occurrence: _Occurrence) -> list[str]:
+        info, s, e = occurrence.info, occurrence.start, occurrence.end
+        text = info.passage.text
+        found = []
+        if role == "issuer":
+            if "opening" in info.kinds and _letterhead(text, s, e):
+                found.append("issuer.letterhead")
+            if _issued_by(text, s):
+                found.append("issuer.issued-by")
+            if "signature" in info.kinds and not self.contract:
+                prefix = text[:s].strip().lower()
+                if _whole_line(text, s, e) or prefix in ("for", "on behalf of"):
+                    found.append("issuer.signature")
+        else:
+            if info.between(s, e):
+                found.append("party.between")
+            if (s, e) in info.ranges:
+                found.append("party.definition")
+            if "signature" in info.kinds and self.contract:
+                prefix = re.sub(r"[\s:]+$", "", text[:s].strip().lower())
+                if prefix == "for and on behalf of" or (info.above and _whole_line(text, s, e)):
+                    found.append("party.signature")
+        return found
+
+
+def _role_shaped(name: str) -> bool:
+    """A role term with no definition: "the"/"The" and one word that is not an acronym, or and two words
+    ending in Party or Parties."""
+    if _PARTY_WORDS.fullmatch(name):
+        return True
+    match = _ONE_WORD.fullmatch(name)
+    return match is not None and not _ACRONYM.fullmatch(match.group(1).replace(".", ""))
+
+
+def _detail(occurrence: _Occurrence) -> str:
+    text = occurrence.info.passage.text
+    start = occurrence.start
+    words = text[max(0, start - 60) : start].split()
+    if start > 60 and words and not text[start - 61].isspace():
+        words = words[1:]
+    if not words:
+        return "the name stands at the start of its passage"
+    return f'the name follows "{" ".join(words[-4:])}"'
+
+
+def _lines(pieces: list[tuple[Line, int, int]]) -> list[Line]:
+    """The distinct lines of `pieces`, in order."""
+    return list({line.id: line for line, _, _ in pieces}.values())
+
+
+def _ground(text: str, lines: list[Line]):
+    return _grounded(text, "", lines)
+
+
+# --- the document -----------------------------------------------------------------------------------------------
+
+
+def name_document(
+    document: Document,
+    found: list[Place],
+    reply: Reply | None,
+    *,
+    model: str,
+    confirm: RoleValues | None = None,
+    reject: RoleValues | None = None,
+) -> DocumentNames:
+    """Ground `reply` in the passages the model read and back each role by rule. `confirm` and `reject` are
+    the folder's `[confirm]` and `[reject]` values for this document."""
+    context = _Context(document, found)
+    reply = reply or Reply((), ())
+    given = {_collapse(name) for name in (*reply.issuer, *reply.parties)}
+    names: dict[Role, list[Name]] = {"issuer": [], "party": []}
+    proposed: list[Proposal] = []
+    unquoted = 0
+
+    def propose(role: Role, text: str, lines: list[Line], reason: str) -> None:
+        proposal = Proposal(role=role, reason=reason, model=model, **_ground(text, lines).model_dump())
+        if not any(p.role == role and p.text == proposal.text for p in proposed):
+            proposed.append(proposal)
+
+    for role, values in (("issuer", reply.issuer), ("party", reply.parties)):
+        seen: set[str] = set()
+        for raw in values:
+            name = _collapse(raw)
+            decision = context.role_term(name, given)
+            if decision[0] == "drop":
+                continue
+            if decision[0] == "propose":
+                _, definition, passage = decision
+                pieces = passage.resolve(definition.start, definition.end)
+                lines = _lines(pieces)
+                if lines and definition.name not in seen:
+                    seen.add(definition.name)
+                    propose(role, definition.name, lines, "named only by its role term")
+                continue
+            if decision[0] == "replace":
+                name = decision[1]
+            if name.startswith("the "):
+                name = name[4:].lstrip()
+            if not MIN_NAME_CHARS <= len(name) <= MAX_NAME_CHARS or name.replace(" ", "").isdigit():
+                continue
+            if name in seen:
+                continue
+            seen.add(name)
+            occurrences = context.occurrences(name)
+            if not occurrences:
+                unquoted += 1
+                continue
+            backed = [(o, b) for o in occurrences for b in context.backers(role, o)[:1]]
+            if backed:
+                chosen = next(((o, b) for o, b in backed if o.accepted), backed[0])
+                occurrence, backer = chosen
+                status = _lowest(occurrence.lines)
+                if status == "accepted":
+                    names[role].append(
+                        Name(
+                            backed_by=backer,
+                            model=model,
+                            **_ground(occurrence.text, occurrence.lines).model_dump(),
+                        )
+                    )
+                else:
+                    propose(role, occurrence.text, occurrence.lines, f"line {status}")
+                continue
+            signing = [o for o in occurrences if _signatory(o.info.passage.text, o.start)]
+            if role == "party" and signing:
+                occurrence = _first(signing)
+                reason = "signs for a party"
+            else:
+                occurrence = _first(occurrences)
+                reason = f"no rule backs {role}: {_detail(occurrence)}"
+            propose(role, occurrence.text, occurrence.lines, reason)
+
+    rejected = {
+        "issuer": {_collapse(v) for v in (reject.issuer if reject else ())},
+        "party": {_collapse(v) for v in (reject.parties if reject else ())},
+    }
+    for role in names:
+        names[role] = [n for n in names[role] if _collapse(n.text) not in rejected[role]]
+    proposed = [p for p in proposed if _collapse(p.text) not in rejected[p.role]]
+
+    unconfirmed: list[tuple[Role, str, str]] = []
+    wanted = (("issuer", confirm.issuer if confirm else ()), ("party", confirm.parties if confirm else ()))
+    for role, values in wanted:
+        for value in dict.fromkeys(values):
+            occurrences = context.occurrences(_collapse(value))
+            if not occurrences:
+                unconfirmed.append((role, value, "not quoted in a place"))
+                continue
+            accepted = next((o for o in occurrences if o.accepted), None)
+            if accepted is None:
+                unconfirmed.append((role, value, "on a flagged line"))
+                continue
+            proposed = [p for p in proposed if not (p.role == role and _collapse(p.text) == _collapse(value))]
+            if not any(_collapse(n.text) == _collapse(value) for n in names[role]):
+                names[role].append(
+                    Name(backed_by="ragnaroq.toml", **_ground(accepted.text, accepted.lines).model_dump())
+                )
+
+    flags = []
+    if unquoted:
+        flags.append(
+            Flag(
+                rule="names.unquoted",
+                severity="review",
+                message=f"{unquoted} names the model gave are not in the text it read; they were dropped.",
+            )
+        )
+    texts = {_collapse(v.text) for v in (*names["issuer"], *names["party"], *proposed)}
+    return DocumentNames(
+        issuers=names["issuer"],
+        parties=names["party"],
+        proposed=proposed,
+        aliases=_aliases(document, texts),
+        places=[
+            PlaceRecord(
+                kind=place.kind,
+                line_ids=list(dict.fromkeys(i for passage in place.passages for i in passage.line_ids)),
+            )
+            for place in found
+        ],
+        flags=flags,
+        unconfirmed=unconfirmed,
+    )
+
+
+def _aliases(document: Document, texts: set[str]) -> list[Alias]:
+    """Each `spelled_out` pair of a heading or body paragraph on accepted lines whose full name or acronym is
+    the text of a name or proposal."""
+    aliases: list[Alias] = []
+    seen: set[tuple[str, str]] = set()
+    for para in paragraphs(document):
+        if para.kind not in ("heading", "body"):
+            continue
+        for full, acronym, start, end in spelled_out(para.text):
+            if _collapse(full) not in texts and acronym not in texts:
+                continue
+            close = para.text.find(")", end, end + 60)
+            before = para.text.rfind(acronym, max(0, start - 30), start)
+            low, high = (before if before >= 0 else start), (close + 1 if close >= 0 else end)
+            lines = _lines(locate(para, low, high))
+            key = (_collapse(full), acronym)
+            if not lines or key in seen:
+                continue
+            grounded = _grounded(full, "", lines)
+            if grounded.status != "accepted":
+                continue
+            seen.add(key)
+            aliases.append(Alias(full=full, short=acronym, line_ids=grounded.line_ids, cite=grounded.cite))
+    return aliases

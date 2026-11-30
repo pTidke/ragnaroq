@@ -40,6 +40,7 @@ from ragnaroq.semantic.places import (
     Place,
     model_input,
     places,
+    read_passages,
     role_definitions,
     spelled_out,
 )
@@ -961,3 +962,26 @@ def test_a_passage_that_does_not_fit_is_skipped_and_later_ones_are_added():
         Place("signature", (passage("s", "l2"),)),
     ]
     assert model_input(found) == "[opening]\nshort\n[signature]\ns"
+
+
+def test_read_passages_chooses_what_model_input_writes():
+    one = Place("opening", (passage("A", "l0"), passage("B", "l1")))
+    two = Place("issued-by", (passage("A", "l0"), passage("C", "l2")))
+    chosen = read_passages([one, two])
+    assert [(place.kind, p.text) for place, p in chosen] == [
+        ("opening", "A"),
+        ("opening", "B"),
+        ("issued-by", "C"),
+    ]
+    assert chosen[0][0] is one and chosen[2][0] is two
+    big = Place(
+        "between",
+        (passage("x" * (MODEL_INPUT_CHARS - 60), "l3"), passage("y" * 100, "l4"), passage("z", "l5")),
+    )
+    kept = [p.text for _, p in read_passages([one, big])]
+    assert "y" * 100 not in kept and "z" in kept  # a passage that does not fit is skipped, a later one may
+    assert read_passages([]) == []
+    for found in ([one, two], [one, big], [two, one, big]):
+        written = model_input(found)
+        assert all(p.text in written for _, p in read_passages(found))
+        assert len(written) <= MODEL_INPUT_CHARS

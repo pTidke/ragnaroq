@@ -664,32 +664,42 @@ def places(document: Document, paras: list[Para] | None = None) -> list[Place]:
     return sorted((p for p in found if p.passages), key=first)
 
 
-def model_input(found: Sequence[Place]) -> str:
-    """Each place as `[<kind>]` and its passages, one to a line; a passage appears once (by its lines and
-    text), in the first place that holds it, and whole passages are added until the next would pass
-    `MODEL_INPUT_CHARS`. A place none of whose passages fit adds no marker."""
+def read_passages(found: Sequence[Place]) -> list[tuple[Place, Passage]]:
+    """The passages the model reads, each with the place that holds it, in the order `model_input` writes
+    them: a passage appears once (by its lines and text), in the first place that holds it, and whole
+    passages are added until the next would pass `MODEL_INPUT_CHARS`. A place none of whose passages fit
+    adds no marker. A passage that does not fit is skipped, and a later, shorter one may."""
     seen: set[tuple[tuple[str, ...], str]] = set()
-    blocks: list[list[str]] = []
+    chosen: list[tuple[Place, Passage]] = []
     size = 0
     for place in found:
-        block: list[str] | None = None
+        opened = False
         for passage in place.passages:
             key = (passage.line_ids, passage.text)
             if key in seen:
                 continue
-            if block is None:
-                extra = (1 if blocks else 0) + len(f"[{place.kind}]\n") + len(passage.text)
-            else:
+            if opened:
                 extra = 1 + len(passage.text)
+            else:
+                extra = (1 if chosen else 0) + len(f"[{place.kind}]\n") + len(passage.text)
             if size + extra > MODEL_INPUT_CHARS:
-                continue  # a passage that does not fit is skipped; a later, shorter one may
-            if block is None:
-                block = []
-                blocks.append(block)
-                block.append(place.kind)
-            block.append(passage.text)
+                continue
+            opened = True
+            chosen.append((place, passage))
             seen.add(key)
             size += extra
+    return chosen
+
+
+def model_input(found: Sequence[Place]) -> str:
+    """Each place as `[<kind>]` and its passages, one to a line, as `read_passages` chooses them."""
+    blocks: list[list[str]] = []
+    last: Place | None = None
+    for place, passage in read_passages(found):
+        if place is not last:
+            blocks.append([place.kind])
+            last = place
+        blocks[-1].append(passage.text)
     return _join(blocks)
 
 
