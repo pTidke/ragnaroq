@@ -2,12 +2,21 @@ import json
 import uuid
 from dataclasses import replace
 
+import pytest
 from conftest import BAD_DATE, BODY
 
 from ragnaroq import Config, Policy, convert
 from ragnaroq.anchors import DocxAnchor, PdfAnchor, XlsxAnchor
-from ragnaroq.export.chunks import LIST_KEYS, METADATA_KEYS, NAMESPACE, chunk_anchors, to_chunks, to_jsonl
-from ragnaroq.model import Cell, Document, Engine, Figure, Line, Page, Source, Table
+from ragnaroq.export.chunks import (
+    LIST_KEYS,
+    METADATA_KEYS,
+    NAMESPACE,
+    chunk_anchors,
+    relabel_jsonl,
+    to_chunks,
+    to_jsonl,
+)
+from ragnaroq.model import SCHEMA_VERSION, Cell, Document, Engine, Figure, Line, Page, Source, Table
 from ragnaroq.policy import decide
 from ragnaroq.semantic.describe import describe
 from ragnaroq.semantic.overrides import Override
@@ -17,7 +26,7 @@ TRUSTING = Config(policy=Policy(accept_native_without_crosscheck=True))
 EXPECTED_KEYS = (
     "schema_version file_id path file_type file_sha256 kind status rules sources cite part part_index "
     "page_first page_last heading title chars anchors_json image_path "
-    "strategy parent_id parent_cite heading_path dates date_first date_last periods references terms "
+    "strategy parent_id parent_cite heading_path dates date_first date_last periods references terms issuer parties "
     "scripts part_of"
 ).split()
 
@@ -528,6 +537,15 @@ def md_chunks(text, **limits):
     return document, to_chunks(document, Config(), choice=sentences_plan(document, **limits))
 
 
+def test_every_chunk_has_issuer_and_parties_as_lists():
+    chunks = all_chunks(DEMO)
+    assert chunks
+    keys = list(METADATA_KEYS)
+    assert keys[keys.index("terms") + 1 : keys.index("terms") + 3] == ["issuer", "parties"]
+    for chunk in chunks:
+        assert chunk["metadata"]["issuer"] == [""] and chunk["metadata"]["parties"] == [""]
+
+
 def test_every_chunk_has_the_0_4_keys_and_list_keys_are_never_empty():
     chunks = all_chunks(DEMO) + all_chunks(GENERATED)
     assert len(chunks) > 50
@@ -540,7 +558,7 @@ def test_every_chunk_has_the_0_4_keys_and_list_keys_are_never_empty():
         assert all(isinstance(v, (str, int, float, bool, list)) for v in chunk["metadata"].values())
         assert_flat(chunk)
         assert json.loads(chunk["metadata"]["anchors_json"]) == chunk["anchors"]
-    assert LIST_KEYS == ("dates", "periods", "references", "terms")
+    assert LIST_KEYS == ("dates", "periods", "references", "terms", "issuer", "parties")
     defined = [c for c in chunks if c["metadata"]["kind"] == "definition"]
     assert defined and all(
         len(c["metadata"]["terms"]) == 1 and c["metadata"]["terms"] != [""] for c in defined
@@ -679,3 +697,156 @@ def test_to_chunks_takes_the_plan_and_the_metadata_by_keyword():
     chunks = to_chunks(document, Config(), meta=meta)
     assert len(chunks) > 1 and all(c["metadata"]["chars"] <= 200 for c in chunks)
     assert to_chunks(document, Config(), choice=choice, meta=meta) == chunks
+
+
+# --- relabelling: issuer and parties -------------------------------------------------------------------------
+
+
+def relabel_chunks():
+    chunks = all_chunks(DEMO)[:12]
+    assert len(chunks) > 3
+    return chunks
+
+
+def lines_of(text):
+    assert text.endswith("\n")
+    return text[:-1].split("\n")
+
+
+def old_format(chunks):
+    """The chunks as 0.4.0 wrote them: no issuer or parties, an older stamp."""
+    old = []
+    for chunk in chunks:
+        meta = {k: v for k, v in chunk["metadata"].items() if k not in ("issuer", "parties")}
+        meta["schema_version"] = "0.4.0-old"
+        old.append({**chunk, "metadata": meta})
+    return old
+
+
+def test_relabel_changes_only_the_two_keys_and_lists_the_changed_ids():
+    chunks = relabel_chunks()
+    text, changed = relabel_jsonl(to_jsonl(chunks), ["Acme Ltd"], [])
+    assert changed == [c["id"] for c in chunks]
+    rows = [json.loads(line) for line in lines_of(text)]
+    assert all(r["metadata"]["issuer"] == ["Acme Ltd"] and r["metadata"]["parties"] == [""] for r in rows)
+    assert relabel_jsonl(text, ["Acme Ltd"], [])[1] == []  # nothing changed the second time
+    assert relabel_jsonl(text, ["Acme Ltd"], [])[0] == text
+    assert relabel_jsonl(text, ["Acme Ltd"], ["Beta Corp"])[1] == [c["id"] for c in chunks]
+    assert relabel_jsonl(text, ["Other"], [])[1] == [c["id"] for c in chunks]
+
+
+def test_relabel_keeps_ids_and_embedding_text():
+    chunks = relabel_chunks()
+    text, _ = relabel_jsonl(to_jsonl(chunks), ["Acme Ltd", "Beta"], ["Gamma plc"])
+    rows = [json.loads(line) for line in lines_of(text)]
+    assert [r["id"] for r in rows] == [c["id"] for c in chunks]
+    for row, chunk in zip(rows, chunks, strict=True):
+        assert row["text"] == chunk["text"] and row["embedding_text"] == chunk["embedding_text"]
+        assert row["anchors"] == chunk["anchors"]
+        assert list(row) == list(chunk)
+        rest = {k: v for k, v in row["metadata"].items() if k not in ("issuer", "parties")}
+        was = {k: v for k, v in chunk["metadata"].items() if k not in ("issuer", "parties")}
+        assert json.dumps(rest, ensure_ascii=False) == json.dumps(was, ensure_ascii=False)
+        assert row["metadata"]["issuer"] == ["Acme Ltd", "Beta"] and row["metadata"]["parties"] == [
+            "Gamma plc"
+        ]
+
+
+def test_relabel_fills_a_0_4_0_chunk_in_key_order():
+    chunks = relabel_chunks()
+    old = old_format(chunks)
+    assert all("issuer" not in c["metadata"] for c in old)
+    text, changed = relabel_jsonl(to_jsonl(old), [], [])  # keys missing, new lists [""]
+    assert changed == [c["id"] for c in chunks]
+    rows = [json.loads(line) for line in lines_of(text)]
+    assert all(list(r["metadata"]) == list(METADATA_KEYS) for r in rows)
+    assert all(r["metadata"]["schema_version"] == SCHEMA_VERSION for r in rows)
+    assert all(r["metadata"]["issuer"] == [""] and r["metadata"]["parties"] == [""] for r in rows)
+    assert text == to_jsonl(chunks)  # a 0.4.0 chunk with empty lists is exactly a current chunk
+    assert relabel_jsonl(text, [], [])[1] == []
+
+
+def test_relabel_names_are_listed_through_listed():
+    chunks = relabel_chunks()[:2]
+    many = [f"Name {i}" for i in range(80)]
+    text, _ = relabel_jsonl(to_jsonl(chunks), many, [])
+    rows = [json.loads(line) for line in lines_of(text)]
+    assert all(r["metadata"]["issuer"] == many[:50] for r in rows)
+    assert all(r["metadata"]["parties"] == [""] for r in rows)
+
+
+def test_relabel_with_the_current_lists_returns_the_same_text_and_no_ids():
+    chunks = relabel_chunks()
+    text = to_jsonl(chunks)
+    assert relabel_jsonl(text, [""], [""]) == (text, [])
+    assert relabel_jsonl(text, [], []) == (text, [])
+    labelled = [
+        {**c, "metadata": {**c["metadata"], "issuer": ["Acme Ltd"], "parties": ["B", "C"]}} for c in chunks
+    ]
+    assert relabel_jsonl(text, ["Acme Ltd"], ["B", "C"])[0] == to_jsonl(labelled)
+
+
+def test_relabel_keeps_every_line_in_order_and_serialises_as_to_jsonl():
+    chunks = relabel_chunks()
+    chunks[0] = {**chunks[0], "text": "sep \u2028 and \x85 and \r inside, caf\u00e9"}
+    text = to_jsonl(chunks)
+    out, changed = relabel_jsonl(text, ["X"], ["Y"])
+    rows = [json.loads(line) for line in lines_of(out)]
+    assert [r["id"] for r in rows] == [c["id"] for c in chunks] == changed
+    assert rows[0]["text"] == chunks[0]["text"] and "caf\u00e9" in out  # not ASCII-escaped
+    relabelled = [{**c, "metadata": {**c["metadata"], "issuer": ["X"], "parties": ["Y"]}} for c in chunks]
+    assert out == to_jsonl(relabelled)
+    assert relabel_jsonl("", ["X"], []) == ("", [])
+
+
+def test_relabel_rejects_a_line_that_is_not_a_chunk_naming_its_number():
+    good = lines_of(to_jsonl(relabel_chunks()[:2]))
+    bad_lines = {
+        "not json": "{oops",
+        "a list": "[1, 2]",
+        "a string": '"x"',
+        "no metadata": json.dumps({"id": "a"}),
+        "metadata is not an object": json.dumps({"id": "a", "metadata": []}),
+        "no id": json.dumps({"metadata": {}}),
+        "blank": "",
+    }
+    for label, line in bad_lines.items():
+        text = "\n".join([good[0], line, good[1]]) + "\n"
+        with pytest.raises(ValueError, match=r"line 2\b"):
+            relabel_jsonl(text, ["A"], ["B"])
+        assert label
+
+
+def test_relabel_is_linear_and_deterministic():
+    import time
+
+    chunks = relabel_chunks()
+    small = to_jsonl(chunks * 5)
+    large = to_jsonl(chunks * 50)
+    assert relabel_jsonl(large, ["A"], ["B"]) == relabel_jsonl(large, ["A"], ["B"])
+    best = []
+    for text in (small, large):
+        runs = []
+        for _ in range(3):
+            start = time.perf_counter()
+            relabel_jsonl(text, ["A"], ["B"])
+            runs.append(time.perf_counter() - start)
+        best.append(min(runs))
+    assert best[1] < best[0] * 10 * 4  # 10 times the text, well under quadratic
+
+
+def test_relabel_sets_both_keys_on_a_chunk_that_lacks_only_one():
+    chunk = relabel_chunks()[0]
+    meta = {k: v for k, v in chunk["metadata"].items() if k != "parties"}
+    meta["issuer"] = ["Old"]
+    text, changed = relabel_jsonl(to_jsonl([{**chunk, "metadata": meta}]), ["New"], ["P"])
+    row = json.loads(text)
+    assert changed == [chunk["id"]]
+    assert list(row["metadata"]) == list(METADATA_KEYS)
+    assert row["metadata"]["issuer"] == ["New"] and row["metadata"]["parties"] == ["P"]
+
+
+def test_relabel_accepts_a_last_line_without_a_newline():
+    chunk = relabel_chunks()[0]
+    text, changed = relabel_jsonl(to_jsonl([chunk]).rstrip("\n"), ["A"], [])
+    assert changed == [chunk["id"]] and text.endswith("\n") and text.count("\n") == 1

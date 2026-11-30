@@ -274,7 +274,7 @@ A chunk's `text` is the file's own text, raw, not escaped. Escape it before you 
 | `embedding_text` | What to embed: the title and heading, then the text |
 | `text` | What to show |
 | `anchors` | Where it came from: for a PDF a page, bounding box and line ids per page; for a spreadsheet table its cell range; otherwise `from` and `to` anchors per part. `metadata.anchors_json` holds the same as a string, capped at 20,000 bytes |
-| `metadata` | No nulls, the same keys on every chunk, 31 of them: `schema_version`, `file_id`, `path`, `file_type`, `file_sha256`, `kind`, `status`, `rules`, `sources`, `cite`, `part`, `part_index`, `page_first`, `page_last`, `heading`, `title`, `chars`, `anchors_json`, `image_path`, and, new in 0.4, `strategy`, `parent_id`, `parent_cite`, `heading_path`, `dates`, `date_first`, `date_last`, `periods`, `references`, `terms`, `scripts`, `part_of`. Every value is a string, integer, float or boolean, except `dates`, `periods`, `references` and `terms`, which are lists of strings |
+| `metadata` | No nulls, the same keys on every chunk, 33 of them: `schema_version`, `file_id`, `path`, `file_type`, `file_sha256`, `kind`, `status`, `rules`, `sources`, `cite`, `part`, `part_index`, `page_first`, `page_last`, `heading`, `title`, `chars`, `anchors_json`, `image_path`, and, new in 0.4, `strategy`, `parent_id`, `parent_cite`, `heading_path`, `dates`, `date_first`, `date_last`, `periods`, `references`, `terms`, `issuer`, `parties`, `scripts`, `part_of`. Every value is a string, integer, float or boolean, except `dates`, `periods`, `references`, `terms`, `issuer` and `parties`, which are lists of strings |
 | `metadata.cite` | A citation on every chunk: `native.pdf, p. 1`, `rates.xlsx, Rates!A1:D12`, `guide.docx, ¶18–¶24` |
 | `metadata.status`, `metadata.rules` | `accepted`, `flagged` or `blocked`, and the rules that fired (comma-separated). Filter on this |
 | `metadata.sources` | `native`, `ocr:tesseract`, … (comma-separated) |
@@ -287,6 +287,7 @@ The new keys, in 0.4:
 | `parent_id`, `parent_cite` | The chunk's parent (its section, numbered paragraph, question, table, slide or record) as a UUID and a citation; every chunk of one parent has the same. Search with a small chunk, answer with its parent |
 | `heading_path` | The headings above the chunk, `Part II › Section 4` |
 | `dates`, `periods`, `references`, `terms` | Lists of strings: the ISO dates, the periods, the references (`section 10(46)`) and the defined terms in the chunk, in order, each once, at most 50 values. A chunk with none holds `[""]`, because Chroma refuses an empty list and every chunk keeps the same keys |
+| `issuer`, `parties` | Lists of strings: the names of the issuing body and of the parties of the document the chunk is from, the same on every chunk of it (at most 50 values each). A chunk with none holds `[""]` |
 | `date_first`, `date_last` | The earliest and the latest date of the chunk as integers, `YYYYMMDD`, `0` when there is none, for range filters |
 | `scripts` | The scripts of the whole lines the chunk is cut from (`Latn`, `Deva`), usually one. A table's, and a heading-led chunk's, may name two: `Deva+Latn`; so may a chunk cut from a line that holds two scripts |
 | `part_of` | `2/3` when a unit was split into three pieces and this is the second, else `""` |
