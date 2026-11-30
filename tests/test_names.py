@@ -191,3 +191,15 @@ def test_the_schema_describes_the_new_models():
     for model in ("Name", "Proposal", "Alias", "PlaceRecord"):
         assert schema["$defs"][model]["additionalProperties"] is False
     assert "backed_by" in schema["$defs"]["Name"]["required"]
+
+
+@pytest.mark.parametrize("bogus", ["", "totally-bogus", "issuer.letterhed", "proposed"])
+def test_a_name_refuses_a_backer_that_is_not_one_of_the_seven_rules(bogus):
+    with pytest.raises(ValidationError) as error:
+        Name(backed_by=bogus, **GROUNDED)
+    assert "backed_by" in str(error.value)
+
+
+def test_the_schema_lists_the_seven_backers_for_a_name():
+    schema = json.loads(SCHEMA.read_text())
+    assert schema["$defs"]["Name"]["properties"]["backed_by"]["enum"] == BACKERS

@@ -28,12 +28,21 @@ class Grounded(Model):
 
 Role = Literal["issuer", "party"]
 PlaceKind = Literal["opening", "issued-by", "between", "definition", "signature"]
+Backer = Literal[
+    "issuer.letterhead",
+    "issuer.issued-by",
+    "issuer.signature",
+    "party.between",
+    "party.definition",
+    "party.signature",
+    "ragnaroq.toml",
+]
 
 
 class Name(Grounded):
     """An issuer or a party, quoted from the lines it stands in, and the rule that backed its role."""
 
-    backed_by: str = Field(
+    backed_by: Backer = Field(
         description="The rule that backed the role: issuer.letterhead, issuer.issued-by, issuer.signature, "
         "party.between, party.definition, party.signature, or ragnaroq.toml."
     )

@@ -318,6 +318,15 @@
         },
         "backed_by": {
           "description": "The rule that backed the role: issuer.letterhead, issuer.issued-by, issuer.signature, party.between, party.definition, party.signature, or ragnaroq.toml.",
+          "enum": [
+            "issuer.letterhead",
+            "issuer.issued-by",
+            "issuer.signature",
+            "party.between",
+            "party.definition",
+            "party.signature",
+            "ragnaroq.toml"
+          ],
           "title": "Backed By",
           "type": "string"
         },
