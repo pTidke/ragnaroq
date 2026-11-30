@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from dataclasses import asdict, dataclass, field
 
 
@@ -56,6 +57,15 @@ class ThirdReaderSettings:
     budget_seconds: float | None = None
 
 
+def _finite(value: object) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 @dataclass(frozen=True)
 class NamesSettings:
     """How the names stage (semantic/stage.py) is run. It never changes what is read or how a file is cut,
@@ -66,6 +76,14 @@ class NamesSettings:
     seconds: float = 60.0
     # Wall-clock limit for the whole stage in one run; documents not reached are skipped and flagged.
     budget_seconds: float | None = None
+
+    def __post_init__(self):
+        if not _finite(self.seconds) or self.seconds <= 0:
+            raise ValueError(f"names.seconds must be a finite number greater than 0, not {self.seconds!r}")
+        if self.budget_seconds is not None and (not _finite(self.budget_seconds) or self.budget_seconds < 0):
+            raise ValueError(
+                f"names.budget_seconds must be None or a finite number of at least 0, not {self.budget_seconds!r}"
+            )
 
 
 @dataclass(frozen=True)

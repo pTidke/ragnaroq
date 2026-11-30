@@ -471,3 +471,151 @@ def test_the_rules_digest_does_not_depend_on_the_hash_seed():
             ).stdout
         )
     assert len(out) == 1 and out.pop().strip() == rules_digest()
+
+
+# --- fix round 1 -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["limit", "seconds"])
+@pytest.mark.parametrize("number", ["1" + "0" * 400, "-1" + "0" * 400])
+def test_names_json_with_an_integer_too_large_for_a_float_is_none(field, number):
+    text = json.dumps({**GOOD_JSON, field: 0}).replace(f'"{field}": 0', f'"{field}": {number}')
+    assert f'"{field}": {number}' in text
+    assert Cached.from_json(text.encode()) is None
+
+
+def test_names_json_bytes_are_stable_on_a_read_back_with_integer_seconds():
+    document = doc()
+    settings = NamesSettings(seconds=5)
+    entries = [
+        run(document, FakeNamer(GOOD), settings=settings)[1],
+        run(document, FakeNamer("not json"), settings=settings)[1],
+        run(Document.model_validate({**doc().model_dump(), "pages": []}), FakeNamer(GOOD), settings=settings)[
+            1
+        ],
+    ]
+    slow = FakeNamer(GOOD)
+    slow.read = lambda places, seconds: (_ for _ in ()).throw(ReaderTimeout())
+    entries.append(run(document, slow, settings=settings)[1])
+    for entry in entries:
+        assert isinstance(entry.limit, float) and isinstance(entry.seconds, float)
+        assert Cached.from_json(entry.to_json()).to_json() == entry.to_json()
+
+
+def test_a_document_with_no_place_keeps_its_cached_bytes_when_the_limit_changes():
+    empty = Document.model_validate({**doc().model_dump(), "pages": []})
+    _, first = run(empty, FakeNamer(GOOD), settings=NamesSettings(seconds=60))
+    _, second = run(empty, FakeNamer(GOOD), settings=NamesSettings(seconds=30), cached=first)
+    assert second.to_json() == first.to_json()
+    # a different key is a new entry, as before
+    _, third = run(empty, FakeNamer(GOOD), settings=NamesSettings(seconds=30), cached=first, key="k2")
+    assert third.key == "k2" and third.limit == 30.0
+
+
+def test_a_reader_exception_still_charges_the_budget(monkeypatch):
+    clock = iter([10.0, 14.5])
+    monkeypatch.setattr(stage.time, "monotonic", lambda: next(clock))
+    reader = FakeNamer(GOOD)
+    reader.read = lambda places, seconds: (_ for _ in ()).throw(ValueError("fell over"))
+    budget = Budget(None)
+    names, cached = run(doc(), reader, budget=budget)
+    assert cached is None and [f.rule for f in names.flags] == ["names.failed"]
+    assert budget.spent == 4.5
+
+
+def test_a_cached_timeout_quotes_the_limit_it_was_asked_under():
+    document = doc()
+    timed_out = Cached("k1", "fake fake 1", input_sha(document), None, "timeout", 5.0, 5.1)
+    reader = FakeNamer(GOOD)
+    names, kept = run(document, reader, cached=timed_out, settings=NamesSettings(seconds=1))
+    assert reader.calls == [] and kept == timed_out
+    (flag,) = names.flags
+    assert "longer than 5 seconds" in flag.message
+
+
+@pytest.mark.parametrize("bad", [None, b'{"issuer": [], "parties": []}', 3, ["x"]])
+def test_a_reply_that_is_not_a_string_is_a_reader_failure(bad):
+    reader = FakeNamer(bad)
+    budget = Budget(None)
+    names, cached = run(doc(), reader, budget=budget)
+    assert cached is None and names.parties == []
+    (flag,) = names.flags
+    assert (flag.rule, flag.severity) == ("names.failed", "review")
+    assert "TypeError: " in flag.message
+
+
+def test_a_lone_surrogate_in_a_reply_is_replaced_before_it_is_parsed_or_cached():
+    document = doc()
+    raw = json.dumps({"issuer": [], "parties": ["Acme Ltd", "Beta Co\ud800rp"]}, ensure_ascii=False)
+    assert "\ud800" in raw
+    names, cached = run(document, FakeNamer(raw))
+    assert cached.reply == raw.replace("\ud800", "�")
+    assert [n.text for n in names.parties] == ["Acme Ltd"]  # "Beta Co\ufffdrp" has no backing in the text
+    assert Cached.from_json(cached.to_json()) == cached  # to_json does not raise
+    again, _ = run(document, FakeNamer("unused"), cached=Cached.from_json(cached.to_json()))
+    assert [n.text for n in again.parties] == [n.text for n in names.parties]
+
+
+def test_a_reader_identity_with_a_lone_surrogate_still_writes_names_json():
+    _, cached = run(doc(), FakeNamer(GOOD, version="v\udc80"))
+    assert "\udc80" not in cached.model and Cached.from_json(cached.to_json()) == cached
+
+
+@pytest.mark.parametrize("field", ["key", "model", "input_sha256", "reply"])
+def test_names_json_with_a_lone_surrogate_is_none(field):
+    text = json.dumps({**GOOD_JSON, "reply": "x", field: "a\ud800b"})  # ensure_ascii writes the escape
+    assert "\\ud800" in text
+    assert Cached.from_json(text.encode("ascii")) is None
+
+
+def test_a_version_that_raises_or_is_not_a_string_is_unknown():
+    class Raises(FakeNamer):
+        def version(self):
+            raise RuntimeError("no")
+
+    class Number(FakeNamer):
+        def version(self):
+            return 3
+
+    assert reader_identity(Raises(GOOD)) == ["fake", "unknown"]
+    assert reader_identity(Number(GOOD)) == ["fake", "unknown"]
+    _, cached = run(doc(), Number(GOOD))
+    assert cached.model == "fake unknown"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "field"),
+    [
+        ({"seconds": 0}, "seconds"),
+        ({"seconds": -1.0}, "seconds"),
+        ({"seconds": float("nan")}, "seconds"),
+        ({"seconds": float("inf")}, "seconds"),
+        ({"seconds": 10**400}, "seconds"),
+        ({"seconds": "5"}, "seconds"),
+        ({"seconds": None}, "seconds"),
+        ({"budget_seconds": -1}, "budget_seconds"),
+        ({"budget_seconds": float("nan")}, "budget_seconds"),
+        ({"budget_seconds": float("inf")}, "budget_seconds"),
+        ({"budget_seconds": "5"}, "budget_seconds"),
+    ],
+)
+def test_names_settings_reject_bad_numbers(kwargs, field):
+    with pytest.raises(ValueError, match=field):
+        NamesSettings(**kwargs)
+
+
+def test_names_settings_accept_the_edges():
+    assert NamesSettings(seconds=0.001, budget_seconds=0).budget_seconds == 0
+    assert NamesSettings(seconds=5, budget_seconds=None).seconds == 5
+
+
+def test_the_key_encodings_are_pinned():
+    assert (
+        names_key("a" * 64, "r1", ["fake", "1"])
+        == "7b5f6ce2b703de08e6098c21cd8e52770aa09f9ee32fca6f7ecc064456cba19f"
+    )
+    assert (
+        result_key("n1", RoleValues(issuer=("A",)), RoleValues(parties=("B", "C")))
+        == "a1d83bdcec0f97b196b4fe92a7122c5c7f4235b3ae21b02058fc64078b3dd871"
+    )
+    assert labels_key(["A"], ["B", "C"]) == "84841b44f27a3206826b3e9bb4f68c271632c3159ec095f23e1dba69910600ed"

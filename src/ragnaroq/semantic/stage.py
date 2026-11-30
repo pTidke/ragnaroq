@@ -71,10 +71,20 @@ class NameReader(Protocol):
 def reader_identity(reader: NameReader) -> list[str]:
     """`[name, version]`, or `[name, "unknown"]` when the reader cannot say its version (as
     `folder._identity` does for engines). Named so as not to clash with `_run`'s local `identity`."""
+    name = _clean(getattr(reader, "name", "?"))
     try:
-        return [reader.name, reader.version()]
+        version = reader.version()
     except Exception:  # a reader that cannot say what it is changes nothing but is not trusted
-        return [getattr(reader, "name", "?"), "unknown"]
+        return [name, "unknown"]
+    return [name, _clean(version) if isinstance(version, str) else "unknown"]
+
+
+_LONE = re.compile("[\ud800-\udfff]")
+
+
+def _clean(value: Any) -> Any:
+    """A string with each lone surrogate replaced by U+FFFD (UTF-8 cannot hold one); anything else as is."""
+    return _LONE.sub("\ufffd", value) if isinstance(value, str) else value
 
 
 # --- keys ------------------------------------------------------------------------------------------------------
@@ -136,8 +146,19 @@ def labels_key(issuer: list[str], parties: list[str]) -> str:
 # --- names.json ------------------------------------------------------------------------------------------------
 
 
-def _number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+def _number(value: object) -> float | None:
+    """The value as a finite float, or None (a bool, a non-number, an int too large for a float, NaN, inf)."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _encodable(*values: str | None) -> bool:
+    return all(v is None or _LONE.search(v) is None for v in values)
 
 
 @dataclass
@@ -171,18 +192,15 @@ class Cached:
             return None
         if not (raw["reply"] is None or isinstance(raw["reply"], str)):
             return None
+        if not _encodable(raw["key"], raw["model"], raw["input_sha256"], raw["reply"]):
+            return None  # a lone surrogate cannot be written back as UTF-8
         if raw["failure"] not in (None, "timeout"):
             return None
-        if not (_number(raw["limit"]) and _number(raw["seconds"])):
+        limit, seconds = _number(raw["limit"]), _number(raw["seconds"])
+        if limit is None or seconds is None:
             return None
         return Cached(
-            raw["key"],
-            raw["model"],
-            raw["input_sha256"],
-            raw["reply"],
-            raw["failure"],
-            float(raw["limit"]),
-            float(raw["seconds"]),
+            raw["key"], raw["model"], raw["input_sha256"], raw["reply"], raw["failure"], limit, seconds
         )
 
 
@@ -244,10 +262,13 @@ def run_stage(
             )
         return names
 
-    if not found:  # nothing to read: no call, and the answer is empty
-        return build(None, []), Cached(key, model, digest, None, None, settings.seconds, 0.0)
-
     hit = cached is not None and cached.key == key and cached.input_sha256 == digest
+    limit = float(settings.seconds)
+    if not found:  # nothing to read: no call, and the answer is empty
+        if cached is not None and hit and cached.reply is None and cached.failure is None:
+            return build(None, []), cached  # the same entry, so a changed limit does not change its bytes
+        return build(None, []), Cached(key, model, digest, None, None, limit, 0.0)
+
     earlier: list[Flag] = []
     if hit:
         assert cached is not None
@@ -268,16 +289,19 @@ def run_stage(
     start = time.monotonic()
     try:
         raw = reader.read(found, settings.seconds)
+        if not isinstance(raw, str):
+            raise TypeError(f"the reader's reply was {type(raw).__name__}, not str")
     except ReaderTimeout:
-        elapsed = time.monotonic() - start
+        elapsed = float(time.monotonic() - start)
         budget.spend(elapsed)
-        entry = Cached(key, model, digest, None, "timeout", settings.seconds, elapsed)
+        entry = Cached(key, model, digest, None, "timeout", limit, elapsed)
         return build(None, [_timeout_flag(settings.seconds)]), entry
     except Exception as error:  # a broken reader must not stop the run; it is asked again next time
         budget.spend(time.monotonic() - start)
         message = f"The model failed and no names were taken ({type(error).__name__}: {error})."
         return build(None, [*earlier, _flag("names.failed", message)]), kept
-    elapsed = time.monotonic() - start
+    elapsed = float(time.monotonic() - start)
     budget.spend(elapsed)
-    entry = Cached(key, model, digest, raw, None, settings.seconds, elapsed)
+    raw = _clean(raw)
+    entry = Cached(key, model, digest, raw, None, limit, elapsed)
     return build(raw, []), entry
