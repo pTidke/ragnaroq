@@ -244,8 +244,9 @@ Because grouping is folder-wide, a new file can change a group's name. At the en
   - **Use:** set A is scored once with the frozen code. Set B is kept in reserve, unread, for the one case below.
 
 **The gate,** on held-out set A with the default model on a CPU:
-- zero wrong values on chunks;
-- coverage of at least half the labelled issuers and at least half the labelled parties, each counted separately.
+- zero wrong values on chunks, issuer and parties alike;
+- coverage of at least half the labelled parties.
+- Issuer coverage is reported, with no floor. The owner set this on 2026-11-30, after the tuning set showed that most issuers are named only where these rules do not look: the Federal Register's AGENCY field, or the subject of a sentence such as "the IRS published". Even a perfect reply could reach about a third of the tuning set's issuers.
 
 **If set A fails the gate,** 0.4.1 is held. The cause is fixed on the tuning set only. The code is frozen again and scored once on set B, and the release ships only if set B passes. Set A's result and the change are recorded either way. If set B also fails, the owner decides.
 

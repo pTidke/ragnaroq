@@ -794,7 +794,7 @@ The held-out sets are not touched in this task.
 - [ ] **Step 3: Choose:**
   1. Among candidates with peak resident memory of at most 6 GiB and zero wrong values, take the highest `min(issuer coverage, parties coverage)`; ties go to the lower median seconds.
   2. If no candidate has zero wrong values, tune: change cue lists, prompt and examples, record each change and its reason in the README, and run Step 2 again.
-  3. If after tuning no candidate reaches zero wrong values with coverage of at least half for both roles, stop and report to the owner with the numbers.
+  3. If after tuning no candidate reaches zero wrong values with coverage of at least half for both roles, stop and report to the owner with the numbers. (Done on 2026-11-30. The owner then set the gate to zero wrong values for both roles and coverage of at least half for parties, with issuer coverage reported and no floor. The choice in 1 now takes the highest parties coverage, then the higher issuer coverage, then the lower median seconds.)
 - [ ] **Step 4: Pin and set the limit.** Pin the winner as `DEFAULT`, delete the other pins, and set `NamesSettings.seconds` to `max(30, ceil(3 × p95 seconds per document))` of the winner.
 - [ ] **Step 5: Freeze.** Run `ragnaroq evaluate references/names/tuning --names references/names/tuning.labels.jsonl --out /tmp/names-tuning`, and copy the report to `references/results/<date>-names-tuning.md`.
 - [ ] **Step 6:** Run `python -m pytest -q`. Commit: "Names model chosen on the tuning set and the rules frozen"
@@ -806,7 +806,7 @@ The held-out sets are not touched in this task.
 The controller runs this task itself, not a subagent, at the frozen commit of Task 15.
 
 - [ ] **Step 1: Score A.** Run `ragnaroq evaluate references/names/heldout-a --names references/names/heldout-a.labels.jsonl --out /tmp/names-a`, and copy the report to `references/results/<date>-names-heldout-a.md`, with the commit it ran at.
-- [ ] **Step 2: Check the gate:** zero wrong values on chunks, and coverage of at least 0.5 for issuer and at least 0.5 for parties. If it passes, commit: "Names scored once on held-out set A: the gate passes". Then go to Task 17.
+- [ ] **Step 2: Check the gate:** zero wrong values on chunks, and coverage of at least 0.5 for parties (issuer coverage is reported, with no floor: the owner's decision of 2026-11-30). If it passes, commit: "Names scored once on held-out set A: the gate passes". Then go to Task 17.
 - [ ] **Step 3: If A fails,**
   1. Record A's result and cause in `references/names/README.md`.
   2. Fix the cause on the tuning set only (Task 15's rules), freeze again, and score B once the same way.
