@@ -8,6 +8,10 @@ of the lines it covers and a way back from a range of its text to those lines.
 Every scan is linear in the text. The name scan behind a bracket looks at most ten words and 200 characters
 back, a bracket's closing quote at most a few dozen characters ahead, and the cues are found by `str.find`
 on word boundaries: no regular expression runs over a sentence, so hostile text cannot make one quadratic.
+
+The name scan only proposes a range. A scanned name is a candidate, not a fact: it can be cut or glued on
+free text (a title line, a descriptor, an address), and Task 6 backs it only when the model's quote gives
+the same text. A wrong range therefore costs coverage, not a wrong value.
 """
 
 import re
@@ -147,13 +151,24 @@ def _between(low: str) -> bool:
     while at >= 0:
         if 0 <= earliest < at:
             return True
-        j = at
-        while j > 0 and low[j - 1].isspace():
-            j -= 1
-        if low.endswith("by and", 0, j) and _is_word(low, j - 6, j):
+        if _follows(low, _follows(low, at, "and"), "by") >= 0:
             return True
         at = _find_word(low, "between", at + 7)
     return False
+
+
+def _follows(low: str, at: int, word: str) -> int:
+    """The start of `word` when it ends just before `low[at]`, separated from it by whitespace only (at least
+    one character), as a whole word; else -1. Each call walks back over one run of whitespace."""
+    if at < 0:
+        return -1
+    end = at
+    while end > 0 and low[end - 1].isspace():
+        end -= 1
+    start = end - len(word)
+    if end == at or start < 0 or low[start:end] != word or not _is_word(low, start, end):
+        return -1
+    return start
 
 
 # --- names and role definitions -----------------------------------------------------------------------------
@@ -182,9 +197,10 @@ def _dotted_ok(bare: str) -> bool:
 def _scan(text: str, stop: int) -> tuple[int, int, bool] | None:
     """The name that ends just before `text[stop]`, as `(start, end, reached_the_start_of_text)`, or None.
 
-    Exact or nothing: words (whitespace-separated; a newline is whitespace) are taken backwards, at most ten
-    and within 200 characters, until a clean stop; anything that would cut or glue the name refuses it.
-    See R11 (global-constraints.md) for the rules."""
+    A proposal, not a guarantee: words (whitespace-separated; a newline is whitespace) are taken backwards, at
+    most ten and within 200 characters, until a clean stop, and the cases that are known to cut or glue a name
+    refuse it. Free text can still fool it, so the range is a candidate that Task 6 checks against the model's
+    quote. See R11 and R13 (global-constraints.md) for the rules."""
     low = max(0, stop - NAME_CHARS)
     words = [(m.start(), m.end()) for m in _WORD.finditer(text, low, stop)]
     if words and words[0][0] == low and low > 0 and not text[low - 1].isspace():
@@ -309,7 +325,8 @@ def _definitions(text: str, limit: int | None = None) -> list[tuple[RoleDefiniti
 
 def role_definitions(text: str) -> list[RoleDefinition]:
     """Each `NAME (the "Term")`, `NAME (hereinafter "the Term")` and `NAME ("Term")` in `text`, with straight
-    or curly quotes: the name's range, and the term without a leading "the"."""
+    or curly quotes: the name's range as the scan proposes it (a candidate for Task 6 to check against the
+    model's quote), and the term without a leading "the"."""
     return [d for d, _ in _definitions(text)]
 
 
@@ -326,9 +343,26 @@ def _inner_name(text: str, bracket: int) -> tuple[int, int, int] | None:
     return found[0] + bracket + 1, found[1] + bracket + 1, close + 1
 
 
+def _initials_match(full: str, acronym: str) -> bool:
+    """True when `acronym` (dots removed) equals, ignoring case, the first letters of the words of `full`
+    (split on whitespace and hyphens), counted with every word or without links, particles, "&" and legal
+    suffixes: "Bank of America" gives BOA, "Central Board of Direct Taxes" gives CBDT, and the fragment
+    "Exchange Commission" of "Securities and Exchange Commission" cannot give SEC."""
+    words = [w for w in re.split(r"[\s-]+", full) if any(c.isalpha() for c in w)]
+    target = acronym.replace(".", "").lower()
+    every = "".join(next(c for c in w if c.isalpha()) for w in words).lower()
+    core = "".join(
+        next(c for c in w if c.isalpha())
+        for w in words
+        if w.lower() not in LINKS and w not in PARTICLES and not _suffix(w)
+    ).lower()
+    return target in (every, core)
+
+
 def spelled_out(text: str) -> list[tuple[str, str, int, int]]:
     """`(full, acronym, start, end)` for `Full Name (ACR)`, `ACR (Full Name)` and `Full Name (the "ACR")`;
-    the acronym is two to eight capitals and `start`, `end` bound the full name in `text`."""
+    the acronym is two to eight capitals and `start`, `end` bound the full name in `text`. The full name is
+    the scan's proposal, kept only when the acronym is the initials of its words (`_initials_match`)."""
     found = []
     at = text.find("(")
     while at >= 0:
@@ -349,9 +383,11 @@ def spelled_out(text: str) -> list[tuple[str, str, int, int]]:
                 begin -= 1
             word = text[begin:end]
             if end < at and _ACRONYM.fullmatch(word) and (begin == 0 or not text[begin - 1].isalnum()):
-                if (named := _inner_name(text, at)) is not None:
+                if (named := _inner_name(text, at)) is not None and _initials_match(
+                    text[named[0] : named[1]], word
+                ):
                     found.append((text[named[0] : named[1]], word, named[0], named[1]))
-        elif name:
+        elif name and _initials_match(text[name[0] : name[1]], acronym):
             found.append((text[name[0] : name[1]], acronym, name[0], name[1]))
         at = text.find("(", at + 1)
     return found

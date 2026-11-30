@@ -196,6 +196,18 @@ def test_between_sentences_follow_the_rule_on_word_boundaries():
     assert between("Between 5 and 6 pm.")  # a plain between ... and counts
 
 
+def test_by_and_between_counts_alone_with_any_whitespace():
+    def between(sentence):
+        return "between" in kinds(places(md_document(f"Heading line.\n\n{sentence}")))
+
+    assert between("This lease is by and between Acme, Beta.")  # no later "and"
+    assert between("This lease is by  and\nbetween Acme, Beta.")
+    assert between("This lease is BY\tAND   BETWEEN Acme, Beta.")
+    assert not between("This lease is by andbetween Acme, Beta.")
+    assert not between("This lease is bay and between Acme, Beta.")
+    assert not between("This lease is by or between Acme, Beta.")
+
+
 def test_a_between_sentence_counts_only_near_the_start():
     sentence = "This agreement is between Acme Ltd and Beta Corp."
     filler = "f" * 100
@@ -662,7 +674,7 @@ def test_spelled_out_names_never_hold_a_label_or_a_line_break():
     got = [f for f, *_ in spelled_out("Division Name:\nNumber of Employees:\nCompany Job Website (CJW)")]
     assert got == ["Company Job Website"]
     got = [
-        f for f, *_ in spelled_out("Authorized Source of Supply: MISSISSIPPI INDUSTRIES FOR THE BLIND (MIFB)")
+        f for f, *_ in spelled_out("Authorized Source of Supply: MISSISSIPPI INDUSTRIES FOR THE BLIND (MIB)")
     ]
     assert got == ["MISSISSIPPI INDUSTRIES FOR THE BLIND"]
     got = [
@@ -754,6 +766,10 @@ _NAME_SCAN = [
     ('Bank for International Settlements ("BIS")', ["Bank for International Settlements"]),
     ('of the Acme Ltd ("A")', ["Acme Ltd"]),
     ('the company Acme Ltd ("A")', ["Acme Ltd"]),
+    ('St. Mary Hospital ("H")', ["St. Mary Hospital"]),  # st, mt and ft are dotted abbreviations
+    # a suffix of two letters only when written with a capital
+    ('Acme co ("A")', []),
+    ('Acme Co ("A")', ["Acme Co"]),
     # caps
     (
         'one Three Four Five Six Seven Eight Nine Ten Eleven Twelve ("X")',
@@ -767,11 +783,17 @@ _NAME_SCAN = [
 ]
 
 
-def test_the_name_scan_is_exact_or_gives_nothing():
-    for text, expected in _NAME_SCAN:
-        assert [d.name for d in role_definitions(text)] == expected, text
-        for d in role_definitions(text):
-            assert text[d.start : d.end] == d.name, text
+def _case_id(case):
+    text = repr(case[0])
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+@pytest.mark.parametrize(("text", "expected"), _NAME_SCAN, ids=[_case_id(c) for c in _NAME_SCAN])
+def test_the_name_scan(text, expected):
+    """The scan proposes a range (Task 6 checks it against the model's quote): these are its rules."""
+    assert [d.name for d in role_definitions(text)] == expected
+    for d in role_definitions(text):
+        assert text[d.start : d.end] == d.name
 
 
 _SPELLED = [
@@ -780,15 +802,29 @@ _SPELLED = [
     ("BHL (Beta Holdings Limited)", [("Beta Holdings Limited", "BHL")]),
     ("BHL (Beta)", []),  # a full name has at least two words
     ("Acme Pte. Ltd. (APL)", [("Acme Pte. Ltd.", "APL")]),
-    ("Seller: Acme Ltd (ACL)", [("Acme Ltd", "ACL")]),
-    ("Each of Acme Ltd (ACL)", []),
-    ("Agreement. Acme Ltd (ACL)", []),
+    ("Seller: Acme Capital Ltd (ACL)", [("Acme Capital Ltd", "ACL")]),
+    ("Each of Acme Capital Ltd (ACL)", []),
+    ("Agreement. Acme Capital Ltd (ACL)", []),
     ("the Bank for International Settlements (BIS)", [("Bank for International Settlements", "BIS")]),
     ('Beta Holdings\nLimited (the "BHL")', [("Beta Holdings\nLimited", "BHL")]),
     ("IRS (Internal Revenue Service)", [("Internal Revenue Service", "IRS")]),
     ("IRS (Each of Acme)", []),
     ("IRS (Internal Revenue. Service)", []),
     ("IRS (Internal and Revenue)", []),
+    ("IRS (see Internal Revenue Service)", []),  # the scan must reach the start of the bracket text
+    # R13(b): the acronym must be the initials of the full name's words
+    ("the Central Board of Direct Taxes (CBDT)", [("Central Board of Direct Taxes", "CBDT")]),
+    ("Bank of America (BOA)", [("Bank of America", "BOA")]),
+    ('Acme Holdings Ltd (the "AHL")', [("Acme Holdings Ltd", "AHL")]),
+    ("Internal Revenue Service (IRS)", [("Internal Revenue Service", "IRS")]),
+    ("Securities and Exchange Commission (SEC)", []),  # the scan's fragment "Exchange Commission" fails
+    ("Acme Holdings Ltd (AH)", [("Acme Holdings Ltd", "AH")]),  # without the legal suffix
+    ("Acme Holdings Ltd (ACME)", []),
+    ("Acme Holdings Ltd (AHX)", []),
+    ("Coca-Cola Bottling Co (CCB)", [("Coca-Cola Bottling Co", "CCB")]),  # hyphen splits words
+    ("Coca-Cola Bottling Co (CBC)", []),
+    ("ACME (Acme Holdings Ltd)", []),
+    ("AHL (Acme Holdings Ltd)", [("Acme Holdings Ltd", "AHL")]),
 ]
 
 
