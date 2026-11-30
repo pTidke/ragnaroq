@@ -215,14 +215,20 @@ def test_evaluate_run_scores_a_folder_of_answer_keys(tmp_path):
 
 
 def _timed(data, name):
-    """The fastest of three reads."""
+    """The fastest of three reads, with the garbage collector off: its cost grows with everything alive, not with the reader."""
+    import gc
     import time
 
-    took = []
-    for _ in range(3):
-        start = time.perf_counter()
-        read_bytes(data, name, Config())
-        took.append(time.perf_counter() - start)
+    gc.collect()
+    gc.disable()
+    try:
+        took = []
+        for _ in range(3):
+            start = time.perf_counter()
+            read_bytes(data, name, Config())
+            took.append(time.perf_counter() - start)
+    finally:
+        gc.enable()
     return min(took)
 
 
