@@ -383,6 +383,22 @@ def test_cue_lines_nearest_the_end_come_first_under_the_one_cap():
     assert sum(len(t) for t in texts(kind(places(wide), "signature"))) <= 1000
 
 
+def test_a_line_that_alone_passes_the_signature_cap_is_skipped_and_the_rest_still_read():
+    blocks = [f"Line {k}" for k in range(20)] + ["x" * (SIGNATURE_CHARS + 1)]
+    got = texts(kind(places(md_document("\n\n".join(blocks))), "signature"))
+    assert "x" * (SIGNATURE_CHARS + 1) not in got
+    assert got == [f"Line {k}" for k in range(5, 20)]
+
+
+def test_a_signature_cue_is_a_whole_word():
+    blocks = [f"Line {k}" for k in range(30)]
+    blocks[3], blocks[2] = "Signedness of the counters", "Above one"
+    blocks[8], blocks[7] = "Signed: Jo Bloggs", "Above two"
+    got = texts(kind(places(md_document("\n\n".join(blocks))), "signature"))
+    assert "Signed: Jo Bloggs" in got and "Above two" in got
+    assert "Signedness of the counters" not in got and "Above one" not in got
+
+
 def test_a_signature_laid_out_as_a_table_is_read_from_its_cells():
     doc = read_md(
         "# Contract\n\nTerms apply.\n\n| Party | Signature |\n|---|---|\n| By: Alice | Name: Bob |\n"
@@ -645,7 +661,7 @@ _BOUNDARY_CASES = [
 ]
 
 
-def test_a_name_never_crosses_a_sentence_end_a_label_or_a_line_break():
+def test_the_name_scan_at_sentence_ends_labels_and_line_breaks():
     for text, names in _BOUNDARY_CASES:
         assert [d.name for d in role_definitions(text)] == names, text
 
@@ -670,7 +686,7 @@ def test_a_definition_name_in_places_is_clean_and_the_passage_starts_at_its_sent
         assert ":" in text or passage.text.startswith(name) or "See clause" in text, text
 
 
-def test_spelled_out_names_never_hold_a_label_or_a_line_break():
+def test_spelled_out_names_stop_at_a_label():
     got = [f for f, *_ in spelled_out("Division Name:\nNumber of Employees:\nCompany Job Website (CJW)")]
     assert got == ["Company Job Website"]
     got = [
@@ -683,7 +699,7 @@ def test_spelled_out_names_never_hold_a_label_or_a_line_break():
     assert got == ["Ombudsman Matter System"]
 
 
-# --- fix wave 3: the name scan is exact or gives nothing (R11) ---------------------------------------------
+# --- the name scan: R11's rules; under R13 its range is a proposal that Task 6 checks against a quote ------
 
 # (text, the names role_definitions gives): one table holds the scan's rules
 _NAME_SCAN = [
@@ -801,6 +817,8 @@ _SPELLED = [
     ("BHL (Beta Holdings\nLimited)", [("Beta Holdings\nLimited", "BHL")]),
     ("BHL (Beta Holdings Limited)", [("Beta Holdings Limited", "BHL")]),
     ("BHL (Beta)", []),  # a full name has at least two words
+    ("AB (Alpha-Beta)", []),  # one word, though its hyphen gives the initials
+    ("AB (Alpha Beta)", [("Alpha Beta", "AB")]),
     ("Acme Pte. Ltd. (APL)", [("Acme Pte. Ltd.", "APL")]),
     ("Seller: Acme Capital Ltd (ACL)", [("Acme Capital Ltd", "ACL")]),
     ("Each of Acme Capital Ltd (ACL)", []),
@@ -825,6 +843,14 @@ _SPELLED = [
     ("Coca-Cola Bottling Co (CBC)", []),
     ("ACME (Acme Holdings Ltd)", []),
     ("AHL (Acme Holdings Ltd)", [("Acme Holdings Ltd", "AHL")]),
+    # R14: a clean stop ends the full name, and the pair is kept when the initials fit
+    (
+        "the Ministry of Finance and the Central Board of Direct Taxes (CBDT)",
+        [("Central Board of Direct Taxes", "CBDT")],
+    ),
+    ("Notice 2024-15. Internal Revenue Service (IRS)", [("Internal Revenue Service", "IRS")]),
+    ("the Treasury or the Internal Revenue Service (IRS)", [("Internal Revenue Service", "IRS")]),
+    ("Dated 5 March 2024, Acme Holdings Ltd (AH)", [("Acme Holdings Ltd", "AH")]),
 ]
 
 
