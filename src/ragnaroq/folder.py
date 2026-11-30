@@ -58,7 +58,7 @@ from .semantic import overrides
 from .semantic.describe import mentions as describe_mentions
 from .semantic.folder import CatalogueEntry, PlanEntry, folder_metadata, plan_entries, plan_markdown
 from .semantic.model import DocumentMetadata, Grounded
-from .semantic.overrides import Override, OverrideError
+from .semantic.overrides import Override, OverrideError, Settings
 from .semantic.rules import CHUNKING_VERSION
 
 MANIFEST_VERSION = "0.4.0"
@@ -964,14 +964,14 @@ def _copy_chunks(held: _State, entries: list[FileEntry]):
     return write_to
 
 
-def _load_overrides(root: int, config: Config) -> list[Override]:
+def _load_overrides(root: int, config: Config) -> Settings:
     """The overrides in `ragnaroq.toml` at the folder's root, opened from the folder's descriptor
     and never through a link. No file means no overrides; a link, anything that is not a plain
     file, text that is not UTF-8 or TOML, or a bad override stops the run, naming the line."""
     try:
         fd = _open_file(OVERRIDES, root)
     except FileNotFoundError:
-        return []
+        return Settings()
     except OSError as error:
         if error.errno in (errno.ELOOP, errno.EMLINK):
             raise FolderError(
@@ -987,7 +987,7 @@ def _load_overrides(root: int, config: Config) -> list[Override]:
     except UnicodeDecodeError:
         raise FolderError(f"{OVERRIDES} is not UTF-8 text.") from None
     try:
-        return overrides.load(text, chunk_chars=config.chunk_chars)
+        return overrides.load_settings(text, chunk_chars=config.chunk_chars)
     except OverrideError as error:
         raise FolderError(f"{OVERRIDES}: {error}") from None
 
@@ -1054,7 +1054,7 @@ def _write_folder_files(
 
 
 def _run(
-    held: _State, real_root, config, engines, third_reader, describer, fresh, progress, chosen=()
+    held: _State, real_root, config, engines, third_reader, describer, fresh, progress, chosen: Settings
 ) -> IndexReport:
     notes: list[str] = []
     if engines is None:
@@ -1150,7 +1150,7 @@ def _run(
                 skipped.skipped = read.skip
                 done(skipped)
                 continue
-            override = overrides.match(chosen, found.path)
+            override = overrides.match(chosen.chunking, found.path)
             if read.data is None:  # it changed under every attempt
                 done(settled(process(found, read, "", None, override), required=False))
                 continue

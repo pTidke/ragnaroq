@@ -1542,6 +1542,12 @@ def test_a_bad_ragnaroq_toml_stops_the_run_with_its_line(tmp_path, capsys):
     small(root, **{"ragnaroq.toml": "[chunking\n"})
     with pytest.raises(FolderError, match="line 1"):
         run(root)
+    small(root, **{"ragnaroq.toml": '[names]\n"A" = ["X"]\n"B" = ["X"]\n'})
+    with pytest.raises(FolderError, match=r'^ragnaroq.toml: line 3: "X" is listed under two names'):
+        run(root)
+    small(root, **{"ragnaroq.toml": "[aliases]\nx = 1\n"})
+    with pytest.raises(FolderError, match=r"line 1: unknown table \[aliases\].*\[reject\]$"):
+        run(root)
     (root / "ragnaroq.toml").write_bytes(b"\xff\xfe\x00 not utf-8 \xff")
     with pytest.raises(FolderError, match="ragnaroq.toml"):
         run(root)
@@ -1572,6 +1578,36 @@ def test_a_ragnaroq_toml_with_a_byte_order_mark_is_read(tmp_path):
     manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
     strategies = {entry["path"]: entry["strategy"] for entry in manifest["files"]}
     assert {strategies[path] for path in strategies if path.endswith(".md")} == {"single"}
+
+
+def test_load_overrides_gives_settings_with_the_text_and_empty_settings_without_a_file(tmp_path):
+    from ragnaroq.semantic.overrides import RoleValues, Settings
+
+    root = tmp_path / "root"
+    root.mkdir()
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        assert folder._load_overrides(fd, Config()) == Settings()
+        text = '[chunking]\n"a.md" = "single"\n[confirm]\n"a.md" = { issuer = ["X"] }\n'
+        (root / "ragnaroq.toml").write_text(text)
+        got = folder._load_overrides(fd, Config())
+    finally:
+        os.close(fd)
+    assert got.text == text and got.line_of("confirm", "a.md") == 4
+    assert got.confirm == {"a.md": RoleValues(issuer=("X",))}
+    assert [o.pattern for o in got.chunking] == ["a.md"]
+
+
+def test_the_name_tables_change_neither_the_chunking_key_nor_the_files(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    plain = entries(run(root))
+    small(root, **{"ragnaroq.toml": '[names]\n"A" = ["B"]\n[confirm]\n"x.md" = { issuer = ["A"] }\n'})
+    again = entries(run(root))
+    for path, entry in plain.items():
+        assert (again[path].chunking, again[path].sha256) == (entry.chunking, entry.sha256), path
+    assert folder._chunking_key(Config(), None) == plain[next(iter(plain))].chunking
 
 
 def test_the_chunking_key_holds_chunk_chars_the_override_and_the_version(monkeypatch):

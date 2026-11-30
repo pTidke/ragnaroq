@@ -1,10 +1,10 @@
-"""`ragnaroq.toml`: the strategy a file or pattern is cut with (spec section 3). A mistake raises
-`OverrideError` naming the line."""
+"""`ragnaroq.toml`: the strategy a file or pattern is cut with (spec section 3), and the three name
+tables `[names]`, `[confirm]` and `[reject]` (0.4.1). A mistake raises `OverrideError` naming the line."""
 
 import json
 import re
 import tomllib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from difflib import get_close_matches
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -12,6 +12,8 @@ from pathlib import Path
 from .rules import MAX_CHARS_LIMITS, STRATEGIES
 
 KEYS = ("strategy", "max_chars", "min_chars")
+TABLES = ("chunking", "names", "confirm", "reject")
+ROLE_KEYS = ("issuer", "parties")
 
 
 class OverrideError(ValueError):
@@ -29,16 +31,41 @@ class Override:
         return json.dumps(asdict(self), sort_keys=True, ensure_ascii=False)
 
 
-def _line_of(text: str, key: str) -> int:
-    """The line of a key inside `[chunking]`: the key quoted (single or double, as written), bare or
-    dotted, or a `[chunking."key"]` header. Never guesses 1: when the key cannot be found, the line
-    of the `[chunking]` header."""
-    forms = "|".join(
+@dataclass(frozen=True)
+class RoleValues:
+    issuer: tuple[str, ...] = ()
+    parties: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Everything `ragnaroq.toml` holds. `text` is the file's TOML, kept so `line_of` can name the
+    line of an entry in a note. `Settings()` is what a folder without the file gets."""
+
+    chunking: list[Override] = field(default_factory=list)
+    names: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    confirm: dict[str, RoleValues] = field(default_factory=dict)
+    reject: dict[str, RoleValues] = field(default_factory=dict)
+    text: str = ""
+
+    def line_of(self, table: str, path: str) -> int:
+        return _line_of(self.text, path, table)
+
+
+def _forms(key: str) -> str:
+    return "|".join(
         [re.escape(json.dumps(key, ensure_ascii=False)), re.escape("'" + key + "'"), re.escape(key)]
     )
+
+
+def _line_of(text: str, key: str, table: str = "chunking") -> int:
+    """The line of a key inside `[table]`: the key quoted (single or double, as written), bare or
+    dotted, or a `[table."key"]` header. Never guesses 1: when the key cannot be found, the line
+    of the `[table]` header."""
+    forms = _forms(key)
     entry = re.compile(rf"\s*(?:{forms})\s*[=.]")
-    sub = re.compile(rf"\s*\[\s*chunking\s*\.\s*(?:{forms})\s*[\].]")
-    header = re.compile(r"\s*\[\s*chunking\s*\]")
+    sub = re.compile(rf"\s*\[\s*{re.escape(table)}\s*\.\s*(?:{forms})\s*[\].]")
+    header = re.compile(rf"\s*\[\s*{re.escape(table)}\s*\]")
     found_header, inside = 1, False
     for number, line in enumerate(text.splitlines(), 1):
         if sub.match(line):
@@ -52,15 +79,25 @@ def _line_of(text: str, key: str) -> int:
     return found_header
 
 
-_QUOTE_HINT = '(a pattern with a dot or a slash must be quoted, as "faq.pdf" = "sentences")'
-_ONLY_CHUNKING = "ragnaroq.toml holds only a [chunking] table"
+_HINTS = {
+    "chunking": '"faq.pdf" = "sentences"',
+    "names": '"Central Board of Direct Taxes" = ["CBDT"]',
+    "confirm": '"circulars/c-7.pdf" = { issuer = ["CBDT"] }',
+    "reject": '"contracts/acme.docx" = { parties = ["Gamma plc"] }',
+}
+
+
+def _quote_hint(table: str) -> str:
+    what = "a pattern" if table == "chunking" else "a name" if table == "names" else "a path"
+    return f"({what} with a dot or a slash must be quoted, as {_HINTS[table]})"
+
+
+_ONLY_TABLES = "ragnaroq.toml holds only the tables [chunking], [names], [confirm] and [reject]"
 
 
 def _top_level_line(text: str, name: str) -> int:
     """The line of a top-level table or key `name` (a header anywhere, a key before the first header)."""
-    forms = "|".join(
-        [re.escape(json.dumps(name, ensure_ascii=False)), re.escape("'" + name + "'"), re.escape(name)]
-    )
+    forms = _forms(name)
     header = re.compile(rf"\s*\[\[?\s*(?:{forms})\s*[\].]")
     entry = re.compile(rf"\s*(?:{forms})\s*[=.]")
     in_table = False
@@ -76,25 +113,31 @@ def _top_level_line(text: str, name: str) -> int:
 
 def _check_top_level(text: str, data: dict) -> None:
     for name, value in data.items():
-        if name == "chunking":
+        if name in TABLES:
             continue
         line = _top_level_line(text, name)
         if isinstance(value, (dict, list)):
             what = f"unknown table [{name}]"
         else:
             what = f"unknown key {name!r}"
-        near = get_close_matches(name, ["chunking"], n=1, cutoff=0.6)
-        hint = " (did you mean [chunking]?)" if near else ""
-        raise OverrideError(f"line {line}: {what}; {_ONLY_CHUNKING}{hint}")
+        near = get_close_matches(name, list(TABLES), n=1, cutoff=0.6)
+        hint = f" (did you mean [{near[0]}]?)" if near else ""
+        raise OverrideError(f"line {line}: {what}; {_ONLY_TABLES}{hint}")
 
 
-def _inside_chunking(text: str, line: int) -> bool:
-    inside = False
+def _table_at(text: str, line: int) -> str | None:
+    """The one of the four tables the text is inside at the end of `line`, if any."""
+    inside = None
     for current in text.splitlines()[:line]:
         stripped = current.lstrip()
         if stripped.startswith("["):
-            inside = bool(re.match(r"\[\s*chunking\s*(?:\]|\.)", stripped))
+            found = re.match(r"\[\s*(\w+)\s*(?:\]|\.)", stripped)
+            inside = found.group(1) if found and found.group(1) in TABLES else None
     return inside
+
+
+def _inside_table(text: str, line: int, table: str) -> bool:
+    return _table_at(text, line) == table
 
 
 def _integer(value: object, name: str, low: int, high: int) -> int:
@@ -127,7 +170,80 @@ def _one(pattern: str, value: object, chunk_chars: int) -> Override:
     return Override(pattern, strategy, max_chars, min_chars)
 
 
-def load(text: str, *, chunk_chars: int = 1200) -> list[Override]:
+def _name_list(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise ValueError("expected a list of names")
+    return tuple(value)
+
+
+def _role_values(value: object) -> RoleValues:
+    if not isinstance(value, dict):
+        raise ValueError('expected a table such as { issuer = ["Name"] }')
+    extra = sorted(set(value) - set(ROLE_KEYS))
+    if extra:
+        raise ValueError(f"unknown key {extra[0]!r}; the keys are {', '.join(ROLE_KEYS)}")
+    found = {}
+    for role in ROLE_KEYS:
+        if role in value:
+            try:
+                found[role] = _name_list(value[role])
+            except ValueError:
+                raise ValueError(f"{role} must be a list of names") from None
+    return RoleValues(**found)
+
+
+def _table(data: dict, text: str, name: str) -> dict:
+    table = data.get(name, {})
+    if not isinstance(table, dict):
+        raise OverrideError(f"line {_top_level_line(text, name)}: [{name}] must be a table")
+    return table
+
+
+def _entry_error(text: str, table: str, key: str, error: ValueError, dotted_hint: bool) -> OverrideError:
+    number = _line_of(text, key, table)
+    message = f"line {number}: {error}"
+    shown = text.splitlines()[number - 1]
+    if dotted_hint and re.match(r"\s*[\w-]+\s*\.", shown):
+        message += f" {_quote_hint(table)}"
+    return OverrideError(message)
+
+
+def _names(data: dict, text: str) -> dict[str, tuple[str, ...]]:
+    found: dict[str, tuple[str, ...]] = {}
+    owner: dict[str, str] = {}  # a variant, and the name it is listed under
+    for name, value in _table(data, text, "names").items():
+        try:
+            if not name.strip():
+                raise ValueError("a name must not be empty")
+            variants = _name_list(value)
+        except ValueError as error:
+            raise _entry_error(text, "names", name, error, isinstance(value, dict)) from error
+        taken = [v for v in variants if v != name and (v in owner and owner[v] != name or v in found)]
+        taken += [name] if name in owner and owner[name] != name else []
+        if taken:
+            number = _line_of(text, name, "names")
+            raise OverrideError(f'line {number}: "{taken[0]}" is listed under two names')
+        found[name] = variants
+        for variant in variants:
+            owner.setdefault(variant, name)
+    return found
+
+
+def _roles(data: dict, text: str, table: str) -> dict[str, RoleValues]:
+    found = {}
+    for path, value in _table(data, text, table).items():
+        try:
+            if re.search(r"[*?\[]", path):
+                raise ValueError(
+                    f"{json.dumps(path, ensure_ascii=False)} is a pattern; [{table}] takes exact paths"
+                )
+            found[path] = _role_values(value)
+        except ValueError as error:
+            raise _entry_error(text, table, path, error, str(error).startswith("unknown key")) from error
+    return found
+
+
+def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -138,25 +254,30 @@ def load(text: str, *, chunk_chars: int = 1200) -> list[Override]:
         lines = text.splitlines()
         shown = lines[line - 1] if 0 < line <= len(lines) else ""
         bare_glob = re.match(r"\s*[^\s\"'#\[=]*[/*?]", shown)
-        if _inside_chunking(text, line) and ("Invalid statement" in str(error) or bare_glob):
-            message += f" {_QUOTE_HINT}"
+        table = _table_at(text, line)
+        if table is not None and ("Invalid statement" in str(error) or bare_glob):
+            message += f" {_quote_hint(table)}"
         raise OverrideError(message) from error
     _check_top_level(text, data)
-    table = data.get("chunking", {})
-    if not isinstance(table, dict):
-        raise OverrideError(f"line {_line_of(text, 'chunking')}: [chunking] must be a table")
     found_overrides = []
-    for pattern, value in table.items():
+    for pattern, value in _table(data, text, "chunking").items():
         try:
             found_overrides.append(_one(pattern, value, chunk_chars))
         except ValueError as error:
-            number = _line_of(text, pattern)
-            message = f"line {number}: {error}"
-            shown = text.splitlines()[number - 1]
-            if str(error).startswith("unknown key") and re.match(r"\s*[\w-]+\s*\.", shown):
-                message += f" {_QUOTE_HINT}"
-            raise OverrideError(message) from error
-    return found_overrides
+            raise _entry_error(
+                text, "chunking", pattern, error, str(error).startswith("unknown key")
+            ) from error
+    return Settings(
+        found_overrides,
+        _names(data, text),
+        _roles(data, text, "confirm"),
+        _roles(data, text, "reject"),
+        text,
+    )
+
+
+def load(text: str, *, chunk_chars: int = 1200) -> list[Override]:
+    return load_settings(text, chunk_chars=chunk_chars).chunking
 
 
 def load_file(path: Path, *, chunk_chars: int = 1200) -> list[Override]:
