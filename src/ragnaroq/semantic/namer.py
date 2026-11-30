@@ -143,9 +143,14 @@ EXAMPLES: tuple[tuple[str, str], ...] = (
 
 
 def _defused(text: str, tokenizer) -> str:
-    """`text` with each special-token string of the tokenizer broken by a zero-width space after its first
-    character, so that a document cannot write a control token into the prompt."""
-    for token in sorted({str(t) for t in getattr(tokenizer, "all_special_tokens", None) or () if t}):
+    """`text` with each special or added token string of the tokenizer (Qwen3's <think> and <tool_call> are
+    added tokens not marked special) broken by a zero-width space after its first character, so that a
+    document cannot write a control token into the prompt."""
+    added = getattr(tokenizer, "get_added_vocab", None)
+    tokens = set(getattr(tokenizer, "all_special_tokens", None) or ()) | set(
+        added() if callable(added) else ()
+    )
+    for token in sorted({str(t) for t in tokens if t}):
         if len(token) > 1 and token in text:
             text = text.replace(token, token[0] + "\u200b" + token[1:])
     return text

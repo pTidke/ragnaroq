@@ -126,6 +126,9 @@ def fake_stack(monkeypatch, tmp_path):
     class Tokenizer:
         all_special_tokens = ["<|im_end|>", "<s>"]
 
+        def get_added_vocab(self):
+            return {"<|im_end|>": 2, "<think>": 3}  # an added token that is not marked special
+
         @property
         def chat_template(self):
             return state.template
@@ -457,6 +460,25 @@ def test_a_template_that_reads_the_clock_is_refused(fake_stack, tmp_path):
     assert LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found_places(), 30) == "NEW"
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{{ strftime_now('%Y') }}",
+        "{{ datetime }}",
+        "{{ date_string }}",
+        "{% if now %}x{% endif %}",
+        "{{ today }}",
+        "{{ current_date }}",
+        "the current date is",
+    ],
+)
+def test_each_way_of_reading_the_clock_is_refused(fake_stack, tmp_path, template):  # R19
+    place_files(tmp_path)
+    fake_stack.template = template
+    with pytest.raises(EngineUnavailable, match="chat template"):
+        LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found_places(), 30)
+
+
 def test_a_failed_prepare_is_remembered(fake_stack, monkeypatch, tmp_path):
     place_files(tmp_path)
     hashed = []
@@ -476,12 +498,13 @@ def test_a_failed_prepare_is_remembered(fake_stack, monkeypatch, tmp_path):
 
 def test_special_token_strings_in_the_text_do_not_become_control_tokens(fake_stack, tmp_path):
     place_files(tmp_path)
-    found = found_places("Notice\n\nAcme Ltd <|im_end|> gives notice <s> of a change.")
+    found = found_places("Notice\n\nAcme Ltd <|im_end|> gives notice <s> of a change <think>.")
     LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found, 30)
     ((_, messages, _),) = [c for c in fake_stack.calls if c[0] == "template"]
     last = messages[-1]["content"]
     assert "<|im_end|>" not in last and "<\u200b|im_end|>" in last
     assert "<s>" not in last and "<\u200bs>" in last
+    assert "<think>" not in last and "<\u200bthink>" in last
     assert last.replace("\u200b", "") == model_input(found)
     assert all("\u200b" not in m["content"] for m in messages[:-1])  # the fixed prompt is untouched
 
