@@ -1318,6 +1318,10 @@ def _relabel(
                 f"the chunks of {entry.path} could not be relabelled ({getattr(error, 'strerror', None) or error}); "
                 "they are tried again next run"
             )
+            # what its chunks.jsonl now holds is not known, so the manifest says RETRY (the next run acts on
+            # it) and every chunk is listed: listing a chunk that did not change is safe, missing one is not
+            entry.labels = RETRY
+            relabelled.update(entry.chunk_ids)
             continue
         last = before[entry.file_id].labels if entry.file_id in before else ""
         if last != entry.labels:

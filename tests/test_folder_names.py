@@ -1484,3 +1484,24 @@ def test_a_relabel_whose_bytes_do_not_change_writes_no_chunks_jsonl(tmp_path, mo
     mine = [name for file_id, name, _ in written if file_id == folder.file_id("x1.md")]
     assert mine == ["entry.json", "entry.json"]
     assert issuers_on(root, "x1.md") == {(FULL,)}
+
+
+def test_a_relabel_that_fails_lists_every_chunk_of_the_file_and_the_next_run_acts(named, monkeypatch):
+    namer = FakeNamer(CBDT)
+    run(named, namer=namer)  # the labels are published
+    real, victim = folder._rewrite_at, folder.file_id("b.md")
+
+    def failing(held, file_id, name, data):
+        if file_id == victim and name == "chunks.jsonl":
+            raise OSError(errno.EIO, "disk")
+        return real(held, file_id, name, data)
+
+    monkeypatch.setattr(folder, "_rewrite_at", failing)
+    report = run(named, namer=namer, fresh=True)  # b.md starts fresh, its relabel fails
+    ids = set(entry_of(named, "b.md").chunk_ids)
+    assert ids <= set(changes(named)["chunks_changed"])
+    assert entries(report)["b.md"].labels == folder.RETRY
+    monkeypatch.setattr(folder, "_rewrite_at", real)
+    run(named, namer=namer)  # the next run acts on it and restores the labels
+    assert issuers_on(named, "b.md") == {(FULL,)}
+    assert entry_of(named, "b.md").labels not in ("", folder.RETRY)
