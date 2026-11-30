@@ -935,7 +935,7 @@ def test_a_failure_after_the_model_call_goes_in_the_last_tier_and_keeps_no_untri
     monkeypatch.setattr(folder, "_rewrite_at", failing)
     namer = FakeNamer(EVERY)
     run(root, config, namer=namer)  # contract.md is asked, spends the budget, and cannot be written
-    assert len(namer.calls) == 1 and rules_of(metadata_of(root, "contract.md")) == []
+    assert len(namer.calls) == 1 and rules_of(metadata_of(root, "contract.md")) == ["names.failed"]
     assert entry_of(root, "contract.md").names == folder.RETRY
     run(root, config, namer=namer)  # the others were skipped by the budget: they go first
     assert len(namer.calls) == 2 and "Acme Ltd and Beta Corp" not in namer.calls[1]
@@ -978,3 +978,35 @@ def test_a_file_whose_last_attempt_was_not_final_is_stamped_retry_once_not_every
     del written[:]
     run(root, namer=FakeNamer(broken))  # still failing, already RETRY: no second write of the stamp
     assert [1 for i, n, d in written if i == victim and n == "entry.json"] == []
+
+
+def test_a_names_json_that_can_never_be_written_does_not_starve_the_others(root, monkeypatch):
+    config = Config(names=NamesSettings(budget_seconds=1e-9))  # one document a run
+    real, victim = folder._rewrite_at, folder.file_id("contract.md")
+
+    def failing(held, file_id, name, data):
+        if file_id == victim and name == "names.json":
+            raise OSError(errno.EIO, "disk")
+        return real(held, file_id, name, data)
+
+    monkeypatch.setattr(folder, "_rewrite_at", failing)
+    namer = FakeNamer(EVERY)
+    for _ in range(2 * len(FILES)):
+        report = run(root, config, namer=namer)
+    stamps = {e.path: e.names for e in report.manifest.files}
+    assert stamps["contract.md"] == folder.RETRY
+    assert all(stamp not in ("", folder.RETRY) for path, stamp in stamps.items() if path != "contract.md")
+
+
+def test_a_changed_file_goes_before_files_the_budget_skipped(root):
+    config = Config(names=NamesSettings(budget_seconds=1e-9))  # one document a run
+    run(root, config, namer=FakeNamer(EVERY))  # contract.md named; the other three skipped (budget only)
+    assert rules_of(metadata_of(root, "notice.md")) == ["names.budget"]
+    (root / "unbacked.md").write_text(
+        "Services Agreement\n\nAcme Ltd will supply the parts.\n", encoding="utf8"
+    )
+    namer = FakeNamer(EVERY)
+    run(
+        root, config, namer=namer
+    )  # unbacked.md is new again (tier 1), before notice.md and plain.md (tier 2)
+    assert len(namer.calls) == 1 and "supply the parts" in namer.calls[0]

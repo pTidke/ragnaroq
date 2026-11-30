@@ -47,7 +47,7 @@ from . import __version__, figures, isolation, structure
 from .config import Config
 from .export.chunks import NAMESPACE
 from .isolation import BudgetExceeded, FileReader
-from .model import Document, Model
+from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
 from .pipeline import ConversionError, convert, write
 from .policy import needs_review
@@ -1212,15 +1212,46 @@ def _name_files(
                 f"the names of {entry.path} could not be written ({error.strerror or error}); "
                 "they are tried again next run"
             )
+            unread += namer is not None and _mark_failed(held, entry, outputs, error)
             continue
         except Exception as error:
             notes.append(
                 f"the names of {entry.path} could not be made ({error}); they are tried again next run"
             )
+            unread += namer is not None and _mark_failed(held, entry, outputs, error)
             continue
         unread += any(flag.rule in _NAMES_FAILURES for flag in flags)
     if unread:
         notes.append(f"{unread} documents could not be read by the names model.")
+
+
+def _mark_failed(held, entry, outputs, error: Exception) -> bool:
+    """After a failure while naming `entry`, record it in `metadata.json` as best it can: the names go and
+    a `names.failed` flag says why, so the next run puts the file in the last tier (R22 b) even when its
+    `names.json` can never be written. The stamp stays `RETRY`. True when the flag was written."""
+    meta, found = outputs[entry.file_id]
+    reason = error.strerror if isinstance(error, OSError) and error.strerror else str(error)
+    flag = Flag(
+        rule="names.failed",
+        severity="review",
+        message=f"The names could not be stored ({type(error).__name__}: {reason}); they are tried again next run.",
+    )
+    keep = [f for f in meta.flags if not f.rule.startswith("names.")]
+    update = {
+        "issuers": [],
+        "parties": [],
+        "proposed": [],
+        "aliases": [],
+        "places": [],
+        "flags": [*keep, flag],
+    }
+    renewed = meta.model_copy(update=update)
+    try:
+        _rewrite_at(held, entry.file_id, "metadata.json", renewed.model_dump_json(indent=2).encode("utf8"))
+    except OSError:
+        return False
+    outputs[entry.file_id] = (renewed, found)
+    return True
 
 
 def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, budget, notes) -> list:
