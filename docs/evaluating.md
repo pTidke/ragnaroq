@@ -140,6 +140,78 @@ Write the questions before the chunking is tuned, and keep the passages short en
 
 Both reports are in `references/results/`. Held out, 0.4's MRR is 0.760 against 0.3's 0.701, and 53 questions are in the top 3 against 51. The documents are committed, not fetched, and `references/chunking/README.md` lists what differs from the design. Two held-out questions are hit by neither chunker, because their answers are rows of a table written as running text.
 
+## Evaluating the names
+
+The issuer and parties on the chunks ([README](../README.md#names-issuer-and-parties)) have numbers too: how many values on chunks are wrong, and how many of the labelled names reach the chunks. `ragnaroq evaluate --names` measures them.
+
+```bash
+ragnaroq evaluate FOLDER --names LABELS --out results/names
+```
+
+It runs the names model as `--semantic` does. `--semantic-models` and `--semantic-download` find and fetch its files, and `--semantic-seconds` and `--semantic-budget` set its limits. `--semantic` itself does nothing with `evaluate`.
+
+### The labels
+
+`LABELS` is a JSON Lines file with one line a document: its `path` (relative to the folder), its `issuer` and its `parties`. Each role is a list of entities. An entity has an `id` and `names`, every spelling of it that the document holds, copied as written:
+
+```json
+{"path": "contracts/supply.pdf", "issuer": [], "parties": [{"id": "acme-ltd", "names": ["Acme Ltd", "ACME LTD", "Acme"]}, {"id": "beta-corp", "names": ["Beta Corp", "Beta Corporation"]}]}
+{"path": "notices/water.docx", "issuer": [{"id": "harbour-valley-water", "names": ["Harbour Valley Water Authority", "HVWA"]}], "parties": []}
+```
+
+An empty list says the document has none in that role. A line with a mistake (not JSON, a missing field, an empty id, an entity with no names, a path labelled twice) is refused, naming its line. So is one name under two ids, naming both lines. Names are compared after case, punctuation and the written-out legal suffix are folded, as the folder's grouping folds them, so two entities can never share a spelling.
+
+List every spelling the document holds: the full name, a short form, an acronym, an ALL CAPS form, with and without "Inc.". A spelling the labels leave out scores as wrong when it reaches a chunk, because a value is right only in a listed spelling.
+
+### What it does
+
+The folder is copied to a private temporary folder, without any `.ragnaroq/` it holds, so every document is read and named in this run. The copy is indexed with the names model and with no OCR engine; the folder itself is never written. The values are then scored from the copy's `chunks.jsonl` and `metadata.json`. Like `ragnaroq index`, it runs on Linux and macOS only.
+
+### Right, wrong and coverage
+
+Each value on a chunk is the name of a group of the folder. The group stands for the labelled entities whose names are among its variants. A value of a document in a role is right only when all three hold:
+
+- its group stands for exactly one labelled entity;
+- that entity is labelled for this document in this role;
+- the value's own spelling is one the labels list for that entity.
+
+Anything else is wrong: a name no label holds, a group that merges two labelled entities (a wrong merge), an entity of another document or of the other role, or a spelling the labels do not list. Each document's distinct values are scored once a role, however many chunks carry them.
+
+**Coverage** is the share of labelled entities that some right value on the document's chunks names, for issuer and for parties separately.
+
+**Proposals** are scored the same way, as right or wrong proposals. They are reported apart and never count: a proposal is not on a chunk, so it adds no right or wrong value and no coverage.
+
+### Why it scores with `--trust-native`
+
+The run accepts clean text-layer lines without an OCR cross-check, as `--trust-native` does, and the report says so. No OCR engine runs, so without this every line of a text-layer PDF would be flagged, and a name on a flagged line is a proposal: the score would measure the missing cross-check, not the names. The labels are written from the same reading. In your own runs, names from a text-layer PDF reach chunks only when its lines are accepted: cross-checked by OCR, or under `--trust-native`. Since no OCR runs here, a scanned page is blocked and gives no names, so a names reference set holds text-layer PDFs and files of the exact formats.
+
+### The report
+
+`names.md` and `names.json` go to `--out`, and the command prints the scores as JSON. They give:
+
+- the model's identity, and that the run was scored with `--trust-native`;
+- for issuer and for parties: values right and wrong, entities labelled and covered, the coverage, and proposals right and wrong;
+- the names the model gave that the text it read does not hold, dropped as unquoted;
+- the model's seconds for each document it was asked, with the median, the 95th percentile and the maximum;
+- every wrong value with the reason, every missed entity with its names, and every labelled file that was not read, with why.
+
+`names.json` is the same for the same run apart from the seconds.
+
+The exit code is `1` when any value on a chunk is wrong, or when a labelled file was not read (it is not in the folder, failed or was skipped; each is named on stderr). It is also `1`, with nothing scored, when the labels have a mistake, the folder does not exist or the model's files are missing (the message names `--semantic-download`). Otherwise it is `0`.
+
+### The names reference sets
+
+`references/names/` holds three sets, each labelled by hand:
+
+- **The tuning set:** 20 generated documents about invented organisations and 28 real ones (CUAD contracts, irs.gov documents and Federal Register notices). The cues, the prompt, the examples and the model were chosen on it alone.
+- **Held-out sets A and B:** public contracts from CUAD, irs.gov documents and Federal Register notices, none of them in the tuning set, labelled and committed before any rule existed. Set A is scored once, with the code frozen. Set B is kept unread for the one case where A fails the gate: the cause is then fixed on the tuning set only, and B is scored once.
+
+The gate, on set A: zero wrong values on chunks, for issuer and parties alike, and coverage of at least half the labelled parties. Issuer coverage is reported, with no floor. On the tuning set most issuers are named only where the rules do not look, such as the Federal Register's `AGENCY:` field or the subject of "the IRS published", so even a perfect reply reaches about a third of them. The owner set this gate on 30 November 2026.
+
+<!-- TODO after Task 16: the scores of held-out set A and of the tuning set (right and wrong values, coverage and seconds for issuer and parties), and the names of their reports in references/results/ -->
+
+`references/names/README.md` says how the labels were written and how each set was made.
+
 ## Timing tests
 
 A few tests of the suite measure time, to catch code that has become slower than linear. Some compare ratios, not seconds: the time for a large input over the time for a small one, each input timed as the fastest of three or more runs and several with Python's garbage collector off, with a bound well above what linear code measures and well below quadratic. Two HTML tests compare one read with twice the time to parse a plain page plus half a second. The others have an absolute ceiling of one to ten seconds, set at several times what the test takes on an idle machine. A slow machine alone seldom fails the ratio tests (two of them also have a ceiling of 10 or 20 seconds), and a machine that is heavily loaded while they run can still make one fail by chance; run that test again by itself before looking for a cause.

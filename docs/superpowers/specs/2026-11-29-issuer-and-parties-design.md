@@ -121,6 +121,13 @@ The model's input is at most 4,000 characters for a document: the places in docu
 
 ### 3. Grounding: exact quotes only
 
+- **Cleaning the name:** each name the model returns is cleaned before anything else. Surrounding quotes, straight or curly, and a trailing ",", ":" or ";" are removed, then every leading word that starts with a lower-case letter ("the", "and", "between"). The cleaned name must look like a name. If it does not, it is dropped: it is no value and no proposal. It must:
+  - start with a capital letter or a digit, and hold a word that starts with a capital and is not a link ("of", "the", "for"), a name particle, a legal suffix or a stop word;
+  - not be a role word or a job title, or a run of them with qualifiers: "the Seller", "Party A", "Disclosing Party", "Seller/Buyer", "Director";
+  - not be a document's title or type: neither its first nor its last word is a document word such as Agreement, Notice, Procedure, Memorandum or Schedule ("Services Agreement", "Revenue Procedure");
+  - not start with a cue ("Issued by", "By", "Name", "Title", "Signed", "On behalf of"), a legal suffix, or a trade-name or former-name marker ("dba", "fka", "aka", "t/a"), and not hold ":";
+  - hold no description after a comma ("Acme Ltd, a company incorporated in England"), and not end in a link, a particle, "&" or a stop word;
+  - not be two names run together: no legal suffix written with a capital is followed by another capitalised word that is not a suffix, link or particle ("Acme Pty Ltd Beta S.A.").
 - **Finding the name:** each name the model returns must occur verbatim, case-sensitive with whitespace collapsed, in the text of a place it read. Every occurrence in those places is found.
   - **A party in the text's own spelling.** A party, not an issuer, is also found in every spelling of the text that differs from the reply's only in letter case, or in how a quote mark or apostrophe is written (' ‘ ’ ʼ ` are one mark, and " “ ” are another). Such a spelling counts only when it is itself a name: name-shaped, not a role term and not a dropped name.
   - **Order.** The reply's own spelling is tried first, for the signatory test and for backing. Another spelling backs only when no occurrence of the reply's own spelling is backed.
@@ -130,7 +137,7 @@ The model's input is at most 4,000 characters for a document: the places in docu
 - **Dropped names:**
   - A name that occurs in no place is dropped, and the informational flag `names.unquoted` counts the drops.
   - A name shorter than 2 characters, made only of digits, or longer than 200 characters is dropped.
-  - A name the model gives as a role term ("the Contractor") is replaced by the name its bracketed definition gives in that document. If there is no such definition, it is dropped.
+  - A name the model gives as a role term ("the Contractor") becomes the name its bracketed definition gives in that document only when the model also gives that name itself, in either list. Otherwise the defined name becomes a proposal in that role, with the reason "named only by its role term", because the defined name was found by a rule alone and no model quoted it. A role term defined with two different names is dropped, and so is a role term with no definition.
   - A name that holds a word with no letter or digit, other than "&", "-", "–" or "—", is dropped and is no proposal either ("Acme Ltd / Beta Inc.", "Section 2 --- Prices", "[●]").
   - A lower-case word that holds a capital or a digit ("eBay", "i3", "iPAYMENT") is a name word. It is not dropped from the front of a name or a role term, and it can start or end a name.
 - **Line status:** only a value from accepted lines can reach a chunk. A value from a flagged line stays a proposal, with the reason "line flagged", because an OCR misreading of a name would be a wrong filter value.
@@ -272,7 +279,11 @@ Two names are grouped when:
 
 1. **Same spelling apart from case and punctuation:** they are the same after Unicode NFKC, case-folding, removing `.,'’"` and hyphens, and collapsing whitespace.
 2. **A legal suffix and its abbreviation:** Ltd and Limited, Inc and Incorporated, Co and Company, Corp and Corporation, Pvt and Private, LLC and L.L.C. A different suffix is never grouped (Ltd is never Inc).
-3. **An acronym the folder spells out:** an acronym of 2 to 8 capitals is grouped with a full name only when a document of the folder gives them together: `Full Name (ACR)`, `ACR (Full Name)` or `Full Name (the "ACR")`. Initials alone never group, because they would merge different organisations across documents.
+3. **An acronym the folder spells out:** an acronym of 2 to 8 capitals is grouped with a full name only when a document of the folder gives them together, on accepted lines: `Full Name (ACR)`, `ACR (Full Name)` or `Full Name (the "ACR")`.
+   - **The initials:** the acronym's letters, dots removed, must be the initials of the full name's words, counted with every word or without "of", "the", "for", "&", name particles and legal suffixes. "Bank of America (BOA)" pairs. "Exchange Commission (SEC)", the fragment of "Securities and Exchange Commission (SEC)", does not. A full name inside the brackets needs at least two words.
+   - **Confirmed names only:** a pair joins two groups only when one already holds the acronym and the other the full name as confirmed values. It never adds a variant, makes a group, or joins two `[names]` groups.
+   - **One meaning only:** an acronym that the folder spells out to two different full names joins neither.
+   - Initials alone never group, because they would merge different organisations across documents.
 4. **The alias table:** `[names]` in `ragnaroq.toml`. It is applied first and overrides the rules above.
 
 A group's name is the `[names]` key if it has one. Otherwise it is the longest variant that is not an acronym; ties go to the variant in the most documents, then the first in sorted order.
