@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..config import Config
 from ..export.chunks import to_chunks
+from ..jsonl import has_lone_surrogate, read_rows
 from ..readers import ReaderRefused, detect, read_bytes
 from .baseline import baseline_chunks
 from .bm25 import BM25
@@ -39,13 +40,7 @@ class ChunkingReport:
 
 def load_questions(path: Path) -> list[Question]:
     questions = []
-    for number, line in enumerate(Path(path).read_text(encoding="utf8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise ValueError(f"line {number}: not valid JSON ({error.msg})") from error
+    for number, row in read_rows(path):
         if not isinstance(row, dict):
             raise ValueError(f"line {number}: expected a JSON object")
         values = {}
@@ -54,6 +49,8 @@ def load_questions(path: Path) -> list[Question]:
                 raise ValueError(f"line {number}: missing field {key!r}")
             if not row[key].split():
                 raise ValueError(f"line {number}: empty {key}")
+            if has_lone_surrogate(row[key]):
+                raise ValueError(f"line {number}: {key} holds a character that is not text")
             values[key] = row[key]
         questions.append(Question(**values))
     return questions

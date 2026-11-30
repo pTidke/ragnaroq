@@ -668,3 +668,226 @@ def test_the_names_switch_is_in_the_help_of_evaluate_and_the_docstring_has_the_e
     import ragnaroq.cli as cli
 
     assert "--names" in cli.__doc__
+
+
+# --- fix round 1 (R24): the value's own spelling, load errors, and tests for rules that had none ---------------
+
+
+def test_a_value_whose_own_spelling_no_label_lists_is_wrong(tmp_path):
+    """[names] "Zeta Inc" = ["Acme Ltd"]: the group stands for acme alone, but "Zeta Inc" is no spelling the
+    labels list for acme (R24)."""
+    root, labels = make(
+        tmp_path,
+        {"contract.md": CONTRACT, "ragnaroq.toml": '[names]\n"Zeta Inc" = ["Acme Ltd"]\n'},
+        {"contract.md": ([], [ACME, BETA])},
+    )
+    report = run_names(root, labels, Config(), FakeNamer(say))
+    assert report.parties == RoleScore(right=1, wrong=1, labelled=2, covered=1)
+    (wrong,) = report.wrong
+    assert wrong["value"] == "Zeta Inc" and wrong["ids"] == ["acme"] and "spelling" in wrong["reason"]
+    assert [m["id"] for m in report.missed] == ["acme"]
+
+
+HOLDINGS = "Resale Agreement\n\nThis Agreement is made between Acme Holdings Ltd and Delta Ltd.\n"
+
+
+def _acme_and_holdings(tmp_path, group):
+    """Acme Ltd and Acme Holdings Ltd (backed in two documents) joined by a [names] table into one group
+    named `group`; the labels list only "Acme Ltd" for acme."""
+    others = [n for n in ("Acme Ltd", "Beta Corp", "Acme Holdings Ltd", "Delta Ltd")]
+    root, labels = make(
+        tmp_path,
+        {
+            "contract.md": CONTRACT,
+            "other.md": HOLDINGS,
+            "ragnaroq.toml": f'[names]\n"{group}" = ["Acme Ltd", "Acme Holdings Ltd"]\n',
+        },
+        {"contract.md": ([], [ACME, BETA]), "other.md": ([], [ACME, DELTA])},
+    )
+    return run_names(
+        root, labels, Config(), FakeNamer(lambda t: reply(parties=[n for n in others if n in t]))
+    )
+
+
+def test_a_group_named_by_an_unlabelled_longer_variant_is_wrong(tmp_path):
+    report = _acme_and_holdings(tmp_path, "Acme Holdings Ltd")
+    assert {(w["path"], w["value"]) for w in report.wrong} == {
+        ("contract.md", "Acme Holdings Ltd"),
+        ("other.md", "Acme Holdings Ltd"),
+    }
+    assert all(w["ids"] == ["acme"] and "spelling" in w["reason"] for w in report.wrong)
+    assert report.parties.right == 2 and report.parties.covered == 2  # Beta Corp and Delta Ltd
+
+
+def test_a_labelled_value_whose_group_also_holds_an_unlabelled_variant_is_right(tmp_path):
+    report = _acme_and_holdings(tmp_path, "Acme Ltd")
+    assert report.wrong == []
+    assert report.parties == RoleScore(right=4, wrong=0, labelled=4, covered=4)
+
+
+def test_a_proposal_is_scored_by_the_same_rule(tmp_path):
+    """The group named "Zeta Inc" stands for acme alone, but no label lists that spelling: the proposal that
+    would carry it is wrong, as the value on contract.md is."""
+    root, labels = make(
+        tmp_path,
+        {
+            "contract.md": CONTRACT,
+            "unbacked.md": UNBACKED,
+            "ragnaroq.toml": '[names]\n"Zeta Inc" = ["Acme Ltd"]\n',
+        },
+        {"contract.md": ([], [ACME, BETA]), "unbacked.md": ([], [ACME])},
+    )
+    report = run_names(root, labels, Config(), FakeNamer(say))
+    assert (report.parties.proposals_right, report.parties.proposals_wrong) == (0, 1)
+
+
+# load errors never come without a line number
+
+
+def labels_bytes(tmp_path, data: bytes):
+    path = tmp_path / "l.jsonl"
+    path.write_bytes(data)
+    return path
+
+
+GOOD = json.dumps({"path": "first.md", "issuer": [], "parties": []}).encode()
+
+
+def test_a_line_that_is_not_utf8_names_its_line(tmp_path):
+    path = labels_bytes(tmp_path, GOOD + b"\n" + b'{"path": "b\xff.md"}\n')
+    with pytest.raises(ValueError, match=r"^line 2: not UTF-8"):
+        load_labels(path)
+
+
+def test_lines_are_split_on_newline_only(tmp_path):
+    """U+2028 and U+0085 are valid inside a JSON string and are no line breaks here."""
+    odd = json.dumps({"path": "a b\x85c.md", "issuer": [], "parties": []}, ensure_ascii=False)
+    path = labels_bytes(tmp_path, odd.encode() + b"\n" + b"{oops\n")
+    with pytest.raises(ValueError, match=r"^line 2: not valid JSON"):
+        load_labels(path)
+    path.write_bytes(odd.encode() + b"\n")
+    assert load_labels(path)[0].path == "a b\x85c.md"
+
+
+def test_a_deeply_nested_line_names_its_line(tmp_path):
+    path = labels_bytes(tmp_path, GOOD + b"\n" + b"[" * 200000 + b"\n")
+    with pytest.raises(ValueError, match=r"^line 2: nested too deeply"):
+        load_labels(path)
+
+
+def test_a_huge_number_names_its_line(tmp_path):
+    path = labels_bytes(tmp_path, GOOD + b"\n" + b'{"path": ' + b"9" * 6000 + b"}\n")
+    with pytest.raises(ValueError, match=r"^line 2: "):
+        load_labels(path)
+
+
+@pytest.mark.parametrize("where", ["path", "id", "name"])
+def test_a_lone_surrogate_is_refused_naming_its_line(tmp_path, where):
+    row = {"path": "a.md", "issuer": [], "parties": [entity("acme", "Acme Ltd")]}
+    text = json.dumps(row)
+    bad = {"path": "a.md", "id": "acme", "name": "Acme Ltd"}[where]
+    path = labels_bytes(
+        tmp_path, (GOOD + b"\n" + text.replace(f'"{bad}"', '"' + bad[:2] + "\\ud800" + '"').encode() + b"\n")
+    )
+    # the same file with a second row: the first is fine, the second names its line
+    with pytest.raises(ValueError, match=r"^line 2: "):
+        load_labels(path)
+
+
+def test_a_labels_file_that_is_not_utf8_gives_an_error_line_and_no_traceback(stand, small, tmp_path, capsys):
+    root, labels = small
+    labels.write_bytes(GOOD + b"\n" + b"\xff\xfe\n")
+    code = main(["evaluate", str(root), "--names", str(labels), "--out", str(tmp_path / "o")])
+    assert code == 1
+    assert "line 2: not UTF-8" in json.loads(capsys.readouterr().err)["error"]
+    assert stand.namer.calls == []
+
+
+def test_write_names_never_raises_on_a_label_name(tmp_path):
+    """What load_labels lets through can be written: names with quotes, newlines and non-ASCII letters."""
+    odd = entity("odd", 'Zoë "Quoted"   Ltd\\')
+    path = tmp_path / "l.jsonl"
+    path.write_text(json.dumps({"path": "é.md", "issuer": [], "parties": [odd]}) + "\n", encoding="utf8")
+    (label,) = load_labels(path)
+    report = NamesReport(
+        RoleScore(),
+        RoleScore(labelled=1),
+        0,
+        [],
+        "m 1",
+        [],
+        [{"path": label.path, "role": "parties", "id": "odd", "names": list(label.parties[0].names)}],
+        {label.path: "not in the folder"},
+    )
+    files = write_names(report, tmp_path / "out")
+    assert json.loads(files["json"].read_text(encoding="utf8"))["missed"][0]["names"] == list(
+        label.parties[0].names
+    )
+
+
+# the rules that had no test that fails without them
+
+
+def test_an_unread_labelled_file_alone_makes_exit_1(stand, tmp_path, capsys):
+    """Every value the fake names is labelled for contract.md, so the unread file is the only cause."""
+    root, labels = make(
+        tmp_path,
+        {"contract.md": CONTRACT},
+        {"contract.md": ([], [ACME, BETA]), "gone.md": ([], [GAMMA])},
+    )
+    code = main(["evaluate", str(root), "--names", str(labels), "--out", str(tmp_path / "o")])
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["parties"]["wrong"] == 0 and shown["issuer"]["wrong"] == 0
+    assert shown["unread"] == ["gone.md"] and code == 1
+
+
+def test_the_given_folders_state_is_not_copied(tmp_path, monkeypatch):
+    """A state made with the trusted config run_names uses would be reused if it were copied, and the model
+    would not be asked."""
+    from dataclasses import replace
+
+    from ragnaroq import folder
+
+    root, labels = make(tmp_path, {"contract.md": CONTRACT}, {"contract.md": ([], [ACME, BETA])})
+    config = Config()
+    trusted = replace(config, policy=replace(config.policy, accept_native_without_crosscheck=True))
+    folder.index(root, trusted, engines=[], namer=FakeNamer(say))
+    assert (root / ".ragnaroq").is_dir()
+    namer = FakeNamer(say)
+    report = run_names(root, labels, config, namer)
+    assert len(namer.calls) == 1 and len(report.seconds) == 1
+
+
+def test_a_proposal_listed_twice_is_scored_once(tmp_path):
+    """The master metadata lists a (path, role, text) once per run; if a file lists it twice it counts once.
+    Scored from a hand-made state, since the names stage never writes the same proposal twice."""
+    from ragnaroq.nameeval import _score
+
+    proposal = {
+        "path": "unbacked.md",
+        "role": "party",
+        "text": "Acme Ltd",
+        "group": "Acme Ltd",
+        "reason": "r",
+        "cite": "lines 3-3",
+        "confirm": "c",
+    }
+    (tmp_path / "chunks.jsonl").write_text("", encoding="utf8")
+    (tmp_path / "metadata.json").write_text(
+        json.dumps({"names": [], "proposals": [proposal, dict(proposal, cite="lines 5-5")]}), encoding="utf8"
+    )
+    labels = [Label("unbacked.md", (), (Entity("acme", ("Acme Ltd",)),))]
+    scores, wrong, _, _ = _score(tmp_path, labels, [])
+    assert (scores["parties"].proposals_right, scores["parties"].proposals_wrong) == (1, 0) and wrong == []
+
+
+def test_a_symlink_in_the_folder_is_copied_as_a_link_not_followed_out_of_it(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.md").write_text(CONTRACT, encoding="utf8")
+    root, labels = make(tmp_path, {"plain.md": PLAIN}, {"plain.md": ([], [])})
+    (root / "link.md").symlink_to(outside / "secret.md")
+    namer = FakeNamer(say)
+    report = run_names(root, labels, Config(), namer)
+    assert report.parties.right == 0 and report.parties.wrong == 0
+    assert not any("Acme Ltd" in call for call in map(str, namer.calls))

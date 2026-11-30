@@ -239,3 +239,37 @@ def test_a_corrupt_file_in_the_folder_does_not_stop_the_evaluation(tmp_path, mon
     monkeypatch.setattr(chunkeval, "read_bytes", broken)
     report = run_chunking(docs, q, Config())
     assert report.missing == [] and list(report.unread) == ["b.md"]
+
+
+def test_a_question_line_that_is_not_utf8_names_its_line(tmp_path):
+    q = tmp_path / "q.jsonl"
+    q.write_bytes(b'{"question": "a", "path": "a.md", "answer": "b"}\n\xff\xfe\n')
+    with pytest.raises(ValueError, match=r"^line 2: not UTF-8"):
+        load_questions(q)
+
+
+def test_question_lines_are_split_on_newline_only(tmp_path):
+    q = tmp_path / "q.jsonl"
+    good = json.dumps({"question": "a b\x85c", "path": "a.md", "answer": "b"}, ensure_ascii=False)
+    q.write_bytes(good.encode() + b"\n{oops\n")
+    with pytest.raises(ValueError, match=r"^line 2: not valid JSON"):
+        load_questions(q)
+    q.write_bytes(good.encode() + b"\n")
+    assert load_questions(q)[0].question == "a b\x85c"
+
+
+def test_a_deeply_nested_question_line_names_its_line(tmp_path):
+    q = tmp_path / "q.jsonl"
+    q.write_bytes(b'{"question": "a", "path": "a.md", "answer": "b"}\n' + b"[" * 200000 + b"\n")
+    with pytest.raises(ValueError, match=r"^line 2: nested too deeply"):
+        load_questions(q)
+
+
+def test_a_question_with_a_lone_surrogate_is_refused_naming_its_line(tmp_path):
+    q = tmp_path / "q.jsonl"
+    q.write_bytes(
+        b'{"question": "a", "path": "a.md", "answer": "b"}\n'
+        b'{"question": "a\\ud800", "path": "a.md", "answer": "b"}\n'
+    )
+    with pytest.raises(ValueError, match=r"^line 2: "):
+        load_questions(q)

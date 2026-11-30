@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import folder
 from ..config import Config
+from ..jsonl import has_lone_surrogate, read_rows
 from ..semantic.groups import key
 from ..semantic.stage import Cached, NameReader, reader_identity
 
@@ -53,11 +54,15 @@ def _entities(number: int, row: dict, role: str) -> tuple[Entity, ...]:
         id_, names = item["id"], item["names"]
         if not isinstance(id_, str) or not id_.strip():
             raise ValueError(f"line {number}: {role}: empty id")
+        if has_lone_surrogate(id_):
+            raise ValueError(f"line {number}: {role}: id holds a character that is not text")
         if not isinstance(names, list) or not names:
             raise ValueError(f"line {number}: {role}: no names for id {id_!r}")
         for name in names:
             if not isinstance(name, str):
                 raise ValueError(f"line {number}: {role}: a name must be a string")
+            if has_lone_surrogate(name):
+                raise ValueError(f"line {number}: {role}: a name holds a character that is not text")
             if not key(name).strip(" ") or not any(c.isalnum() for c in name):
                 raise ValueError(f"line {number}: {role}: a name with no letter or digit")
         if any(entity.id == id_ for entity in found):
@@ -72,13 +77,7 @@ def load_labels(path: Path) -> list[Label]:
     labels: list[Label] = []
     paths: dict[str, int] = {}
     owners: dict[str, tuple[str, int]] = {}  # name key -> (id, line)
-    for number, line in enumerate(Path(path).read_text(encoding="utf8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise ValueError(f"line {number}: not valid JSON ({error.msg})") from error
+    for number, row in read_rows(path):
         if not isinstance(row, dict):
             raise ValueError(f"line {number}: expected a JSON object")
         for name in ("path", *ROLES):
@@ -88,6 +87,8 @@ def load_labels(path: Path) -> list[Label]:
             raise ValueError(f"line {number}: path must be a string")
         if not row["path"].split():
             raise ValueError(f"line {number}: empty path")
+        if has_lone_surrogate(row["path"]):
+            raise ValueError(f"line {number}: path holds a character that is not text")
         if row["path"] in paths:
             raise ValueError(
                 f"line {number}: {row['path']!r} is already labelled on line {paths[row['path']]}"
@@ -187,8 +188,10 @@ def _score(state: Path, labels: list[Label], entries) -> tuple[dict, list, list,
         ids = variants.setdefault(group["name"], set())
         ids.update(owners[key(v)] for v in group["variants"] if key(v) in owners)
 
-    def judge(path: str, role: str, ids: set[str]) -> str | None:
-        """None when a value that stands for `ids` is right for this document and role, else why not."""
+    def judge(path: str, role: str, value: str, ids: set[str]) -> str | None:
+        """None when `value`, standing for the labelled `ids`, is right for this document and role, else why
+        not (R24): the ids are exactly one, the entity is the document's in this role, and the value's own
+        spelling is one the labels list for that entity."""
         mine = entities.get(path, {}).get(role, {})
         if not ids:
             return "the name is under no label id"
@@ -199,6 +202,8 @@ def _score(state: Path, labels: list[Label], entries) -> tuple[dict, list, list,
             return "the document has no entity in this role in the labels"
         if only not in mine:
             return f"id {only!r} is not an entity of this document in this role"
+        if owners.get(key(value)) != only:
+            return f"the spelling is not one the labels list for id {only!r}"
         return None
 
     scores = {role: RoleScore() for role in ROLES}
@@ -207,7 +212,7 @@ def _score(state: Path, labels: list[Label], entries) -> tuple[dict, list, list,
     for (path, role), values in sorted(_chunk_values(state).items()):
         for value in sorted(values):
             ids = variants.get(value, set())
-            why = judge(path, role, ids)
+            why = judge(path, role, value, ids)
             if why is None:
                 scores[role].right += 1
                 right.setdefault((path, role), set()).update(ids)
@@ -221,12 +226,14 @@ def _score(state: Path, labels: list[Label], entries) -> tuple[dict, list, list,
         if role is None or (item["path"], role, item["text"]) in seen:
             continue
         seen.add((item["path"], role, item["text"]))
-        ids = (
-            variants[item["group"]]
-            if item["group"] in variants
-            else ({owners[key(item["text"])]} if key(item["text"]) in owners else set())
-        )
-        if judge(item["path"], role, ids) is None:
+        if item["group"] in variants:
+            spelled, ids = item["group"], variants[item["group"]]
+        else:
+            spelled, ids = (
+                item["text"],
+                ({owners[key(item["text"])]} if key(item["text"]) in owners else set()),
+            )
+        if judge(item["path"], role, spelled, ids) is None:
             scores[role].proposals_right += 1
         else:
             scores[role].proposals_wrong += 1
