@@ -3140,6 +3140,58 @@ def test_the_staggered_cue_collapses_leading_whitespace_on_the_line_after_the_cu
     assert names.parties == [] and proposed(names) == [glued]
 
 
+# R30(d): the seven behaviour-changing survivors of round 5's coverage skeptic's mutations, each pinned where the
+# current rules draw the line (the rules are frozen: these tests change nothing they test)
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Accordingly, the Supply Agreement between Acme Ltd and Beta Corp is amended.",  # the first token's comma
+        "(a) Accordingly, the Supply Agreement between Acme Ltd and Beta Corp is amended.",  # after an enumerator
+    ],
+)
+def test_a_comma_on_the_first_token_is_a_clause_break(sentence):  # R29(a)(ii), R30(d)
+    assert not is_formation(sentence)
+
+
+def test_a_comma_on_the_token_just_before_the_document_word_makes_no_title():  # R29(a)(ii), R30(d)
+    # a semicolon there ends the sentence (places splits at ";"), so only the comma reaches the title test
+    assert not is_formation("Execution Copy, Agreement between Acme Ltd and Beta Corp.")
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "“Under the Supply Agreement between Acme Ltd and Beta Corp, fees are due.",
+        "``Under the Supply Agreement between Acme Ltd and Beta Corp, fees are due.''",  # govinfo's quotes
+        '"Pursuant to the Supply Agreement between Acme Ltd and Beta Corp, fees are due."',
+    ],
+)
+def test_a_function_word_after_an_opening_quote_makes_no_title(sentence):  # R29(a)(iii), R30(d)
+    assert not is_formation(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Supply Agreement between: Acme Ltd and Beta Corp.",  # a colon on the last "between" token itself
+        "SUPPLY AGREEMENT BETWEEN: Acme Ltd and Beta Corp.",
+        "Supply Agreement (No.:) between Acme Ltd and Beta Corp.",  # ")" after the colon: the token ends in ")"
+        "Supply Agreement [Ref:] between Acme Ltd and Beta Corp.",  # ... in "]"
+    ],
+)
+def test_a_colon_on_the_between_token_or_before_a_bracket_keeps_the_title(sentence):  # R29(a)(i), R30(d)
+    assert is_formation(sentence)
+
+
+def test_the_staggered_cue_collapses_leading_whitespace_on_the_cue_line_itself():  # R28(e), R30(d)
+    # places() strips each signature line, so an indented cue line reaches _same_cue only from a direct call
+    from ragnaroq.semantic.names import _same_cue
+
+    assert _same_cue("  By: ____", "By: ____")
+    assert _same_cue("\tBY:  ____", "by: ____")
+    assert not _same_cue("  By: ____", "Name: Jane Roe")
+
+
 def test_the_rules_digest_follows_the_function_words(monkeypatch):  # R29
     from ragnaroq.semantic import names as names_module
     from ragnaroq.semantic.stage import rules_digest
