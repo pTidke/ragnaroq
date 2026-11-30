@@ -40,13 +40,42 @@ SIGNATURE_CUES = (
 NAME_WORDS = 10  # a name is at most this many words ...
 NAME_CHARS = 200  # ... and this many characters (a longer name is dropped in Task 6 anyway)
 TERM_CHARS = 60  # a role term is at most this long
-LINKS = frozenset({"of", "the", "for", "&"})
+LINKS = frozenset({"of", "the", "for"})
+PARTICLES = frozenset(
+    {"de", "del", "della", "der", "des", "di", "du", "da", "das", "do", "dos", "la", "le", "van", "von"}
+)  # lower case, inside a name: "Banco de Chile"
 SUFFIXES = frozenset(
-    {"ltd", "inc", "plc", "llc", "llp", "lp", "pvt", "co", "corp", "limited", "gmbh", "ag", "sa", "nv", "bv", "pty", "na"}
+    {
+        "ltd", "limited", "inc", "incorporated", "plc", "llc", "llp", "lp", "pvt", "private", "co", "company",
+        "corp", "corporation", "gmbh", "ag", "sa", "nv", "bv", "pty", "pte", "sdn", "bhd", "na", "ltda", "srl",
+        "spa", "kk", "oy", "ab", "se", "sas", "sarl", "pc", "pllc", "cv",
+    }
 )  # fmt: skip
+ABBREVIATIONS = frozenset(
+    {
+        "mfg", "mfrs", "bros", "intl", "assn", "assoc", "assocs", "ind", "inds", "dept", "univ", "natl",
+        "svcs", "mgmt", "hldgs", "cos", "grp", "tech", "ins", "cap", "gen", "cia", "cie", "labs", "sys", "fin",
+        "med", "prods", "st", "mt", "ft",
+    }
+)  # fmt: skip  # dotted name abbreviations a name may hold ("Mfg.", "Bros.")
+STOP_WORDS = frozenset({"and", "or", "between", "among", "amongst"})  # a clean stop in any case
+CAPS_STOPS = frozenset(
+    {
+        "BY", "WITH", "TO", "FROM", "INTO", "IN", "ON", "AT", "AS", "IS", "ARE", "WAS", "MADE", "ENTERED",
+        "EXECUTED", "DATED", "UNDER", "UPON", "HEREBY",
+    }
+)  # fmt: skip  # all-caps preamble words: "MADE AND ENTERED INTO BY ACME LTD"
+OPENERS = frozenset(
+    {
+        "this", "that", "these", "those", "each", "every", "both", "either", "neither", "any", "all", "such",
+        "said", "whereas", "when", "where", "while", "if", "unless", "once", "now", "then", "later", "after",
+        "before", "following", "notwithstanding", "pursuant",
+    }
+)  # fmt: skip  # a name that begins with one at a sentence start is refused
+SOFT_OPENERS = frozenset({"by", "with", "from", "to", "upon", "under"})  # at a sentence start: a clean stop
 QUOTES = '"“”'
+_CLOSERS = ':;!?)]"”’'  # a word ending in one of these ends a name's scan
 _WORD = re.compile(r"\S+")
-_LABEL_ENDS = (":", ";", "!", "?")
 _ACRONYM = re.compile(r"[A-Z]{2,8}")
 _KIND_ORDER = ("opening", "issued-by", "between", "definition", "signature")
 
@@ -105,16 +134,19 @@ def _has_cue(low: str, cues: Sequence[str]) -> bool:
 
 def _between(low: str) -> bool:
     """A sentence (lower-cased) with "between" then "and", "by and between", or "made" or "entered into"
-    before "between". The first "between" decides all but "by and between", which any one may complete."""
+    anywhere before a "between". The first "between" decides the "and" rule; "by and between" and the
+    made form may be completed by any later one."""
     first = _find_word(low, "between")
     if first < 0:
         return False
     if _find_word(low, "and", first + 7) >= 0:
         return True
-    if _find_word(low, "made", 0, first) >= 0 or _find_word(low, "entered into", 0, first) >= 0:
-        return True
+    marks = [m for m in (_find_word(low, "made"), _find_word(low, "entered into")) if m >= 0]
+    earliest = min(marks) if marks else -1
     at = first
     while at >= 0:
+        if 0 <= earliest < at:
+            return True
         j = at
         while j > 0 and low[j - 1].isspace():
             j -= 1
@@ -128,80 +160,99 @@ def _between(low: str) -> bool:
 
 
 def _suffix(word: str) -> bool:
-    return word.lower().replace(".", "").strip(",") in SUFFIXES  # "N.A." is "na"
+    """A legal suffix in any case with dots ignored; one of two letters only when it starts with a capital
+    ("Co", "S.A.", but not "co" or "sa")."""
+    base = word.rstrip(",").replace(".", "")
+    if base.lower() not in SUFFIXES:
+        return False
+    return len(base) > 2 or base[:1].isupper()
 
 
-_NAME_ABBREVIATIONS = frozenset(
-    {"mfg", "mfrs", "bros", "intl", "assn", "assoc", "ind", "inds", "dept", "univ", "natl", "svcs", "mgmt", "hldgs", "cos", "grp"}
-)  # fmt: skip
+def _initial(bare: str) -> bool:
+    """A single initial ("J.") or an initialism ("U.S.", "N.A."): single letters, each followed by a dot."""
+    parts = bare.split(".")
+    return len(parts) >= 2 and parts[-1] == "" and all(len(p) == 1 and p.isalpha() for p in parts[:-1])
 
 
-def _name_sentence_starts(window: str) -> set[int]:
-    """Where sentences begin in `window`, except after a dotted legal suffix or a name abbreviation or initialism
-    that `sentences` does not know ("Mfg. Co", "U.S. Steel"): those words end no sentence inside a name."""
-    starts = set()
-    for a, _ in sentences(window):
-        before = window[:a].split()
-        previous = before[-1] if before else ""
-        base = previous.rstrip(".").lower()
-        initialism = "." in base and all(len(part) == 1 and part.isalpha() for part in base.split("."))
-        if previous.endswith(".") and (initialism or base in _NAME_ABBREVIATIONS or _suffix(previous)):
-            continue
-        starts.add(a)
-    return starts
+def _dotted_ok(bare: str) -> bool:
+    """True when the scan takes a capitalised word that ends in a full stop."""
+    return _suffix(bare) or _initial(bare) or bare.rstrip(".").lower() in ABBREVIATIONS
 
 
-def _name_before(text: str, stop: int) -> tuple[int, int] | None:
-    """The range of the name that ends just before `text[stop]`: words are taken backwards, at most ten
-    and within 200 characters, while each starts with a capital, or is `&`, `of`, `the` or `for`, or is a
-    legal suffix. A comma, "and" and any other lower-case word stop the scan, as does a word ending in ":", ";", "!" or "?", a line
-    break, and a sentence start (found by `sentences`): a name never begins before the sentence it is in.
-    A word ending in a full stop does not stop it: "Bros.", "U.S." and "N.A." belong to names.
-    Leading `of`, `the`, `for` and `&` are dropped."""
+def _scan(text: str, stop: int) -> tuple[int, int, bool] | None:
+    """The name that ends just before `text[stop]`, as `(start, end, reached_the_start_of_text)`, or None.
+
+    Exact or nothing: words (whitespace-separated; a newline is whitespace) are taken backwards, at most ten
+    and within 200 characters, until a clean stop; anything that would cut or glue the name refuses it.
+    See R11 (global-constraints.md) for the rules."""
     low = max(0, stop - NAME_CHARS)
-    window = text[low:stop]
-    words = [(m.start() + low, m.end() + low) for m in _WORD.finditer(window)]
+    words = [(m.start(), m.end()) for m in _WORD.finditer(text, low, stop)]
     if words and words[0][0] == low and low > 0 and not text[low - 1].isspace():
-        words = words[1:]  # cut by the window: it belongs to a name longer than 200 characters
-        cut = True
-    else:
-        cut = False
-    starts = _name_sentence_starts(window) if words else set()
-    taken: list[tuple[int, int]] = []
+        words = words[1:]  # cut by the window: it belongs to a longer name
+    taken: list[tuple[int, int]] = []  # right to left; ends exclude a comma
+    stopper: str | None = None
     for start, end in reversed(words):
         word = text[start:end]
         bare = word.rstrip(",")
-        if bare[-1:] in _LABEL_ENDS:
-            break  # a label colon, ";", "!" or "?" ends what came before
-        if taken and "\n" in text[end : taken[-1][0]]:
-            break  # a line break
-        comma = bare != word
-        if comma and taken and not _suffix(text[taken[-1][0] : taken[-1][1]]):
-            break
         if not bare:
+            stopper = word
             break
-        if bare.lower() == "and":
+        nxt = text[taken[-1][0] : taken[-1][1]] if taken else ""
+        lower = bare.lower()
+        if lower in STOP_WORDS or bare in CAPS_STOPS or bare[-1] in _CLOSERS:
+            stopper = word
             break
-        if not (bare[0].isupper() or bare.lower() in LINKS or bare == "&" or _suffix(bare)):
+        if bare != word and taken and not _suffix(nxt):
+            stopper = word  # a comma word is taken only directly before a legal suffix
             break
-        taken.append((start, end))
-        if len(taken) == NAME_WORDS or start - low in starts:
-            break  # the name begins where a sentence does
+        if bare == "&":
+            pass
+        elif not any(c.isalpha() for c in bare):
+            stopper = word
+            break
+        elif not bare[0].isupper():
+            if not (bare[0].isalpha() and (lower in LINKS or bare in PARTICLES or _suffix(bare))):
+                stopper = word
+                break
+        elif bare[-1] == "." and not _dotted_ok(bare):
+            return None  # a sentence end or an unlisted abbreviation: the name would be cut or glued
+        if bare[-1] == "." and _suffix(bare) and taken and not _suffix(nxt):
+            return None  # a dotted legal suffix followed by a non-suffix: a sentence end or two names
+        if len(taken) == NAME_WORDS:
+            return None  # the ten-word cap reached before a stop
+        taken.append((start, start + len(bare)))
+    else:
+        if low > 0:
+            return None  # the 200-character cap reached before a stop
+    reached = stopper is None
     if not taken:
         return None
-    if len(taken) == len(words) and cut:
-        return None  # the scan ran into the window's edge: the name is longer than 200 characters
+    ender = (stopper or "").rstrip('"”’)]')[-1:]
+    if reached or (ender != "" and ender in ".!?"):  # the name begins a sentence
+        first = text[taken[-1][0] : taken[-1][1]].lower()
+        if first in OPENERS:
+            return None
+        if first in SOFT_OPENERS:
+            taken.pop()
     taken.reverse()
-    while taken and text[taken[0][0] : taken[0][1]].lower() in LINKS:
-        taken.pop(0)
-    while taken and text[taken[-1][0] : taken[-1][1]].rstrip(",").lower() in LINKS:
-        taken.pop()
+    while taken and not text[taken[0][0]].isupper():
+        taken.pop(0)  # leading lower-case links, particles, "&" and suffixes
     if not taken:
         return None
-    start, end = taken[0][0], taken[-1][1]
-    while text[end - 1] == ",":
-        end -= 1
-    return start, end
+    last = text[taken[-1][0] : taken[-1][1]]
+    if last.lower() in LINKS or last in PARTICLES or last == "&":
+        return None  # a name ending in a link or particle
+    if not any(
+        text[a].isupper() and not _suffix(w := text[a:b]) and w.lower() not in LINKS and w not in PARTICLES
+        for a, b in taken
+    ):
+        return None  # only suffixes, links and particles
+    return taken[0][0], taken[-1][1], reached
+
+
+def _name_before(text: str, stop: int) -> tuple[int, int] | None:
+    found = _scan(text, stop)
+    return None if found is None else found[:2]
 
 
 def _skip_space(text: str, at: int, limit: int = 8) -> int:
@@ -263,26 +314,16 @@ def role_definitions(text: str) -> list[RoleDefinition]:
 
 
 def _inner_name(text: str, bracket: int) -> tuple[int, int, int] | None:
-    """`(start, end, after)` of a name inside brackets: `(Full Name)` opened at `text[bracket]`."""
+    """`(start, end, after)` of a name inside brackets: `(Full Name)` opened at `text[bracket]`, of at least
+    two words, all of them taken by the name rules."""
     close = text.find(")", bracket + 1, bracket + 2 + NAME_CHARS)
     if close < 0:
         return None
-    words = [
-        (m.start() + bracket + 1, m.end() + bracket + 1) for m in _WORD.finditer(text[bracket + 1 : close])
-    ]
-    if not words or len(words) > NAME_WORDS:
+    inner = text[bracket + 1 : close].rstrip()
+    found = _scan(inner, len(inner))
+    if found is None or not found[2] or len(inner[found[0] : found[1]].split()) < 2:
         return None
-    for start, end in words:
-        word = text[start:end]
-        if not (word[0].isupper() or word in LINKS or _suffix(word)):
-            return None
-    while words and text[words[0][0] : words[0][1]].lower() in LINKS:
-        words.pop(0)
-    while words and text[words[-1][0] : words[-1][1]].lower() in LINKS:
-        words.pop()
-    if not words or not text[words[0][0]].isupper():
-        return None
-    return words[0][0], words[-1][1], close + 1
+    return found[0] + bracket + 1, found[1] + bracket + 1, close + 1
 
 
 def spelled_out(text: str) -> list[tuple[str, str, int, int]]:
@@ -319,6 +360,41 @@ def spelled_out(text: str) -> list[tuple[str, str, int, int]]:
 # --- segments -----------------------------------------------------------------------------------------------
 
 
+def _joined(text: str, ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """`ranges` with a sentence joined to the one before it when that ends with a dotted word a name takes
+    ("Acme Pte. | Ltd.", "BETA CORP. | (\"Beta\")") and it starts with a legal suffix or a role or acronym
+    bracket: `sentences` does not know those words, and a name or its bracket must not be cut in two."""
+    joined: list[tuple[int, int]] = []
+    for start, end in ranges:
+        if joined:
+            floor, stop = joined[-1]
+            while stop > floor and text[stop - 1].isspace():
+                stop -= 1
+            begin = stop
+            while begin > floor and not text[begin - 1].isspace():
+                begin -= 1
+            word = text[begin:stop]
+            if (
+                word[-1:] == "."
+                and (word[0].isupper() or _suffix(word))
+                and _dotted_ok(word)
+                and _opens_like_a_name_tail(text[start : start + 120].lstrip())
+            ):
+                joined[-1] = (floor, end)
+                continue
+        joined.append((start, end))
+    return joined
+
+
+def _opens_like_a_name_tail(head: str) -> bool:
+    """True when `head` starts with a legal suffix or with a role or acronym bracket."""
+    if head[:1] == "(":
+        close = head.find(")", 1, 12)
+        return _quoted(head, 0) is not None or (close > 0 and _ACRONYM.fullmatch(head[1:close]) is not None)
+    first = head.split(None, 1)[0] if head else ""
+    return bool(first) and _suffix(first)
+
+
 @dataclass
 class _Segment:
     """A string the sentence rules run over, with the way back to its lines."""
@@ -332,7 +408,7 @@ class _Segment:
 
     def ranges(self) -> list[tuple[int, int]]:
         if self._ranges is None:
-            self._ranges = sentences(self.text, self.breaks)
+            self._ranges = _joined(self.text, sentences(self.text, self.breaks))
         return self._ranges
 
 
@@ -396,6 +472,14 @@ def _opening(paras: list[Para], rows: list[_Row], document: Document) -> list[Pa
     kinds = {page.number: page.kind for page in document.pages}
     lead = next((p for p in paras if p.kind != "image"), None)
     mode = kinds.get(lead.page) if lead else None
+    first_page = document.pages[0] if document.pages else None
+    if first_page is not None and first_page.kind == "slide":
+        mode = (
+            "slide"  # a deck's opening is its first slide's lines only: a picture-only first slide has none
+        )
+        lead = next((p for p in paras if p.page == first_page.number), None)
+        if lead is None:
+            return []
     taken: list[Passage] = []
     chars = 0
     last = None
@@ -562,7 +646,7 @@ def model_input(found: Sequence[Place]) -> str:
             else:
                 extra = 1 + len(passage.text)
             if size + extra > MODEL_INPUT_CHARS:
-                return _join(blocks)
+                continue  # a passage that does not fit is skipped; a later, shorter one may
             if block is None:
                 block = []
                 blocks.append(block)

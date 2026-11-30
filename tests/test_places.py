@@ -11,21 +11,31 @@ from ragnaroq.config import Config
 from ragnaroq.readers import read_bytes
 from ragnaroq.semantic import paragraphs
 from ragnaroq.semantic.places import (
+    ABBREVIATIONS,
     BETWEEN_PAGES,
     BETWEEN_SENTENCES,
     BETWEEN_SHARE,
+    CAPS_STOPS,
     DEFINITIONS,
     ISSUED_BY_SENTENCES,
     ISSUING_CUES,
     LINKS,
     MODEL_INPUT_CHARS,
+    NAME_CHARS,
+    NAME_WORDS,
+    OPENERS,
     OPENING_CHARS,
     OPENING_LINES,
     OPENING_STOP_WORDS,
+    PARTICLES,
+    QUOTES,
     SIGNATURE_CHARS,
     SIGNATURE_CUES,
     SIGNATURE_LINES,
+    SOFT_OPENERS,
+    STOP_WORDS,
     SUFFIXES,
+    TERM_CHARS,
     Passage,
     Place,
     model_input,
@@ -250,9 +260,7 @@ def test_the_name_scan_follows_its_rules():
     assert names('Acme Ltd, ("A")') == ["Acme Ltd"]
     assert names('signed by the undersigned Acme Ltd ("A")') == ["Acme Ltd"]  # a lower-case word stops it
     assert names('(the "Contractor")') == []  # no name
-    assert names('one Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve ("X")') == [
-        "Three Four Five Six Seven Eight Nine Ten Eleven Twelve"
-    ]  # at most ten words
+    assert names('one Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve ("X")') == []  # R11: the cap
     assert names("A word (not a definition) and (the “Fox”)") == []
     assert names('Section 5. Acme Ltd ("A")') == ["Acme Ltd"]  # a sentence end stops it
 
@@ -469,7 +477,7 @@ def test_the_model_input_adds_whole_passages_only():
         Place("signature", (passage("s", "l2"),)),
     ]
     text = model_input(found)
-    assert text == "[opening]\n" + full  # "tail" would pass the cap, and nothing after it is added
+    assert text == "[opening]\n" + full  # "tail" would pass the cap; the marker and "s" would, too
     assert model_input([Place("opening", (passage("y" * MODEL_INPUT_CHARS),))]) == ""  # none fits: no marker
     exact = "z" * (MODEL_INPUT_CHARS - len("[opening]\n"))
     assert model_input([Place("opening", (passage(exact),))]) == "[opening]\n" + exact
@@ -524,8 +532,32 @@ def test_the_constants_and_cue_lists_are_the_specified_ones():
     assert SIGNATURE_CUES == (
         "signed", "for and on behalf of", "by:", "name:", "title:", "authorised signatory", "authorized signatory",
     )  # fmt: skip
-    assert LINKS == {"of", "the", "for", "&"}
-    assert {"ltd", "inc", "plc", "llc", "llp", "lp", "pvt", "co", "corp", "limited", "gmbh", "ag", "sa", "nv", "bv", "pty", "na"} == SUFFIXES  # fmt: skip
+    assert LINKS == {"of", "the", "for"}
+    assert PARTICLES == {
+        "de", "del", "della", "der", "des", "di", "du", "da", "das", "do", "dos", "la", "le", "van", "von",
+    }  # fmt: skip
+    assert SUFFIXES == {
+        "ltd", "limited", "inc", "incorporated", "plc", "llc", "llp", "lp", "pvt", "private", "co", "company",
+        "corp", "corporation", "gmbh", "ag", "sa", "nv", "bv", "pty", "pte", "sdn", "bhd", "na", "ltda", "srl",
+        "spa", "kk", "oy", "ab", "se", "sas", "sarl", "pc", "pllc", "cv",
+    }  # fmt: skip
+    assert ABBREVIATIONS == {
+        "mfg", "mfrs", "bros", "intl", "assn", "assoc", "assocs", "ind", "inds", "dept", "univ", "natl",
+        "svcs", "mgmt", "hldgs", "cos", "grp", "tech", "ins", "cap", "gen", "cia", "cie", "labs", "sys", "fin",
+        "med", "prods", "st", "mt", "ft",
+    }  # fmt: skip
+    assert STOP_WORDS == {"and", "or", "between", "among", "amongst"}
+    assert CAPS_STOPS == {
+        "BY", "WITH", "TO", "FROM", "INTO", "IN", "ON", "AT", "AS", "IS", "ARE", "WAS", "MADE", "ENTERED",
+        "EXECUTED", "DATED", "UNDER", "UPON", "HEREBY",
+    }  # fmt: skip
+    assert OPENERS == {
+        "this", "that", "these", "those", "each", "every", "both", "either", "neither", "any", "all", "such",
+        "said", "whereas", "when", "where", "while", "if", "unless", "once", "now", "then", "later", "after",
+        "before", "following", "notwithstanding", "pursuant",
+    }  # fmt: skip
+    assert SOFT_OPENERS == {"by", "with", "from", "to", "upon", "under"}
+    assert (NAME_WORDS, NAME_CHARS, TERM_CHARS, QUOTES) == (10, 200, 60, '"“”')
 
 
 def test_each_issuing_and_signature_cue_is_matched():
@@ -586,39 +618,44 @@ def test_the_definition_passage_holds_the_bracket_even_after_a_dotted_suffix():
 
 
 _BOUNDARY_CASES = [
-    ('Parties: Acme Ltd ("A")', "Acme Ltd"),
-    ('Title: Acme Ltd ("A")', "Acme Ltd"),
-    ('Agreement. Acme Ltd ("A")', "Acme Ltd"),
-    ('Signed. Acme Ltd ("A")', "Acme Ltd"),
-    ('Dated 5 May. Acme Ltd ("A")', "Acme Ltd"),
-    ('Hello World! Acme Ltd ("A")', "Acme Ltd"),
-    ('Dear Sirs; Acme Ltd ("A")', "Acme Ltd"),
-    ('The Seller. Beta Corp ("B")', "Beta Corp"),
-    ('Dear Sirs. Beta Corp. ("Buyer") agrees.', "Beta Corp."),
-    ('Contact Mr. Smith. Acme Ltd (the "Seller") agrees.', "Acme Ltd"),
-    ('Is it Acme? Beta Corp ("B")', "Beta Corp"),
-    ('Division Name:\nNumber of Employees:\nCompany Job Website ("C")', "Company Job Website"),
+    ('Parties: Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Title: Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Agreement. Acme Ltd ("A")', []),  # R11: a capitalised sentence end is refused, never glued or cut
+    ('Signed. Acme Ltd ("A")', []),
+    ('Dated 5 May. Acme Ltd ("A")', []),
+    ('Hello World! Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Dear Sirs; Acme Ltd ("A")', ["Acme Ltd"]),
+    ('The Buyer. Beta Corp ("B")', []),
+    ('Dear Sirs. Beta Corp. ("Buyer") agrees.', []),
+    ('Contact Mr. Smith. Acme Ltd (the "Seller") agrees.', []),
+    ('Is it Acme? Beta Corp ("B")', ["Beta Corp"]),
+    ('Division Name:\nNumber of Employees:\nCompany Job Website ("C")', ["Company Job Website"]),
 ]
 
 
 def test_a_name_never_crosses_a_sentence_end_a_label_or_a_line_break():
-    for text, name in _BOUNDARY_CASES:
-        assert [d.name for d in role_definitions(text)] == [name], text
+    for text, names in _BOUNDARY_CASES:
+        assert [d.name for d in role_definitions(text)] == names, text
 
 
 def test_a_definition_name_in_places_is_clean_and_the_passage_starts_at_its_sentence():
     for text, name in (
-        ('1. Definitions. Acme Ltd (the "Contractor") agrees.', "Acme Ltd"),
-        ('Notices. Acme Ltd ("Seller") shall pay.', "Acme Ltd"),
-        ('Dear Sirs. Beta Corp. ("Buyer") agrees.', "Beta Corp."),
-        ('Contact Mr. Smith. Acme Ltd (the "Seller") agrees.', "Acme Ltd"),
+        ('Notices apply. Acme Ltd ("Seller") shall pay.', "Acme Ltd"),
+        ("Notices apply to Beta Corp.", None),
         ('Parties: Acme Ltd (the "Seller")', "Acme Ltd"),
+        ('1. Definitions. Acme Ltd (the "Contractor") agrees.', None),  # a capitalised sentence end: refused
+        ('Dear Sirs. Beta Corp. ("Buyer") agrees.', None),
+        ('Contact Mr. Smith. Acme Ltd (the "Seller") agrees.', None),
+        ('See clause 5. Acme Ltd (the "Seller") agrees.', "Acme Ltd"),
     ):
-        found = kind(places(md_document(text)), "definition")
-        d, passage = found.definitions[0], found.passages[0]
+        found = [p for p in places(md_document(text)) if p.kind == "definition"]
+        if name is None:
+            assert not found, text
+            continue
+        d, passage = found[0].definitions[0], found[0].passages[0]
         assert d.name == name, text
         assert passage.text[d.start : d.end] == name
-        assert ":" in text or passage.text.startswith(name), text  # a label stays in its sentence
+        assert ":" in text or passage.text.startswith(name) or "See clause" in text, text
 
 
 def test_spelled_out_names_never_hold_a_label_or_a_line_break():
@@ -632,3 +669,233 @@ def test_spelled_out_names_never_hold_a_label_or_a_line_break():
         f for f, *_ in spelled_out("OMB \nReview; Comment Request; Revision: Ombudsman Matter System (OMS)")
     ]
     assert got == ["Ombudsman Matter System"]
+
+
+# --- fix wave 3: the name scan is exact or gives nothing (R11) ---------------------------------------------
+
+# (text, the names role_definitions gives): one table holds the scan's rules
+_NAME_SCAN = [
+    # dotted name abbreviations and suffixes: the whole name, never a fragment
+    ('Acme Pte. Ltd. ("A")', ["Acme Pte. Ltd."]),
+    ('Acme Sdn. Bhd. ("A")', ["Acme Sdn. Bhd."]),
+    ('Acme Cia. Ltda. ("A")', ["Acme Cia. Ltda."]),
+    ('Acme Tech. Inc. ("A")', ["Acme Tech. Inc."]),
+    ('Acme Ins. Co ("A")', ["Acme Ins. Co"]),
+    ('Acme Assocs. LLC ("A")', ["Acme Assocs. LLC"]),
+    ('Acme Cap. Mgmt. LLC ("A")', ["Acme Cap. Mgmt. LLC"]),
+    ('Gen. Motors Co ("A")', ["Gen. Motors Co"]),
+    ('Acme S.A. de C.V. ("A")', []),  # S.A. is followed by a non-suffix: nothing, not "C.V."
+    ('Smith Bros. ("S")', ["Smith Bros."]),
+    ('Acme Mfg. Co ("A")', ["Acme Mfg. Co"]),
+    ('U.S. Steel Corp ("X")', ["U.S. Steel Corp"]),
+    ('J.P. Morgan Chase & Co. (the "Bank")', ["J.P. Morgan Chase & Co."]),
+    ('Bank of America, N.A. ("B")', ["Bank of America, N.A."]),
+    ('Acme Co., Ltd. ("A")', ["Acme Co., Ltd."]),
+    ('Acme, Inc. ("A")', ["Acme, Inc."]),
+    ('Acme, Beta Corp ("B")', ["Beta Corp"]),  # a comma word not before a suffix is a clean stop
+    ('Acme Ltd, ("A")', ["Acme Ltd"]),
+    # a newline is whitespace
+    ('Beta Holdings\nLimited (the "Buyer")', ["Beta Holdings\nLimited"]),
+    ('Acme\nCorp. ("A")', ["Acme\nCorp."]),
+    # a bare or doubled legal suffix
+    ('This Agreement is entered into by Acme Ltd. ("A") Inc. ("B")', ["Acme Ltd."]),
+    ('Acme Ltd. Beta Ltd ("B")', []),
+    ('Inc. ("A")', []),
+    ('Limited ("A")', []),
+    ('the company ("A")', []),
+    ('Acme of ("A")', []),  # a name ending in a link
+    ('Acme de ("A")', []),  # or a particle
+    # labels, sentence ends and preambles are not glued
+    ('Seller: Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Parties: Acme Ltd ("A")', ["Acme Ltd"]),
+    ('The Buyer. Beta Ltd ("B")', []),
+    ('Agreement. Acme Ltd ("A")', []),
+    ('Dated 5 May. Acme Ltd ("A")', []),
+    ('Zorg. Acme Ltd ("A")', []),  # an unlisted capitalised word ending in a full stop
+    ('Acme Zorg. Ltd ("A")', []),
+    ('agrees. Beta Ltd ("B")', ["Beta Ltd"]),
+    ('Section 5. Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Hello World! Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Is it Acme? Beta Ltd ("B")', ["Beta Ltd"]),
+    ('"Seller" Beta Ltd ("B")', ["Beta Ltd"]),
+    ('(UK) Beta Ltd ("B")', ["Beta Ltd"]),
+    ('Acme Ltd (UK) ("A")', []),
+    ('MADE AND ENTERED INTO BY ACME LTD ("Acme")', ["ACME LTD"]),
+    ('BY AND BETWEEN ACME LTD ("ACME")', ["ACME LTD"]),
+    ('THIS AGREEMENT IS MADE IN LONDON ON ACME LTD ("A")', ["ACME LTD"]),
+    ('Acme Ltd and Beta Ltd ("B")', ["Beta Ltd"]),
+    ('Acme Ltd or Beta Ltd ("B")', ["Beta Ltd"]),
+    ('Acme Ltd And Beta Ltd ("B")', ["Beta Ltd"]),
+    ('between Acme Ltd and Beta Corp ("Buyer")', ["Beta Corp"]),
+    ('among Beta Ltd ("B")', ["Beta Ltd"]),
+    ('referred to as Acme Ltd ("A")', ["Acme Ltd"]),
+    ('signed by the undersigned Acme Ltd ("A")', ["Acme Ltd"]),
+    ('the co Acme Ltd ("A")', ["Acme Ltd"]),  # "co" in lower case is no suffix
+    # sentence openers
+    ('Each of Acme Ltd ("A")', []),
+    ('All Nippon Airways Co., Ltd. ("ANA")', []),
+    ('agrees. Each Acme Ltd ("A")', []),
+    ('Section 5. Such Acme Ltd ("A")', []),
+    ('Pursuant Acme Ltd ("A")', []),
+    ('By Acme Ltd ("A")', ["Acme Ltd"]),
+    ('With Acme Ltd ("A")', ["Acme Ltd"]),
+    ('agrees. From Acme Ltd ("A")', ["Acme Ltd"]),
+    ('agrees. To Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Upon Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Under Acme Ltd ("A")', ["Acme Ltd"]),
+    ('Later Gamma Ltd ("G")', []),  # "Later" is on the opener list
+    ('Agreed Gamma Ltd ("G")', ["Agreed Gamma Ltd"]),  # known limit: a capitalised word that is no opener
+    # links, particles and The
+    ('Banco de Chile ("Banco")', ["Banco de Chile"]),
+    ('The Coca-Cola Company ("TCCC")', ["The Coca-Cola Company"]),
+    ('The Bank of India (the "Bank")', ["The Bank of India"]),
+    ('the Bank of India (the "Bank")', ["Bank of India"]),
+    ('for the Reserve Bank of India & Sons Ltd ("RBI")', ["Reserve Bank of India & Sons Ltd"]),
+    ('Bank for International Settlements ("BIS")', ["Bank for International Settlements"]),
+    ('of the Acme Ltd ("A")', ["Acme Ltd"]),
+    ('the company Acme Ltd ("A")', ["Acme Ltd"]),
+    # caps
+    (
+        'one Three Four Five Six Seven Eight Nine Ten Eleven Twelve ("X")',
+        ["Three Four Five Six Seven Eight Nine Ten Eleven Twelve"],
+    ),  # ten words with a stop before them
+    ('Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve ("X")', []),  # eleven: the cap
+    ("Z" * 150 + ' ("T")', ["Z" * 150]),
+    ("Z" * 300 + ' ("T")', []),
+    ("Z" * 150 + ' Acme ("T")', ["Z" * 150 + " Acme"]),
+    ("Z" * 300 + ' Acme ("T")', []),
+]
+
+
+def test_the_name_scan_is_exact_or_gives_nothing():
+    for text, expected in _NAME_SCAN:
+        assert [d.name for d in role_definitions(text)] == expected, text
+        for d in role_definitions(text):
+            assert text[d.start : d.end] == d.name, text
+
+
+_SPELLED = [
+    ("Beta Holdings\nLimited (BHL)", [("Beta Holdings\nLimited", "BHL")]),
+    ("BHL (Beta Holdings\nLimited)", [("Beta Holdings\nLimited", "BHL")]),
+    ("BHL (Beta Holdings Limited)", [("Beta Holdings Limited", "BHL")]),
+    ("BHL (Beta)", []),  # a full name has at least two words
+    ("Acme Pte. Ltd. (APL)", [("Acme Pte. Ltd.", "APL")]),
+    ("Seller: Acme Ltd (ACL)", [("Acme Ltd", "ACL")]),
+    ("Each of Acme Ltd (ACL)", []),
+    ("Agreement. Acme Ltd (ACL)", []),
+    ("the Bank for International Settlements (BIS)", [("Bank for International Settlements", "BIS")]),
+    ('Beta Holdings\nLimited (the "BHL")', [("Beta Holdings\nLimited", "BHL")]),
+    ("IRS (Internal Revenue Service)", [("Internal Revenue Service", "IRS")]),
+    ("IRS (Each of Acme)", []),
+    ("IRS (Internal Revenue. Service)", []),
+    ("IRS (Internal and Revenue)", []),
+]
+
+
+def test_spelled_out_pairs_follow_the_same_rules():
+    for text, expected in _SPELLED:
+        assert [(f, a) for f, a, *_ in spelled_out(text)] == expected, text
+        for full, _, start, end in spelled_out(text):
+            assert text[start:end] == full, text
+
+
+def test_a_between_sentence_keeps_a_name_that_a_dotted_abbreviation_would_split():
+    sentence = "This agreement is made between Acme Pte. Ltd. and Beta Sdn. Bhd. in Singapore."
+    assert texts(kind(places(md_document(f"Heading\n\n{sentence}")), "between")) == [sentence]
+
+
+def test_a_definition_passage_joins_a_dotted_name_to_its_bracket():
+    for text, name in (
+        ('This is BETA CORP. ("Beta") of London.', "BETA CORP."),
+        ('Signed by Acme Pte. Ltd. (the "Seller") today.', "Acme Pte. Ltd."),
+    ):
+        found = kind(places(md_document(text)), "definition")
+        (passage,) = found.passages
+        assert passage.text == text and found.definitions[0].name == name
+        d = found.definitions[0]
+        assert passage.text[d.start : d.end] == name
+
+
+def test_a_definition_name_is_scanned_over_its_paragraph_not_its_sentence():
+    text = 'The notice is about Acme Pte. Ltd. (the "Seller") and nothing else. Zorg. Beta Ltd ("B") agrees.'
+    found = kind(places(md_document(text)), "definition")
+    assert [d.name for d in found.definitions] == ["Acme Pte. Ltd."]
+
+
+@pytest.mark.parametrize("cue", ISSUING_CUES)
+def test_each_issuing_cue_makes_an_issued_by_sentence(cue):
+    doc = md_document(f"Heading\n\nThis report is {cue} Acme Group today.")
+    assert len(kind(places(doc), "issued-by").passages) == 1
+
+
+@pytest.mark.parametrize("cue", SIGNATURE_CUES)
+def test_each_signature_cue_pulls_its_line_into_the_signature(cue):
+    lines = ["Heading"] + [f"Body line {k}" for k in range(30)]
+    lines.insert(5, f"{cue} Somebody")
+    got = texts(kind(places(md_document("\n\n".join(lines))), "signature"))
+    assert f"{cue} Somebody" in got and "Body line 3" in got  # the line above comes with it
+
+
+def test_the_between_share_boundary():
+    sentence = "This agreement is made between Acme Ltd and Beta Corp."
+
+    def build(total):
+        fill = [65, 66, 66]  # three filler paragraphs: 197 characters and three separators
+        start = sum(fill) + 3
+        rest = total - start - (len(sentence) + 1) - 1
+        pages = [("native", "f" * n) for n in fill] + [("native", sentence), ("native", "g" * rest)]
+        return paged(*pages)
+
+    # the sentence's paragraph starts after 200 characters, on page 4
+    assert texts(kind(places(build(1000)), "between")) == [sentence]  # 200 <= 0.2 * 1000
+    assert "between" not in kinds(places(build(999)))  # 200 > 0.2 * 999
+
+
+def test_a_deck_whose_first_slide_is_only_a_picture_has_no_opening():
+    deck = paged(("slide", "x"), ("slide", "# Second slide\n\nMore"))
+    deck.pages[0].lines = []
+    assert "opening" not in kinds(places(deck))
+    deck = paged(("slide", "# First\n\nLine"), ("slide", "# Second slide\n\nMore"))
+    assert texts(kind(places(deck), "opening")) == ["First", "Line"]
+
+
+def test_a_long_definition_sentence_does_not_hide_a_short_signature():
+    long_sentence = 'Acme Ltd (the "Seller") ' + "word " * 1000 + "end."
+    filler = "\n\n".join(f"Exhibit line {k}" for k in range(20))
+    doc = md_document(f"Heading\n\n{long_sentence}\n\n{filler}\n\nSigned: Jo")
+    found = places(doc)
+    assert kinds(found) == ["opening", "definition", "signature"]  # the signature comes after the definition
+    assert max(len(p.text) for p in kind(found, "definition").passages) > MODEL_INPUT_CHARS
+    text = model_input(found)
+    assert len(text) <= MODEL_INPUT_CHARS and "Signed: Jo" in text and "word word" not in text
+
+
+def test_made_or_entered_into_anywhere_before_a_later_between_counts():
+    def between(sentence):
+        return "between" in kinds(places(md_document(f"Heading line.\n\n{sentence}")))
+
+    # no "and" after the first between; "made" or "entered into" sits between it and the later one
+    assert between("Between Acme, Beta; this lease is made by Gamma between Delta.")
+    assert between("Between Acme, Beta; it was entered into by Gamma between Delta.")
+    assert not between("Made by Acme Ltd.")
+    assert not between("Between Acme Ltd, Beta Corp.")
+
+
+def test_every_bracket_after_an_unlisted_dotted_word_is_refused_in_linear_time():
+    text = 'Acme Ltd Zorg. ("T") ' * 5_000 + 'Zorg. Acme Ltd ("T") ' * 5_000
+    start = time.perf_counter()
+    assert role_definitions(text) == []
+    assert spelled_out(text) == []
+    assert time.perf_counter() - start < 2
+    doc = md_document("Heading\n\n" + text)
+    start = time.perf_counter()
+    assert "definition" not in kinds(places(doc))
+    assert time.perf_counter() - start < 2
+
+
+def test_a_passage_that_does_not_fit_is_skipped_and_later_ones_are_added():
+    found = [
+        Place("opening", (passage("y" * MODEL_INPUT_CHARS, "l0"), passage("short", "l1"))),
+        Place("signature", (passage("s", "l2"),)),
+    ]
+    assert model_input(found) == "[opening]\nshort\n[signature]\ns"
