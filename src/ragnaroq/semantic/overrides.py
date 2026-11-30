@@ -47,9 +47,17 @@ class Settings:
     confirm: dict[str, RoleValues] = field(default_factory=dict)
     reject: dict[str, RoleValues] = field(default_factory=dict)
     text: str = ""
+    _index: tuple | None = field(default=None, init=False, repr=False, compare=False)
 
     def line_of(self, table: str, path: str) -> int:
-        return _line_of(self.text, path, table)
+        """The line of `path` in `[table]`, as `_line_of` finds it, from an index of `text` made on
+        the first call, so any number of lookups costs one pass over the file."""
+        if self._index is None:
+            object.__setattr__(self, "_index", _line_index(self.text))
+        lines, headers = self._index
+        forms = (json.dumps(path, ensure_ascii=False), f"'{path}'", path)
+        found = [lines[(table, form)] for form in forms if (table, form) in lines]
+        return min(found) if found else headers.get(table, 1)
 
 
 def _forms(key: str) -> str:
@@ -77,6 +85,36 @@ def _line_of(text: str, key: str, table: str = "chunking") -> int:
         elif inside and entry.match(line):
             return number
     return found_header
+
+
+_KEY = r"(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[\w-]+)"
+_ENTRY = re.compile(rf"\s*{_KEY}\s*[=.]")
+_SUB = re.compile(rf"\s*\[\s*(\w+)\s*\.\s*{_KEY}\s*[\].]")
+_HEADER = re.compile(r"\s*\[\s*(\w+)\s*\]")
+
+
+def _line_index(text: str) -> tuple[dict[tuple[str, str], int], dict[str, int]]:
+    """One pass over the TOML: the first line of each key as written (`(table, key as written)`), by
+    the rules of `_line_of`, and the last header line of each table."""
+    lines: dict[tuple[str, str], int] = {}
+    headers: dict[str, int] = {}
+    inside = None
+    for number, line in enumerate(text.splitlines(), 1):
+        sub = _SUB.match(line)
+        if sub:
+            lines.setdefault((sub.group(1), sub.group(2)), number)
+            continue
+        header = _HEADER.match(line)
+        if header:
+            inside = header.group(1)
+            headers[inside] = number
+        elif line.lstrip().startswith("["):
+            inside = None
+        elif inside is not None:
+            entry = _ENTRY.match(line)
+            if entry:
+                lines.setdefault((inside, entry.group(1)), number)
+    return lines, headers
 
 
 _HINTS = {

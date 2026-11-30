@@ -365,7 +365,7 @@ def test_a_budget_of_zero_asks_nothing_and_the_next_run_names_the_documents(root
     namer = FakeNamer(EVERY)
     first = run(root, Config(names=NamesSettings(budget_seconds=0)), namer=namer)
     assert namer.calls == []
-    assert all(entry.names == "" for entry in first.manifest.files)
+    assert all(entry.names == folder.RETRY for entry in first.manifest.files)  # R20: not final, so RETRY
     assert all(
         entry.status in ("ok", "review") for entry in first.manifest.files
     )  # a flag never fails a file
@@ -387,7 +387,7 @@ def test_a_budget_that_runs_out_names_what_it_can_and_flags_the_rest(root):
     # one document is asked, whatever it costs, and the budget is then spent
     config = Config(names=NamesSettings(budget_seconds=1e-9))
     report = run(root, config, namer=namer)
-    named = [e for e in report.manifest.files if e.names]
+    named = [e for e in report.manifest.files if e.names not in ("", folder.RETRY)]
     assert len(named) == len(namer.calls) == 1 and entry_of(root, "contract.md").names  # path order
     assert "3 documents could not be read by the names model." in report.notes
     run(root, namer=namer)
@@ -398,7 +398,7 @@ def test_a_timeout_is_asked_again_only_under_a_longer_limit(root):
     namer = FakeNamer(timeout)
     one = Config(names=NamesSettings(seconds=1))
     first = run(root, one, namer=namer)
-    assert len(namer.calls) == len(FILES) and all(e.names == "" for e in first.manifest.files)
+    assert len(namer.calls) == len(FILES) and all(e.names == folder.RETRY for e in first.manifest.files)
     assert all(e.status in ("ok", "review") for e in first.manifest.files)
     assert rules_of(metadata_of(root, "contract.md")) == ["names.timeout"]
     assert f"{len(FILES)} documents could not be read by the names model." in first.notes
@@ -436,7 +436,7 @@ def test_a_timeout_then_a_longer_limit_names_the_documents(root):
 def test_a_reader_that_fails_is_asked_again_next_run(root):
     namer = FakeNamer(broken)
     first = run(root, namer=namer)
-    assert all(e.names == "" for e in first.manifest.files) and len(namer.calls) == len(FILES)
+    assert all(e.names == folder.RETRY for e in first.manifest.files) and len(namer.calls) == len(FILES)
     meta = metadata_of(root, "contract.md")
     assert rules_of(meta) == ["names.failed"] and "RuntimeError" in meta.flags[-1].message
     assert not stored(root, "contract.md", "names.json").exists()  # nothing was cached
@@ -501,7 +501,8 @@ def test_an_oserror_naming_one_file_is_a_note_and_the_run_goes_on(root, monkeypa
         "the names of contract.md could not be written (No space left on device); they are tried again next run"
         in report.notes
     )
-    assert entries(report)["contract.md"].names == "" and entry_of(root, "contract.md").names == ""
+    assert entries(report)["contract.md"].names == folder.RETRY  # stamped before names.json failed (R20)
+    assert entry_of(root, "contract.md").names == folder.RETRY
     assert all(entries(report)[path].names for path in FILES if path != "contract.md")
     monkeypatch.setattr(folder, "_rewrite_at", real)
     run(root, namer=namer)
@@ -611,3 +612,306 @@ def test_index_takes_a_namer_and_a_context_carries_it():
     assert list(inspect.signature(folder._name_files).parameters) == [
         "held", "entries", "outputs", "chosen", "namer", "config", "notes"
     ]  # fmt: skip
+
+
+# ---------------------------------------------------------------- the stamp says what metadata.json holds (R20)
+
+
+class Stop(BaseException):
+    """An interruption: not an Exception, so nothing in the run catches it."""
+
+
+def never_named(root):
+    """A copy of the folder's files, indexed with no namer: what a never-named folder holds."""
+    other = root.parent / "never"
+    other.mkdir(exist_ok=True)
+    small(other, **FILES)
+    run(other)
+    return other
+
+
+def same_metadata(root, other):
+    for path in FILES:
+        assert (
+            stored(root, path, "metadata.json").read_bytes()
+            == stored(other, path, "metadata.json").read_bytes()
+        )
+
+
+def recording(monkeypatch):
+    """Every `_rewrite_at` of the run, as (file id, name, data) in order."""
+    real, written = folder._rewrite_at, []
+
+    def record(held, file_id, name, data):
+        written.append((file_id, name, data))
+        return real(held, file_id, name, data)
+
+    monkeypatch.setattr(folder, "_rewrite_at", record)
+    return written
+
+
+@pytest.mark.parametrize(
+    ("failing", "config"),
+    [
+        (timeout, Config(names=NamesSettings(seconds=1))),
+        (broken, Config()),
+        (EVERY, Config(names=NamesSettings(budget_seconds=0))),
+    ],
+    ids=["timeout", "reader failure", "spent budget"],
+)
+def test_a_run_with_no_namer_after_a_non_final_attempt_leaves_a_never_named_folder(root, failing, config):
+    first = run(root, config, namer=FakeNamer(failing))
+    assert rules_of(metadata_of(root, "contract.md")) and all(
+        e.names == folder.RETRY for e in first.manifest.files
+    )
+    second = run(root)
+    assert all(e.names == "" for e in second.manifest.files)
+    assert all(rules_of(metadata_of(root, path)) == [] for path in FILES)
+    same_metadata(root, never_named(root))
+    assert all(entry_of(root, path).names == "" for path in FILES)
+
+
+def test_a_file_named_then_failed_under_another_key_is_named_again_from_its_names_json(root):
+    namer = FakeNamer(EVERY)
+    run(root, namer=namer)
+    named = metadata_of(root, "contract.md")
+    cache = stored(root, "contract.md", "names.json").read_bytes()
+    run(root, namer=FakeNamer(broken, version="fake 2"))  # key B: the reader fails
+    assert rules_of(metadata_of(root, "contract.md")) == ["names.failed"]
+    assert entry_of(root, "contract.md").names == folder.RETRY
+    assert stored(root, "contract.md", "names.json").read_bytes() == cache  # A's answer is kept
+    calls = len(namer.calls)
+    report = run(root, namer=namer)  # key A again
+    assert len(namer.calls) == calls  # names.json still holds A's answer: no model call
+    assert metadata_of(root, "contract.md") == named and rules_of(metadata_of(root, "contract.md")) == []
+    assert entries(report)["contract.md"].names not in ("", folder.RETRY)
+
+
+def test_a_file_named_then_failed_under_another_key_is_asked_again_when_its_cache_is_gone(root):
+    namer = FakeNamer(EVERY)
+    run(root, namer=namer)
+    run(root, namer=FakeNamer(broken, version="fake 2"))
+    stored(root, "contract.md", "names.json").unlink()
+    calls = len(namer.calls)
+    run(root, namer=namer)
+    assert len(namer.calls) == calls + 1
+    assert texts(metadata_of(root, "contract.md").parties) == ["Acme Ltd", "Beta Corp"]
+
+
+@pytest.mark.parametrize("later", ["without a namer", "with a namer"])
+def test_an_interruption_between_metadata_and_the_final_entry_is_repaired_by_the_next_run(
+    root, monkeypatch, later
+):
+    run(root)  # the manifest says the files have no names
+    real, victim = folder._rewrite_at, folder.file_id("contract.md")
+
+    def interrupting(held, file_id, name, data):
+        if file_id == victim and name == "entry.json" and json.loads(data)["names"] != folder.RETRY:
+            raise Stop
+        return real(held, file_id, name, data)
+
+    monkeypatch.setattr(folder, "_rewrite_at", interrupting)
+    with pytest.raises(Stop):
+        run(root, namer=FakeNamer(EVERY))
+    monkeypatch.setattr(folder, "_rewrite_at", real)
+    assert texts(metadata_of(root, "contract.md").parties) == [
+        "Acme Ltd",
+        "Beta Corp",
+    ]  # metadata was written
+    assert json.loads(stored(root, "contract.md", "entry.json").read_text())["names"] == folder.RETRY
+    if later == "without a namer":
+        report = run(root)
+        assert entries(report)["contract.md"].names == ""
+        same_metadata(root, never_named(root))
+    else:
+        namer = FakeNamer(EVERY)
+        report = run(root, namer=namer)
+        assert len(namer.calls) == len(FILES) - 1  # contract.md's answer was on disk
+        assert all(e.names not in ("", folder.RETRY) for e in report.manifest.files)
+        assert texts(metadata_of(root, "contract.md").parties) == ["Acme Ltd", "Beta Corp"]
+        assert (
+            json.loads(stored(root, "contract.md", "entry.json").read_text())["names"]
+            == entries(report)["contract.md"].names
+        )
+
+
+def test_the_stamp_is_written_retry_first_then_names_json_and_metadata_then_the_final_value(
+    root, monkeypatch
+):
+    run(root)
+    written = recording(monkeypatch)
+    run(root, namer=FakeNamer(EVERY))
+    mine = [(name, json.loads(data)["names"] if name == "entry.json" else None)
+            for file_id, name, data in written if file_id == folder.file_id("contract.md")]  # fmt: skip
+    assert [name for name, _ in mine] == ["entry.json", "names.json", "metadata.json", "entry.json"]
+    assert mine[0][1] == folder.RETRY and mine[3][1] == entry_of(root, "contract.md").names
+
+
+# ---------------------------------------------------------------- budget fairness (R20(c))
+
+
+def test_a_document_that_fails_every_run_does_not_starve_the_others_of_the_budget(root):
+    def picky(text):
+        if "Acme Ltd and Beta Corp" in text:  # contract.md, the first path
+            raise RuntimeError("the model fell over")
+        return EVERY(text)
+
+    namer = FakeNamer(picky)
+    config = Config(names=NamesSettings(budget_seconds=1e-9))  # one document a run
+    for _ in range(len(FILES)):
+        report = run(root, config, namer=namer)
+    stamps = {e.path: e.names for e in report.manifest.files}
+    assert stamps["contract.md"] == folder.RETRY
+    assert all(stamp not in ("", folder.RETRY) for path, stamp in stamps.items() if path != "contract.md")
+
+
+def test_documents_not_yet_tried_go_before_those_whose_last_attempt_was_not_final(root):
+    config = Config(names=NamesSettings(budget_seconds=1e-9))
+    run(root, config, namer=FakeNamer(EVERY))  # contract.md is named; the rest are RETRY (budget)
+    run(root)  # no namer: everything is "" again
+    run(root, config, namer=FakeNamer(broken, version="fake 3"))  # contract.md fails, the rest are RETRY
+    namer = FakeNamer(EVERY, version="fake 3")
+    run(root, config, namer=namer)  # one document a run: a not-yet-tried one first, not contract.md
+    assert len(namer.calls) == 1 and "Acme Ltd and Beta Corp" not in namer.calls[0]
+
+
+# ---------------------------------------------------------------- a run that changes nothing
+
+
+def test_a_run_with_nothing_changed_reads_no_stored_file_and_writes_nothing(root, monkeypatch):
+    namer = FakeNamer(EVERY)
+    run(root, namer=namer)
+    opened, real = [], folder._read_at
+
+    def counting(name, *args, **kwargs):
+        opened.append(name)
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(folder, "_read_at", counting)
+    written = recording(monkeypatch)
+    run(root, namer=namer)
+    assert "document.json" not in opened and "names.json" not in opened and written == []
+
+
+# ---------------------------------------------------------------- rules that nothing else tested
+
+
+def test_with_no_namer_the_names_and_their_flags_are_taken_off_and_names_json_stays(root):
+    run(root, namer=FakeNamer(EVERY))
+    cache = stored(root, "contract.md", "names.json").read_bytes()
+    path = stored(root, "contract.md", "metadata.json")
+    data = json.loads(path.read_text(encoding="utf8"))
+    data["flags"] += [{"rule": "names.failed", "severity": "review", "message": "old"}]
+    path.write_text(json.dumps(data), encoding="utf8")
+    run(root, Config(names=NamesSettings(seconds=3)), namer=FakeNamer(EVERY))  # same key: nothing to do
+    assert "names.failed" in rules_of(metadata_of(root, "contract.md"))
+    stored(root, "contract.md", "entry.json")  # the stamp still says named
+    run(root)
+    meta = metadata_of(root, "contract.md")
+    assert rules_of(meta) == [] and (meta.issuers, meta.parties, meta.proposed, meta.places) == (
+        [],
+        [],
+        [],
+        [],
+    )
+    assert stored(root, "contract.md", "names.json").read_bytes() == cache
+
+
+def test_rewrite_at_removes_its_part_after_a_failed_write(tmp_path, monkeypatch):
+    state = tmp_path / ".ragnaroq"
+    for sub in ("files", "tmp", "files/abc"):
+        (state / sub).mkdir(parents=True, exist_ok=True)
+    (state / "files" / "abc" / "names.json").write_bytes(b"old")
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    fds = [os.open(state, flags)]
+    fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
+    held = folder._State(fds[0], fds[0], fds[1], fds[2])
+    try:
+
+        def failing(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(folder.os, "replace", failing)
+        with pytest.raises(OSError):
+            folder._rewrite_at(held, "abc", "names.json", b"new")
+        assert list((state / "tmp").iterdir()) == []  # no part left behind
+        assert (state / "files/abc/names.json").read_bytes() == b"old"
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def test_keep_names_cache_honours_its_limit(tmp_path, monkeypatch):
+    state = tmp_path / ".ragnaroq"
+    (state / "files" / "abc").mkdir(parents=True)
+    (state / "tmp").mkdir()
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    fds = [os.open(state, flags)]
+    fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
+    held = folder._State(fds[0], fds[0], fds[1], fds[2])
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr(folder, "NAMES_LIMIT", 10)
+    try:
+        (state / "files" / "abc" / "names.json").write_bytes(b"x" * 11)
+        folder._keep_names_cache(held, "abc", out)
+        assert list(out.iterdir()) == []  # one byte over: not a names.json
+        (state / "files" / "abc" / "names.json").write_bytes(b"x" * 10)
+        folder._keep_names_cache(held, "abc", out)
+        assert (out / "names.json").read_bytes() == b"x" * 10
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def test_editing_confirm_writes_metadata_but_not_names_json_and_an_edit_that_changes_nothing_writes_neither(
+    root, monkeypatch
+):
+    namer = FakeNamer(EVERY)
+    run(root, namer=namer)
+    written = recording(monkeypatch)
+    (root / "ragnaroq.toml").write_text(
+        '[confirm]\n"unbacked.md" = { issuer = ["Acme Ltd"] }\n', encoding="utf8"
+    )
+    run(root, namer=namer)
+    names = {(file_id, name) for file_id, name, _ in written}
+    victim = folder.file_id("unbacked.md")
+    assert (victim, "metadata.json") in names and (victim, "names.json") not in names
+    assert not any(name == "names.json" for _, name in names)
+    written.clear()
+    # a [reject] of a value the file does not hold: the stamp changes, the metadata does not
+    (root / "ragnaroq.toml").write_text(
+        '[confirm]\n"unbacked.md" = { issuer = ["Acme Ltd"] }\n[reject]\n"contract.md" = { parties = ["Zeta Corp"] }\n',
+        encoding="utf8",
+    )
+    before = stored(root, "contract.md", "metadata.json").read_bytes()
+    run(root, namer=namer)
+    assert [(i, n) for i, n, _ in written if n != "entry.json"] == []
+    assert [n for i, n, _ in written if i == folder.file_id("contract.md")] == ["entry.json", "entry.json"]
+    assert stored(root, "contract.md", "metadata.json").read_bytes() == before
+
+
+# ---------------------------------------------------------------- one identity, and a file that cannot be made
+
+
+def test_the_reader_identity_is_computed_once_a_run_and_passed_down(root, monkeypatch):
+    real, count = folder.reader_identity, []
+
+    def counting(reader):
+        count.append(1)
+        return real(reader)
+
+    monkeypatch.setattr(folder, "reader_identity", counting)
+    run(root, namer=FakeNamer(EVERY))
+    assert len(count) == 1
+
+
+def test_a_stored_document_that_does_not_validate_is_a_note_and_the_stamp_is_retry(root):
+    run(root)
+    stored(root, "contract.md", "document.json").write_text('{"not": "a document"}', encoding="utf8")
+    namer = FakeNamer(EVERY)
+    report = run(root, namer=namer)
+    notes = [n for n in report.notes if n.startswith("the names of contract.md could not be made (")]
+    assert len(notes) == 1 and notes[0].endswith("); they are tried again next run")
+    assert entries(report)["contract.md"].names == folder.RETRY
+    assert all(entries(report)[p].names not in ("", folder.RETRY) for p in FILES if p != "contract.md")

@@ -76,6 +76,7 @@ LEGACY_VERSION = "0.3.0"  # the package version 0.3's reading key held
 READ_TRIES = 3  # a file that keeps changing while it is read is given up on
 HEAD = 64 * 1024  # what is read to tell what a file is
 NAMES_LIMIT = 1 << 26  # a names.json larger than this is not one
+RETRY = "retry"  # `FileEntry.names` when the last attempt to name the file was not final, or was interrupted
 TIMEOUT_TRIES = 2  # a file that timed out is tried once more, then left until it or the settings change
 
 # A failure that may not happen again: the file is read again next run. A refusal (a zip bomb,
@@ -828,6 +829,9 @@ def _carry(
         return None
     if ids == old.chunk_ids and stored.settings == old.settings and stored.chunking == old.chunking:
         carried = old.model_copy(deep=True)
+        carried.names = (
+            stored.names
+        )  # `entry.json` is written before the manifest and says what the metadata holds
     elif (
         stored.settings in keys
         and stored.file_id == old.file_id
@@ -1127,6 +1131,7 @@ def _write_folder_files(
 
 _TABLES_OFF = "ragnaroq.toml: {tables} not applied, because the names stage is off (pass --semantic)."
 _NAMES_FAILURES = ("names.timeout", "names.failed", "names.budget")
+_TRIED = ("names.timeout", "names.failed")  # the flags of a document the model was asked and did not answer
 
 
 def _stage_off_note(chosen: Settings, notes: list[str]) -> None:
@@ -1148,6 +1153,14 @@ def _unapplied_notes(chosen: Settings, named: set[str], notes: list[str]) -> Non
                 )
 
 
+def _stamp(held: _State, entry: FileEntry, value: str) -> None:
+    """Make `value` the file's `names`: in its `entry.json` first, then in the entry the run holds."""
+    if entry.names != value:
+        stamped = entry.model_copy(update={"names": value})
+        _rewrite_at(held, entry.file_id, "entry.json", stamped.model_dump_json(indent=2).encode("utf8"))
+        entry.names = value
+
+
 def _name_files(
     held: _State,
     entries: list[FileEntry],
@@ -1161,31 +1174,47 @@ def _name_files(
     review file whose `names` is not what it should be is named again from its stored `document.json`
     (never the original), or, with no namer, has its names taken off. The model is asked only when
     `names.json` holds no answer for the file's names key; editing `[confirm]` or `[reject]` only
-    grounds the cached answer again. A file the model could not answer (timeout, failure, spent
-    budget) keeps its old `names`, so the next run tries it again."""
+    grounds the cached answer again. `names` says what `metadata.json` was made from: a final outcome
+    stamps the expected value, anything else (timeout, failure, spent budget, a file that could not be
+    made, an interrupted run) leaves `RETRY`, so the next run acts on the file with or without a namer.
+    Files whose last attempt was not final go after the others, and among them those the model was
+    not asked yet before those it failed on, so one document that fails every run cannot spend the
+    budget before the rest have been tried."""
     named = {entry.path for entry in entries if entry.status in ("ok", "review")}
     if namer is None:
         _stage_off_note(chosen, notes)
     else:
         _unapplied_notes(chosen, named, notes)
+    identity = reader_identity(namer) if namer is not None else None
+
+    def turn(entry: FileEntry) -> int:
+        if entry.names != RETRY:
+            return 0
+        rules = {flag.rule for flag in outputs[entry.file_id][0].flags}
+        return 2 if rules & set(_TRIED) else 1
+
+    todo = [e for e in entries if e.status in ("ok", "review") and e.file_id in outputs]
+    todo.sort(key=turn)  # stable: path order within each turn
     budget = Budget(config.names.budget_seconds)
     unread = 0
-    for entry in entries:
-        if entry.status not in ("ok", "review") or entry.file_id not in outputs:
-            continue
-        confirm, reject = chosen.confirm.get(entry.path), chosen.reject.get(entry.path)
+    for entry in todo:
         expected = ""
         if namer is not None:
-            key = names_key(entry.sha256, entry.settings, reader_identity(namer))
-            expected = result_key(key, confirm, reject)
+            key = names_key(entry.sha256, entry.settings, identity)
+            expected = result_key(key, chosen.confirm.get(entry.path), chosen.reject.get(entry.path))
         if entry.names == expected:
             continue
         try:
-            flags = _name_one(held, entry, outputs, chosen, namer, expected, config, budget, notes)
-        except (OSError, ValueError) as error:  # one file's names never stop the run
-            what = (error.strerror or error) if isinstance(error, OSError) else type(error).__name__
+            flags = _name_one(held, entry, outputs, chosen, namer, identity, expected, config, budget, notes)
+        except OSError as error:  # one file's names never stop the run
             notes.append(
-                f"the names of {entry.path} could not be written ({what}); they are tried again next run"
+                f"the names of {entry.path} could not be written ({error.strerror or error}); "
+                "they are tried again next run"
+            )
+            continue
+        except Exception as error:
+            notes.append(
+                f"the names of {entry.path} could not be made ({error}); they are tried again next run"
             )
             continue
         unread += any(flag.rule in _NAMES_FAILURES for flag in flags)
@@ -1193,15 +1222,18 @@ def _name_files(
         notes.append(f"{unread} documents could not be read by the names model.")
 
 
-def _name_one(held, entry, outputs, chosen, namer, expected, config, budget, notes) -> list:
-    """Name one file (see `_name_files`); returns the flags its metadata now carries."""
+def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, budget, notes) -> list:
+    """Name one file (see `_name_files`); returns the flags its metadata now carries. The writes go in
+    this order: `entry.json` with `RETRY`, then `names.json` and `metadata.json` (each only if it
+    changed), then `entry.json` with the final value, so an interruption anywhere leaves `RETRY`."""
     confirm, reject = chosen.confirm.get(entry.path), chosen.reject.get(entry.path)
     meta, found = outputs[entry.file_id]
     keep = [flag for flag in meta.flags if not flag.rule.startswith("names.")]
+    _stamp(held, entry, RETRY)
     final = True
+    written = cached = None
     if namer is None:  # the stage is off: the names go, `names.json` stays for when it is on again
         update = {"issuers": [], "parties": [], "proposed": [], "aliases": [], "places": [], "flags": keep}
-        written = None
     else:
         folder = _existing_dir(entry.file_id, held.files)
         if folder is None:
@@ -1214,7 +1246,7 @@ def _name_one(held, entry, outputs, chosen, namer, expected, config, budget, not
                 cached = None
         finally:
             os.close(folder)
-        key = names_key(entry.sha256, entry.settings, reader_identity(namer))
+        key = names_key(entry.sha256, entry.settings, identity)
         names, written = run_stage(
             document,
             namer,
@@ -1238,6 +1270,11 @@ def _name_one(held, entry, outputs, chosen, namer, expected, config, budget, not
             "places": names.places,
             "flags": [*keep, *names.flags],
         }
+        spent = {flag.rule for flag in names.flags} == {"names.budget"}
+        if spent and any(flag.rule in _TRIED for flag in meta.flags):
+            update["flags"] = (
+                meta.flags
+            )  # not asked this run: what the last attempt found stays, and is what puts it last
         final = written is not None and written.failure is None
         if written is not None and written != cached:
             _rewrite_at(held, entry.file_id, "names.json", written.to_json())
@@ -1246,9 +1283,7 @@ def _name_one(held, entry, outputs, chosen, namer, expected, config, budget, not
         _rewrite_at(held, entry.file_id, "metadata.json", renewed.model_dump_json(indent=2).encode("utf8"))
         outputs[entry.file_id] = (renewed, found)
     if final:
-        stamped = entry.model_copy(update={"names": expected})
-        _rewrite_at(held, entry.file_id, "entry.json", stamped.model_dump_json(indent=2).encode("utf8"))
-        entry.names = expected
+        _stamp(held, entry, expected)
     return renewed.flags
 
 

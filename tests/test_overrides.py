@@ -295,3 +295,36 @@ def test_a_name_table_that_is_not_a_table_names_its_line():
         load_settings("names = 1\n")
     with pytest.raises(OverrideError, match=r"^line 2: \[reject\] must be a table"):
         load_settings('# x\n[[reject]]\n"a.pdf" = 1\n')
+
+
+def test_line_of_answers_from_one_index_so_thousands_of_lookups_are_fast():
+    import time
+
+    lines = ['[confirm]\n"a.md" = { issuer = ["X"] }\n']
+    lines += [f'"gone/{n}.pdf" = {{ issuer = ["X"] }}\n' for n in range(5000)]
+    text = "".join(lines)
+    s = load_settings(text)
+    began = time.monotonic()
+    found = [s.line_of("confirm", f"folder/{n}.pdf") for n in range(5000)]  # none of them is in the file
+    assert time.monotonic() - began < 0.5
+    assert found == [1] * 5000  # not found: the table's header
+    assert [s.line_of("confirm", f"gone/{n}.pdf") for n in (0, 77, 4999)] == [3, 80, 5002]
+    assert s.line_of("confirm", "a.md") == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[confirm]\n"a" = { issuer = ["X"] }\n\'é\' = { parties = ["Y"] }\n"é".b = 1\n',
+        '# note\n\n[confirm]\n"a" = { issuer = ["X"] }\n[reject]\n"a" = { parties = ["Y"] }\n',
+        '[confirm]\n"a" = { issuer = ["X"] }\n[confirm."pat/x.md"]\nissuer = ["X"]\n[confirm.bare]\nissuer = ["X"]\n',
+        '[reject]\n"b" = { parties = ["Y"] }\n[confirm]\n"b" = { issuer = ["X"] }\n"b" = { issuer = ["Z"] }\n',
+    ],
+)
+def test_the_index_gives_the_line_the_scan_gives(text):
+    from ragnaroq.semantic.overrides import _line_of
+
+    s = Settings(text=text)
+    for table in ("confirm", "reject", "names"):
+        for key in ("a", "é", "b", "pat/x.md", "bare", "absent"):
+            assert s.line_of(table, key) == _line_of(text, key, table), (table, key)
