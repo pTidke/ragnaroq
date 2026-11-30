@@ -1556,3 +1556,136 @@ def test_a_name_after_by_outside_the_signature_place_does_not_make_a_signatory_p
 )
 def test_a_joined_word_is_a_role_word_when_every_part_is_a_role_part(word, listed):  # R18(d)
     assert _listed(word) is listed
+
+
+# --- Task 15, tuning round 1 (R25) ------------------------------------------------------------------------------
+
+# R25(b): the document-type words, as the ruling lists them
+DOCUMENT_TYPE_WORDS = """agreement contract memorandum licence license procedure notice circular letter template
+    schedule exhibit annex appendix addendum amendment report deed lease announcement ruling bulletin guidance
+    regulation regulations order statement form terms conditions minutes invoice""".split()
+
+
+def test_the_document_type_words_are_the_specified_ones():  # R25(b)
+    from ragnaroq.semantic import names as names_module
+
+    assert names_module.DOCUMENT_WORDS == frozenset(DOCUMENT_TYPE_WORDS)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "SOFTWARE DEVELOPMENT AGREEMENT",
+        "WALABOT-HOME RESELLER AGREEMENT",
+        "Consultancy Agreement",
+        "Game Licence",
+        "Memorandum",
+        "Memorandum of Understanding",
+        "2025 National Pool Revenue Procedure",
+        "Template for a Letter of Complaint",
+        "Notices of Acme Holdings",
+        "Annual Reports",
+        "Terms and Conditions",
+    ],
+)
+def test_a_document_title_or_type_is_no_name(title):  # R25(b)
+    # each title is backed before the rule: by its letterhead line, its issuing cue and its between span
+    for text in (
+        f"{title}\n\nThis notice is issued by {title} today.",
+        f"{title}\n\nThis Agreement is made between {title} and Beta Corp.",
+    ):
+        assert nothing(named(text, Reply((title,), (title,)))), (title, text)
+
+
+@pytest.mark.parametrize("word", DOCUMENT_TYPE_WORDS)
+def test_a_name_whose_first_or_last_word_is_a_document_word_is_dropped(word):  # R25(b)
+    text = "Notice\n\nThis notice is issued by {} today."
+    control = named(text.format("Acme Holdings"), Reply(("Acme Holdings",), ()))
+    assert issuer_pairs(control) == [("Acme Holdings", "issuer.issued-by")]
+    for name in (
+        f"Acme Holdings {word.title()}",  # the last word
+        f"{word.upper()} OF ACME HOLDINGS",  # the first word, in any case
+        f"Acme Holdings {word.title()}s",  # with a final "s"
+        f"Acme Holdings {word.title()}.",  # a trailing full stop is not part of the word
+    ):
+        assert nothing(named(text.format(name), Reply((name,), ()))), name
+
+
+@pytest.mark.parametrize(
+    "name", ["Acme Contract Logistics Ltd", "Contracting Solutions Ltd", "Orderly Foods Ltd", "Formby Ltd"]
+)
+def test_a_document_word_inside_a_name_or_a_longer_word_keeps_it(name):  # R25(b)
+    text = f"Notice\n\nThis notice is issued by {name} today."
+    assert issuer_pairs(named(text, Reply((name,), ()))) == [(name, "issuer.issued-by")]
+
+
+def test_a_document_type_is_no_proposal_even_as_a_role_term():  # R25(b)
+    # without the rule, "the Agreement" is a role term and its defined name a proposal
+    text = 'This Licence is made between Acme Ltd and Beta Corp under the Master Agreement (the "Agreement").'
+    assert nothing(named(text, Reply((), ("the Agreement",))))
+    assert nothing(named(text, Reply((), ("the Agreement", "Master Agreement"))))
+    # a role term that is no document word, replaced by a defined name that is one (R15 a), gives no value
+    text = 'This Licence is made between Acme Ltd and Beta Corp under the Master Agreement (the "Framework").'
+    names = named(text, Reply((), ("the Framework", "Master Agreement")))
+    assert names.parties == [] and names.proposed == []
+
+
+# R25(c): the AGENCY: field
+
+FIELD = "AGENCY: Commodity Futures Trading Commission."
+CFTC = "Commodity Futures Trading Commission"
+
+
+def test_an_agency_field_at_a_line_start_backs_the_issuer_of_a_notice():  # R25(c)
+    for text in (
+        f"Notice of a meeting\n\n{FIELD}\n\nACTION: Notice.",  # a line of its own
+        f"COMMODITY FUTURES TRADING COMMISSION\nNotice of Intent To Extend Collection\n{FIELD}\nACTION: Notice.",
+        f"Notice\n\nThe program is assessed.\n    Agency: {CFTC}.",  # indented, after a newline in its line
+        f"Notice\n\nAGENCY: the {CFTC}.",
+    ):
+        assert issuer_pairs(named(text, Reply((CFTC,), ()))) == [(CFTC, "issuer.issued-by")], text
+    # the backed name is whole (R16 a, R18 c): a cut name is not backed
+    text = f"Notice\n\n{FIELD}"
+    assert named(text, Reply(("Commodity Futures Trading",), ())).issuers == []
+    # as after every issuing cue, whitespace stands between the cue and the name
+    assert named(f"Notice\n\nAGENCY:{CFTC}.", Reply((CFTC,), ())).issuers == []
+
+
+@pytest.mark.parametrize("label", ["Cooperating Agency:", "Partner agency:", "lead agency:"])
+def test_an_agency_field_after_another_word_backs_no_issuer(label):  # R25(c)
+    # the sentence is read for its "published by"; only the line-start field and the cue back an issuer
+    text = f"Notice\n\n{FIELD}\n\nIt is published by the Board with the {label} Bureau of Land Management."
+    names = named(text, Reply((CFTC, "Bureau of Land Management"), ()))
+    assert issuer_pairs(names) == [(CFTC, "issuer.issued-by")]
+    (proposal,) = names.proposed
+    assert (proposal.text, proposal.reason[:20]) == ("Bureau of Land Management", "no rule backs issuer")
+
+
+def test_an_agency_line_in_a_contract_backs_no_issuer():  # R25(c)
+    line = "Agency: Gamma Bank plc, whose rules are issued by the Board."
+    assert issuer_pairs(named(f"Supply terms\n\n{line}", Reply(("Gamma Bank plc",), ()))) == [
+        ("Gamma Bank plc", "issuer.issued-by")
+    ]
+    for contract in (
+        f"This Agreement is made between Acme Ltd and Beta Corp.\n\n{line}",
+        f'Supply terms\n\nAcme Ltd (the "Seller") sells.\n\n{line}',
+    ):
+        names = named(contract, Reply(("Gamma Bank plc",), ()))
+        assert names.issuers == [] and proposed(names) == ["Gamma Bank plc"], contract
+
+
+def test_the_rules_digest_follows_the_document_words_and_the_field_cues(monkeypatch):  # R25, R2
+    from ragnaroq.semantic import names as names_module
+    from ragnaroq.semantic import places as places_module
+    from ragnaroq.semantic.stage import rules_digest
+
+    first = rules_digest()
+    for module, attribute, value in (
+        (names_module, "DOCUMENT_WORDS", names_module.DOCUMENT_WORDS | {"zzz"}),
+        (places_module, "FIELD_CUES", (*places_module.FIELD_CUES, "zzz:")),
+        (places_module, "_LINE_ENDS", "\n"),
+    ):
+        monkeypatch.setattr(module, attribute, value)
+        assert rules_digest() != first, attribute
+        monkeypatch.undo()
+    assert rules_digest() == first

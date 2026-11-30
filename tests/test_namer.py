@@ -591,6 +591,16 @@ def test_the_prompt_asks_for_the_exact_shape_and_exact_names():
     assert "sign" in lowered and "descriptor" in lowered and "role" in lowered
 
 
+def test_the_prompt_says_a_title_is_no_name_a_contract_has_no_issuer_and_names_stand_alone():  # R25(a)
+    lowered = PROMPT.lower()
+    assert "title or type" in lowered and "is never an issuer or a party" in lowered
+    for title in ("'services agreement'", "'memorandum'", "'revenue procedure'", "'notice of ...'"):
+        assert title in lowered, title
+    assert "the organisations the document says issued or published it" in lowered
+    assert "a contract or agreement usually has no issuer" in lowered
+    assert "exactly as written in one passage" in lowered and "never run two names together" in lowered
+
+
 def test_the_prompt_and_examples_are_general():
     text = (PROMPT + json.dumps(EXAMPLES)).lower()
     for word in ("tax", "irs", "all about", "cuad", "ragnaroq", "invoice", "gst"):

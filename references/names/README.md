@@ -61,6 +61,130 @@ The cases and the generated documents that carry them (each case at least twice)
 
 Judgement calls in the real labels: a sub-agency alone is the issuer unless the notice says the parent issues it (IMLS, not the National Foundation on the Arts and the Humanities); Treasury is a second issuer of an irs.gov announcement only when it says Treasury and the IRS announce it together (`irs-a-25-02`); a name that does not occur in the text is not listed, so `irs-a-24-05.pdf` and `irs-rp-25-06.pdf`, which never name the Internal Revenue Service as issuer, have `"issuer": []`; footer "Source:" lines that name a filer who is not a party are not labelled; unfilled placeholders (`<<enter Company Name>>`) are not names.
 
+## Tuning
+
+The cue lists, the prompt and the model are tuned on `tuning/` and its labels only; nothing here reads a held-out set. Each round records what was wrong, what changed and why, and what each change did to these measures:
+
+- **oracle**: the labels given as the model's reply (every spelling of every labelled entity, in its own role). It shows the coverage the rules allow a reader that is always right, and any wrong value the rules would back from right names.
+- **greedy**: every capitalised phrase of each line of each passage the model reads (capitalised words joined by spaces and by of, the, for, and, de, du, la, von, van, &), with its parts split at " and ", given in both roles: a reader that over-reaches. Its wrong values are the ones the rules let through.
+- **greedy-iss** and **fields-iss**, for the issuer role only, with the labels' parties: the greedy phrases as issuers; and those plus, for each line of each passage read, every piece between `:`, `;`, `(`, `)`, `[`, `]` and a sentence-ending full stop, its parts at commas and its comma prefixes ("A, B"), a stand-in for a reader that copies whole fields.
+- **bake-off**: the real candidates, `bakeoff.py`, as in its reports under `references/results/`.
+
+Oracle and greedy run `places()` and `name_document` on the tuning documents as `ragnaroq convert --ocr none --trust-native` reads them, and score values as `evaluate --names` does: a value is right when its key is a label spelling of the role's entities, wrong otherwise.
+
+### Round 1 (ruling R25)
+
+#### Why each wrong value was given
+
+The bake-off before tuning (`references/results/2026-11-30-names-bakeoff.md`) had 14 wrong values: qwen3-1.7b 2 issuer and 2 party values, qwen3-0.6b 9 and 1. Each document with a wrong value was read again by its candidate exactly as the names stage reads it (`places`, `model_input`, `LocalNamer(model_dir=..., pin=...)`, greedy decoding), and each reply was the one the bake-off scored. The raw replies:
+
+| Candidate | File | Raw reply |
+| --- | --- | --- |
+| qwen3-1.7b | real/cuad-development-11.pdf | `{"issuer": ["SOFTWARE DEVELOPMENT AGREEMENT"], "parties": ["DOT COM LLC", "OBA Seattle Software Developers", "Pelican Delivers Inc"]}` |
+| qwen3-1.7b | real/cuad-distributor-11.pdf | `{"issuer": ["Zebra Technologies International, LLC", "Xplore Technologies Corporation of America", "PRODUTOS DESCANSOURCE LATIN AMERICA, INC.", "XPLORE TECHNOLOGIES CORPORATION OF AMERICA", "LTDA."], "parties": ["Zebra Technologies International, LLC", "Xplore Technologies Corporation of America", "PRODUTOS DESCANSOURCE LATIN AMERICA, INC.", "XPLORE TECHNOLOGIES CORPORATION OF AMERICA", "LTDA."]}` |
+| qwen3-1.7b | real/irs-rp-26-09.pdf | `{"issuer": ["2025 National Pool Revenue Procedure"], "parties": []}` |
+| qwen3-0.6b | generated/consultancy-rao.pdf | `{"issuer": ["Consultancy Agreement"], "parties": ["Dr Nikhil Rao", "Wexcombe Estates Ltd"]}` |
+| qwen3-0.6b | generated/licence-oyelaran.html | `{"issuer": ["Game Licence"], "parties": ["Halden Games Ltd", "Marcus Oyelaran"]}` |
+| qwen3-0.6b | generated/memo-river.docx | `{"issuer": ["Memorandum"], "parties": []}` |
+| qwen3-0.6b | generated/mou-port.md | `{"issuer": ["Memorandum of Understanding"], "parties": ["Tidewater Port Authority", "Lowfield Logistics Ltd"]}` |
+| qwen3-0.6b | generated/services-agreement.docx | `{"issuer": ["CLEANING SERVICES AGREEMENT"], "parties": ["Ardent Cleaning Services Ltd", "Pemberton Housing Association"]}` |
+| qwen3-0.6b | generated/supply-agreement.pdf | `{"issuer": ["SUPPLY AGREEMENT"], "parties": ["Northgate Foods plc", "Dunmore Catering Ltd"]}` |
+| qwen3-0.6b | generated/template-letter.docx | `{"issuer": ["Template for a Letter of Complaint"], "parties": []}` |
+| qwen3-0.6b | real/cuad-development-11.pdf | `{"issuer": ["SOFTWARE DEVELOPMENT AGREEMENT"], "parties": ["DOT COM LLC", "OBA Seattle Software Developers", "Pelican Delivers Inc."]}` |
+| qwen3-0.6b | real/cuad-reseller-11.pdf | `{"issuer": ["WALABOT-HOME RESELLER AGREEMENT"], "parties": ["Vayyar Imaging Ltd.", "Inde Living Holdings, Inc."]}` |
+
+Each wrong value, the passage it was backed in and the rule that backed it:
+
+| Candidate | File | Role | Wrong value | Passage (place) | Backed by |
+| --- | --- | --- | --- | --- | --- |
+| both | real/cuad-development-11.pdf | issuer | SOFTWARE DEVELOPMENT AGREEMENT | the document's first line, `SOFTWARE DEVELOPMENT AGREEMENT` (opening) | issuer.letterhead |
+| qwen3-1.7b | real/irs-rp-26-09.pdf | issuer | 2025 National Pool Revenue Procedure | the first line, `2025 National Pool Revenue Procedure`, above `Rev. Proc. 2026-9` (opening) | issuer.letterhead |
+| qwen3-0.6b | generated/consultancy-rao.pdf | issuer | Consultancy Agreement | the first line, `Consultancy Agreement` (opening) | issuer.letterhead |
+| qwen3-0.6b | generated/licence-oyelaran.html | issuer | Game Licence | the first line, `Game Licence` (opening) | issuer.letterhead |
+| qwen3-0.6b | generated/memo-river.docx | issuer | Memorandum | the first line, `Memorandum` (opening) | issuer.letterhead |
+| qwen3-0.6b | generated/mou-port.md | issuer | Memorandum of Understanding | the first line, `Memorandum of Understanding` (opening) | issuer.letterhead |
+| qwen3-0.6b | generated/services-agreement.docx | issuer | CLEANING SERVICES AGREEMENT | the first line, `CLEANING SERVICES AGREEMENT` (opening) | issuer.letterhead |
+| qwen3-0.6b | generated/supply-agreement.pdf | issuer | SUPPLY AGREEMENT | the first line, `SUPPLY AGREEMENT` (opening) | issuer.letterhead |
+| qwen3-0.6b | generated/template-letter.docx | issuer | Template for a Letter of Complaint | the first line, `Template for a Letter of Complaint` (opening) | issuer.letterhead |
+| qwen3-0.6b | real/cuad-reseller-11.pdf | issuer | WALABOT-HOME RESELLER AGREEMENT | the first line, `WALABOT-HOME RESELLER AGREEMENT` (opening) | issuer.letterhead |
+| both | real/cuad-development-11.pdf | parties | OBA Seattle Software Developers | `... is made December 3rd, 2018 (the Effective Date) by and between DOT COM LLC, OBA Seattle Software Developers, a Delaware limited liability company (Developer ), and (Client) Pelican Delivers Inc. ...` (between) | party.between |
+| qwen3-1.7b | real/cuad-distributor-11.pdf | parties | PRODUTOS DESCANSOURCE LATIN AMERICA, INC. | the signature line `PRODUTOS DESCANSOURCE LATIN AMERICA, INC.`, directly above `By: By: /s/ Marcelo Hirsch` (signature) | party.signature |
+
+The causes:
+
+1. **A title as the issuer (11 of the 14).** Every one is the document's title, alone on the document's first line. The letterhead rule backs a name that starts its line in the opening with at most 80 characters after it and no sentence end, and a title line has that shape. R18(f) refuses a letterhead issuer only when the reply also gives it as a party of the contract, which no title is. The prompt asked for "the letterhead" without saying that a title is not one: all 9 wrong issuer values of the 0.6b model and both of the 1.7b model are titles.
+2. **A glued two-column signature line (qwen3-1.7b, `PRODUTOS DESCANSOURCE LATIN AMERICA, INC.`).** The contract's signature page sets two signature blocks side by side. Its text layer gives the wrapped end of the left block's name ("ZEBRA TECHNOLOGIES DO BRASIL- COMÉRCIO DE / PRODUTOS DE ...") and the right block's name ("SCANSOURCE LATIN AMERICA, INC.") as one line, "PRODUTOS DESCANSOURCE LATIN AMERICA, INC.", with no space where the columns meet. The line stands directly above a `By:` line, so party.signature backs it whole (R9, R18), and the model copied it as one name: two names run together, a residual R17(e) names (a signature name wrapped mid-name). The model's other glued answer, "LTDA.", is no name shape and was dropped.
+3. **A trade-name marker glued to a name (both candidates, `OBA Seattle Software Developers`).** The between clause reads "DOT COM LLC, OBA Seattle Software Developers, a Delaware limited liability company". "OBA" stands where "d/b/a" (doing business as) is meant, and the label lists the trade name "Seattle Software Developers" without it. The quoted range has clean edges (after "LLC," and before ", a"), so party.between backs it: a glued name whose edges are clean, the other R17(e) residual.
+
+R25 answers cause 1 twice, by rule (b) and by prompt (a), and cause 2 by prompt only ("never two names run together"). No change in R25 answers cause 3: the passage writes the name that way, and no rule can tell "OBA" from the first word of a name. Round 1 adds one more change, (c), for coverage: the oracle covered none of the 8 Federal Register agencies among the 23 labelled issuers, and 5 of those notices name their agency in an `AGENCY:` field that no place read.
+
+#### The changes
+
+Each change was made test first (`tests/test_names.py`, `tests/test_places.py`, `tests/test_namer.py`), and each part of each rule has a test that fails without it. The rules digest is pinned again in `test_the_names_version_pins_the_rules`; `NAMES_VERSION` stays "1" (R3).
+
+- **(b) A document's title or type is no name** (`names.DOCUMENT_WORDS`, `names._document_type`). A cleaned reply name is dropped, as no value and no proposal, when its first or its last word, case-folded and with a final "s" allowed, is one of: agreement, contract, memorandum, licence, license, procedure, notice, circular, letter, template, schedule, exhibit, annex, appendix, addendum, amendment, report, deed, lease, announcement, ruling, bulletin, guidance, regulation, regulations, order, statement, form, terms, conditions, minutes, invoice. A trailing full stop is not part of the word ("Notice."), as for role words (R18 g). The check runs before the role-term lookup, so "the Agreement" gives no proposal of its defined name, and again after it, so a role term replaced by a defined name that is a title gives no value. Reason: cause 1, 11 of the 14 wrong values. Known cost: an organisation whose name starts or ends with one of these words. No label spelling in the tuning set starts or ends with one.
+- **(c) The `AGENCY:` field** (`places.FIELD_CUES`, `places.line_start`, `places.field_cues`; `names._after_field`). "agency:" in any case is an issuing cue only where it begins its line (only whitespace before it, back to a newline or the start of the line, so a field inside a `<pre>` block counts) and only in a document with no between place and no role definition. Outside a contract, such a sentence is an issued-by sentence under the same cap of three; a contract's issued-by sentences are the ones with an issuing cue, as before. A whole name after the field, with an optional "the", is backed as issuer.issued-by. "Cooperating Agency:", "Partner agency:" and any other word before the field on its line are not the cue. Reason: coverage. 8 of the 23 labelled issuers are Federal Register agencies and the oracle covered none of them: 5 of the 8 notices have an `AGENCY:` field, which no place read, and no rule backed the agency anywhere else. Effect on what the model reads: the model input changes for those 5 notices only (one has no place before), and for no contract.
+- **(a) The prompt** (`namer.PROMPT`). It now says that the issuer is the organisation the document says issued or published it and that a contract or agreement usually has no issuer; that the document's title or type ('Services Agreement', 'Memorandum', 'Revenue Procedure', 'Notice of ...') is never an issuer or a party; and that each entry is one name copied exactly as written in one passage, never two names run together. The examples already agree with it (a contract with no issuer, a notice whose title is not its issuer) and are unchanged. Reason: causes 1 and 2.
+
+#### Measured effect
+
+Oracle and greedy, covered entities of the labelled ones and wrong values. The prompt does not change them (they do not call the model), so "after (b) and (c)" is the state after round 1.
+
+| Measure, role | Before | After (b) | After (b) and (c) |
+| --- | --- | --- | --- |
+| oracle, issuer | 8/23 (34.8%), 0 wrong | 8/23, 0 wrong | 13/23 (56.5%), 0 wrong |
+| oracle, parties | 34/45 (75.6%), 0 wrong | 34/45, 0 wrong | 34/45, 0 wrong |
+| greedy, issuer | 8/23, 47 wrong | 8/23, 36 wrong | 12/23 (52.2%), 39 wrong |
+| greedy, parties | 27/45 (60.0%), 27 wrong | 27/45, 20 wrong | 27/45, 20 wrong |
+| greedy-iss, issuer | 8/23, 104 wrong | 8/23, 62 wrong | 12/23, 65 wrong |
+| fields-iss, issuer | 8/23, 137 wrong | 8/23, 92 wrong | 13/23, 99 wrong |
+
+(b) removes 11, 42, 45 and 7 wrong values of the over-reaching readers and loses nothing. (c) covers the 5 agencies (CFTC twice, the Committee for Purchase From People Who Are Blind or Severely Disabled, IMLS twice) and adds wrong values of two kinds, both residuals the rulings name: a name cut at a clean stop ("Institute of Museum" before "and Library Services", twice; "Committee for Purchase From People Who Are Blind" before "or Severely Disabled"; R17 e), and a copy of the field with its parent body ("Institute of Museum and Library Services, National Foundation" and the same with "on the Arts and the Humanities", twice each; the risk R25 c names).
+
+The real candidates, scored by the bake-off. "Rules only" is the same run with round 1's rules and the prompt of before round 1 (the bake-off's child process, `bakeoff.child`, with `namer.PROMPT` set back), run to separate the prompt's effect from the rules'. "Round 1" is `references/results/2026-11-30-names-bakeoff-tuned.md`, whose commit line reads "with changes not committed" because it ran on the working tree that round 1's commit then recorded. Every run here ran alone on the machine, one candidate per process.
+
+| Candidate | Run | Wrong values (issuer, parties) | Covered issuers | Covered parties | Median, p95 seconds | Peak memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen3-1.7b | before | 2, 2 | 7/23 (30.4%) | 30/45 (66.7%) | 4.24, 8.65 | 4.78 GiB |
+| qwen3-1.7b | rules only | 0, 2 | 7/23 (30.4%) | 30/45 (66.7%) | 4.60, 9.56 | 4.57 GiB |
+| qwen3-1.7b | round 1 | 3, 3 | 7/23 (30.4%) | 30/45 (66.7%) | 5.20, 9.82 | 4.55 GiB |
+| qwen3-0.6b | before | 9, 1 | 5/23 (21.7%) | 24/45 (53.3%) | 4.11, 6.68 | 5.19 GiB |
+| qwen3-0.6b | rules only | 0, 1 | 5/23 (21.7%) | 24/45 (53.3%) | 4.22, 6.84 | 4.98 GiB |
+| qwen3-0.6b | round 1 | 0, 1 | 5/23 (21.7%) | 22/45 (48.9%) | 4.54, 7.23 | 4.98 GiB |
+
+What each change did to the real numbers:
+
+- **(b)** dropped every title, under both prompts: all 11 title values are gone, and no right value was lost. Neither model stopped answering with titles: under the new prompt the 1.7b model still answers "SOFTWARE DEVELOPMENT AGREEMENT" and "2025 National Pool Revenue Procedure", and the 0.6b model still answers all nine of its titles; the rule drops them.
+- **(c)** gained no issuer for either model. The 1.7b model answers "Federal Register", the name of the publication in each notice's header line, for four of the five notices (a proposal: no rule backs it), and nothing for the fifth; the 0.6b model answers the header line ("Federal Register Volume 91, Number 216 (Tuesday, November 10, 2026)", no name shape) or nothing. Neither copies the agency from the `AGENCY:` line, which both now read. The one notice that had no place before is now asked (47 documents asked, 46 before).
+- **(a)** made both candidates worse. For the 1.7b model it added 3 wrong issuer values and 1 wrong party value, and moved one covered party for another (NCC Escrow International Limited gained, Espacio Information Technology lost). For the 0.6b model it lost 2 covered parties net (Oakfield District Council, Brightwater University and Tribute Pharmaceuticals Inc. lost, GNS gained). It did not change the glued signature line (cause 2) it was written for. Reads were also slower with the longer prompt, which every read includes: median 4.60 to 5.20 seconds (1.7b) and 4.22 to 4.54 seconds (0.6b) against the rules-only runs.
+
+#### Wrong values after round 1
+
+| Candidate | File | Role | Wrong value | Passage (place) | Backed by |
+| --- | --- | --- | --- | --- | --- |
+| both | real/cuad-development-11.pdf | parties | OBA Seattle Software Developers | the between clause, as before (between) | party.between |
+| qwen3-1.7b | real/cuad-distributor-11.pdf | parties | PRODUTOS DESCANSOURCE LATIN AMERICA, INC. | the glued signature line, as before (signature) | party.signature |
+| qwen3-1.7b | real/cuad-outsourcing-11.pdf | parties | SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A. | the signature line `SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A.`, two side-by-side signature blocks read as one line, above a `By:` line (signature) | party.signature |
+| qwen3-1.7b | real/cuad-outsourcing-11.pdf | issuer | EIT | `The invoices will be issued by EIT at the start of each term.` (issued-by) | issuer.issued-by |
+| qwen3-1.7b | real/cuad-hosting-11.pdf | issuer | Blackwell Science Ltd | the front-page line `Blackwell Science Ltd`, which lists a party of the escrow agreement (opening) | issuer.letterhead |
+| qwen3-1.7b | real/irs-a-24-05.pdf | issuer | The Government of the United States | the line `The Government of the United States provided a diplomatic notification, dated`, the first physical line of a sentence (opening) | issuer.letterhead |
+
+The replies that changed with the prompt (the others in the first table are unchanged, and are dropped or backed as above):
+
+| Candidate | File | Reply with the prompt before round 1 | Reply with round 1's prompt |
+| --- | --- | --- | --- |
+| qwen3-1.7b | real/cuad-outsourcing-11.pdf | `{"issuer": ["SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A."], "parties": ["EIT"]}` | `{"issuer": ["EIT"], "parties": ["SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A."]}` |
+| qwen3-1.7b | real/cuad-hosting-11.pdf | `{"issuer": ["NCC ESCROW INTERNATIONAL LIMITED"], "parties": ["Owner's Name", "Owner's Registered Office", "Owner's Company Registration Number*", "Licensee's Name", "Licensee's Registered Office", "Licensee's Company Registration Number*", "Name Of Package"]}` | `{"issuer": ["Blackwell Science Ltd"], "parties": ["Ian Bannerman", "NCC ESCROW INTERNATIONAL LIMITED"]}` |
+| qwen3-1.7b | real/irs-a-24-05.pdf | `{"issuer": ["Brightwater Savings Bank"], "parties": []}` | `{"issuer": ["The Government of the United States"], "parties": []}` |
+| qwen3-0.6b | generated/mou-council.docx | `{"issuer": ["Brightwater Savings Bank"], "parties": ["Oakfield District Council", "Brightwater University"]}` | `{"issuer": ["Brightwater Savings Bank"], "parties": []}` |
+| qwen3-0.6b | real/cuad-agency-agreements-11.pdf | `{"issuer": ["Brightwater Savings Bank"], "parties": ["Tribute Pharmaceuticals Inc."]}` | `{"issuer": ["Brightwater Savings Bank"], "parties": ["[INSERT NAME OF AGENT]", "[INSERT NAME OF U.S. AFFILIATE]"]}` |
+
+"Brightwater Savings Bank" is the third example's letterhead, which neither document holds: it is dropped as unquoted under both prompts. In the 1.7b replies the prompt swapped the two roles in the outsourcing contract: "EIT" became an issuer, which a contract's "issued by" sentence backs (issuing cues other than "on behalf of" are not limited to documents that are not contracts), and the glued signature line became a party. In the hosting contract it named a party of the contract as the issuer, and the letterhead rule backs a front-page line that the reply does not also give as a party (R18 f). In the irs.gov announcement it took the first physical line of a sentence for a letterhead (an R17 e residual).
+
+#### Verdict of Step 3
+
+No candidate reaches zero wrong values with coverage of at least 0.5 for both roles. After round 1, qwen3-1.7b has 6 wrong values (3 issuer, 3 parties) with coverage 30.4% (issuer) and 66.7% (parties); qwen3-0.6b has 1 wrong value (parties) with coverage 21.7% and 48.9%. With round 1's rules and the earlier prompt, the run with the fewest wrong values, neither reaches it either: qwen3-1.7b has 2 wrong values (both parties) at 30.4% and 66.7%, and qwen3-0.6b 1 wrong value at 21.7% and 53.3%. In every run the issuer coverage of both candidates is below 0.5, while the rules allow 56.5% (oracle). Under the plan's Step 3.3, Task 15 stops here and the numbers go to the owner.
+
 ## Sources
 
 CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0, Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.

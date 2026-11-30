@@ -1,9 +1,10 @@
 """Places where issuers and parties are named.
 
 A place is a run of whole passages, each a line or a sentence, that a rule or a model reads for the names of
-a document's issuer and parties: the opening, the sentences with an issuing cue, the sentences that open a
-contract "between ... and ...", the bracketed role definitions and the signature. Every passage keeps the ids
-of the lines it covers and a way back from a range of its text to those lines.
+a document's issuer and parties: the opening, the sentences with an issuing cue (or, in a document that is not
+a contract, an "AGENCY:" field at the start of a line), the sentences that open a contract "between ... and
+...", the bracketed role definitions and the signature. Every passage keeps the ids of the lines it covers and
+a way back from a range of its text to those lines.
 
 Every scan is linear in the text. The name scan behind a bracket looks at most ten words and 200 characters
 back, a bracket's closing quote at most a few dozen characters ahead, and the cues are found by `str.find`
@@ -15,7 +16,7 @@ the same text. A wrong range therefore costs coverage, not a wrong value.
 """
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -37,6 +38,9 @@ SIGNATURE_LINES = 15
 SIGNATURE_CHARS = 1000
 MODEL_INPUT_CHARS = 4000
 ISSUING_CUES = ("issued by", "published by", "prepared by", "by order of", "on behalf of")
+# a field label that names the issuer ("AGENCY: ..."): an issuing cue only where it begins its line, and only in
+# a document with no between place and no role definition (R25 c); each ends in ":"
+FIELD_CUES = ("agency:",)
 SIGNATURE_CUES = (
     "signed", "for and on behalf of", "by:", "name:", "title:", "authorised signatory", "authorized signatory",
 )  # fmt: skip
@@ -82,6 +86,7 @@ _CLOSERS = ':;!?)]"”’'  # a word ending in one of these ends a name's scan
 _WORD = re.compile(r"\S+")
 _ACRONYM = re.compile(r"[A-Z]{2,8}")
 _KIND_ORDER = ("opening", "issued-by", "between", "definition", "signature")
+_LINE_ENDS = "\n\r\u2028\u2029"
 
 
 @dataclass(frozen=True)
@@ -134,6 +139,36 @@ def _find_word(text: str, word: str, start: int = 0, stop: int | None = None) ->
 
 def _has_cue(low: str, cues: Sequence[str]) -> bool:
     return any(_find_word(low, cue) >= 0 for cue in cues)
+
+
+def line_start(resolve: Callable[[int, int], list[tuple[Line, int, int]]], at: int) -> bool:
+    """True when the character at `at` of a text that `resolve` maps to its lines begins its line: in that
+    line's own text, only whitespace other than a line end stands before it, back to a line end or the start
+    of the line (a <pre> block keeps its newlines inside one line)."""
+    pieces = resolve(at, at + 1)
+    if not pieces:
+        return False
+    line, k, _ = pieces[0]
+    text = line.text
+    while k > 0 and text[k - 1].isspace() and text[k - 1] not in _LINE_ENDS:
+        k -= 1
+    return k == 0 or text[k - 1] in _LINE_ENDS
+
+
+def field_cues(
+    text: str, resolve: Callable[[int, int], list[tuple[Line, int, int]]]
+) -> list[tuple[int, int]]:
+    """`(start, end)` of each field cue (`FIELD_CUES`, any case) in `text` that begins its line (`line_start`),
+    in order. One pass over the colons; the whitespace walked back over before each cue is its own."""
+    found = []
+    at = text.find(":")
+    while at >= 0:
+        for cue in FIELD_CUES:
+            begin = at + 1 - len(cue)
+            if begin >= 0 and text[begin : at + 1].casefold() == cue and line_start(resolve, begin):
+                found.append((begin, at + 1))
+        at = text.find(":", at + 1)
+    return found
 
 
 def _between(low: str) -> bool:
@@ -589,26 +624,33 @@ def _signature(rows: list[_Row]) -> list[Passage]:
 def _sentence_places(
     segments: list[_Segment], total: int
 ) -> tuple[list[Passage], list[Passage], Place | None]:
+    """The issued-by and between sentences and the definition place. Two issued-by lists are kept, each under
+    `ISSUED_BY_SENTENCES`: the sentences with an issuing cue, which a contract (a between sentence or a role
+    definition) takes, and the sentences with an issuing cue or a field cue that begins its line, which any
+    other document takes (R25 c)."""
     issued: list[Passage] = []
+    fielded: list[Passage] = []
     between: list[Passage] = []
     passages: list[Passage] = []
     defined: list[RoleDefinition] = []
     for segment in segments:
-        want_issued = len(issued) < ISSUED_BY_SENTENCES
+        want_issued = len(issued) < ISSUED_BY_SENTENCES or len(fielded) < ISSUED_BY_SENTENCES
         want_between = len(between) < BETWEEN_SENTENCES and (
             segment.page <= BETWEEN_PAGES or segment.start <= BETWEEN_SHARE * total
         )
         want_defined = len(defined) < DEFINITIONS and "(" in segment.text
         if not (want_issued or want_between or want_defined):
-            if (
-                len(issued) >= ISSUED_BY_SENTENCES
-                and len(between) >= BETWEEN_SENTENCES
-                and len(defined) >= DEFINITIONS
-            ):
+            if len(between) >= BETWEEN_SENTENCES and len(defined) >= DEFINITIONS:
                 break
             continue
         low = segment.text.lower()
-        want_issued = want_issued and _has_cue(low, ISSUING_CUES)
+        fields = (
+            [start for start, _ in field_cues(segment.text, segment.resolve)]
+            if len(fielded) < ISSUED_BY_SENTENCES and any(cue in low for cue in FIELD_CUES)
+            else []
+        )
+        cued = want_issued and _has_cue(low, ISSUING_CUES)
+        want_issued = cued or bool(fields)
         want_between = want_between and _find_word(low, "between") >= 0
         found = _definitions(segment.text, DEFINITIONS - len(defined)) if want_defined else []
         if not (want_issued or want_between or found):
@@ -617,14 +659,22 @@ def _sentence_places(
         starts = [a for a, _ in ranges]
         if want_issued or want_between:
             for a, b in ranges:
-                if len(issued) >= ISSUED_BY_SENTENCES or not want_issued:
+                issued_full = len(issued) >= ISSUED_BY_SENTENCES and len(fielded) >= ISSUED_BY_SENTENCES
+                if issued_full or not want_issued:
                     if len(between) >= BETWEEN_SENTENCES or not want_between:
                         break
                 piece = segment.text[a:b]
                 low_piece = piece.lower()
-                if want_issued and len(issued) < ISSUED_BY_SENTENCES and _has_cue(low_piece, ISSUING_CUES):
-                    if made := _sentence(segment, a, b):
-                        issued.append(made[0])
+                if want_issued:
+                    has_cue = cued and _has_cue(low_piece, ISSUING_CUES)
+                    k = bisect_left(fields, a)
+                    has_field = k < len(fields) and fields[k] < b
+                    lists = [issued] if has_cue and len(issued) < ISSUED_BY_SENTENCES else []
+                    if (has_cue or has_field) and len(fielded) < ISSUED_BY_SENTENCES:
+                        lists.append(fielded)
+                    if lists and (made := _sentence(segment, a, b)):
+                        for kept in lists:
+                            kept.append(made[0])
                 if want_between and len(between) < BETWEEN_SENTENCES and _between(low_piece):
                     if made := _sentence(segment, a, b):
                         between.append(made[0])
@@ -643,7 +693,7 @@ def _sentence_places(
                 passages.append(passage)
                 defined.append(RoleDefinition(passage.text[begin:end], d.term, begin, end))
     place = Place("definition", tuple(passages), tuple(defined)) if passages else None
-    return issued, between, place
+    return (issued if between or defined else fielded), between, place
 
 
 def places(document: Document, paras: list[Para] | None = None) -> list[Place]:

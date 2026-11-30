@@ -32,6 +32,7 @@ from .places import (
     _find_word,
     _quoted,
     _suffix,
+    field_cues,
     read_passages,
     spelled_out,
     word_kind,
@@ -67,6 +68,13 @@ ROLE_WORDS = frozenset(
 ROLE_QUALIFIERS = frozenset(
     """disclosing receiving first second third other contracting defaulting non-defaulting indemnifying
     indemnified relevant each either both""".split()
+)
+# a document's title or type ("Services Agreement", "Memorandum", "Revenue Procedure"): a name whose first or
+# last word is one of these is no name (R25 b)
+DOCUMENT_WORDS = frozenset(
+    """agreement contract memorandum licence license procedure notice circular letter template schedule
+    exhibit annex appendix addendum amendment report deed lease announcement ruling bulletin guidance
+    regulation regulations order statement form terms conditions minutes invoice""".split()
 )
 _ARTICLES = frozenset({"the", "a", "an"})
 _QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}  # opening mark -> closing mark
@@ -218,6 +226,26 @@ def _issued_by(text: str, start: int, behalf: bool) -> bool:
     return any(_ends_with(head, cue) for cue in ISSUING_CUES if cue != "on behalf of")
 
 
+def _after_field(text: str, start: int, ends: set[int]) -> bool:
+    """The occurrence at `text[start]` follows a field cue that begins its line (`places.field_cues`, whose
+    ends are `ends`), then whitespace, an optional "the" in any case and whitespace. The caller asks it only in
+    a document with no between place and no role definition (R25 c)."""
+    floor = max(0, start - _WINDOW)
+    k = start
+    while k > floor and text[k - 1].isspace():
+        k -= 1
+    if k == start:
+        return False
+    if k in ends:
+        return True
+    if k - 3 >= floor and text[k - 3 : k].casefold() == "the" and (k == 3 or not text[k - 4].isalnum()):
+        k -= 3
+        while k > floor and text[k - 1].isspace():
+            k -= 1
+        return k in ends
+    return False
+
+
 def _runs_on(text: str, end: int) -> bool:
     """True when the name ending at `text[end]` goes on into a longer one: "," and a legal suffix, a next word
     that the name scan would take (`places.word_kind`; a comma on that word is ignored, as the scan ignores
@@ -282,6 +310,13 @@ class _Info:
     above: bool = False  # the line directly above a "By:" or "Name:" line in a signature
     _depth: list[int] | None = None
     _spans: list[tuple[int, int]] | None = None
+    _fields: set[int] | None = None
+
+    def field_ends(self) -> set[int]:
+        """Where each field cue that begins its line ends in the passage (`places.field_cues`)."""
+        if self._fields is None:
+            self._fields = {end for _, end in field_cues(self.passage.text, self.passage.resolve)}
+        return self._fields
 
     def _scan(self) -> None:
         text = self.passage.text
@@ -419,6 +454,14 @@ class _Context:
         found.sort(key=lambda o: o.rank)
         return found
 
+    def _issuing(self, info: _Info, start: int) -> bool:
+        """An issuing cue (`_issued_by`) stands before the occurrence, or, in a document with no between place
+        and no role definition, a field cue that begins its line (R25 c)."""
+        text = info.passage.text
+        if _issued_by(text, start, not self.contract):
+            return True
+        return not self.contract and _after_field(text, start, info.field_ends())
+
     def backers(self, role: Role, occurrence: _Occurrence, letterhead: bool = True) -> list[str]:
         """The rules of `role` that back this occurrence, in `BACKING` order; `letterhead` False leaves out
         issuer.letterhead (a party of the contract is not its issuer by letterhead, R18 f)."""
@@ -431,7 +474,7 @@ class _Context:
         if role == "issuer":
             if letterhead and whole and "opening" in info.kinds and _letterhead(text, s, e):
                 found.append("issuer.letterhead")
-            if whole and sentence and _issued_by(text, s, not self.contract):
+            if whole and sentence and self._issuing(info, s):
                 found.append("issuer.issued-by")
             if whole and signing and not self.contract:
                 prefix = _collapse(text[:s]).casefold()
@@ -491,6 +534,18 @@ def _role_name(name: str) -> bool:
     if words and words[0].casefold() in _ARTICLES:
         words = words[1:]
     return bool(words) and all(_role_part(w) for w in words)
+
+
+def _document_type(name: str) -> bool:
+    """A document's title or type, not a name: its first or its last word, case-folded and without a trailing
+    full stop, is a listed document word, or one with a final "s" (R25 b). Known cost: an organisation whose
+    name starts or ends with one of these words."""
+    words = name.split()
+    for word in words[:1] + words[-1:]:
+        word = word.rstrip(".").casefold()
+        if word in DOCUMENT_WORDS or (word.endswith("s") and word[:-1] in DOCUMENT_WORDS):
+            return True
+    return False
 
 
 def _capital(char: str) -> bool:
@@ -640,8 +695,8 @@ def name_document(
         seen: set[str] = set()
         for raw in values:
             name = _clean(raw)
-            if not _lead(name):
-                continue
+            if not _lead(name) or _document_type(_lead(name)):
+                continue  # a document's title or type is no value and no proposal, even as a role term (R25 b)
             decision = context.role_term(_role_head(name), given)
             if decision[0] == "drop":
                 continue
@@ -653,7 +708,7 @@ def name_document(
                     propose(role, definition.name, lines, "named only by its role term")
                 continue
             name = decision[1] if decision[0] == "replace" else _lead(name)
-            if not _name_shaped(name) or _role_name(name):
+            if not _name_shaped(name) or _role_name(name) or _document_type(name):
                 continue
             if not MIN_NAME_CHARS <= len(name) <= MAX_NAME_CHARS:
                 continue
