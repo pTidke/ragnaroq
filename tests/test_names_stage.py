@@ -431,10 +431,10 @@ def test_an_unreadable_names_json_is_asked_again_by_the_caller():
 def test_the_names_version_pins_the_rules():
     # A changed cue, cap or word list changes the digest and fails this test until both values are updated
     # here. Before 0.4.1 is released the digest is updated and NAMES_VERSION stays "1"; after it, a changed
-    # rule bumps NAMES_VERSION. Task 12 adds the prompt, the examples and the recipe to the digest.
+    # rule bumps NAMES_VERSION. The digest covers the reader prompt, examples and recipe (Task 12).
     assert (NAMES_VERSION, rules_digest()) == (
         "1",
-        "374b0ef97541dbaaa3f1f068af6154a04c318f1289ab83c0c7246aee3e3b71b5",
+        "afb64bff0cce3cdf008e2056c3b2663ba00b5f62ba463ac239039a6f530d09ca",
     )
 
 

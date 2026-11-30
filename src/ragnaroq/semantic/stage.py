@@ -37,8 +37,8 @@ from .places import Place, model_input, places
 
 NAMES_VERSION = "1"
 
-# Constants and cue lists whose change changes what the model reads or which names a rule backs. Task 12
-# adds namer.PROMPT, namer.EXAMPLES and namer.RECIPE (namer.py does not exist yet).
+# Constants and cue lists whose change changes what the model reads or which names a rule backs. The
+# reader's prompt, examples and recipe (namer.PROMPT, EXAMPLES, RECIPE) are added in `rules_digest`.
 _PLACES_RULES = (
     "OPENING_LINES", "OPENING_CHARS", "OPENING_STOP_WORDS", "ISSUED_BY_SENTENCES", "BETWEEN_SENTENCES",
     "BETWEEN_SHARE", "BETWEEN_PAGES", "DEFINITIONS", "SIGNATURE_LINES", "SIGNATURE_CHARS",
@@ -105,11 +105,15 @@ def _plain(value: Any) -> Any:
 
 
 def rules_digest() -> str:
-    """The SHA-256 of the place and backing constants and cue lists, serialised in a fixed order. It does
-    not depend on hash seeds. It fails `test_the_names_version_pins_the_rules` whenever a rule changes."""
+    """The SHA-256 of the place and backing constants and cue lists and of the reader's prompt, examples and
+    recipe, serialised in a fixed order. It does not depend on hash seeds. It fails
+    `test_the_names_version_pins_the_rules` whenever a rule changes."""
+    from . import namer as _namer  # here, not at the top: namer imports ReaderTimeout from this module
+
     rules = {
         "places": [[name, _plain(getattr(_places, name))] for name in _PLACES_RULES],
         "names": [[name, _plain(getattr(_names, name))] for name in _NAMES_RULES],
+        "reader": [[name, _plain(getattr(_namer, name))] for name in ("PROMPT", "EXAMPLES", "RECIPE")],
     }
     return _sha(json.dumps(rules, ensure_ascii=False, separators=(",", ":")))
 
