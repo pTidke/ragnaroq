@@ -12,7 +12,7 @@ from pydantic import ConfigDict, Field
 
 from ..model import Flag
 from . import find
-from .model import METADATA_VERSION, DocumentMetadata, Grounded, Model
+from .model import METADATA_VERSION, DocumentMetadata, Grounded, Model, Role
 from .rules import DOC_LIST_LIMIT, STRATEGIES
 
 _INSTRUMENTS = ("notification", "circular", "order")
@@ -48,12 +48,39 @@ class GlossaryEntry(Model):
     status: str
 
 
+class NameUse(Model):
+    path: str
+    role: Role
+    text: str = Field(description="The name as written in the document.")
+    backed_by: str
+    cite: str
+
+
+class NameGroup(Model):
+    name: str = Field(description="The group's name: the `[names]` key, else the longest variant.")
+    roles: list[Role]
+    variants: list[str]
+    documents: list[NameUse]
+
+
+class ProposalEntry(Model):
+    path: str
+    role: Role
+    text: str
+    group: str
+    reason: str
+    cite: str
+    confirm: str = Field(description="The exact `[confirm]` line that would confirm it.")
+
+
 class FolderMetadata(Model):
     schema_version: str = METADATA_VERSION
     catalogue: list[CatalogueEntry]
     documents: list[DocumentMetadata]
     links: list[Link]
     glossary: list[GlossaryEntry]
+    names: list[NameGroup] = Field(default_factory=list)
+    proposals: list[ProposalEntry] = Field(default_factory=list)
 
 
 class PlanEntry(Model):

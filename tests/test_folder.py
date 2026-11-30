@@ -2114,7 +2114,16 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
     assert files_of(demo, run(demo)) == first  # and back
     data = json.loads(first["metadata.json"])
     assert [d["path"] for d in data["documents"]] == sorted(d["path"] for d in data["documents"])
-    assert set(data) == {"schema_version", "catalogue", "documents", "links", "glossary"}
+    assert set(data) == {
+        "schema_version",
+        "catalogue",
+        "documents",
+        "links",
+        "glossary",
+        "names",
+        "proposals",
+    }
+    assert data["names"] == [] and data["proposals"] == []  # nothing produces names yet
 
 
 # ---------------------------------------------------------------- fix round 1 (task 16)

@@ -1,5 +1,38 @@
 {
   "$defs": {
+    "Alias": {
+      "additionalProperties": false,
+      "description": "A short form a document gives for a full name, such as `Full Name (the \"Short\")`.",
+      "properties": {
+        "full": {
+          "title": "Full",
+          "type": "string"
+        },
+        "short": {
+          "title": "Short",
+          "type": "string"
+        },
+        "line_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Ids",
+          "type": "array"
+        },
+        "cite": {
+          "title": "Cite",
+          "type": "string"
+        }
+      },
+      "required": [
+        "full",
+        "short",
+        "line_ids",
+        "cite"
+      ],
+      "title": "Alias",
+      "type": "object"
+    },
     "Chunking": {
       "additionalProperties": false,
       "properties": {
@@ -239,6 +272,178 @@
       "title": "Length",
       "type": "object"
     },
+    "Name": {
+      "additionalProperties": false,
+      "description": "An issuer or a party, quoted from the lines it stands in, and the rule that backed its role.",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            }
+          ],
+          "default": "",
+          "description": "The normalised form, or \"\" when it cannot be normalised without guessing.",
+          "title": "Value"
+        },
+        "text": {
+          "description": "The words as they stand in the lines.",
+          "title": "Text",
+          "type": "string"
+        },
+        "line_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Ids",
+          "type": "array"
+        },
+        "cite": {
+          "title": "Cite",
+          "type": "string"
+        },
+        "status": {
+          "description": "The lowest status of the lines it came from.",
+          "enum": [
+            "accepted",
+            "flagged",
+            "blocked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "backed_by": {
+          "description": "The rule that backed the role: issuer.letterhead, issuer.issued-by, issuer.signature, party.between, party.definition, party.signature, or ragnaroq.toml.",
+          "title": "Backed By",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "description": "The model that found the name; empty when ragnaroq.toml did.",
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "line_ids",
+        "cite",
+        "status",
+        "backed_by"
+      ],
+      "title": "Name",
+      "type": "object"
+    },
+    "PlaceRecord": {
+      "additionalProperties": false,
+      "description": "A place in the document where names are looked for, and the lines it spans.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "opening",
+            "issued-by",
+            "between",
+            "definition",
+            "signature"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "line_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "line_ids"
+      ],
+      "title": "PlaceRecord",
+      "type": "object"
+    },
+    "Proposal": {
+      "additionalProperties": false,
+      "description": "A name no rule backed, or one from a line that is not accepted. It never reaches a chunk.",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            }
+          ],
+          "default": "",
+          "description": "The normalised form, or \"\" when it cannot be normalised without guessing.",
+          "title": "Value"
+        },
+        "text": {
+          "description": "The words as they stand in the lines.",
+          "title": "Text",
+          "type": "string"
+        },
+        "line_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Line Ids",
+          "type": "array"
+        },
+        "cite": {
+          "title": "Cite",
+          "type": "string"
+        },
+        "status": {
+          "description": "The lowest status of the lines it came from.",
+          "enum": [
+            "accepted",
+            "flagged",
+            "blocked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "role": {
+          "description": "The role the model gave it.",
+          "enum": [
+            "issuer",
+            "party"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why no rule backed it, in plain words.",
+          "title": "Reason",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "description": "The model that found the name.",
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "line_ids",
+        "cite",
+        "status",
+        "role",
+        "reason"
+      ],
+      "title": "Proposal",
+      "type": "object"
+    },
     "ScriptShare": {
       "additionalProperties": false,
       "properties": {
@@ -424,6 +629,41 @@
         "$ref": "#/$defs/Grounded"
       },
       "title": "Files",
+      "type": "array"
+    },
+    "issuers": {
+      "items": {
+        "$ref": "#/$defs/Name"
+      },
+      "title": "Issuers",
+      "type": "array"
+    },
+    "parties": {
+      "items": {
+        "$ref": "#/$defs/Name"
+      },
+      "title": "Parties",
+      "type": "array"
+    },
+    "proposed": {
+      "items": {
+        "$ref": "#/$defs/Proposal"
+      },
+      "title": "Proposed",
+      "type": "array"
+    },
+    "aliases": {
+      "items": {
+        "$ref": "#/$defs/Alias"
+      },
+      "title": "Aliases",
+      "type": "array"
+    },
+    "places": {
+      "items": {
+        "$ref": "#/$defs/PlaceRecord"
+      },
+      "title": "Places",
       "type": "array"
     },
     "structure": {
