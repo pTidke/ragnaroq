@@ -19,6 +19,8 @@ from .overrides import RoleValues
 from .paragraphs import locate, paragraphs
 from .places import (
     ISSUING_CUES,
+    LINKS,
+    PARTICLES,
     Passage,
     Place,
     RoleDefinition,
@@ -51,8 +53,25 @@ ROLE_WORDS = frozenset(
     distributor manufacturer reseller agent principal franchisor franchisee provider recipient discloser partner
     member owner operator sponsor investor guarantor assignor assignee grantor grantee trustee beneficiary
     affiliate subsidiary parent user issuer holder bank government authority department agency commission board
-    ministry office service council committee secretary director administrator""".split()
+    ministry office service council committee secretary director administrator
+    developer publisher insurer insured reinsurer carrier shipper consignor consignee servicer originator
+    depositor underwriter obligor obligee pledgor pledgee mortgagor mortgagee sublessor sublessee sublicensor
+    sublicensee producer artist author talent venturer collaborator dealer broker merchant retailer wholesaler
+    importer exporter transferor transferee acquirer host payer payee debtor creditor surety indemnitor
+    indemnitee executive officer adviser advisor manager counterparty""".split()
 )
+ROLE_QUALIFIERS = frozenset(
+    """disclosing receiving first second third other contracting defaulting non-defaulting indemnifying
+    indemnified relevant each either both""".split()
+)
+_ARTICLES = frozenset({"the", "a", "an"})
+_QUOTE_MARKS = "\"'\u201c\u201d\u2018\u2019"
+_SENTENCE_KINDS = frozenset({"issued-by", "between", "definition"})
+_WINDOW = 200  # how far back a cue is looked for
+# "on behalf of" in any spelling (the text is whitespace-collapsed and case-folded first)
+_BEHALF_END = re.compile(r"(?<![a-z0-9])on behalf of$")
+_BEHALF_ALONE = re.compile(r"(?:for,? (?:and|&),? )?on behalf of")
+_FOR_AND_BEHALF = re.compile(r"for,? (?:and|&),? on behalf of")
 _SENTENCE_MARK = re.compile(r"[.!?]")
 _SPAN_END = re.compile(r";|,\s*(?:which|who|whose|that)(?![^\W_])|\swhereas(?![^\W_])", re.IGNORECASE)
 _ACRONYM = re.compile(r"[A-Z]{2,8}")
@@ -152,30 +171,38 @@ def _sentence_ends(text: str) -> list[int]:
 def _letterhead(text: str, start: int, end: int) -> bool:
     """The occurrence starts the line or follows only "From:"; the rest of the line has no sentence end and is
     at most `LETTERHEAD_REST_CHARS` characters."""
-    if text[:start].strip().lower() not in ("", "from:"):
+    if _collapse(text[:start]).casefold() not in ("", "from:"):
         return False
     rest = text[end:]
     return len(rest.strip()) <= LETTERHEAD_REST_CHARS and not _sentence_ends(rest)
 
 
-def _issued_by(text: str, start: int) -> bool:
-    """An issuing cue, an optional "the ", then the occurrence."""
+def _before(text: str, start: int) -> str:
+    """The text just before `text[start]`, whitespace-collapsed, case-folded and without trailing space: the
+    one form every cue and prefix is compared on. A word cut by the window is left out."""
+    a = max(0, start - _WINDOW)
+    if a and not text[a - 1].isspace():
+        while a < start and not text[a].isspace():
+            a += 1
+    return _collapse(text[a:start]).casefold()
+
+
+def _ends_with(head: str, cue: str) -> bool:
+    """`head` ends with `cue` as whole words."""
+    return head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum())
+
+
+def _issued_by(text: str, start: int, behalf: bool) -> bool:
+    """An issuing cue, an optional "the ", then the occurrence. "On behalf of", in any spelling, is a cue only
+    when `behalf` (a document that is not a contract)."""
     if start == 0 or not text[start - 1].isspace():
         return False
-    head = text[max(0, start - 40) : start].rstrip().lower()
-    if head.endswith("the") and (len(head) == 3 or head[-4].isspace()):
+    head = _before(text, start)
+    if _ends_with(head, "the"):
         head = head[:-3].rstrip()
-    for cue in ISSUING_CUES:
-        if head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum()):
-            before = head[: -len(cue)].rstrip()
-            if (
-                cue == "on behalf of"
-                and before.endswith("for and")
-                and (len(before) == 7 or not before[-8].isalnum())
-            ):
-                continue  # "For and on behalf of" is a signature cue
-            return True
-    return False
+    if behalf and _BEHALF_END.search(head):
+        return True
+    return any(_ends_with(head, cue) for cue in ISSUING_CUES if cue != "on behalf of")
 
 
 def _runs_on(text: str, end: int) -> bool:
@@ -211,15 +238,12 @@ def _whole_line(text: str, start: int, end: int) -> bool:
 
 def _signatory(text: str, start: int) -> bool:
     """The occurrence follows "By:" or "Name:"."""
-    head = text[max(0, start - 12) : start].rstrip().lower()
-    for cue in ("by:", "name:"):
-        if head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum()):
-            return True
-    return False
+    head = _before(text, start)
+    return _ends_with(head, "by:") or _ends_with(head, "name:")
 
 
 def _is_name_cue(text: str) -> bool:
-    low = text.lower()
+    low = _collapse(text[:60]).casefold()
     return low.startswith("by:") or low.startswith("name:")
 
 
@@ -346,7 +370,7 @@ class _Context:
             if only in given:
                 return ("replace", only)
             return ("propose", *matches[0])
-        if key in self.terms or _role_shaped(name) or _role_word(key):
+        if key in self.terms or _role_shaped(name) or _role_name(name):
             return ("drop",)
         return ("keep",)
 
@@ -376,30 +400,79 @@ class _Context:
         found = []
         whole = not _runs_on(text, e)  # every rule but a definition's exact range needs the whole name
         signing = "signature" in info.kinds
+        sentence = not info.kinds.isdisjoint(_SENTENCE_KINDS)  # a sentence passage, not one line of a place
         if role == "issuer":
             if whole and "opening" in info.kinds and _letterhead(text, s, e):
                 found.append("issuer.letterhead")
-            if whole and _issued_by(text, s) and not (signing and self.contract):
+            if whole and sentence and _issued_by(text, s, not self.contract):
                 found.append("issuer.issued-by")
             if whole and signing and not self.contract:
-                prefix = text[:s].strip().lower()
-                if _whole_line(text, s, e) or prefix in ("for", "on behalf of"):
+                prefix = _collapse(text[:s]).casefold()
+                if _whole_line(text, s, e) or prefix == "for" or _BEHALF_ALONE.fullmatch(prefix):
                     found.append("issuer.signature")
         else:
-            if whole and info.between(s, e) and _left_edge(text, s):
+            if whole and sentence and info.between(s, e) and _left_edge(text, s):
                 found.append("party.between")
             if (s, e) in info.ranges:
                 found.append("party.definition")
             if whole and signing and self.contract:
-                prefix = re.sub(r"[\s:]+$", "", text[:s].strip().lower())
-                if prefix == "for and on behalf of" or (info.above and _whole_line(text, s, e)):
+                prefix = _collapse(text[:s]).casefold().rstrip(" :")
+                if _FOR_AND_BEHALF.fullmatch(prefix) or (info.above and _whole_line(text, s, e)):
                     found.append("party.signature")
         return found
 
 
-def _role_word(key: str) -> bool:
-    """A listed role word, alone or with a final "s" (`key` is case-folded, a leading "the" removed)."""
-    return key in ROLE_WORDS or (key.endswith("s") and key[:-1] in ROLE_WORDS)
+def _listed(word: str) -> bool:
+    """A listed role word, alone or with a final "s" (`word` is case-folded)."""
+    return word in ROLE_WORDS or (word.endswith("s") and word[:-1] in ROLE_WORDS)
+
+
+def _role_part(word: str) -> bool:
+    """A listed role word, a role qualifier, or a label of one letter or digit."""
+    word = word.rstrip(".").casefold()
+    return _listed(word) or word in ROLE_QUALIFIERS or (len(word) == 1 and word.isalnum())
+
+
+def _role_name(name: str) -> bool:
+    """A role word: after one leading article, every word is a role word, a qualifier or a label ("Party A",
+    "DISCLOSING PARTY", "Company.")."""
+    words = name.split()
+    if words and words[0].casefold() in _ARTICLES:
+        words = words[1:]
+    return bool(words) and all(_role_part(w) for w in words)
+
+
+def _name_shaped(name: str) -> bool:
+    """Starts with a capital letter or a digit and holds a word that starts with a capital letter and is not a
+    link, particle, legal suffix, clean stop or role word."""
+    if not name or not (name[0].isupper() or name[0].isdigit()):
+        return False
+    for word in name.split():
+        bare = word.rstrip(",")
+        if (
+            bare[:1].isupper()
+            and bare.lower() not in LINKS
+            and bare not in PARTICLES
+            and not _suffix(bare)
+            and word_kind(bare) != "stop"
+            and not _listed(bare.rstrip(".,;:").casefold())
+        ):
+            return True
+    return False
+
+
+def _clean(name: str) -> str:
+    """Surrounding quotes, then trailing ",", ":" and ";", with whitespace collapsed (R17 a)."""
+    return _collapse(_collapse(name).strip(_QUOTE_MARKS).rstrip(",:; ")).strip()
+
+
+def _lead(name: str) -> str:
+    """Every leading word that starts with a lower-case letter is dropped."""
+    words = name.split()
+    k = 0
+    while k < len(words) and words[k][0].islower():
+        k += 1
+    return " ".join(words[k:])
 
 
 def _role_shaped(name: str) -> bool:
@@ -447,7 +520,7 @@ def name_document(
     the folder's `[confirm]` and `[reject]` values for this document."""
     context = _Context(document, found)
     reply = reply or Reply((), ())
-    given = {_collapse(name) for name in (*reply.issuer, *reply.parties)}
+    given = {_lead(_clean(name)) for name in (*reply.issuer, *reply.parties)}
     names: dict[Role, list[Name]] = {"issuer": [], "party": []}
     proposed: list[Proposal] = []
     unquoted = 0
@@ -460,7 +533,9 @@ def name_document(
     for role, values in (("issuer", reply.issuer), ("party", reply.parties)):
         seen: set[str] = set()
         for raw in values:
-            name = _collapse(raw)
+            name = _clean(raw)
+            if not name:
+                continue
             decision = context.role_term(name, given)
             if decision[0] == "drop":
                 continue
@@ -468,14 +543,14 @@ def name_document(
                 _, definition, passage = decision
                 pieces = passage.resolve(definition.start, definition.end)
                 lines = _lines(pieces)
-                if lines and definition.name not in seen:
-                    seen.add(definition.name)
+                if lines:
                     propose(role, definition.name, lines, "named only by its role term")
                 continue
             if decision[0] == "replace":
                 name = decision[1]
-            if name.startswith("the "):
-                name = name[4:].lstrip()
+            name = _lead(name)
+            if not _name_shaped(name) or _role_name(name):
+                continue
             if not MIN_NAME_CHARS <= len(name) <= MAX_NAME_CHARS or name.replace(" ", "").isdigit():
                 continue
             if name in seen:
