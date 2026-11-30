@@ -33,6 +33,20 @@ Use is restricted. Nothing in Tasks 2-15 of the 0.4.1 plan may open, print, scor
 
 `chosen.txt` lists every source considered, with the set it went to or `unused`. `fetch_heldout.py` records how each file was fetched and split.
 
+### Set A: scored once, the gate fails
+
+Set A was scored once, at the frozen rules of tuning round 5 and the pinned Qwen3-1.7B (`references/results/2026-11-30-names-heldout-a.md`). Issuer: 0 of 26 covered, no wrong value. Parties: 14 of 40 covered (35%, under the floor of 0.5) and 2 wrong values. So the gate fails. The tuning set had given 58% and no wrong value: its generated documents made it easier than real ones.
+
+The cause, found by reading the pinned model's replies on a private copy of set A (the owner's decision; set A is spent and its labels are unchanged):
+
+- **The model is not the main limit.** It gave 17 of the 26 missed parties right; no rule backed them, so they stayed proposals.
+- **The party test refused real preambles (15 of the 26 missed).** Six contracts make no parties, because none of their between or issued-by sentences is a formation sentence: a preamble that says "by and among" (no "between"); a preamble glued after a parenthesis ("(the “Agreement”) THIS AGREEMENT is made ... by and between ..."), so it starts with neither "This" nor a title; a letter-form agreement ("This is to confirm that ... the undersigned, the X (the “Fund”) ... has agreed that Y ..."); and contracts whose parties stand in a list or a cover block, not in a between sentence.
+- **Representatives in a between span (the 2 wrong values).** "by and between [a person], director of [a company] (hereinafter referred to as “Client”) and [a person], director of [a company] ..." The model gave the two people as parties and the between rule backed them; by the labels the parties are the companies.
+- **Smaller causes (9 missed).** The model's quote differs from the text in an apostrophe or a space ("N.A." against "N. A,"), so the occurrence it finds is outside the between span (2); a line the validators flagged cannot back (2); the model gave both sides as issuers in a contract laid out as a table, or a role word ("Buyer") instead of a name (4); a name the labels spell with its "dba" trade name is dropped by the trade-marker rule (1).
+- **Issuers.** No Federal Register notice of the set was asked (11 have no place, their agency standing only in the `AGENCY:` field), or the model gave none; on the irs.gov documents the model gave the prompt's example issuer, which the text does not hold, so it was dropped. Issuer coverage has no floor.
+
+The next step (the owner's decision, plan Task 16 Step 3): fix these causes on a larger development set of real documents from outside every reference set, freeze again, and score set B once.
+
 ## Tuning set
 
 `tuning/` is the set the names stage is tuned on: cues, the prompt, the examples and the model are chosen against it and against nothing else. It is disjoint from `heldout-a/` and `heldout-b/` (a test compares SHA-256 and source ids), and `tuning.labels.jsonl` labels it in the format of the Labels section above, with paths relative to `tuning/` (`generated/notice-water.docx`, `real/fr-2026-22890.html`).
