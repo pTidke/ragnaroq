@@ -619,3 +619,36 @@ def test_the_key_encodings_are_pinned():
         == "a1d83bdcec0f97b196b4fe92a7122c5c7f4235b3ae21b02058fc64078b3dd871"
     )
     assert labels_key(["A"], ["B", "C"]) == "84841b44f27a3206826b3e9bb4f68c271632c3159ec095f23e1dba69910600ed"
+
+
+def test_a_reader_whose_name_is_odd_is_named_and_its_entry_still_writes():
+    for odd, shown in ((None, "?"), (5, "?"), ("fa\ud800ke", "fa\ufffdke")):
+        namer = FakeNamer(GOOD)
+        namer.name = odd
+        assert reader_identity(namer)[0] == shown
+        names, entry = run_stage(doc(), namer, NamesSettings(), key="k", cached=None, budget=Budget(None))
+        assert entry is not None and entry.model.startswith(shown) and entry.to_json()
+        assert [n.text for n in names.parties] == ["Acme Ltd", "Beta Corp"]
+
+
+def test_a_failure_message_with_a_lone_surrogate_is_cleaned():
+    def broken(_):
+        raise ValueError("bad\ud800")
+
+    names, _ = run_stage(doc(), FakeNamer(broken), NamesSettings(), key="k", cached=None, budget=Budget(None))
+    message = [f.message for f in names.flags if f.rule == "names.failed"][0]
+    assert "\ud800" not in message and "\ufffd" in message and message.encode("utf-8")
+
+
+def test_a_cached_reply_from_another_model_is_asked_again():
+    first = FakeNamer(GOOD, version="fake 1")
+    _, entry = run_stage(doc(), first, NamesSettings(), key="k", cached=None, budget=Budget(None))
+    second = FakeNamer(reply(parties=["Gamma plc"]), version="fake 2")
+    names, again = run_stage(doc(), second, NamesSettings(), key="k", cached=entry, budget=Budget(None))
+    assert len(second.calls) == 1 and again is not None and again.model.endswith("fake 2")
+
+
+@pytest.mark.parametrize("kwargs", [{"seconds": True}, {"budget_seconds": False}])
+def test_names_settings_reject_a_bool(kwargs):
+    with pytest.raises(ValueError):
+        NamesSettings(**kwargs)

@@ -71,7 +71,8 @@ class NameReader(Protocol):
 def reader_identity(reader: NameReader) -> list[str]:
     """`[name, version]`, or `[name, "unknown"]` when the reader cannot say its version (as
     `folder._identity` does for engines). Named so as not to clash with `_run`'s local `identity`."""
-    name = _clean(getattr(reader, "name", "?"))
+    name = getattr(reader, "name", "?")
+    name = _clean(name) if isinstance(name, str) else "?"
     try:
         version = reader.version()
     except Exception:  # a reader that cannot say what it is changes nothing but is not trusted
@@ -262,7 +263,8 @@ def run_stage(
             )
         return names
 
-    hit = cached is not None and cached.key == key and cached.input_sha256 == digest
+    # the key already names the model; comparing it again keeps a key reused for another reader from a hit
+    hit = cached is not None and cached.key == key and cached.input_sha256 == digest and cached.model == model
     limit = float(settings.seconds)
     if not found:  # nothing to read: no call, and the answer is empty
         if cached is not None and hit and cached.reply is None and cached.failure is None:
@@ -298,7 +300,7 @@ def run_stage(
         return build(None, [_timeout_flag(settings.seconds)]), entry
     except Exception as error:  # a broken reader must not stop the run; it is asked again next time
         budget.spend(time.monotonic() - start)
-        message = f"The model failed and no names were taken ({type(error).__name__}: {error})."
+        message = _clean(f"The model failed and no names were taken ({type(error).__name__}: {error}).")
         return build(None, [*earlier, _flag("names.failed", message)]), kept
     elapsed = float(time.monotonic() - start)
     budget.spend(elapsed)
