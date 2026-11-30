@@ -2,9 +2,9 @@
 
 Run from the repository root, with the semantic extra installed:
 
-    python references/names/bakeoff.py --models DIR [--pins qwen3-1.7b,qwen3-0.6b] [--limit N] [--out FILE]
+    python references/names/bakeoff.py --models DIR [--pins qwen3-1.7b] [--limit N] [--out FILE]
 
-`DIR` holds one folder per pin key (`DIR/qwen3-1.7b`, `DIR/qwen3-0.6b`) with that pin's files, as
+`DIR` holds one folder per pin key (`DIR/qwen3-1.7b`) with that pin's files, as
 `--semantic-download` fetches them; the pins' checksums are checked before anything is loaded. Each
 candidate runs in a child process of its own, offline (`HF_HUB_OFFLINE=1`), so that its peak resident memory
 is its own. The child runs `nameeval.run_names` on `tuning/` against `tuning.labels.jsonl`, with a limit of

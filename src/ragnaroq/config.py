@@ -72,8 +72,9 @@ class NamesSettings:
     so it is left out of the reading key and of `Config.sha256()`: a file is not read again because of it."""
 
     # The time one document may take the model. A timeout is cached with the limit it was asked under, and
-    # asked again when a later run allows more. Task 15 replaces this value with the measured one.
-    seconds: float = 60.0
+    # asked again when a later run allows more. Three times the 95th percentile of the chosen model's time per
+    # document on the names tuning set (10.33 s), rounded up, and at least 30 (Task 15 Step 4).
+    seconds: float = 31.0
     # Wall-clock limit for the whole stage in one run; documents not reached are skipped and flagged.
     budget_seconds: float | None = None
 

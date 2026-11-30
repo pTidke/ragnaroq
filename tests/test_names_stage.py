@@ -254,7 +254,7 @@ def test_a_document_with_no_place_is_not_sent():
     reader = FakeNamer(GOOD)
     names, cached = run(empty, reader)
     assert reader.calls == []
-    assert cached == Cached("k1", "fake fake 1", hashlib.sha256(b"").hexdigest(), None, None, 60.0, 0.0)
+    assert cached == Cached("k1", "fake fake 1", hashlib.sha256(b"").hexdigest(), None, None, 31.0, 0.0)
     assert names.issuers == names.parties == names.proposed == [] and names.flags == []
     # a second run is a hit, still without a call
     again, kept = run(empty, reader, cached=cached)
@@ -324,7 +324,7 @@ def test_names_settings_are_not_in_the_reading_key_or_the_config_hash():
 
 
 def test_the_names_settings_defaults():
-    assert NamesSettings() == NamesSettings(seconds=60.0, budget_seconds=None)
+    assert NamesSettings() == NamesSettings(seconds=31.0, budget_seconds=None)
     assert Config().names == NamesSettings()
     with pytest.raises(FrozenInstanceError):
         NamesSettings().seconds = 1  # frozen

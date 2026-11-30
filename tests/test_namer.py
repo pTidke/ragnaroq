@@ -57,9 +57,10 @@ TEMPLATE_WITH_THINKING = (
 
 
 def test_the_pins_name_a_revision_and_every_file_by_its_checksum():
-    assert set(CANDIDATES) == {"qwen3-1.7b", "qwen3-0.6b"} and DEFAULT == "qwen3-1.7b"  # R19: no smollm3-3b
-    repos = {"qwen3-1.7b": "Qwen/Qwen3-1.7B", "qwen3-0.6b": "Qwen/Qwen3-0.6B"}
-    dtypes = {"qwen3-1.7b": "bfloat16", "qwen3-0.6b": "float32"}
+    # R19: no smollm3-3b; Task 15 Step 4: the bake-off's winner is the only pin kept
+    assert set(CANDIDATES) == {"qwen3-1.7b"} and DEFAULT == "qwen3-1.7b"
+    repos = {"qwen3-1.7b": "Qwen/Qwen3-1.7B"}
+    dtypes = {"qwen3-1.7b": "bfloat16"}
     for key, pin in CANDIDATES.items():
         assert (pin.repo, pin.dtype) == (repos[key], dtypes[key])
         assert re.fullmatch(r"[0-9a-f]{40}", pin.revision)
