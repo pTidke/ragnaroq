@@ -27,6 +27,8 @@ from ragnaroq.semantic.names import (
     MIN_NAME_CHARS,
     Reply,
     _left_edge,
+    _listed,
+    _runs_on,
     name_document,
     parse_reply,
 )
@@ -1189,3 +1191,342 @@ def test_a_cue_cut_by_the_window_is_not_a_cue():
 def test_on_behalf_of_must_start_a_word_to_be_a_cue():
     text = "Issued by Zed Inc, hereon behalf of Acme Ltd."
     assert named(text, Reply(("Acme Ltd",), ())).issuers == []
+
+
+# --- Task 6, fix wave 3 (R18) -----------------------------------------------------------------------------------
+
+
+def nothing(names):
+    return names.issuers == [] and names.parties == [] and names.proposed == [] and names.flags == []
+
+
+@pytest.mark.parametrize(
+    "quoted", ['"Acme Ltd",', '"Acme Ltd,"', "“Acme Ltd”;", "'Acme Ltd';,", ' "Acme Ltd" ,: ']
+)
+def test_the_cleaning_loop_strips_punctuation_and_a_matching_quote_pair_until_nothing_changes(
+    quoted,
+):  # R18(a)
+    text = "This Agreement is made between Acme Ltd and Beta Corp."
+    assert party_pairs(named(text, Reply((), (quoted,)))) == [("Acme Ltd", "party.between")]
+
+
+def test_a_quote_is_stripped_only_as_a_matching_pair():  # R18(a)
+    text = "This Agreement is made between Acme Ltd and Beta Corp."
+    for lone in ('"Acme Ltd', "“Acme Ltd", "‘Acme Ltd”"):
+        assert named(text, Reply((), (lone,))).parties == [], lone
+
+
+def test_the_role_term_lookup_runs_on_the_cleaned_name():  # R18(a)
+    text = 'This Agreement is made between Acme Ltd (the "Contractor") and Beta Corp.'
+    names = named(text, Reply((), ("and the Contractor",)))
+    assert names.parties == [] and names.flags == []
+    assert proposed(names) == ["Acme Ltd"]
+    assert names.proposed[0].reason == "named only by its role term"
+    assert names.proposed[0].role == "party"
+    names = named(text, Reply((), ('"the Contractor",',)))
+    assert proposed(names) == ["Acme Ltd"] and names.parties == []
+    names = named(text, Reply((), ("and the Contractor", "Acme Ltd")))
+    assert party_pairs(names) == [("Acme Ltd", "party.between")]
+
+
+@pytest.mark.parametrize("name", ["北京公司", "भारत सरकार"])
+def test_a_name_in_a_caseless_script_passes_the_first_letter_rule(name):  # R18(a)
+    text = f"This Agreement is made between {name} and Beta Corp."
+    assert party_pairs(named(text, Reply((), (name,)))) == [(name, "party.between")]
+    assert party_pairs(named(text, Reply((), (f'"{name}",',)))) == [(name, "party.between")]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Ltd Acme",
+        "From: Acme Holdings Ltd",
+        "Issued by Acme Holdings Ltd",
+        "Acme Ltd, a company incorporated in England",
+        "Acme Ltd and",
+        "Bank of",
+        "To Acme Holdings Ltd",
+        "By Acme Holdings Ltd",
+        "Name Acme Holdings Ltd",
+        "Title Acme Holdings Ltd",
+        "FOR AND ON BEHALF OF Acme Holdings Ltd",
+        "On behalf of Acme Holdings Ltd",
+        "Signed Acme Holdings Ltd",
+        "Prepared by Acme Holdings Ltd",
+        "Acme Holdings Ltd &",
+        "Acme Holdings: Beta Ltd",
+        "Seller delivers",
+        "Acme Holdings Ltd of",
+        "Acme Holdings Ltd de",
+        "ACME HOLDINGS LTD BY",
+    ],
+)
+def test_a_name_with_a_refused_shape_gives_nothing(name):  # R18(b)
+    for text in (
+        f"This Agreement is made between {name} and Beta Corp.",
+        f"{name}\n\nNotice 2026-1",
+        f"Notice\n\nIssued by {name} today.",
+    ):
+        assert nothing(named(text, Reply((name,), (name,)))), (name, text)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Shenzhen LOHAS Supply Chain Management Co., Ltd.",
+        "ESPACIO INFORMATION TECHNOLOGY, SA.",
+        "Bank of America",
+    ],
+)
+def test_a_real_name_ending_in_a_dotted_suffix_still_passes_the_shape_check(name):  # R18(b)
+    text = f"This Agreement is made between {name} and Delta Inc."
+    assert party_pairs(named(text, Reply((), (name,)))) == [(name, "party.between")]
+
+
+# --- R18(c): the right edge
+
+GLUED = [
+    "Acme-Beta Ltd",
+    "Acme/Beta Ltd",
+    "Acme.com Ltd",
+    "Acme_Beta Ltd",
+    "Acme (UK) Ltd",
+    "Acme’s Ltd",
+    "Acme's Ltd",
+]
+
+
+@pytest.mark.parametrize("full", GLUED)
+def test_a_name_is_not_backed_from_inside_a_longer_one(full):  # R18(c)
+    between = named(f"This Agreement is made between {full} and Delta Inc.", Reply((), ("Acme",)))
+    assert between.parties == [] and proposed(between) == ["Acme"], full
+    cued = named(f"Notice\n\nIssued by {full} today.", Reply(("Acme",), ()))
+    assert cued.issuers == [] and proposed(cued) == ["Acme"], full
+    head = named(f"{full}\n\nNotice 2026-1", Reply(("Acme",), ()))
+    assert head.issuers == [] and proposed(head) == ["Acme"], full
+
+
+@pytest.mark.parametrize("full", ['Acme Ltd (the "Seller")', "Acme Ltd.", "Acme Ltd, London", "Acme Ltd;"])
+def test_a_whole_name_before_closing_punctuation_is_kept_whole(full):  # R18(c)
+    between = named(f"This Agreement is made between {full} and Delta Inc.", Reply((), ("Acme Ltd",)))
+    assert party_pairs(between) == [("Acme Ltd", "party.between")], full
+    cued = named(f"Notice\n\nIssued by {full} today.", Reply(("Acme Ltd",), ()))
+    assert issuer_pairs(cued) == [("Acme Ltd", "issuer.issued-by")], full
+    if "(" not in full:  # a role definition makes the document a contract (R18 f)
+        head = named(f"{full}\n\nNotice 2026-1", Reply(("Acme Ltd",), ()))
+        assert issuer_pairs(head) == [("Acme Ltd", "issuer.letterhead")], full
+
+
+@pytest.mark.parametrize(
+    ("text", "runs"),
+    [
+        ("Acme Ltd", False),
+        ("Acme Ltd today", False),
+        ("Acme Ltd; x", False),
+        ("Acme Ltd: x", False),
+        ("Acme Ltd) x", False),
+        ("Acme Ltd] x", False),
+        ("Acme Ltd! x", False),
+        ("Acme Ltd? x", False),
+        ("Acme Ltd. x", False),
+        ("Acme Ltd.", False),
+        ('Acme Ltd" x', False),
+        ("Acme Ltd\u201d x", False),
+        ("Acme Ltd\u2019 x", False),
+        ("Acme Ltd' x", False),
+        ("Acme Ltd.com", True),
+        ("Acme Ltd.5", True),
+        ("Acme Ltd-Beta", True),
+        ("Acme Ltd/Beta", True),
+        ("Acme Ltd_Beta", True),
+        ("Acme Ltd's", True),
+        ("Acme Ltd\u2019s", True),
+        ("Acme Ltd(UK)", True),
+        ("Acme Ltd&Beta", True),
+        ("Acme Ltd\u2014x", True),
+        ("Acme (UK) Ltd", True),
+        ("Acme (UK) is", False),
+        ("Acme (UK)", False),
+        ("Acme (the Seller) Ltd", False),
+    ],
+)
+def test_the_right_edge_of_an_occurrence(text, runs):  # R18(c)
+    end = 8 if text.startswith("Acme Ltd") else 4
+    assert _runs_on(text, end) is runs, text
+
+
+def test_a_full_stop_closes_a_name_only_when_no_letter_or_digit_follows():  # R18(c)
+    assert party_pairs(named("between Acme Ltd.Beta and Delta Inc.", Reply((), ("Acme Ltd",)))) == []
+    assert party_pairs(named("between Acme Ltd.5 and Delta Inc.", Reply((), ("Acme Ltd",)))) == []
+    text = "This Agreement is made between Acme Ltd. and Delta Inc."
+    assert party_pairs(named(text, Reply((), ("Acme Ltd",)))) == [("Acme Ltd", "party.between")]
+
+
+# --- R18(d): role words
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Parties",
+        "Both Parties",
+        "Companies",
+        "Agencies",
+        "Subsidiaries",
+        "Seller's",
+        "Seller’s",
+        "Seller/Buyer",
+        "Landlord/Tenant",
+        "Co-Owner",
+        "Authorities",
+        "Secretaries",
+        "The Beneficiaries",
+        "Licensees",
+        "Seller-Buyer",
+        "Sellers/Buyers",
+    ],
+)
+def test_a_plural_possessive_or_joined_role_word_is_dropped(name):  # R18(d)
+    text = f"This Agreement is made between {name} and Beta Corp."
+    assert nothing(named(text, Reply((name,), (name,)))), name
+
+
+@pytest.mark.parametrize(
+    "name", ["Acme Parties Ltd", "Party City Holdings Inc.", "Acme Agencies Ltd", "Co-Op Holdings Ltd"]
+)
+def test_a_name_holding_a_role_looking_word_is_not_a_role_word(name):  # R18(d)
+    text = f"This Agreement is made between {name} and Beta Corp."
+    assert party_pairs(named(text, Reply((), (name,)))) == [(name, "party.between")]
+
+
+# --- R18(e): a signatory is never a party
+
+SIGNING = (
+    "This Agreement is made between Acme Ltd and Delta Inc.\n\n"
+    + FILL
+    + "\n\nIN WITNESS WHEREOF the parties have signed.\n\nJane Roe\n\nName: Jane Roe\n\nTitle: Director\n\nBeta Corp"
+)
+
+
+def test_a_signatory_from_the_line_above_name_is_not_a_party():  # R18(e)
+    names = named(SIGNING, Reply((), ("Jane Roe",)))
+    assert names.parties == [] and proposed(names) == ["Jane Roe"]
+    assert names.proposed[0].reason == "signs for a party"
+
+
+def test_a_signatory_is_not_a_party_even_where_between_backs_the_name():  # R18(e)
+    text = SIGNING.replace("between Acme Ltd and", "between Jane Roe and")
+    names = named(text, Reply((), ("Jane Roe", "Delta Inc")))
+    assert party_pairs(names) == [("Delta Inc", "party.between")]
+    assert names.proposed[0].reason == "signs for a party"
+
+
+def test_the_party_above_by_stays_backed_when_a_person_signs_below():  # R18(e)
+    text = "This Agreement is made between Delta Inc and Beta Corp.\n\nACME LTD\n\nBy: ____\n\nName: Jane Roe"
+    names = named(text, Reply((), ("ACME LTD", "Jane Roe")))
+    assert party_pairs(names) == [("ACME LTD", "party.signature")]
+    assert proposed(names) == ["Jane Roe"] and names.proposed[0].reason == "signs for a party"
+
+
+# --- R18(f): a party is not the issuer of its contract by its letterhead
+
+LETTER = "MASTER SERVICES AGREEMENT\n\nAcme Ltd\n\nand\n\nBeta Corp\n\nThis Agreement is made between Acme Ltd and Beta Corp."
+
+
+def test_a_party_is_not_the_issuer_of_its_contract_by_its_letterhead():  # R18(f)
+    names = named(LETTER, Reply(("Acme Ltd", "Beta Corp"), ("Acme Ltd", "Beta Corp")))
+    assert names.issuers == []
+    assert party_pairs(names) == [("Acme Ltd", "party.between"), ("Beta Corp", "party.between")]
+    assert [(p.role, p.text, p.reason) for p in names.proposed] == [
+        ("issuer", "Acme Ltd", "a party of this contract"),
+        ("issuer", "Beta Corp", "a party of this contract"),
+    ]
+
+
+def test_a_role_definitions_name_is_not_an_issuer_by_its_letterhead():  # R18(f)
+    text = 'Acme Ltd\n\nThis Agreement is made with Acme Ltd (the "Seller") and others.'
+    names = named(text, Reply(("Acme Ltd",), ()))
+    assert names.issuers == []
+    assert [(p.text, p.reason) for p in names.proposed] == [("Acme Ltd", "a party of this contract")]
+
+
+def test_a_letterhead_issuer_that_is_not_a_party_of_the_contract_stays_backed():  # R18(f)
+    text = "Gamma plc\n\nThis Agreement is made between Acme Ltd and Beta Corp."
+    names = named(text, Reply(("Gamma plc",), ("Acme Ltd",)))
+    assert issuer_pairs(names) == [("Gamma plc", "issuer.letterhead")]
+
+
+def test_a_letter_with_no_between_place_and_no_definition_backs_its_letterhead_issuer():  # R18(f)
+    text = "Acme Ltd\n\nDear Sir, we write about Beta Corp and your account."
+    names = named(text, Reply(("Acme Ltd",), ("Acme Ltd", "Beta Corp")))
+    assert issuer_pairs(names) == [("Acme Ltd", "issuer.letterhead")]
+    assert names.proposed != [] and "a party of this contract" not in [p.reason for p in names.proposed]
+
+
+# --- R18(g): test gaps
+
+CONTRACT = "This Agreement is made between Delta Inc and Gamma plc.\n\n"
+
+
+def test_an_issuing_cue_must_start_a_word_after_collapsing_whitespace():  # R18(g)
+    text = "Issued by Beta Ltd and reissued by Acme Ltd."
+    assert named(text, Reply(("Acme Ltd",), ())).issuers == []
+    text = "Prepared by Beta Ltd, issued  by Acme Ltd."
+    assert issuer_pairs(named(text, Reply(("Acme Ltd",), ()))) == [("Acme Ltd", "issuer.issued-by")]
+    text = "Prepared by Beta Ltd, issued\nby Acme Ltd."
+    assert issuer_pairs(named(text, Reply(("Acme Ltd",), ()))) == [("Acme Ltd", "issuer.issued-by")]
+
+
+@pytest.mark.parametrize("cue", ["For, and on behalf of", "For and, on behalf of"])
+def test_a_party_signature_takes_for_comma_and_on_behalf_of(cue):  # R18(g)
+    text = f"{CONTRACT}{cue} Beta Corp\n\nBy: ____"
+    assert party_pairs(named(text, Reply((), ("Beta Corp",)))) == [("Beta Corp", "party.signature")], cue
+
+
+@pytest.mark.parametrize(
+    "cue", ["For and on behalf of", "For, and on behalf of", "For & on behalf of", "For\nand on behalf of"]
+)
+def test_the_for_and_prefix_backs_an_issuer_signature(cue):  # R18(g)
+    saturated = "\n\n".join(f"Report {i} was issued by Zed {i} Inc." for i in range(3))
+    body = " ".join(["word"] * 40) + " end."
+    text = f"{saturated}\n\n{body}\n\nSincerely\n\n{cue} Alder Brook Foundation"
+    assert issuer_pairs(named(text, Reply(("Alder Brook Foundation",), ()))) == [
+        ("Alder Brook Foundation", "issuer.signature")
+    ], cue
+
+
+def test_a_role_word_with_a_trailing_full_stop_is_dropped_in_every_word():  # R18(g)
+    for name in ("Party A.", "Party B.", "First Party."):
+        text = f"This Agreement is made between {name} and Beta Corp."
+        assert nothing(named(text, Reply((name,), (name,)))), name
+
+
+def test_a_name_may_start_with_a_digit():  # R18(a)
+    text = "This Agreement is made between 7 Eleven Inc and Beta Corp."
+    assert party_pairs(named(text, Reply((), ("7 Eleven Inc",)))) == [("7 Eleven Inc", "party.between")]
+
+
+def test_a_name_after_by_outside_the_signature_place_does_not_make_a_signatory_party():  # R18(e)
+    text = f"Terms By: Acme Ltd, between Acme Ltd and Beta Corp.\n\n{FILL}"
+    assert party_pairs(named(text, Reply((), ("Acme Ltd",)))) == [("Acme Ltd", "party.between")]
+
+
+@pytest.mark.parametrize(
+    ("word", "listed"),
+    [
+        ("seller", True),
+        ("sellers", True),
+        ("companies", True),
+        ("seller's", True),
+        ("seller\u2019s", True),
+        ("co-owner", True),
+        ("seller/buyer", True),
+        ("ltd-inc", False),  # a legal suffix is a role part only beside a role word
+        ("acme-beta", False),
+        ("seller-", False),
+        ("-seller", False),
+        ("seller-acme", False),
+    ],
+)
+def test_a_joined_word_is_a_role_word_when_every_part_is_a_role_part(word, listed):  # R18(d)
+    assert _listed(word) is listed

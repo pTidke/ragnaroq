@@ -18,9 +18,13 @@ from .model import Alias, Name, PlaceRecord, Proposal, Role
 from .overrides import RoleValues
 from .paragraphs import locate, paragraphs
 from .places import (
+    _CLOSERS,
+    CAPS_STOPS,
     ISSUING_CUES,
     LINKS,
     PARTICLES,
+    STOP_WORDS,
+    SUFFIXES,
     Passage,
     Place,
     RoleDefinition,
@@ -65,7 +69,16 @@ ROLE_QUALIFIERS = frozenset(
     indemnified relevant each either both""".split()
 )
 _ARTICLES = frozenset({"the", "a", "an"})
-_QUOTE_MARKS = "\"'\u201c\u201d\u2018\u2019"
+_QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}  # opening mark -> closing mark
+_CLOSING_QUOTES = "\"\u201d\u2019'"
+_BRACKETED_WORD = re.compile(r"\s*\([^()\s]+\)\s+(\S+)")  # "(UK) Ltd"
+# a name that starts with an issuing or signature cue is not a name (R18 b)
+_CUE_START = re.compile(
+    r"(?:(?:issued|published|prepared) by|by order of|(?:for,? (?:and|&),? )?on behalf of"
+    r"|signed|from|to|by|name|title)(?![^\W_])",
+    re.IGNORECASE,
+)
+_COMMA_LOWER = re.compile(r",\s*([^\W\d_])")
 _SENTENCE_KINDS = frozenset({"issued-by", "between", "definition"})
 _WINDOW = 200  # how far back a cue is looked for
 # "on behalf of" in any spelling (the text is whitespace-collapsed and case-folded first)
@@ -206,18 +219,30 @@ def _issued_by(text: str, start: int, behalf: bool) -> bool:
 
 
 def _runs_on(text: str, end: int) -> bool:
-    """True when the name ending at `text[end]` goes on into a longer one: "," and a legal suffix, or a next
-    word that the name scan would take (`places.word_kind`; a comma on that word is ignored, as the scan
-    ignores one on the last word of a name)."""
+    """True when the name ending at `text[end]` goes on into a longer one: "," and a legal suffix, a next word
+    that the name scan would take (`places.word_kind`; a comma on that word is ignored, as the scan ignores
+    one on the last word of a name), a bracketed word and a legal suffix ("Acme (UK) Ltd"), or any character
+    that is not an edge: only the end, whitespace, `, ; : . ) ] ! ?` and a closing quote end a name, and a
+    "." only when no letter or digit follows ("Acme.com"; an apostrophe before a letter is not a quote)."""
     if end >= len(text):
         return False
-    if text[end] == ",":
+    char = text[end]
+    if char == ",":
         match = _NEXT_WORD.match(text, end + 1)
         return match is not None and _suffix(match.group(1))
-    if not text[end].isspace():
+    if char.isspace():
+        bracketed = _BRACKETED_WORD.match(text, end)
+        if bracketed is not None and _suffix(bracketed.group(1)):
+            return True  # "Acme (UK) Ltd"
+        match = _NEXT_WORD.match(text, end)
+        return match is not None and word_kind(match.group(1).rstrip(",")) != "stop"
+    if char in ";:)]!?":
         return False
-    match = _NEXT_WORD.match(text, end)
-    return match is not None and word_kind(match.group(1).rstrip(",")) != "stop"
+    if char == ".":
+        return end + 1 < len(text) and text[end + 1].isalnum()  # "Acme.com"
+    if char in _CLOSING_QUOTES:
+        return char in "'\u2019" and end + 1 < len(text) and text[end + 1].isalnum()  # "Acme's"
+    return True  # a hyphen, slash, underscore, bracket or any other glue
 
 
 def _left_edge(text: str, start: int) -> bool:
@@ -370,7 +395,7 @@ class _Context:
             if only in given:
                 return ("replace", only)
             return ("propose", *matches[0])
-        if key in self.terms or _role_shaped(name) or _role_name(name):
+        if key in self.terms or _role_shaped(name):
             return ("drop",)
         return ("keep",)
 
@@ -394,7 +419,9 @@ class _Context:
         found.sort(key=lambda o: o.rank)
         return found
 
-    def backers(self, role: Role, occurrence: _Occurrence) -> list[str]:
+    def backers(self, role: Role, occurrence: _Occurrence, letterhead: bool = True) -> list[str]:
+        """The rules of `role` that back this occurrence, in `BACKING` order; `letterhead` False leaves out
+        issuer.letterhead (a party of the contract is not its issuer by letterhead, R18 f)."""
         info, s, e = occurrence.info, occurrence.start, occurrence.end
         text = info.passage.text
         found = []
@@ -402,7 +429,7 @@ class _Context:
         signing = "signature" in info.kinds
         sentence = not info.kinds.isdisjoint(_SENTENCE_KINDS)  # a sentence passage, not one line of a place
         if role == "issuer":
-            if whole and "opening" in info.kinds and _letterhead(text, s, e):
+            if letterhead and whole and "opening" in info.kinds and _letterhead(text, s, e):
                 found.append("issuer.letterhead")
             if whole and sentence and _issued_by(text, s, not self.contract):
                 found.append("issuer.issued-by")
@@ -422,9 +449,31 @@ class _Context:
         return found
 
 
+def _plain_listed(word: str) -> bool:
+    """A listed role word or its plural in "s", "es" or "ies" ("agencies" for "agency"; case-folded)."""
+    return (
+        word in ROLE_WORDS
+        or (word.endswith("ies") and word[:-3] + "y" in ROLE_WORDS)
+        or (word.endswith("es") and word[:-2] in ROLE_WORDS)  # no listed word needs it yet (R18 d)
+        or (word.endswith("s") and word[:-1] in ROLE_WORDS)
+    )
+
+
 def _listed(word: str) -> bool:
-    """A listed role word, alone or with a final "s" (`word` is case-folded)."""
-    return word in ROLE_WORDS or (word.endswith("s") and word[:-1] in ROLE_WORDS)
+    """A listed role word (`word` is case-folded): with a plural, without a possessive "'s", or a word joined
+    by "/" or "-" whose every part is a listed role word or a legal suffix ("Seller/Buyer", "Co-Owner"), at
+    least one being a role word."""
+    for mark in ("'s", "\u2019s"):
+        if word.endswith(mark):
+            word = word[: -len(mark)]
+    if _plain_listed(word):
+        return True
+    parts = [p for p in re.split(r"[/-]", word) if p]
+    if len(parts) < 2 or len(parts) != len(re.split(r"[/-]", word)):
+        return False
+    return all(_plain_listed(p) or p.rstrip(".") in SUFFIXES for p in parts) and any(
+        _plain_listed(p) for p in parts
+    )
 
 
 def _role_part(word: str) -> bool:
@@ -442,19 +491,45 @@ def _role_name(name: str) -> bool:
     return bool(words) and all(_role_part(w) for w in words)
 
 
+def _capital(char: str) -> bool:
+    """A capital: a letter that is not lower case (so a caseless script passes) or a digit."""
+    return char.isdigit() or (char.isalpha() and not char.islower())
+
+
+def _stop_word(bare: str) -> bool:
+    """A clean stop of the name scan (`places.word_kind`), apart from the case test: "and", "BY", a word that
+    ends in a closer, or one with no letter."""
+    return (
+        bare.lower() in STOP_WORDS
+        or bare in CAPS_STOPS
+        or bare[-1] in _CLOSERS
+        or not any(c.isalpha() for c in bare)
+    )
+
+
 def _name_shaped(name: str) -> bool:
-    """Starts with a capital letter or a digit and holds a word that starts with a capital letter and is not a
-    link, particle, legal suffix, clean stop or role word."""
-    if not name or not (name[0].isupper() or name[0].isdigit()):
+    """Starts with a capital (`_capital`) and holds a capitalised word that is not a link, legal suffix, clean
+    stop or role word; and is none of: a name whose first word is a legal suffix, one that holds ":", one that
+    starts with an issuing or signature cue, one with a comma before a lower-case word ("Acme Ltd, a company
+    ..."), or one that ends in a link, a particle, "&" or a clean stop (R18 b)."""
+    words = name.split()
+    if not words or not _capital(name[0]) or _suffix(words[0]):
         return False
-    for word in name.split():
+    if ":" in name or _CUE_START.match(name):
+        return False
+    if any(m.group(1).islower() for m in _COMMA_LOWER.finditer(name)):
+        return False
+    last = words[-1]
+    if last.lower() in LINKS or last in PARTICLES or _stop_word(last):  # "&" has no letter: a stop
+        return False
+    for word in words:
         bare = word.rstrip(",")
+        # the capital test is not redundant: it keeps "&" and "(UK)" from counting as name words
         if (
-            bare[:1].isupper()
+            _capital(bare[:1])
             and bare.lower() not in LINKS
-            and bare not in PARTICLES
             and not _suffix(bare)
-            and word_kind(bare) != "stop"
+            and not _stop_word(bare)
             and not _listed(bare.rstrip(".,;:").casefold())
         ):
             return True
@@ -462,8 +537,28 @@ def _name_shaped(name: str) -> bool:
 
 
 def _clean(name: str) -> str:
-    """Surrounding quotes, then trailing ",", ":" and ";", with whitespace collapsed (R17 a)."""
-    return _collapse(_collapse(name).strip(_QUOTE_MARKS).rstrip(",:; ")).strip()
+    """Repeat until nothing changes: strip trailing ",", ":" and ";", then one matching pair of surrounding
+    quotes, straight or curly (R18 a). Whitespace is collapsed."""
+    text = _collapse(name)
+    while True:
+        before = text
+        text = text.rstrip(",:; ")
+        if len(text) >= 2 and _QUOTE_PAIRS.get(text[0]) == text[-1]:
+            text = text[1:-1].strip()
+        if text == before:
+            return text
+
+
+def _role_head(name: str) -> str:
+    """The cleaned name as the role-term lookup sees it: the leading lower-case words are dropped, but a last
+    "the" among them stays ("and the Contractor" gives "the Contractor", so R15 a's shapes still apply)."""
+    words = name.split()
+    k = 0
+    while k < len(words) and words[k][0].islower():
+        k += 1
+    if k and words[k - 1].lower() == "the":
+        k -= 1
+    return " ".join(words[k:])
 
 
 def _lead(name: str) -> str:
@@ -521,6 +616,12 @@ def name_document(
     context = _Context(document, found)
     reply = reply or Reply((), ())
     given = {_lead(_clean(name)) for name in (*reply.issuer, *reply.parties)}
+    # the names of the contract's parties: the reply's parties and the role definitions' names (R18 f)
+    contract_names: set[str] = {_collapse(d.name) for d, _ in context.definitions}
+    for raw in reply.parties:
+        decision = context.role_term(_role_head(_clean(raw)), given)
+        if decision[0] == "keep":  # a replaced role term names a definition's name, which is already in
+            contract_names.add(_collapse(_lead(_clean(raw))))
     names: dict[Role, list[Name]] = {"issuer": [], "party": []}
     proposed: list[Proposal] = []
     unquoted = 0
@@ -534,9 +635,9 @@ def name_document(
         seen: set[str] = set()
         for raw in values:
             name = _clean(raw)
-            if not name:
+            if not _lead(name):
                 continue
-            decision = context.role_term(name, given)
+            decision = context.role_term(_role_head(name), given)
             if decision[0] == "drop":
                 continue
             if decision[0] == "propose":
@@ -546,12 +647,10 @@ def name_document(
                 if lines:
                     propose(role, definition.name, lines, "named only by its role term")
                 continue
-            if decision[0] == "replace":
-                name = decision[1]
-            name = _lead(name)
+            name = decision[1] if decision[0] == "replace" else _lead(name)
             if not _name_shaped(name) or _role_name(name):
                 continue
-            if not MIN_NAME_CHARS <= len(name) <= MAX_NAME_CHARS or name.replace(" ", "").isdigit():
+            if not MIN_NAME_CHARS <= len(name) <= MAX_NAME_CHARS:
                 continue
             if name in seen:
                 continue
@@ -560,7 +659,22 @@ def name_document(
             if not occurrences:
                 unquoted += 1
                 continue
-            backed = [(o, b) for o in occurrences for b in context.backers(role, o)[:1]]
+            if role == "party":
+                signatories = [
+                    o
+                    for o in occurrences
+                    if "signature" in o.info.kinds and _signatory(o.info.passage.text, o.start)
+                ]
+                if signatories:  # a signatory is never a party, whatever else would back the name (R18 e)
+                    occurrence = _first(signatories)
+                    propose(role, occurrence.text, occurrence.lines, "signs for a party")
+                    continue
+            issuer_of_party = role == "issuer" and _collapse(name) in contract_names and context.contract
+            backed = [
+                (o, b)
+                for o in occurrences
+                for b in context.backers(role, o, letterhead=not issuer_of_party)[:1]
+            ]
             if backed:
                 chosen = next(((o, b) for o, b in backed if o.accepted), backed[0])
                 occurrence, backer = chosen
@@ -577,7 +691,13 @@ def name_document(
                     propose(role, occurrence.text, occurrence.lines, f"line {status}")
                 continue
             signing = [o for o in occurrences if _signatory(o.info.passage.text, o.start)]
-            if role == "party" and signing:
+            heads = [
+                o for o in occurrences if issuer_of_party and "issuer.letterhead" in context.backers(role, o)
+            ]
+            if heads:  # a party of the contract is not its issuer by its letterhead (R18 f)
+                occurrence = _first(heads)
+                reason = "a party of this contract"
+            elif role == "party" and signing:
                 occurrence = _first(signing)
                 reason = "signs for a party"
             else:
