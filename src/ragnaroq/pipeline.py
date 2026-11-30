@@ -3,7 +3,9 @@
 import hashlib
 import importlib.metadata
 import io
+import os
 import platform
+import tempfile
 import unicodedata
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -19,6 +21,7 @@ from .isolation import BudgetExceeded, PageReader
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
 from .ocr import LineReader, OcrEngine, OcrLine, available
 from .semantic.overrides import Override
+from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identity, run_stage
 
 
 class ConversionError(Exception):
@@ -337,3 +340,73 @@ def write(
     files["chunks"].write_text(to_jsonl(chunks), encoding="utf8")
     files["metadata"].write_text(meta.model_dump_json(indent=2), encoding="utf8")
     return files
+
+
+NAMES_CACHE_LIMIT = 1 << 26  # a names.json larger than this is not one (folder.NAMES_LIMIT)
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    """Write `data` to `path` through a temporary file in the same folder, so a reader sees the old file or
+    the new one and an interruption leaves no half-written file."""
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def _write_if_changed(path: Path, data: bytes) -> None:
+    try:
+        if path.read_bytes() == data:
+            return
+    except OSError:
+        pass
+    _replace_file(path, data)
+
+
+def name_outputs(out: Path, document: Document, namer: NameReader, config: Config) -> None:
+    """Name one converted document and label its chunks: the names stage of `convert --semantic`.
+
+    It runs after `write`, from the stored `document` and the files in `out` only: the source file is not
+    read again and no OCR runs. The model's reply is kept in `out/names.json` under the key of the file, how
+    it was read and the reader, so a second run with the same reader asks nothing. The names are put in
+    `out/metadata.json` (`[confirm]` and `[reject]` do not apply to one file), grouped as the one document's
+    own names, and set on every chunk of `out/chunks.jsonl`. A file is written only when its bytes change;
+    `document.json`, `document.md` and the chunks' text and ids never change."""
+    from .export.chunks import relabel_jsonl
+    from .semantic.groups import group
+    from .semantic.model import DocumentMetadata
+
+    out = Path(out)
+    key = names_key(document.source.sha256, config.reading_sha256(), reader_identity(namer))
+    cached = None
+    try:
+        if (out / "names.json").stat().st_size <= NAMES_CACHE_LIMIT:
+            cached = Cached.from_json((out / "names.json").read_bytes())
+    except OSError:  # none there, or not a file: nothing is cached
+        pass
+    names, written = run_stage(
+        document, namer, config.names, key=key, cached=cached, budget=Budget(config.names.budget_seconds)
+    )
+    if written is not None and written != cached:
+        _replace_file(out / "names.json", written.to_json())
+    meta = DocumentMetadata.model_validate_json((out / "metadata.json").read_text(encoding="utf8"))
+    kept = [flag for flag in meta.flags if not flag.rule.startswith("names.")]
+    meta = meta.model_copy(
+        update={
+            "issuers": names.issuers,
+            "parties": names.parties,
+            "proposed": names.proposed,
+            "aliases": names.aliases,
+            "places": names.places,
+            "flags": [*kept, *names.flags],
+        }
+    )
+    _write_if_changed(out / "metadata.json", meta.model_dump_json(indent=2).encode("utf8"))
+    issuer, parties = group([meta], {}).labels(meta)
+    chunks = (out / "chunks.jsonl").read_bytes().decode("utf8")
+    relabelled, _ = relabel_jsonl(chunks, issuer, parties)
+    _write_if_changed(out / "chunks.jsonl", relabelled.encode("utf8"))
