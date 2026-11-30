@@ -185,6 +185,82 @@ The replies that changed with the prompt (the others in the first table are unch
 
 No candidate reaches zero wrong values with coverage of at least 0.5 for both roles. After round 1, qwen3-1.7b has 6 wrong values (3 issuer, 3 parties) with coverage 30.4% (issuer) and 66.7% (parties); qwen3-0.6b has 1 wrong value (parties) with coverage 21.7% and 48.9%. With round 1's rules and the earlier prompt, the run with the fewest wrong values, neither reaches it either: qwen3-1.7b has 2 wrong values (both parties) at 30.4% and 66.7%, and qwen3-0.6b 1 wrong value at 21.7% and 53.3%. In every run the issuer coverage of both candidates is below 0.5, while the rules allow 56.5% (oracle). Under the plan's Step 3.3, Task 15 stops here and the numbers go to the owner.
 
+### Round 2 (ruling R26)
+
+#### The gate the owner set
+
+After round 1 the owner changed the gate (R26 a; the spec's section 9 and the plan's Task 15 Step 3 and Task 16 Step 2 say so): zero wrong values on chunks for issuer and for parties, and coverage of at least 0.5 for parties. Issuer coverage is reported with no floor: most issuers of the tuning set are named only where these rules do not look (a Federal Register notice's `AGENCY:` field, or the subject of a sentence such as "the IRS published"). The winner, among candidates within 6 GiB of peak resident memory that have zero wrong values and parties coverage of at least 0.5, is the one with the highest parties coverage, then the higher issuer coverage, then the lower median seconds.
+
+#### The changes
+
+Each rule of (c) was made test first in `tests/test_names.py` (section "Task 15, tuning round 2 (R26)"), with the tuning set's own passages (the two-column signature pages of `real/cuad-distributor-11.pdf` and `real/cuad-outsourcing-11.pdf`, the between clause of `real/cuad-development-11.pdf`, the "issued by" sentence of `real/cuad-outsourcing-11.pdf`, the opening lines of `real/irs-a-24-05.pdf`) and small invented ones. Each test of what a rule refuses failed before the rule existed, and fails again when that rule alone is taken out (checked by mutation); the tests of what each rule keeps passed before and pass after. The rules digest is pinned again; `NAMES_VERSION` stays "1" (R3).
+
+- **(b) The revert.** Round 1's prompt (R25 a) made both models worse, and the `AGENCY:` field (R25 c) gained no issuer for either model; in the over-reaching measures it let through agency names cut at "and" or "or" and copies of the field with its parent body. Both are reverted: `namer.PROMPT` is again its text at c3915fe, and `places.FIELD_CUES`, `places.line_start`, `places.field_cues`, `names._after_field` and their tests are gone. The document-type words (R25 b) stay. The model input is again byte for byte the one before round 1, for all 48 documents, and the prompt is the same, so the replies are those of the bake-off before tuning.
+- **(c)(i) Two signature blocks side by side** (`names._side_by_side`, `names._NAME_CUE`). When the cue line directly below a signature line holds two or more "By:" or "Name:" cues, each starting a word, in any case and with whitespace collapsed ("By: By: /s/ Marcelo Hirsch", "Name: Dr B.E.N. Ollivier Name: Carlos Lafitte Pradal", and also "By: ... Name: ..."), the line above is two blocks read as one: party.signature backs nothing from it, neither the whole line nor a "For and on behalf of" name. Reason: the glued line `PRODUTOS DESCANSOURCE LATIN AMERICA, INC.` (round 1's cause 2) and the glued `SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A.`, both above such a cue line. Cost: a right name above two blocks, such as `XPLORE TECHNOLOGIES CORPORATION OF AMERICA` above `By: /s/ Alex Castaneda By: /s/ Victor Perez` in the same contract.
+- **(c)(ii) Trade-name and former-name markers** (`names.TRADE_MARKERS`, `names._trade_marked`). A cleaned reply name whose first word, case-folded and without a trailing ",", ":", ";" or full stop, is one of dba, d/b/a, d.b.a., oba, fka, f/k/a, aka, a/k/a, t/a is dropped, as no value and no proposal. As for the document-type words, the check runs on the name after its leading lower-case words are removed (R17 a), so a lower-case "dba" is cleaned off like any leading lower-case word and what follows it stands alone. Reason: `OBA Seattle Software Developers`, round 1's cause 3, the one wrong value both models gave.
+- **(c)(iii) Two names run together** (`names._run_together`). A cleaned reply name in which a legal suffix written with a capital is followed by a word that starts with a capital and is not a legal suffix, a link or a particle (links and particles in any case, so "CORPORATION OF AMERICA" and "S.A. DE C.V." stay one name) is dropped. Reason: `SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A.`, which the 1.7b model gave as an issuer under the earlier prompt and as a party under round 1's. Cost: a name in which a suffix is followed by a capitalised word ("Acme AG London Branch").
+- **(c)(iv) Issuing cues outside contracts only.** Every issuing cue ("issued by", "published by", "prepared by", "by order of", and "on behalf of" in any spelling) backs an issuer only in a document with no between place and no role definition; R17 (c) limited only "on behalf of". Reason: `The invoices will be issued by EIT at the start of each term.` backed EIT, a party, as the issuer of its contract. Cost: a contract one of whose parties issues it by such a sentence, and any other document with a sentence that says "between ... and ..." (a notice that says "open between nine and three" has a between place and counts as a contract). `test_an_issuer_is_backed_in_a_notice_only_when_it_has_no_between_place` records that cost.
+- **(c)(v) A letterhead line that ends mid-sentence** (`names._letterhead`). issuer.letterhead refuses a line whose last word is an all-letter word that starts in lower case and is not a legal suffix, or that ends in ",". Reason: `The Government of the United States provided a diplomatic notification, dated`, the first physical line of a sentence, backed as a letterhead (an R17 e residual). Cost: a letterhead line that ends in a lower-case word ("12 rue de la paix").
+
+#### Measured effect
+
+Oracle and greedy (as in round 1), covered entities of the labelled ones and wrong values, after each change in the order above; each column adds one change to the one before.
+
+| Measure, role | 5393ee9 (round 1) | After (b) | + (i) | + (ii) | + (iii) | + (iv) | + (v): round 2 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| oracle, issuer | 13/23 (56.5%), 0 wrong | 8/23 (34.8%), 0 wrong | 8/23, 0 wrong | 8/23, 0 wrong | 8/23, 0 wrong | 8/23, 0 wrong | 8/23 (34.8%), 0 wrong |
+| oracle, parties | 34/45 (75.6%), 0 wrong | 34/45, 0 wrong | 33/45 (73.3%), 0 wrong | 33/45, 0 wrong | 33/45, 0 wrong | 33/45, 0 wrong | 33/45 (73.3%), 0 wrong |
+| greedy, issuer | 12/23 (52.2%), 39 wrong | 8/23, 36 wrong | 8/23, 36 wrong | 8/23, 36 wrong | 8/23, 36 wrong | 6/23 (26.1%), 34 wrong | 6/23, 29 wrong |
+| greedy, parties | 27/45 (60.0%), 20 wrong | 27/45, 20 wrong | 26/45 (57.8%), 20 wrong | 26/45, 19 wrong | 26/45, 19 wrong | 26/45, 19 wrong | 26/45, 19 wrong |
+| greedy-iss, issuer | 12/23, 65 wrong | 8/23, 62 wrong | 8/23, 62 wrong | 8/23, 62 wrong | 8/23, 62 wrong | 8/23, 60 wrong | 8/23, 49 wrong |
+| fields-iss, issuer | 13/23, 99 wrong | 8/23, 92 wrong | 8/23, 92 wrong | 8/23, 92 wrong | 8/23, 92 wrong | 8/23, 90 wrong | 8/23, 78 wrong |
+
+- **(b)** loses the 5 agencies the `AGENCY:` field covered for the oracle (13/23 back to 8/23, round 1's "after (b)") and the wrong values it let through (39 to 36, 65 to 62, 99 to 92). No real model had copied an agency from that field.
+- **(i)** loses `XPLORE TECHNOLOGIES CORPORATION OF AMERICA` (oracle and greedy), its cost. The glued line it was made for is no greedy phrase (the greedy reader stops at the comma before "INC.").
+- **(ii)** removes `OBA Seattle Software Developers` (greedy, party.between).
+- **(iii)** changes no value of the oracle or greedy readers: none of the names it drops was backed.
+- **(iv)** removes `EIT` (`real/cuad-outsourcing-11.pdf`) and `Exchange` (`real/fr-2026-23088.html`, whose text has a between place) from every over-reaching reader. The greedy reader also loses Pennine Borough Council and Harbour Valley Water Authority: both notices say "between ... and ..." and so count as contracts, and the greedy reader gives every phrase as a party too, so R18 (f) refuses their letterhead and only "issued by" had backed them. The oracle keeps both by their letterhead.
+- **(v)** removes 5, 11 and 12 wrong letterhead values of the three over-reaching readers (the first words of sentences, such as "This", "Generally", "July", "The Government of the United States"). One more changes its rule but stays wrong in all three: `Dear Dr Hale` (`generated/letter-supplier.docx`), refused as a letterhead now, is still backed as issuer.signature, because that short letter's salutation is also one of its last lines.
+
+The real candidates, scored by the bake-off (`references/results/2026-11-30-names-bakeoff-round2.md`; its commit line reads "5393ee9 ... with changes not committed" because it ran on the working tree that round 2's commit then recorded). It ran alone on the machine, one candidate per process.
+
+| Candidate | Run | Wrong values (issuer, parties) | Covered issuers | Covered parties | Median, p95 seconds | Peak memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen3-1.7b | before tuning | 2, 2 | 7/23 (30.4%) | 30/45 (66.7%) | 4.24, 8.65 | 4.78 GiB |
+| qwen3-1.7b | round 1 | 3, 3 | 7/23 (30.4%) | 30/45 (66.7%) | 5.20, 9.82 | 4.55 GiB |
+| qwen3-1.7b | round 2 | 0, 0 | 7/23 (30.4%) | 29/45 (64.4%) | 4.92, 9.78 | 4.51 GiB |
+| qwen3-0.6b | before tuning | 9, 1 | 5/23 (21.7%) | 24/45 (53.3%) | 4.11, 6.68 | 5.19 GiB |
+| qwen3-0.6b | round 1 | 0, 1 | 5/23 (21.7%) | 22/45 (48.9%) | 4.54, 7.23 | 4.98 GiB |
+| qwen3-0.6b | round 2 | 0, 0 | 5/23 (21.7%) | 24/45 (53.3%) | 4.60, 7.41 | 4.98 GiB |
+
+The numbers of round 2 per candidate and role:
+
+| Candidate | Role | Right values | Wrong values | Covered entities | Coverage | Proposals right, wrong |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen3-1.7b | issuer | 7 | 0 | 7 of 23 | 30.4% | 1, 23 |
+| qwen3-1.7b | parties | 29 | 0 | 29 of 45 | 64.4% | 5, 7 |
+| qwen3-0.6b | issuer | 5 | 0 | 5 of 23 | 21.7% | 0, 6 |
+| qwen3-0.6b | parties | 24 | 0 | 24 of 45 | 53.3% | 4, 0 |
+
+Both candidates were asked about 46 documents, with no read failed or timed out; the names they gave that the text does not hold were 5 (1.7b) and 20 (0.6b), as before tuning. Seconds per document, maximum: 16.04 (1.7b) and 8.43 (0.6b). Wall time: 449 s and 306 s. The times change from run to run; the replies do not.
+
+What each change did to the real numbers. The model input and the prompt are those before tuning, so the replies are the bake-off's before tuning, and each difference from that run is a rule's. The recorded replies, replayed through the rules one change at a time, give the same values the bake-off scored.
+
+- **(b)** with R25 (b): the 2 titles of the 1.7b model and the 9 of the 0.6b model are dropped, as in round 1's rules-only runs. Against round 1, the prompt's 3 wrong issuer values and 1 wrong party value of the 1.7b model are gone, and the 0.6b model has its 2 parties back (22/45 to 24/45). With no `AGENCY:` place, `real/fr-2026-22972.html` has no place again (46 documents asked, 47 in round 1).
+- **(i)** `PRODUTOS DESCANSOURCE LATIN AMERICA, INC.` (1.7b) is now a proposal, no value. `XPLORE TECHNOLOGIES CORPORATION OF AMERICA` (1.7b) is a proposal too: the 1.7b model's parties go from 30/45 to 29/45, the rule's cost. Nothing changes for the 0.6b model.
+- **(ii)** `OBA Seattle Software Developers` is dropped for both models: the last wrong value of the 0.6b model.
+- **(iii)**, **(iv)** and **(v)** change no value of these replies. They close the wrong values that round 1's prompt drew from the 1.7b model: replayed through round 2's rules, its replies of round 1 lose `SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A.` (to (i) first, and to (iii) on its own), `EIT` (to (iv)) and `The Government of the United States` (to (v)). (iii) also drops three wrong proposals of the 1.7b model: the glued signature line, which it gives with this prompt as the issuer of the outsourcing contract, and two field labels of the escrow contract, "Owner's Company Registration Number*" and "Licensee's Company Registration Number*" (the legal suffix "Company" followed by "Registration"). Its issuer proposals wrong go from 24 to 23, and its party proposals wrong from 9 (8 before tuning, and one from (i)) to 7.
+
+#### Wrong values after round 2
+
+None, for either candidate and either role.
+
+One wrong value of round 1 is not closed by a rule of round 2: `Blackwell Science Ltd` as the issuer of `real/cuad-hosting-11.pdf`, backed as issuer.letterhead by the front-page line `Blackwell Science Ltd`. Only round 1's prompt drew it (`{"issuer": ["Blackwell Science Ltd"], "parties": ["Ian Bannerman", "NCC ESCROW INTERNATIONAL LIMITED"]}`): a party of the contract named as its issuer, which R18 (f) refuses only when the reply also gives the name as a party or the name is a role definition's. With the prompt of round 2 the 1.7b model names "NCC ESCROW INTERNATIONAL LIMITED" as that contract's issuer instead, which no rule backs in a contract (it stands in a role definition and after "Signed on behalf of"): a proposal.
+
+#### Verdict of Step 3, under the owner's gate
+
+Both candidates pass on the tuning set: zero wrong values for issuer and for parties, and parties coverage of at least 0.5 (qwen3-1.7b 64.4%, qwen3-0.6b 53.3%), both within 6 GiB (4.51 GiB and 4.98 GiB). Issuer coverage, reported with no floor: 30.4% and 21.7%. By the winner rule, the highest parties coverage, the winner is **qwen3-1.7b**.
+
 ## Sources
 
 CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0, Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.

@@ -32,7 +32,6 @@ from .places import (
     _find_word,
     _quoted,
     _suffix,
-    field_cues,
     read_passages,
     spelled_out,
     word_kind,
@@ -76,6 +75,9 @@ DOCUMENT_WORDS = frozenset(
     exhibit annex appendix addendum amendment report deed lease announcement ruling bulletin guidance
     regulation regulations order statement form terms conditions minutes invoice""".split()
 )
+# a trade-name or former-name marker ("DBA Beta Shops", "F/K/A Acme"): a name that starts with one is dropped
+# (R26 c ii)
+TRADE_MARKERS = frozenset("dba d/b/a d.b.a. oba fka f/k/a aka a/k/a t/a".split())
 _ARTICLES = frozenset({"the", "a", "an"})
 _QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}  # opening mark -> closing mark
 _CLOSING_QUOTES = "\"\u201d\u2019'"
@@ -90,10 +92,11 @@ _COMMA_LOWER = re.compile(r",\s*([^\W\d_])")
 _SENTENCE_KINDS = frozenset({"issued-by", "between", "definition"})
 _WINDOW = 200  # how far back a cue is looked for
 # "on behalf of" in any spelling (the text is whitespace-collapsed and case-folded first)
-_BEHALF_END = re.compile(r"(?<![a-z0-9])on behalf of$")
 _BEHALF_ALONE = re.compile(r"(?:for,? (?:and|&),? )?on behalf of")
 _FOR_AND_BEHALF = re.compile(r"for,? (?:and|&),? on behalf of")
 _SENTENCE_MARK = re.compile(r"[.!?]")
+# a "By:" or "Name:" cue that starts a word (the text is whitespace-collapsed and case-folded first)
+_NAME_CUE = re.compile(r"(?<![^\W_])(?:by|name):")
 _SPAN_END = re.compile(r";|,\s*(?:which|who|whose|that)(?![^\W_])|\swhereas(?![^\W_])", re.IGNORECASE)
 _ACRONYM = re.compile(r"[A-Z]{2,8}")
 _ONE_WORD = re.compile(r"(?:the|The) (\S+)")
@@ -191,11 +194,17 @@ def _sentence_ends(text: str) -> list[int]:
 
 def _letterhead(text: str, start: int, end: int) -> bool:
     """The occurrence starts the line or follows only "From:"; the rest of the line has no sentence end and is
-    at most `LETTERHEAD_REST_CHARS` characters."""
+    at most `LETTERHEAD_REST_CHARS` characters; and the line does not end mid-sentence: in "," or in an
+    all-letter word that starts in lower case and is not a legal suffix ("... a diplomatic notification,
+    dated", R26 c v)."""
     if _collapse(text[:start]).casefold() not in ("", "from:"):
         return False
     rest = text[end:]
-    return len(rest.strip()) <= LETTERHEAD_REST_CHARS and not _sentence_ends(rest)
+    if len(rest.strip()) > LETTERHEAD_REST_CHARS or _sentence_ends(rest):
+        return False
+    words = text.split()
+    last = words[-1] if words else ""
+    return not (last.endswith(",") or (last.isalpha() and last[0].islower() and not _suffix(last)))
 
 
 def _before(text: str, start: int) -> str:
@@ -213,37 +222,16 @@ def _ends_with(head: str, cue: str) -> bool:
     return head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum())
 
 
-def _issued_by(text: str, start: int, behalf: bool) -> bool:
-    """An issuing cue, an optional "the ", then the occurrence. "On behalf of", in any spelling, is a cue only
-    when `behalf` (a document that is not a contract)."""
+def _issued_by(text: str, start: int) -> bool:
+    """An issuing cue, an optional "the ", then the occurrence. "On behalf of" in any spelling ("for and on
+    behalf of", "for, & on behalf of") ends in the cue. The caller asks only in a document that is not a
+    contract (R26 c iv)."""
     if start == 0 or not text[start - 1].isspace():
         return False
     head = _before(text, start)
     if _ends_with(head, "the"):
         head = head[:-3].rstrip()
-    if behalf and _BEHALF_END.search(head):
-        return True
-    return any(_ends_with(head, cue) for cue in ISSUING_CUES if cue != "on behalf of")
-
-
-def _after_field(text: str, start: int, ends: set[int]) -> bool:
-    """The occurrence at `text[start]` follows a field cue that begins its line (`places.field_cues`, whose
-    ends are `ends`), then whitespace, an optional "the" in any case and whitespace. The caller asks it only in
-    a document with no between place and no role definition (R25 c)."""
-    floor = max(0, start - _WINDOW)
-    k = start
-    while k > floor and text[k - 1].isspace():
-        k -= 1
-    if k == start:
-        return False
-    if k in ends:
-        return True
-    if k - 3 >= floor and text[k - 3 : k].casefold() == "the" and (k == 3 or not text[k - 4].isalnum()):
-        k -= 3
-        while k > floor and text[k - 1].isspace():
-            k -= 1
-        return k in ends
-    return False
+    return any(_ends_with(head, cue) for cue in ISSUING_CUES)
 
 
 def _runs_on(text: str, end: int) -> bool:
@@ -300,6 +288,12 @@ def _is_name_cue(text: str) -> bool:
     return low.startswith("by:") or low.startswith("name:")
 
 
+def _side_by_side(text: str) -> bool:
+    """A cue line that holds two or more "By:" or "Name:" cues, each starting a word: two signature blocks
+    side by side ("By: By: /s/ ...", "Name: A Name: B"), whose line above may hold both names (R26 c i)."""
+    return len(_NAME_CUE.findall(_collapse(text).casefold())) >= 2
+
+
 @dataclass
 class _Info:
     """A passage the model read, with what the rules need to know about it."""
@@ -308,15 +302,9 @@ class _Info:
     kinds: set[str] = field(default_factory=set)
     ranges: set[tuple[int, int]] = field(default_factory=set)  # the role definitions' name ranges
     above: bool = False  # the line directly above a "By:" or "Name:" line in a signature
+    beside: bool = False  # ... above one that holds two or more such cues: two blocks side by side (R26 c i)
     _depth: list[int] | None = None
     _spans: list[tuple[int, int]] | None = None
-    _fields: set[int] | None = None
-
-    def field_ends(self) -> set[int]:
-        """Where each field cue that begins its line ends in the passage (`places.field_cues`)."""
-        if self._fields is None:
-            self._fields = {end for _, end in field_cues(self.passage.text, self.passage.resolve)}
-        return self._fields
 
     def _scan(self) -> None:
         text = self.passage.text
@@ -404,7 +392,10 @@ class _Context:
                         and below.line_ids
                         and index.get(below.line_ids[0], -2) == index.get(passage.line_ids[-1], -3) + 1
                     ):
-                        info.above = True
+                        if _side_by_side(below.text):
+                            info.beside = True
+                        else:
+                            info.above = True
         kinds = {place.kind for place in found}
         self.contract = "between" in kinds or any(place.definitions for place in found)
         self.terms: set[str] = set()
@@ -454,14 +445,6 @@ class _Context:
         found.sort(key=lambda o: o.rank)
         return found
 
-    def _issuing(self, info: _Info, start: int) -> bool:
-        """An issuing cue (`_issued_by`) stands before the occurrence, or, in a document with no between place
-        and no role definition, a field cue that begins its line (R25 c)."""
-        text = info.passage.text
-        if _issued_by(text, start, not self.contract):
-            return True
-        return not self.contract and _after_field(text, start, info.field_ends())
-
     def backers(self, role: Role, occurrence: _Occurrence, letterhead: bool = True) -> list[str]:
         """The rules of `role` that back this occurrence, in `BACKING` order; `letterhead` False leaves out
         issuer.letterhead (a party of the contract is not its issuer by letterhead, R18 f)."""
@@ -474,7 +457,7 @@ class _Context:
         if role == "issuer":
             if letterhead and whole and "opening" in info.kinds and _letterhead(text, s, e):
                 found.append("issuer.letterhead")
-            if whole and sentence and self._issuing(info, s):
+            if whole and sentence and not self.contract and _issued_by(text, s):
                 found.append("issuer.issued-by")
             if whole and signing and not self.contract:
                 prefix = _collapse(text[:s]).casefold()
@@ -485,7 +468,7 @@ class _Context:
                 found.append("party.between")
             if (s, e) in info.ranges:
                 found.append("party.definition")
-            if whole and signing and self.contract:
+            if whole and signing and self.contract and not info.beside:
                 prefix = _collapse(text[:s]).casefold().rstrip(" :")
                 if _FOR_AND_BEHALF.fullmatch(prefix) or (info.above and _whole_line(text, s, e)):
                     found.append("party.signature")
@@ -546,6 +529,38 @@ def _document_type(name: str) -> bool:
         if word in DOCUMENT_WORDS or (word.endswith("s") and word[:-1] in DOCUMENT_WORDS):
             return True
     return False
+
+
+def _trade_marked(name: str) -> bool:
+    """The name's first word, case-folded, is a trade-name or former-name marker ("DBA Beta Shops", "OBA
+    Seattle Software Developers"; a trailing ",", ":", ";" or full stop is ignored): the marker joins another
+    name of a party to it, so the reply is not one name as the text writes it (R26 c ii)."""
+    words = name.split()
+    if not words:
+        return False
+    first = words[0].casefold().rstrip(",;:.")
+    return any(first == marker.rstrip(".") for marker in TRADE_MARKERS)
+
+
+def _run_together(name: str) -> bool:
+    """Two names run together: a legal suffix written with a capital is followed by a word that starts with a
+    capital and is not a legal suffix, a link or a particle in any case ("SLICON SMELTERS PTY LTD ESPACIO
+    INFORMATION TECHNOLOGY, S.A.", "Acme Ltd Beta Corp"; R26 c iii). Known cost: one name in which a suffix is
+    followed by a capitalised word ("Acme AG London Branch")."""
+    words = name.split()
+    for word, nxt in zip(words, words[1:], strict=False):
+        if not (word[:1].isupper() and _suffix(word) and nxt[:1].isupper()):
+            continue
+        bare = nxt.rstrip(",").casefold()
+        if not _suffix(nxt) and bare not in LINKS and bare not in PARTICLES:
+            return True
+    return False
+
+
+def _no_name(name: str) -> bool:
+    """A reply name that is no value and no proposal: a document's title or type (R25 b), a name that starts
+    with a trade-name marker (R26 c ii) or two names run together after a legal suffix (R26 c iii)."""
+    return _document_type(name) or _trade_marked(name) or _run_together(name)
 
 
 def _capital(char: str) -> bool:
@@ -695,8 +710,8 @@ def name_document(
         seen: set[str] = set()
         for raw in values:
             name = _clean(raw)
-            if not _lead(name) or _document_type(_lead(name)):
-                continue  # a document's title or type is no value and no proposal, even as a role term (R25 b)
+            if not _lead(name) or _no_name(_lead(name)):
+                continue  # no value and no proposal, even as a role term (R25 b, R26 c ii-iii)
             decision = context.role_term(_role_head(name), given)
             if decision[0] == "drop":
                 continue
@@ -708,7 +723,7 @@ def name_document(
                     propose(role, definition.name, lines, "named only by its role term")
                 continue
             name = decision[1] if decision[0] == "replace" else _lead(name)
-            if not _name_shaped(name) or _role_name(name) or _document_type(name):
+            if not _name_shaped(name) or _role_name(name) or _no_name(name):
                 continue
             if not MIN_NAME_CHARS <= len(name) <= MAX_NAME_CHARS:
                 continue

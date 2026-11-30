@@ -434,7 +434,7 @@ def test_the_names_version_pins_the_rules():
     # rule bumps NAMES_VERSION. The digest covers the reader prompt, examples and recipe (Task 12).
     assert (NAMES_VERSION, rules_digest()) == (
         "1",
-        "4174eac4ef3df6db9fb2f77562cb762a82e865261173bbebd9ff9b49a24a502c",
+        "6ada15cbb4b5d910fd887a6e37ef19e44bcc4555f0e2f4a3e0aee35247b03e53",
     )
 
 

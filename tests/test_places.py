@@ -10,7 +10,6 @@ from ragnaroq.anchors import PdfAnchor
 from ragnaroq.config import Config
 from ragnaroq.readers import read_bytes
 from ragnaroq.semantic import paragraphs
-from ragnaroq.semantic import places as places_module
 from ragnaroq.semantic.places import (
     ABBREVIATIONS,
     BETWEEN_PAGES,
@@ -986,66 +985,3 @@ def test_read_passages_chooses_what_model_input_writes():
         written = model_input(found)
         assert all(p.text in written for _, p in read_passages(found))
         assert len(written) <= MODEL_INPUT_CHARS
-
-
-# --- Task 15, tuning round 1: the AGENCY: field (R25 c) ----------------------------------------------------------
-
-AGENCY = "AGENCY: Commodity Futures Trading Commission."
-
-
-def issued(text):
-    found = [p for p in places(md_document(text)) if p.kind == "issued-by"]
-    return texts(found[0]) if found else []
-
-
-def test_the_field_cues_are_the_specified_ones():  # R25(c)
-    assert places_module.FIELD_CUES == ("agency:",)
-    assert ISSUING_CUES == ("issued by", "published by", "prepared by", "by order of", "on behalf of")
-
-
-def test_an_agency_field_at_the_start_of_a_line_makes_an_issued_by_sentence_in_a_notice():  # R25(c)
-    assert issued(f"Notice of a meeting\n\n{AGENCY}\n\nACTION: Notice.") == [AGENCY]
-    assert issued("Notice of a meeting\n\nagency: Acme Board.") == ["agency: Acme Board."]  # any case
-    # a field after a newline inside one line, as a <pre> block reads, indented or not
-    block = "COMMODITY FUTURES TRADING COMMISSION\nNotice of Intent To Extend Collection 3038-0015\n"
-    assert issued(f"{block}{AGENCY}\nACTION: Notice.") == [block + AGENCY]
-    indented = "The program is assessed each quarter.\n    Agency: Institute of Museum and Library Services."
-    assert issued(f"Notice\n\n{indented}") == ["Agency: Institute of Museum and Library Services."]
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "Cooperating Agency: Bureau of Land Management.",
-        "Partner agency: Northfield Water Board.",
-        "The lead agency: Northfield Water Board.",
-        "Notice. AGENCY: Northfield Water Board.",
-    ],
-)
-def test_an_agency_field_after_another_word_on_its_line_is_no_cue(line):  # R25(c)
-    # the line-start field in the same notice is taken, the other is not
-    assert issued(f"Notice\n\n{line}\n\n{AGENCY}") == [AGENCY]
-
-
-def test_an_agency_field_makes_no_issued_by_sentence_in_a_contract():  # R25(c)
-    lines = "Agency: Gamma Bank plc.\n\nThe goods are delivered monthly."
-    assert issued(f"Supply terms\n\n{lines}") == ["Agency: Gamma Bank plc."]
-    assert issued(f"Supply terms\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n\n{lines}") == []
-    assert issued(f'Supply terms\n\nAcme Ltd (the "Seller") sells.\n\n{lines}') == []
-
-
-def test_agency_fields_share_the_issued_by_cap_only_outside_a_contract():  # R25(c)
-    fields = "\n\n".join(f"Agency: Board {k}." for k in range(3))
-    cued = "\n\n".join(f"This note is issued by Office {k}." for k in range(3))
-    notice = issued(f"Notice\n\n{fields}\n\n{cued}")
-    assert notice == [f"Agency: Board {k}." for k in range(3)] and len(notice) == ISSUED_BY_SENTENCES
-    contract = issued(f"This Agreement is made between Acme Ltd and Beta Corp.\n\n{fields}\n\n{cued}")
-    assert contract == [f"This note is issued by Office {k}." for k in range(3)]
-
-
-def test_agency_fields_are_found_in_linear_time():  # R25(c)
-    blocks = ["Notice", "agency: " * 40_000, ":" * 200_000, "\n".join(["  AGENCY: x"] * 40_000), "End."]
-    start = time.perf_counter()
-    found = places(md_document("\n\n".join(blocks)))
-    assert time.perf_counter() - start < 2
-    assert len(kind(found, "issued-by").passages) <= ISSUED_BY_SENTENCES

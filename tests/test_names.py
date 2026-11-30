@@ -835,8 +835,8 @@ def test_a_name_must_start_at_a_word_boundary():
 def test_the_letterhead_rest_is_at_most_eighty_characters():
     body = "\n\n" + " ".join(["word"] * 40) + " end."
 
-    def issuers(n):
-        return [x.backed_by for x in named("Acme Ltd " + "a" * n + body, Reply(("Acme Ltd",), ())).issuers]
+    def issuers(n):  # digits: a rest that ends in a lower-case word ends mid-sentence (R26 c v)
+        return [x.backed_by for x in named("Acme Ltd " + "1" * n + body, Reply(("Acme Ltd",), ())).issuers]
 
     assert issuers(80) == ["issuer.letterhead"]
     assert issuers(81) == []
@@ -920,10 +920,10 @@ def test_reject_compares_parties_and_proposals_with_whitespace_collapsed():
     reply = Reply(("Gamma plc",), ("Acme Ltd", "Beta Corp"))
     base = named(text, reply)
     assert backed_parties(base) == ["Acme  Ltd", "Beta Corp"]
-    assert [n.text for n in base.issuers] == ["Gamma  plc"]
+    assert base.issuers == [] and proposed(base) == ["Gamma  plc"]  # a contract's issuing cue (R26 c iv)
     names = named(text, reply, reject=RoleValues(issuer=("Gamma plc",), parties=("Acme   Ltd",)))
     assert backed_parties(names) == ["Beta Corp"]
-    assert names.issuers == []
+    assert names.issuers == [] and proposed(names) == []
     spaced = named(text, Reply(("Acme Ltd",), ()), reject=RoleValues(issuer=("Acme Ltd",)))
     assert proposed(spaced) == []
     assert proposed(named(text, Reply(("Acme Ltd",), ()))) == ["Acme  Ltd"]
@@ -1096,13 +1096,15 @@ def test_stacked_letterhead_lines_are_separate_parts():  # R17(d)
     assert issuer_pairs(names) == [("INTERNAL REVENUE SERVICE", "issuer.letterhead")]
 
 
-def test_an_issuer_is_backed_in_a_notice_that_also_says_between():  # R17(d)
-    text = (
-        "This notice is issued by Harbour Valley Water Authority.\n\n"
-        "The office is open between nine in the morning and three in the afternoon."
-    )
-    names = named(text, Reply(("Harbour Valley Water Authority",), ()))
+def test_an_issuer_is_backed_in_a_notice_only_when_it_has_no_between_place():  # R17(d), R26(c)(iv)
+    notice = "This notice is issued by Harbour Valley Water Authority."
+    names = named(notice, Reply(("Harbour Valley Water Authority",), ()))
     assert issuer_pairs(names) == [("Harbour Valley Water Authority", "issuer.issued-by")]
+    # a sentence with "between ... and ..." is a between place, and a document with one counts as a contract,
+    # whose issuing cues back no issuer (R26 c iv): the rule's cost on a notice that says "between"
+    text = notice + "\n\nThe office is open between nine in the morning and three in the afternoon."
+    names = named(text, Reply(("Harbour Valley Water Authority",), ()))
+    assert names.issuers == [] and proposed(names) == ["Harbour Valley Water Authority"]
 
 
 # --- R17 item 5: rules that no test failed without --------------------------------------------------------------
@@ -1329,7 +1331,10 @@ def test_a_whole_name_before_closing_punctuation_is_kept_whole(full):  # R18(c)
     between = named(f"This Agreement is made between {full} and Delta Inc.", Reply((), ("Acme Ltd",)))
     assert party_pairs(between) == [("Acme Ltd", "party.between")], full
     cued = named(f"Notice\n\nIssued by {full} today.", Reply(("Acme Ltd",), ()))
-    assert issuer_pairs(cued) == [("Acme Ltd", "issuer.issued-by")], full
+    if "(" in full:  # a role definition makes the document a contract: no issuing cue backs (R26 c iv)
+        assert cued.issuers == [] and proposed(cued) == ["Acme Ltd"], full
+    else:
+        assert issuer_pairs(cued) == [("Acme Ltd", "issuer.issued-by")], full
     if "(" not in full:  # a role definition makes the document a contract (R18 f)
         head = named(f"{full}\n\nNotice 2026-1", Reply(("Acme Ltd",), ()))
         assert issuer_pairs(head) == [("Acme Ltd", "issuer.letterhead")], full
@@ -1630,62 +1635,265 @@ def test_a_document_type_is_no_proposal_even_as_a_role_term():  # R25(b)
     assert names.parties == [] and names.proposed == []
 
 
-# R25(c): the AGENCY: field
+def test_the_rules_digest_follows_the_document_words_and_trade_markers(monkeypatch):  # R25, R26
+    import re
 
-FIELD = "AGENCY: Commodity Futures Trading Commission."
-CFTC = "Commodity Futures Trading Commission"
-
-
-def test_an_agency_field_at_a_line_start_backs_the_issuer_of_a_notice():  # R25(c)
-    for text in (
-        f"Notice of a meeting\n\n{FIELD}\n\nACTION: Notice.",  # a line of its own
-        f"COMMODITY FUTURES TRADING COMMISSION\nNotice of Intent To Extend Collection\n{FIELD}\nACTION: Notice.",
-        f"Notice\n\nThe program is assessed.\n    Agency: {CFTC}.",  # indented, after a newline in its line
-        f"Notice\n\nAGENCY: the {CFTC}.",
-    ):
-        assert issuer_pairs(named(text, Reply((CFTC,), ()))) == [(CFTC, "issuer.issued-by")], text
-    # the backed name is whole (R16 a, R18 c): a cut name is not backed
-    text = f"Notice\n\n{FIELD}"
-    assert named(text, Reply(("Commodity Futures Trading",), ())).issuers == []
-    # as after every issuing cue, whitespace stands between the cue and the name
-    assert named(f"Notice\n\nAGENCY:{CFTC}.", Reply((CFTC,), ())).issuers == []
-
-
-@pytest.mark.parametrize("label", ["Cooperating Agency:", "Partner agency:", "lead agency:"])
-def test_an_agency_field_after_another_word_backs_no_issuer(label):  # R25(c)
-    # the sentence is read for its "published by"; only the line-start field and the cue back an issuer
-    text = f"Notice\n\n{FIELD}\n\nIt is published by the Board with the {label} Bureau of Land Management."
-    names = named(text, Reply((CFTC, "Bureau of Land Management"), ()))
-    assert issuer_pairs(names) == [(CFTC, "issuer.issued-by")]
-    (proposal,) = names.proposed
-    assert (proposal.text, proposal.reason[:20]) == ("Bureau of Land Management", "no rule backs issuer")
-
-
-def test_an_agency_line_in_a_contract_backs_no_issuer():  # R25(c)
-    line = "Agency: Gamma Bank plc, whose rules are issued by the Board."
-    assert issuer_pairs(named(f"Supply terms\n\n{line}", Reply(("Gamma Bank plc",), ()))) == [
-        ("Gamma Bank plc", "issuer.issued-by")
-    ]
-    for contract in (
-        f"This Agreement is made between Acme Ltd and Beta Corp.\n\n{line}",
-        f'Supply terms\n\nAcme Ltd (the "Seller") sells.\n\n{line}',
-    ):
-        names = named(contract, Reply(("Gamma Bank plc",), ()))
-        assert names.issuers == [] and proposed(names) == ["Gamma Bank plc"], contract
-
-
-def test_the_rules_digest_follows_the_document_words_and_the_field_cues(monkeypatch):  # R25, R2
     from ragnaroq.semantic import names as names_module
-    from ragnaroq.semantic import places as places_module
     from ragnaroq.semantic.stage import rules_digest
 
     first = rules_digest()
     for module, attribute, value in (
         (names_module, "DOCUMENT_WORDS", names_module.DOCUMENT_WORDS | {"zzz"}),
-        (places_module, "FIELD_CUES", (*places_module.FIELD_CUES, "zzz:")),
-        (places_module, "_LINE_ENDS", "\n"),
+        (names_module, "TRADE_MARKERS", names_module.TRADE_MARKERS | {"zzz"}),
+        (names_module, "_NAME_CUE", re.compile(r"(?:by|name):")),
     ):
         monkeypatch.setattr(module, attribute, value)
         assert rules_digest() != first, attribute
         monkeypatch.undo()
     assert rules_digest() == first
+
+
+# --- Task 15, tuning round 2 (R26) ------------------------------------------------------------------------------
+
+BODY = " ".join(["word"] * 40) + " end."  # a long paragraph: the opening stops before it
+
+
+def headed(line):
+    """A document whose opening is `line`, far from its signature place."""
+    return f"{line}\n\n{BODY}\n\n{FILL}"
+
+
+def signed(lines):
+    """A contract whose signature place ends with `lines`, one line each."""
+    return CONTRACT + FILL + "\n\n" + "\n\n".join(lines)
+
+
+# R26(c)(i): two signature blocks side by side. The tuning set's two-column signature pages, as their text
+# layers read them: real/cuad-distributor-11.pdf (twice) and real/cuad-outsourcing-11.pdf.
+DISTRIBUTOR = (
+    "PRODUTOS DESCANSOURCE LATIN AMERICA, INC.",
+    "By: By: /s/ Marcelo Hirsch",
+    "Name: Vanderlei Ferreira Name: Marcelo Hirsch",
+    "Title: Director Title: Managing Director",
+)
+XPLORE = (
+    "XPLORE TECHNOLOGIES CORPORATION OF AMERICA",
+    "By: /s/ Alex Castaneda By: /s/ Victor Perez",
+    "Name: Alex Castaneda Name: Victor Perez",
+)
+OUTSOURCING = (
+    "SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A.",
+    "Name: Dr B.E.N. Ollivier Name: Carlos Lafitte Pradal",
+    "Title: Managing Director Title: Director General",
+)
+
+
+@pytest.mark.parametrize("lines", [DISTRIBUTOR, XPLORE])
+def test_the_line_above_two_signature_blocks_side_by_side_backs_no_party(lines):  # R26(c)(i)
+    # the first is a glued line ("...DESCANSOURCE..."), a wrong value; the second a right one, the rule's cost
+    names = named(signed(lines), Reply((), (lines[0],)))
+    assert names.parties == [] and proposed(names) == [lines[0]]
+    assert names.proposed[0].reason.startswith("no rule backs party")
+
+
+@pytest.mark.parametrize(
+    "cue",
+    [
+        "By: ____ By: ____",
+        "Name: Jane Roe Name: John Doe",
+        "BY:  /s/ Jane Roe   by: /s/ John Doe",  # any case, whitespace collapsed
+        "By: /s/ Jane Roe Name: Jane Roe",  # two cues of either kind
+        "Name: Jane Roe By: ____ By: ____",
+    ],
+)
+def test_a_cue_line_holding_two_by_or_name_cues_is_two_blocks_side_by_side(cue):  # R26(c)(i)
+    # party.signature backs nothing from the line above: neither the whole line nor "For and on behalf of"
+    for above in ("Acme Holdings", "For and on behalf of Acme Holdings"):
+        names = named(signed([above, cue]), Reply((), ("Acme Holdings",)))
+        assert names.parties == [] and proposed(names) == ["Acme Holdings"], (above, cue)
+
+
+@pytest.mark.parametrize(
+    "cue", ["By: ____", "Name: Jane Roe", "By: /s/ Jane Roe, Surname: Roe", "By: ____ Nearby: the Office"]
+)
+def test_a_cue_line_with_one_by_or_name_cue_backs_the_line_above(cue):  # R26(c)(i)
+    # "Surname:" and "Nearby:" are no cues: a cue starts a word
+    for above in ("Acme Holdings", "For and on behalf of Acme Holdings"):
+        names = named(signed([above, cue]), Reply((), ("Acme Holdings",)))
+        assert party_pairs(names) == [("Acme Holdings", "party.signature")], (above, cue)
+
+
+def test_side_by_side_blocks_only_stop_party_signature():  # R26(c)(i)
+    text = signed(["Delta Inc", "By: ____ By: ____"])
+    assert party_pairs(named(text, Reply((), ("Delta Inc",)))) == [("Delta Inc", "party.between")]
+
+
+# R26(c)(ii): trade-name and former-name markers. real/cuad-development-11.pdf's between clause, as its text layer
+# reads it: "OBA" stands for "d/b/a", and the label lists the trade name without it.
+DEVELOPMENT = [
+    "THIS SOFTWARE DEVELOPMENT AGREEMENT (Agreement ) is made December 3rd, 2018 (the Effective Date) by and "
+    "between DOT COM LLC,",
+    "OBA Seattle Software Developers, a Delaware limited liability company (Developer ), and (Client) Pelican "
+    "Delivers Inc. for the performance of",
+    "software design services and software development as detailed herein (Developer and Client are "
+    "individually referred to herein as a Party, and",
+    "collectively as the Parties).",
+]
+TRADE_NAME_MARKERS = "dba d/b/a d.b.a. oba fka f/k/a aka a/k/a t/a".split()
+
+
+def test_the_trade_name_markers_are_the_specified_ones():  # R26(c)(ii)
+    from ragnaroq.semantic import names as names_module
+
+    assert names_module.TRADE_MARKERS == frozenset(TRADE_NAME_MARKERS)
+
+
+def test_a_reply_name_that_starts_with_oba_is_dropped():  # R26(c)(ii)
+    reply = Reply((), ("DOT COM LLC", "OBA Seattle Software Developers"))
+    names = named(lines_document(DEVELOPMENT), reply)
+    assert party_pairs(names) == [("DOT COM LLC", "party.between")] and names.proposed == []
+
+
+@pytest.mark.parametrize(
+    "marker", [m.upper() for m in TRADE_NAME_MARKERS] + ["Dba", "D.B.A", "Oba", "Fka", "Aka", "T/a"]
+)
+def test_each_trade_name_marker_drops_a_name_it_starts(marker):  # R26(c)(ii)
+    name = f"{marker} Beta Shops"
+    for text, reply in (
+        (f"This Agreement is made between Acme Ltd, {name}, and Gamma plc.", Reply((), (name,))),
+        (f"Notice\n\nThis notice is issued by {name} today.", Reply((name,), ())),
+    ):
+        assert nothing(named(text, reply)), (marker, text)
+
+
+def test_a_lower_case_marker_is_cleaned_off_like_any_leading_lower_case_word():  # R26(c)(ii), R17(a)
+    # the cleaned name is "Beta Shops", which the marker's left edge does not let a rule back
+    text = "This Agreement is made between Acme Ltd, dba Beta Shops, and Gamma plc."
+    names = named(text, Reply((), ("dba Beta Shops",)))
+    assert names.parties == [] and proposed(names) == ["Beta Shops"]
+
+
+@pytest.mark.parametrize(
+    "name", ["Dbase Systems Ltd", "Akamai Holdings", "Obama Foundation", "Beta Shops DBA"]
+)
+def test_a_marker_inside_a_longer_word_or_later_in_the_name_keeps_it(name):  # R26(c)(ii)
+    text = f"Notice\n\nThis notice is issued by {name} today."
+    assert issuer_pairs(named(text, Reply((name,), ()))) == [(name, "issuer.issued-by")]
+
+
+# R26(c)(iii): a capitalised legal suffix followed by a capitalised word that is not a suffix, link or particle
+
+
+def test_the_real_glued_signature_line_is_dropped():  # R26(c)(iii)
+    # (i) leaves it unbacked, as a proposal; (iii) drops it outright, as no value and no proposal
+    name = OUTSOURCING[0]
+    assert nothing(named(signed(OUTSOURCING), Reply((name,), (name,))))
+
+
+@pytest.mark.parametrize(
+    "glued", ["Acme Ltd Beta Corp", "ACME INC BETA HOLDINGS", "Acme GmbH, Beta Logistik"]
+)
+def test_two_names_run_together_in_a_between_clause_are_dropped(glued):  # R26(c)(iii)
+    text = f"This Agreement is made between {glued} and Gamma plc."
+    assert nothing(named(text, Reply((), (glued,))))
+
+
+@pytest.mark.parametrize(
+    "glued", ["ACME INC. BETA HOLDINGS", "Acme Pty Ltd Beta Trading", "Acme Corp Beta", "ACME SA ESPACIO"]
+)
+def test_two_names_run_together_on_a_letterhead_line_are_dropped(glued):  # R26(c)(iii)
+    assert nothing(named(headed(glued), Reply((glued,), ())))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Acme Co Ltd",  # a suffix after a suffix
+        "Acme Pty. Ltd.",
+        "Bank of America, N.A.",  # the suffix ends the name
+        "Xplore Technologies Corporation of America",  # a link after the suffix
+        "XPLORE TECHNOLOGIES CORPORATION OF AMERICA",  # links and particles in any case
+        "Grupo Acme S.A. DE C.V.",
+        "Acme limited Holdings",  # a suffix written in lower case
+        "Acme Ltd & Partners",  # a word that is not capitalised
+    ],
+)
+def test_a_suffix_inside_one_name_keeps_it(name):  # R26(c)(iii)
+    assert issuer_pairs(named(headed(name), Reply((name,), ()))) == [(name, "issuer.letterhead")]
+
+
+# R26(c)(iv): an issuing cue backs an issuer only outside a contract. real/cuad-outsourcing-11.pdf: its
+# between sentence and the sentence "issued by" names a party in.
+OUTSOURCING_BETWEEN = (
+    "This Outsourcing Agreement (hereinafter “Agreement”) is effective as from the 1st day of January, "
+    "2009, by and between:"
+)
+OUTSOURCING_ISSUED = "The invoices will be issued by EIT at the start of each term."
+
+
+def test_issued_by_in_a_real_contract_backs_no_issuer():  # R26(c)(iv)
+    text = f"{OUTSOURCING_BETWEEN}\n\n{FILL}\n\n{OUTSOURCING_ISSUED}"
+    names = named(text, Reply(("EIT",), ()))
+    assert names.issuers == [] and proposed(names) == ["EIT"]
+    assert names.proposed[0].reason == 'no rule backs issuer: the name follows "will be issued by"'
+
+
+@pytest.mark.parametrize("cue", ["Issued by", "published by", "PREPARED BY", "By order of", "On behalf of"])
+def test_no_issuing_cue_backs_an_issuer_in_a_contract(cue):  # R26(c)(iv)
+    sentence = f"{cue} Gamma Bank plc today."
+    assert issuer_pairs(named(f"Notice\n\n{sentence}", Reply(("Gamma Bank plc",), ()))) == [
+        ("Gamma Bank plc", "issuer.issued-by")
+    ]
+    for contract in (
+        f"This Agreement is made between Acme Ltd and Beta Corp.\n\n{sentence}",  # a between place
+        f'Supply terms\n\nAcme Ltd (the "Seller") sells.\n\n{sentence}',  # a role definition
+    ):
+        names = named(contract, Reply(("Gamma Bank plc",), ()))
+        assert names.issuers == [] and proposed(names) == ["Gamma Bank plc"], contract
+
+
+# R26(c)(v): a letterhead line that ends mid-sentence. real/irs-a-24-05.pdf's opening lines, one paragraph each
+# as its text layer reads them.
+ANNOUNCEMENT = (
+    "Part II - Treaties and Tax Legislation",
+    "Subpart A – Tax Conventions and Other Related Items",
+    "Announcement 2024-5",
+    "The Government of the United States provided a diplomatic notification, dated",
+    "July 8, 2022, to the Government of the Republic of Hungary of its termination of the",
+)
+
+
+def test_the_first_line_of_a_real_sentence_is_no_letterhead():  # R26(c)(v)
+    name = "The Government of the United States"
+    names = named("\n\n".join(ANNOUNCEMENT), Reply((name,), ()))
+    assert names.issuers == [] and proposed(names) == [name]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Acme Ltd will pay the sum of",  # a lower-case last word
+        "ACME LTD has written to its customers and",
+        "Acme Ltd, 12 High Street,",  # a comma at the end
+        "Acme Ltd,",
+        "Acme Ltd sends this notice to all über",
+    ],
+)
+def test_a_letterhead_line_that_ends_mid_sentence_backs_no_issuer(line):  # R26(c)(v)
+    name = line.split(",")[0].split(" will")[0].split(" has")[0].split(" sends")[0]
+    names = named(headed(line), Reply((name,), ()))
+    assert names.issuers == [] and proposed(names) == [name], line
+
+
+@pytest.mark.parametrize(
+    "line, name",
+    [
+        ("Acme Holdings limited", "Acme Holdings limited"),  # a lower-case legal suffix ends it
+        ("Acme Ltd, 12 High Street, London", "Acme Ltd"),
+        ("Acme Ltd, 0123 456 789", "Acme Ltd"),  # the last word is not all letters
+        ("Acme Ltd www.acme.com", "Acme Ltd"),
+        ("Acme Ltd e-mail", "Acme Ltd"),
+    ],
+)
+def test_a_letterhead_line_that_ends_in_a_name_an_address_or_a_contact_is_kept(line, name):  # R26(c)(v)
+    assert issuer_pairs(named(headed(line), Reply((name,), ()))) == [(name, "issuer.letterhead")]
