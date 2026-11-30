@@ -38,7 +38,8 @@ from .places import Place, model_input, places
 NAMES_VERSION = "1"
 
 # Constants and cue lists whose change changes what the model reads or which names a rule backs. The
-# reader's prompt, examples and recipe (namer.PROMPT, EXAMPLES, RECIPE) are added in `rules_digest`.
+# reader's prompt, examples, recipe and token cap (namer.PROMPT, EXAMPLES, RECIPE, MAX_NEW_TOKENS) are added
+# in `rules_digest`.
 _PLACES_RULES = (
     "OPENING_LINES", "OPENING_CHARS", "OPENING_STOP_WORDS", "ISSUED_BY_SENTENCES", "BETWEEN_SENTENCES",
     "BETWEEN_SHARE", "BETWEEN_PAGES", "DEFINITIONS", "SIGNATURE_LINES", "SIGNATURE_CHARS",
@@ -113,7 +114,10 @@ def rules_digest() -> str:
     rules = {
         "places": [[name, _plain(getattr(_places, name))] for name in _PLACES_RULES],
         "names": [[name, _plain(getattr(_names, name))] for name in _NAMES_RULES],
-        "reader": [[name, _plain(getattr(_namer, name))] for name in ("PROMPT", "EXAMPLES", "RECIPE")],
+        "reader": [
+            [name, _plain(getattr(_namer, name))]
+            for name in ("PROMPT", "EXAMPLES", "RECIPE", "MAX_NEW_TOKENS")
+        ],
     }
     return _sha(json.dumps(rules, ensure_ascii=False, separators=(",", ":")))
 

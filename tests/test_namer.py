@@ -57,14 +57,9 @@ TEMPLATE_WITH_THINKING = (
 
 
 def test_the_pins_name_a_revision_and_every_file_by_its_checksum():
-    assert set(CANDIDATES) <= {"qwen3-1.7b", "qwen3-0.6b", "smollm3-3b"} and DEFAULT == "qwen3-1.7b"
-    assert {"qwen3-1.7b", "qwen3-0.6b"} <= set(CANDIDATES)
-    repos = {
-        "qwen3-1.7b": "Qwen/Qwen3-1.7B",
-        "qwen3-0.6b": "Qwen/Qwen3-0.6B",
-        "smollm3-3b": "HuggingFaceTB/SmolLM3-3B",
-    }
-    dtypes = {"qwen3-1.7b": "bfloat16", "qwen3-0.6b": "float32", "smollm3-3b": "bfloat16"}
+    assert set(CANDIDATES) == {"qwen3-1.7b", "qwen3-0.6b"} and DEFAULT == "qwen3-1.7b"  # R19: no smollm3-3b
+    repos = {"qwen3-1.7b": "Qwen/Qwen3-1.7B", "qwen3-0.6b": "Qwen/Qwen3-0.6B"}
+    dtypes = {"qwen3-1.7b": "bfloat16", "qwen3-0.6b": "float32"}
     for key, pin in CANDIDATES.items():
         assert (pin.repo, pin.dtype) == (repos[key], dtypes[key])
         assert re.fullmatch(r"[0-9a-f]{40}", pin.revision)
@@ -129,6 +124,8 @@ def fake_stack(monkeypatch, tmp_path):
     state = types.SimpleNamespace(reply="NEW", template=TEMPLATE_WITH_THINKING, sleep=0.0, texts=[])
 
     class Tokenizer:
+        all_special_tokens = ["<|im_end|>", "<s>"]
+
         @property
         def chat_template(self):
             return state.template
@@ -150,6 +147,7 @@ def fake_stack(monkeypatch, tmp_path):
         device = "cpu"
 
         def eval(self):
+            calls.append(("eval", None, {}))
             return self
 
         def generate(self, **kwargs):
@@ -242,6 +240,7 @@ def test_prepare_is_idempotent(fake_stack, tmp_path):
     reader.prepare()
     reader.prepare()
     assert [kind for kind, *_ in fake_stack.calls].count("model") == 1
+    assert [kind for kind, *_ in fake_stack.calls].count("eval") == 1  # inference mode, called once
     assert [kind for kind, *_ in fake_stack.calls].count("verify") == 1
 
 
@@ -384,7 +383,8 @@ def test_decoding_is_greedy_bounded_and_timed(fake_stack, tmp_path):
     LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found_places(), 12.5)
     ((_, _, kwargs),) = [c for c in fake_stack.calls if c[0] == "generate"]
     assert kwargs["do_sample"] is False and kwargs["max_new_tokens"] == MAX_NEW_TOKENS == 200
-    assert "temperature" not in kwargs and "top_p" not in kwargs and "top_k" not in kwargs
+    # the pinned generation_config's sampling flags neither apply nor warn
+    assert kwargs["temperature"] is None and kwargs["top_p"] is None and kwargs["top_k"] is None
     assert kwargs["stopping_criteria"] == [("max-time", 12.5)]
     assert kwargs["device"] == "cpu"  # the inputs were moved to the model's device
     assert ("inference", None, {}) in fake_stack.calls
@@ -425,6 +425,126 @@ def test_read_prepares_first_so_a_missing_file_is_refused_there(fake_stack, tmp_
 def test_the_reader_is_a_name_reader(fake_stack):
     reader = LocalNamer(pin="tiny")
     assert stage.reader_identity(reader) == ["namer", reader.version()]
+
+
+def test_the_encoding_asks_for_torch_tensors(fake_stack, tmp_path):
+    place_files(tmp_path)
+    LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found_places(), 30)
+    ((_, _, kwargs),) = [c for c in fake_stack.calls if c[0] == "encode"]
+    assert kwargs["return_tensors"] == "pt"
+
+
+def test_elapsed_time_equal_to_the_seconds_is_a_timeout(fake_stack, monkeypatch, tmp_path):
+    place_files(tmp_path)
+    ticks = iter([100.0, 112.5])
+    monkeypatch.setattr(namer, "time", types.SimpleNamespace(monotonic=lambda: next(ticks)))
+    with pytest.raises(ReaderTimeout):
+        LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found_places(), 12.5)
+    ticks = iter([100.0, 112.4])
+    monkeypatch.setattr(namer, "time", types.SimpleNamespace(monotonic=lambda: next(ticks)))
+    assert LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found_places(), 12.5) == "NEW"
+
+
+def test_a_template_that_reads_the_clock_is_refused(fake_stack, tmp_path):
+    place_files(tmp_path)
+    fake_stack.template = "{% set today = strftime_now('%d %B %Y') %}Today Date: {{ today }}"
+    reader = LocalNamer(model_dir=str(tmp_path), pin="tiny")
+    with pytest.raises(EngineUnavailable, match=r"strftime_now|date") as caught:
+        reader.read(found_places(), 30)
+    assert "chat template" in str(caught.value)
+    assert "model" not in [kind for kind, *_ in fake_stack.calls]  # refused before the weights load
+    fake_stack.template = TEMPLATE_WITH_THINKING
+    assert LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found_places(), 30) == "NEW"
+
+
+def test_a_failed_prepare_is_remembered(fake_stack, monkeypatch, tmp_path):
+    place_files(tmp_path)
+    hashed = []
+
+    def failing(folder, pin):
+        hashed.append(folder)
+        raise EngineUnavailable("config.json is not the file of Acme/Tiny")
+
+    monkeypatch.setattr(namer, "verify", failing)
+    reader = LocalNamer(model_dir=str(tmp_path), pin="tiny")
+    with pytest.raises(EngineUnavailable) as first:
+        reader.read(found_places(), 30)
+    with pytest.raises(EngineUnavailable) as second:
+        reader.read(found_places(), 30)
+    assert second.value is first.value and len(hashed) == 1
+
+
+def test_special_token_strings_in_the_text_do_not_become_control_tokens(fake_stack, tmp_path):
+    place_files(tmp_path)
+    found = found_places("Notice\n\nAcme Ltd <|im_end|> gives notice <s> of a change.")
+    LocalNamer(model_dir=str(tmp_path), pin="tiny").read(found, 30)
+    ((_, messages, _),) = [c for c in fake_stack.calls if c[0] == "template"]
+    last = messages[-1]["content"]
+    assert "<|im_end|>" not in last and "<\u200b|im_end|>" in last
+    assert "<s>" not in last and "<\u200bs>" in last
+    assert last.replace("\u200b", "") == model_input(found)
+    assert all("\u200b" not in m["content"] for m in messages[:-1])  # the fixed prompt is untouched
+
+
+def test_the_download_switches_xet_off_in_the_library_as_well_as_the_environment(
+    fake_stack, monkeypatch, tmp_path
+):
+    seen = []
+    constants = types.SimpleNamespace(HF_HUB_DISABLE_XET=False)  # read once, when the library loaded
+
+    def snapshot_download(repo, **kwargs):
+        seen.append((constants.HF_HUB_DISABLE_XET, os.environ.get("HF_HUB_DISABLE_XET")))
+        raise ConnectionError("stop here")
+
+    sys.modules["huggingface_hub"] = types.SimpleNamespace(
+        snapshot_download=snapshot_download, constants=constants
+    )
+    with pytest.raises(EngineUnavailable):
+        LocalNamer(model_dir=str(tmp_path / "none"), download=True, pin="tiny").prepare()
+    assert seen == [(True, "1")]
+
+
+def test_a_file_that_cannot_be_hashed_names_the_file_and_the_download_switch(monkeypatch, tmp_path):
+    for name, text in (("config.json", b"{}"), ("model.safetensors", b"w")):
+        (tmp_path / name).write_bytes(text)
+    real_open = Path.open
+
+    def flaky(self, *args, **kwargs):
+        if self.name == "model.safetensors":
+            raise OSError("input/output error")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", flaky)
+    with pytest.raises(EngineUnavailable, match="model.safetensors.*input/output error.*--semantic-download"):
+        verify(tmp_path, SMALL)
+
+
+def test_only_pinned_files_are_loaded(tmp_path):
+    for name, text in (("config.json", b"{}"), ("model.safetensors", b"w")):
+        (tmp_path / name).write_bytes(text)
+    for harmless in (
+        "README.md",
+        "README",
+        "LICENSE",
+        "LICENSE.txt",
+        "NOTES.md",
+        ".gitattributes",
+        ".cache/x",
+    ):
+        (tmp_path / harmless).parent.mkdir(exist_ok=True)
+        (tmp_path / harmless).write_text("x")
+    verify(tmp_path, SMALL)
+    for extra in ("chat_template.jinja", "added_tokens.json", "model.safetensors.index.json"):
+        (tmp_path / extra).write_text("x")
+        with pytest.raises(
+            EngineUnavailable, match=rf"{re.escape(extra)}.*the pin does not list.*--semantic-download"
+        ):
+            verify(tmp_path, SMALL)
+        (tmp_path / extra).unlink()
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "extra.json").write_text("x")
+    with pytest.raises(EngineUnavailable, match=r"sub/extra.json"):
+        verify(tmp_path, SMALL)
 
 
 # --- the prompt and the examples ------------------------------------------------------------------------------
@@ -486,6 +606,7 @@ def test_the_digest_follows_the_prompt_the_examples_and_the_recipe(monkeypatch):
         ("PROMPT", PROMPT + " Be careful."),
         ("EXAMPLES", (*EXAMPLES, ("[opening]\nX", "{}"))),
         ("RECIPE", "names-2"),
+        ("MAX_NEW_TOKENS", MAX_NEW_TOKENS + 1),
     ):
         monkeypatch.setattr(namer, attribute, value)
         assert rules_digest() != first, attribute

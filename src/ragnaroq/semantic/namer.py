@@ -12,9 +12,11 @@ files and the same input give the same reply.
 install has no torch: nothing here imports torch, transformers or huggingface_hub until a model is used.
 """
 
+import fnmatch
 import hashlib
 import importlib.metadata
 import os
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -41,6 +43,7 @@ class Pin:
 # Each revision is the repository's commit on 2026-11-30. Each repository was ungated and its card's licence
 # was apache-2.0 on that day, checked through the Hub API. The checksums are the Hub's `lfs.sha256` for the
 # large files and the SHA-256 of the file itself for the small ones. Task 15 keeps the winner only.
+# SmolLM3-3B is not a candidate: its chat template writes today's date into the prompt (R19).
 CANDIDATES: dict[str, Pin] = {
     "qwen3-1.7b": Pin(
         repo="Qwen/Qwen3-1.7B",
@@ -73,23 +76,6 @@ CANDIDATES: dict[str, Pin] = {
         },
         size="1.5 GB",
         dtype="float32",
-    ),
-    "smollm3-3b": Pin(
-        repo="HuggingFaceTB/SmolLM3-3B",
-        revision="a07cc9a04f16550a088caea529712d1d335b0ac1",
-        files={
-            "chat_template.jinja": "3e0e275a527f249670056e0078e474eadbdd007c134b4fdfae5a7b3089702814",
-            "config.json": "c72b1031274ff4626e434d0019e88e95a767460135db9ee492eb80652b786af1",
-            "generation_config.json": "3458d62b3f9654f4bbe285223b0f4e5a1e67cae61c92bb6aeaadf04468bf9e01",
-            "model-00001-of-00002.safetensors": "e5eed4113a925264c33e3cdf76cd9f547c06a207ef2270914a7274a2bf685ffd",
-            "model-00002-of-00002.safetensors": "6c3ad90646457295723e4da5ee8afac47006e20407b122df5174693dd8d68a43",
-            "model.safetensors.index.json": "e3a7254c086c4a78f95ad5864f435d165ffed1ed8998326ce5107b4423c15b76",
-            "special_tokens_map.json": "12403efb970f069ba62ddf3b66166a27254be4a198166b61ad1ee604bd3a4515",
-            "tokenizer.json": "7b6a500b662a34eb3f0374db856ba4ad7de4c81040571d78dc0d357238930005",
-            "tokenizer_config.json": "59a64b39f05ee0acf7479bbccf99a44d9e481c1a4a494eb03838ae3c35eb29be",
-        },
-        size="6.2 GB",
-        dtype="bfloat16",
     ),
 }
 DEFAULT = "qwen3-1.7b"
@@ -156,6 +142,15 @@ EXAMPLES: tuple[tuple[str, str], ...] = (
 )
 
 
+def _defused(text: str, tokenizer) -> str:
+    """`text` with each special-token string of the tokenizer broken by a zero-width space after its first
+    character, so that a document cannot write a control token into the prompt."""
+    for token in sorted({str(t) for t in getattr(tokenizer, "all_special_tokens", None) or () if t}):
+        if len(token) > 1 and token in text:
+            text = text.replace(token, token[0] + "\u200b" + token[1:])
+    return text
+
+
 def _messages(text: str) -> list[dict[str, str]]:
     """The conversation: the prompt, each example as a user turn and its reply, then the places."""
     messages = [{"role": "system", "content": PROMPT}]
@@ -183,6 +178,29 @@ def _fetch_hint(pin: Pin) -> str:
     return f"Pass --semantic-download to fetch {pin.repo} at revision {pin.revision[:12]} ({pin.size})."
 
 
+_HARMLESS = ("README*", "LICENSE*", "*.md", ".gitattributes")
+
+
+def _unpinned(folder: Path, pin: Pin) -> list[str]:
+    """The visible files in `folder` that the pin does not list, other than docs: an extra chat template,
+    added-tokens file or index file would change what is loaded."""
+    found = []
+    for path in sorted(folder.rglob("*")):
+        relative = path.relative_to(folder)
+        if (
+            relative.name.startswith(".")
+            and relative.name != ".gitattributes"
+            or any(part.startswith(".") for part in relative.parts[:-1])
+        ):
+            continue
+        if not path.is_file() or relative.as_posix() in pin.files:
+            continue
+        if any(fnmatch.fnmatchcase(relative.name, pattern) for pattern in _HARMLESS):
+            continue
+        found.append(relative.as_posix())
+    return found
+
+
 def verify(folder: Path, pin: Pin) -> None:
     """Raise EngineUnavailable naming the files that are missing, or the first file whose SHA-256 differs
     from the pin. Both messages name `--semantic-download` and the download size."""
@@ -190,6 +208,12 @@ def verify(folder: Path, pin: Pin) -> None:
     if missing:
         raise EngineUnavailable(
             f"Model files are missing from {folder} ({', '.join(missing)}). {_fetch_hint(pin)}"
+        )
+    extra = _unpinned(folder, pin)
+    if extra:
+        raise EngineUnavailable(
+            f"{folder} holds {', '.join(extra)}, which the pin does not list, and a model is loaded from the "
+            f"pinned files only. Remove them or use another folder. {_fetch_hint(pin)}"
         )
     for name, expected in pin.files.items():
         digest = hashlib.sha256()
@@ -199,13 +223,28 @@ def verify(folder: Path, pin: Pin) -> None:
                     digest.update(block)
         except OSError as error:
             raise EngineUnavailable(
-                f"{name} in {folder} could not be read ({type(error).__name__}: {error})."
+                f"{name} in {folder} could not be read ({type(error).__name__}: {error}). {_fetch_hint(pin)}"
             ) from error
         if digest.hexdigest() != expected:
             raise EngineUnavailable(
                 f"{name} in {folder} is not the file of {pin.repo}@{pin.revision[:12]} (its SHA-256 differs). "
                 f"Remove it and fetch the model again. {_fetch_hint(pin)}"
             )
+
+
+_CLOCK = re.compile(r"strftime_now|datetime|date_string|\bnow\b|\btoday\b|current[_ ]date", re.IGNORECASE)
+
+
+def _refuse_clock(tokenizer) -> None:
+    """A chat template that reads the date makes the prompt change with the clock: the same files and the
+    same input would no longer give the same bytes (R19)."""
+    template = str(getattr(tokenizer, "chat_template", None) or "")
+    found = _CLOCK.search(template)
+    if found:
+        raise EngineUnavailable(
+            f"The chat template of this model reads the date ({found.group(0)!r}), so its prompt would change "
+            "from day to day and the names would not be repeatable."
+        )
 
 
 def _package_version(name: str) -> str | None:
@@ -226,6 +265,7 @@ class LocalNamer:
         self._loaded: tuple | None = None  # tokenizer, model, torch
         self._found: Path | None = None  # where check() found the files
         self._version: str | None = None
+        self._failed: EngineUnavailable | None = None
 
     def _folder(self) -> Path:
         return Path(self.model_dir) if self.model_dir else default_folder(self._pin)
@@ -303,6 +343,8 @@ class LocalNamer:
     def prepare(self) -> None:
         if self._loaded:
             return
+        if self._failed:
+            raise self._failed  # not hashed and loaded again
         self._missing(self._folder())
         torch = self._torch()
         try:
@@ -310,18 +352,25 @@ class LocalNamer:
         except ImportError as error:
             raise EngineUnavailable(NEEDS) from error
         folder = self._found or self._locate()
-        verify(folder, self._pin)
-        # Only the checked files: nothing fetched, no code run, no pickled weights.
-        offline = {"trust_remote_code": False, "local_files_only": True, "use_safetensors": True}
         try:
-            tokenizer = transformers.AutoTokenizer.from_pretrained(folder, **offline)
-            model = transformers.AutoModelForCausalLM.from_pretrained(
-                folder, dtype=getattr(torch, self._pin.dtype), **offline
-            )
-        except Exception as error:
-            raise EngineUnavailable(
-                f"The names model could not be loaded ({type(error).__name__}: {error})."
-            ) from error
+            verify(folder, self._pin)
+            # Only the checked files: nothing fetched, no code run, no pickled weights.
+            offline = {"trust_remote_code": False, "local_files_only": True, "use_safetensors": True}
+            try:
+                tokenizer = transformers.AutoTokenizer.from_pretrained(folder, **offline)
+                _refuse_clock(tokenizer)
+                model = transformers.AutoModelForCausalLM.from_pretrained(
+                    folder, dtype=getattr(torch, self._pin.dtype), **offline
+                )
+            except EngineUnavailable:
+                raise
+            except Exception as error:
+                raise EngineUnavailable(
+                    f"The names model could not be loaded ({type(error).__name__}: {error})."
+                ) from error
+        except EngineUnavailable as error:
+            self._failed = error
+            raise
         self._loaded = (tokenizer, model.eval(), torch)
 
     def read(self, places: Sequence[Place], seconds: float) -> str:
@@ -335,7 +384,10 @@ class LocalNamer:
         # The thinking mode is switched off where the template has one (Qwen3, SmolLM3).
         extra = {"enable_thinking": False} if "enable_thinking" in str(tokenizer.chat_template or "") else {}
         prompt = tokenizer.apply_chat_template(
-            _messages(model_input(places)), add_generation_prompt=True, tokenize=False, **extra
+            _messages(_defused(model_input(places), tokenizer)),
+            add_generation_prompt=True,
+            tokenize=False,
+            **extra,
         )
         started = time.monotonic()
         inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
@@ -343,6 +395,9 @@ class LocalNamer:
             out = model.generate(
                 **inputs,
                 do_sample=False,
+                temperature=None,  # the pinned generation_config's sampling flags neither apply nor warn
+                top_p=None,
+                top_k=None,
                 max_new_tokens=MAX_NEW_TOKENS,
                 stopping_criteria=StoppingCriteriaList([MaxTimeCriteria(seconds)]),
             )
