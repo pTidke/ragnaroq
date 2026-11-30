@@ -466,6 +466,8 @@ def _listed(word: str) -> bool:
     for mark in ("'s", "\u2019s"):
         if word.endswith(mark):
             word = word[: -len(mark)]
+    if word.endswith(("s'", "s\u2019")):
+        word = word[:-1]  # a plural possessive: "Sellers'"
     if _plain_listed(word):
         return True
     parts = [p for p in re.split(r"[/-]", word) if p]
@@ -522,9 +524,12 @@ def _name_shaped(name: str) -> bool:
     last = words[-1]
     if last.lower() in LINKS or last in PARTICLES or _stop_word(last):  # "&" has no letter: a stop
         return False
+    if last[0].islower() and not _suffix(last):
+        return False  # R11(b): a word that starts with a lower-case letter is a stop ("Acme Corp delivers")
     for word in words:
         bare = word.rstrip(",")
-        # the capital test is not redundant: it keeps "&" and "(UK)" from counting as name words
+        # the capital test is not redundant: it keeps a lower-case word ("Seller delivers") from counting
+        # as a name word
         if (
             _capital(bare[:1])
             and bare.lower() not in LINKS

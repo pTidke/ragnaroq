@@ -1259,6 +1259,9 @@ def test_a_name_in_a_caseless_script_passes_the_first_letter_rule(name):  # R18(
         "Acme Holdings Ltd of",
         "Acme Holdings Ltd de",
         "ACME HOLDINGS LTD BY",
+        "From Acme Holdings Ltd",
+        "Acme Corp delivers",
+        "Acme Holdings Ltd shall",
     ],
 )
 def test_a_name_with_a_refused_shape_gives_nothing(name):  # R18(b)
@@ -1281,6 +1284,21 @@ def test_a_name_with_a_refused_shape_gives_nothing(name):  # R18(b)
 def test_a_real_name_ending_in_a_dotted_suffix_still_passes_the_shape_check(name):  # R18(b)
     text = f"This Agreement is made between {name} and Delta Inc."
     assert party_pairs(named(text, Reply((), (name,)))) == [(name, "party.between")]
+
+
+@pytest.mark.parametrize(
+    "name", ["Toyota Motor Corp", "Bytes Inc", "Fromm Holdings Ltd", "Titleist Inc", "Acme plc"]
+)
+def test_a_cue_is_refused_only_as_a_whole_word_and_a_lower_case_suffix_ends_a_name(name):  # R18(b)
+    text = f"This Agreement is made between {name} and Delta Inc."
+    assert party_pairs(named(text, Reply((), (name,)))) == [(name, "party.between")]
+
+
+def test_a_plural_possessive_role_word_is_dropped():  # R18(d)
+    for name in ("Sellers'", "Sellers\u2019"):
+        assert nothing(named("This Agreement is made between Sellers' and Delta Inc.", Reply((), (name,)))), (
+            name
+        )
 
 
 # --- R18(c): the right edge
@@ -1440,6 +1458,14 @@ def test_a_party_is_not_the_issuer_of_its_contract_by_its_letterhead():  # R18(f
     assert [(p.role, p.text, p.reason) for p in names.proposed] == [
         ("issuer", "Acme Ltd", "a party of this contract"),
         ("issuer", "Beta Corp", "a party of this contract"),
+    ]
+
+
+def test_a_quoted_or_articled_party_is_still_a_party_of_its_contract():  # R18(f)
+    names = named(LETTER, Reply(("Acme Ltd",), ('"Acme Ltd"', "the Beta Corp")))
+    assert names.issuers == []
+    assert [(p.role, p.text, p.reason) for p in names.proposed] == [
+        ("issuer", "Acme Ltd", "a party of this contract")
     ]
 
 
