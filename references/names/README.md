@@ -261,6 +261,93 @@ One wrong value of round 1 is not closed by a rule of round 2: `Blackwell Scienc
 
 Both candidates pass on the tuning set: zero wrong values for issuer and for parties, and parties coverage of at least 0.5 (qwen3-1.7b 64.4%, qwen3-0.6b 53.3%), both within 6 GiB (4.51 GiB and 4.98 GiB). Issuer coverage, reported with no floor: 30.4% and 21.7%. By the winner rule, the highest parties coverage, the winner is **qwen3-1.7b**.
 
+### Round 3 (ruling R27)
+
+#### Why
+
+The gate is zero wrong values on held-out set A, scored once. After round 2, its skeptic wrote 25 small documents in shapes the held-out sources take but the tuning set does not show (contracts with a trade name, a limited partnership, a German GmbH & Co. KG and a trust company as parties, two-column signature pages; letters and notices that say "between"; irs.gov announcements whose first sentence names two bodies; Federal Register notices), and read them with both candidates as the stage does (`places`, `model_input`, `LocalNamer`, greedy decoding). The documents are invented, are in no reference set and are not committed. Replayed through round 2's rules, those replies put wrong values on chunks along paths the tuning set had not opened, and R26 (c)(iii) dropped real names. R27 closes the paths before the one score; each change is a general rule.
+
+Each change was made test first in `tests/test_names.py` (section "Task 15, tuning round 3 (R27)"), with the skeptic's passages and small invented ones. Each test of what a rule refuses, and of what it gives back that round 2 refused, failed before the change; the tests of what a rule keeps passed before and pass after; and each test fails again when its rule alone, or the part of it the test is about, is taken out (checked by mutation, one mutation per part: each formation cue, "by and between", "This" and its word boundary, the enumerator and the quote before it, the document word before "between" and its plural, the between-sentence precondition, which places' sentences count for a contract, the cue words' boundaries and their place before "between", the marker's position and brackets, each letterhead word, the bare-word stripping). The between place is unchanged, and so is the model input: byte for byte the same for all 48 tuning documents (SHA-256 of the 48 inputs compared at f1cfe21 and after). The prompt is unchanged too, so the bake-off's replies are those of round 2, and every difference from round 2 is a rule's. The rules digest is pinned again (`0a470dd3...`, with the new constants `FORMATION_CUES`, `LETTERHEAD_WORDS` and the patterns the new rules use); `NAMES_VERSION` stays "1" (R3).
+
+#### The changes
+
+- **(a) R26 (c)(iii) is removed** (`names._run_together` and its tests). Reason: it dropped real legal forms, as no value and no proposal. The skeptic's supply agreement is made "by and between Riverside Energy Partners Limited Partnership, a Delaware limited partnership ("Buyer"), and Kessler Maschinenbau GmbH & Co. KG, a limited partnership organized under the laws of Germany ("Supplier")": the 1.7b model gave both parties exactly, and both were dropped ("Limited" then "Partnership", "Co." then "KG"); so was "Deutsche Bank Trust Company Americas" in its escrow agreement. R26 (c)(i) already closes the two-column signature line (iii) was made for: `SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A.` as a party is a proposal under (i) (now a case of (i)'s test), and as the issuer of a contract no rule backs it. A new test checks that such names are backed again (between, letterhead and signature). Cost: none known; a reply that runs two names together with clean edges is the R17 (e) residual it was before round 2.
+- **(b) A trade-name or former-name marker anywhere in a name** (`names._trade_marked`). A cleaned reply name is dropped, as no value and no proposal, when any of its words, case-folded, with an opening bracket or quote before it and a closing one, ",", ";", ":" or a full stop after it ignored, is one of dba, d/b/a, d.b.a., oba, fka, f/k/a, aka, a/k/a, t/a. R26 (c)(ii) looked only at the first word. Reason: the skeptic's reseller agreement is made "by and between Summit Outdoor Holdings, Inc. d/b/a TrailPeak Gear ("Reseller") and Glacier Optics Corp.": both models gave "Summit Outdoor Holdings, Inc. d/b/a TrailPeak Gear" as a party, and party.between backed it (its edges are clean), a wrong value; its signature line `SUMMIT OUTDOOR HOLDINGS, INC. d/b/a TRAILPEAK GEAR` would back the same shape above "By:". The name before the marker stays whole ("Summit Outdoor Holdings, Inc." is backed: a marker is a clean stop). Cost: a real name that holds one of these words.
+- **(c) Formation sentences** (`names._formation`, `names.FORMATION_CUES`). A formation sentence is a between sentence (`places._between`) that holds "by and between", or "made", "entered into", "executed" or "dated" anywhere before its "between", or that starts (after an enumerator or a quote) with "This" in any case and holds a document word (R25 b, a final "s" allowed) before its "between"; words are compared whole, on whitespace-collapsed, lower-cased text. party.between backs only inside a formation sentence, and a document counts as a contract (for every gate that asks: the issuing cues, issuer.signature, party.signature, R18 f) only when it has a role definition or a formation sentence among the sentences of its between and issued-by places, the sentences party.between may back in (a definition passage implies a role definition). The between place and the model input are unchanged. Reason: the skeptic's broker letter says "The premium agreed between Northern Shield Insurance plc and Doyle Joinery for the coming year is £1,240.", and party.between backed "Northern Shield Insurance plc", which the 1.7b model gave as a party of a letter; its notice says "The car park will be closed between 6 January and 28 February 2027", which made it a contract, so "This notice is issued by Ashworth District Council" backed no issuer for either model. In the tuning set six documents counted as contracts only by such a sentence (`generated/notice-roadworks.pdf`, `generated/notice-water.docx`, `real/fr-2026-23088.html`, `real/fr-2026-23325.html`, `real/irs-a-24-05.pdf`, `real/irs-n-26-01.pdf`: dates, "relaid between the bridge and the market square", "nexus between", "liaison between", "Convention between", "parity between"). No other document changes: every other document with a between place has a role definition or a formation sentence, and `real/cuad-development-11.pdf`, the one contract with no role definition, has one ("is made December 3rd, 2018 ... by and between"). Cost: parties named in a between sentence with no formation cue ("Agreement between Acme Ltd and Beta Corp."; "the parties hereto ... between"); and a document that is not a contract by this test opens its issuing cues and issuer.signature again (see the measured effect).
+- **(d) The rest of a letterhead line** (`names._letterhead`, `names.LETTERHEAD_WORDS`), superseding R26 (c)(v). issuer.letterhead backs a name only when the rest of its line after the name holds no all-letter word that starts in lower case (a word is a whitespace token without the characters that are not letters or digits at either end), other than the links of, the, for, and, at, in, on, & and the contact words tel, fax, email, phone, mobile, web, www. A line that ends in "," is a letterhead again. Reason: the skeptic's irs.gov announcement and notice start "The Department of the Treasury and the Internal Revenue Service announce that Canada" and "The Internal Revenue Service and the Department of the Treasury intend to issue Notice": the 1.7b model gave the two bodies run together as the issuer, and issuer.letterhead backed them, because R26 (c)(v) looked only at the line's last word, capitalised here. Cost: letterhead lines with lower-case prose or "registered in England".
+
+#### Measured effect
+
+Oracle and greedy (as in rounds 1 and 2), covered entities of the labelled ones and wrong values, after each change in the order above; each column adds one change to the one before.
+
+| Measure, role | f1cfe21 (round 2) | + (a) | + (b) | + (c) | + (d): round 3 |
+| --- | --- | --- | --- | --- | --- |
+| oracle, issuer | 8/23 (34.8%), 0 wrong | 8/23, 0 wrong | 8/23, 0 wrong | 8/23, 0 wrong | 8/23 (34.8%), 0 wrong |
+| oracle, parties | 33/45 (73.3%), 0 wrong | 33/45, 0 wrong | 33/45, 0 wrong | 33/45, 0 wrong | 33/45 (73.3%), 0 wrong |
+| greedy, issuer | 6/23 (26.1%), 29 wrong | 6/23, 29 wrong | 6/23, 29 wrong | 8/23 (34.8%), 37 wrong | 8/23 (34.8%), 32 wrong |
+| greedy, parties | 26/45 (57.8%), 19 wrong | 26/45, 19 wrong | 26/45, 19 wrong | 26/45, 17 wrong | 26/45 (57.8%), 17 wrong |
+| greedy-iss, issuer | 8/23, 49 wrong | 8/23, 49 wrong | 8/23, 49 wrong | 8/23, 52 wrong | 8/23, 45 wrong |
+| fields-iss, issuer | 8/23, 78 wrong | 8/23, 78 wrong | 8/23, 78 wrong | 8/23, 84 wrong | 8/23, 77 wrong |
+
+- **(a)** and **(b)** change no value of the oracle or greedy readers. Round 2 found that (iii) changed none; the only marker in the passages the tuning set's models read is the "OBA" that starts `OBA Seattle Software Developers` (`real/cuad-development-11.pdf`), which R26 (c)(ii) already drops.
+- **(c)** The greedy reader covers Pennine Borough Council and Harbour Valley Water Authority again (issuer.issued-by): their notices are no longer contracts (round 2's (iv) had lost them). It adds 8 wrong issuer values: 3 new paths, `Exchange` (`real/fr-2026-23088.html`, "which Items have been prepared by the Exchange.", issuer.issued-by), `GEMX` (the same notice, "the ORF is collected by OCC on behalf of GEMX", issuer.issued-by) and `Transport Commission` (`generated/notice-roadworks.pdf`, the signature place's wrapped line `Transport Commission.`, issuer.signature), and 5 letterhead values that R18 (f) had refused only because the greedy reader also gives every phrase as a party of what counted as a contract (`Part II`, `Subpart A`, `Hungary Tax Treaty`, `Government of the Hungarian People’s Republic for the Avoidance of Double Taxation` in `real/irs-a-24-05.pdf`, `Part III` in `real/irs-n-26-01.pdf`; greedy-iss, which takes the parties from the labels, already counted these). greedy-iss and fields-iss add the 3 new paths, and fields-iss 3 long lines of `real/irs-n-26-01.pdf`'s signature place as issuer.signature. The greedy parties lose 2 wrong values: `Ombuds` (`real/fr-2026-23325.html`, "act as a liaison between the Commission and ...") and `Government of the United States of America` (`real/irs-a-24-05.pdf`, "Convention between the Government of the United States of America and the").
+- **(d)** removes letterhead values whose line goes on in prose: `Clinic Opening Hours` (`generated/circular-clinics.md`), `How` (`generated/guidance-filing.md`), `Anticipated Applicability Date for Future Final Regulations Relating`, `This` and `Section` (`real/irs-a-25-02.pdf`), and for greedy-iss and fields-iss also `Dated` twice (`real/cuad-ip-11.pdf`, `real/cuad-license-agreements-11.pdf`) and `This Agreement is made between Northgate Foods plc` (fields-iss). `Dear Dr Hale` (`generated/letter-supplier.docx`) stays wrong in all three, now as issuer.letterhead instead of issuer.signature: its line `Dear Dr Hale,` ends in ",", which R26 (c)(v) refused and R27 (d) does not. fields-iss also gains `States’ Notification of Termination of 1979 Tax Convention with Hungary` (`real/irs-a-24-05.pdf`, the heading line `... with Hungary (July 15,`), for the same reason: a heading line as an issuer, the R18 residual.
+
+The skeptic's recorded replies, replayed through the rules at f1cfe21 and after round 3:
+
+| Skeptic's document | Value (role) | Given by | f1cfe21 | Round 3 | Change |
+| --- | --- | --- | --- | --- | --- |
+| reseller agreement | Summit Outdoor Holdings, Inc. d/b/a TrailPeak Gear (party) | both models | party.between, wrong | dropped | (b) |
+| supply agreement | Riverside Energy Partners Limited Partnership, Kessler Maschinenbau GmbH & Co. KG (party) | qwen3-1.7b | dropped | party.between, right | (a) |
+| escrow agreement | Deutsche Bank Trust Company Americas (party) | qwen3-1.7b | dropped | proposal (its sentence says "by and among", no between place) | (a) |
+| broker letter | Northern Shield Insurance plc (party) | qwen3-1.7b | party.between, wrong | proposal | (c) |
+| car park notice | Ashworth District Council (issuer) | both models | proposal (a "contract") | issuer.issued-by, right | (c) |
+| irs.gov announcement | The Department of the Treasury and the Internal Revenue Service (issuer) | qwen3-1.7b | issuer.letterhead, wrong | proposal | (d) |
+| irs.gov notice | The Internal Revenue Service and the Department of the Treasury (issuer) | qwen3-1.7b | issuer.letterhead, wrong | proposal | (d) |
+| short letter | Fenwick and Marsh Ltd (issuer) | both models | issuer.signature, right | issuer.letterhead, right | (d) |
+
+Two wrong values of the skeptic's replies stay, and no rule of R27 is meant to close them: in a solicitor's letter, "the lease made between Mill Lane Estates Limited and Patel Foods Ltd dated 1 May 2019" is a formation sentence by R27 (c) ("made" before "between"), so party.between backs "Patel Foods Ltd" (both models) and "Mill Lane Estates Limited" (qwen3-0.6b) as parties of a letter; and a private letter ruling's first line `Internal Revenue Service Department of the Treasury`, two bodies on one letterhead line with nothing after them, is backed whole as issuer.letterhead (both models).
+
+The real candidates, scored by the bake-off (`references/results/2026-11-30-names-bakeoff-round3.md`; its commit line reads "f1cfe21 ... with changes not committed" because it ran on the working tree that round 3's commit then recorded). It ran alone on the machine, one candidate per process.
+
+| Candidate | Run | Wrong values (issuer, parties) | Covered issuers | Covered parties | Median, p95 seconds | Peak memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen3-1.7b | round 2 | 0, 0 | 7/23 (30.4%) | 29/45 (64.4%) | 4.92, 9.78 | 4.51 GiB |
+| qwen3-1.7b | round 3 | 0, 0 | 7/23 (30.4%) | 29/45 (64.4%) | 5.02, 10.60 | 4.52 GiB |
+| qwen3-0.6b | round 2 | 0, 0 | 5/23 (21.7%) | 24/45 (53.3%) | 4.60, 7.41 | 4.98 GiB |
+| qwen3-0.6b | round 3 | 0, 0 | 5/23 (21.7%) | 24/45 (53.3%) | 4.44, 7.50 | 4.98 GiB |
+
+The numbers of round 3 per candidate and role:
+
+| Candidate | Role | Right values | Wrong values | Covered entities | Coverage | Proposals right, wrong |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen3-1.7b | issuer | 7 | 0 | 7 of 23 | 30.4% | 1, 24 |
+| qwen3-1.7b | parties | 29 | 0 | 29 of 45 | 64.4% | 5, 9 |
+| qwen3-0.6b | issuer | 5 | 0 | 5 of 23 | 21.7% | 0, 6 |
+| qwen3-0.6b | parties | 24 | 0 | 24 of 45 | 53.3% | 4, 0 |
+
+Both candidates were asked about 46 documents, with no read failed or timed out; the names they gave that the text does not hold were 5 (1.7b) and 20 (0.6b), as in round 2. Seconds per document, maximum: 16.14 (1.7b) and 8.40 (0.6b). Wall time: 296 s and 252 s. The times change from run to run; the replies do not.
+
+What each change did to the real numbers: the values on chunks, the coverage and the missed entities of both candidates are those of round 2, for every document. The only difference is in the 1.7b model's proposals, from (a): with R26 (c)(iii) gone, three wrong proposals it had dropped are back, as before round 2 (issuer proposals wrong 23 to 24, party proposals wrong 7 to 9): the glued signature line `SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A.`, which this model gives as the issuer of `real/cuad-outsourcing-11.pdf` (no rule backs an issuer of a contract there), and the field labels "Owner's Company Registration Number*" and "Licensee's Company Registration Number*" of `real/cuad-hosting-11.pdf`. (b), (c) and (d) change no value on a chunk and no count for these replies.
+
+Tests changed from rounds 1 and 2, and why:
+
+- `test_the_line_above_two_signature_blocks_side_by_side_backs_no_party` (R26 c i) also takes `real/cuad-outsourcing-11.pdf`'s glued line, which R27 (a) leaves to (i) alone.
+- `test_the_real_glued_signature_line_is_dropped`, `test_two_names_run_together_in_a_between_clause_are_dropped`, `test_two_names_run_together_on_a_letterhead_line_are_dropped` and `test_a_suffix_inside_one_name_keeps_it` (R26 c iii) are removed with the rule.
+- `test_a_marker_inside_a_longer_word_or_later_in_the_name_keeps_it` (R26 c ii) is renamed `test_a_marker_inside_a_longer_word_keeps_the_name` and loses "Beta Shops DBA": a later marker drops the name (R27 b).
+- `test_an_issuer_is_backed_in_a_notice_only_when_it_has_no_between_place` (R17 d, R26 c iv) is renamed `..._when_it_has_no_formation_sentence`: a notice whose between sentence gives opening hours backs its issuer now, and one with a formation sentence does not (R27 c).
+- `test_a_name_that_runs_on_across_a_line_break_is_not_whole` (R16 a) and `test_a_name_after_by_outside_the_signature_place_does_not_make_a_signatory_party` (R18 e) put their between clause in a formation sentence ("This Agreement is made between", "made between"), so that they still test what their names say (R27 c).
+- `test_a_letterhead_line_that_ends_mid_sentence_backs_no_issuer` (R26 c v) loses "Acme Ltd," and "Acme Ltd, 12 High Street,": a line that ends in "," is a letterhead under R27 (d).
+- `test_the_rules_digest_follows_the_document_words_and_trade_markers` also follows the new constants, and `test_the_names_version_pins_the_rules` pins the new digest.
+
+#### Wrong values after round 3
+
+None, for either candidate and either role.
+
+#### Verdict of Step 3, under the owner's gate
+
+Both candidates pass on the tuning set: zero wrong values for issuer and for parties, and parties coverage of at least 0.5 (qwen3-1.7b 64.4%, qwen3-0.6b 53.3%), both within 6 GiB (4.52 GiB and 4.98 GiB). Issuer coverage, reported with no floor: 30.4% and 21.7%. By the winner rule (R26 a), the highest parties coverage, the winner is **qwen3-1.7b**: median 5.02 seconds, p95 10.60 seconds and maximum 16.14 seconds per document, peak resident memory 4.52 GiB.
+
 ## Sources
 
 CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0, Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.

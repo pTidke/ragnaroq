@@ -28,8 +28,10 @@ from .places import (
     Passage,
     Place,
     RoleDefinition,
+    _between,
     _dotted_ok,
     _find_word,
+    _follows,
     _quoted,
     _suffix,
     read_passages,
@@ -49,6 +51,9 @@ BACKING = (
     "party.signature",
 )
 LETTERHEAD_REST_CHARS = 80  # the rest of a letterhead line after the name
+# the lower-case words the rest of a letterhead line may hold: links and contact words (R27 d; "&", also
+# allowed, has no letter)
+LETTERHEAD_WORDS = frozenset("of the for and at in on tel fax email phone mobile web www".split())
 _NEXT_WORD = re.compile(r"\s*(\S+)")
 _ENUMERATOR = re.compile(r"\((?:\d+|[A-Za-z]|[ivxlcdmIVXLCDM]+)\)|(?:\d+|[A-Za-z])\.")
 ROLE_WORDS = frozenset(
@@ -69,16 +74,25 @@ ROLE_QUALIFIERS = frozenset(
     indemnified relevant each either both""".split()
 )
 # a document's title or type ("Services Agreement", "Memorandum", "Revenue Procedure"): a name whose first or
-# last word is one of these is no name (R25 b)
+# last word is one of these is no name (R25 b), and a between sentence that starts with "This" and holds one
+# before its "between" is a formation sentence (R27 c)
 DOCUMENT_WORDS = frozenset(
     """agreement contract memorandum licence license procedure notice circular letter template schedule
     exhibit annex appendix addendum amendment report deed lease announcement ruling bulletin guidance
     regulation regulations order statement form terms conditions minutes invoice""".split()
 )
-# a trade-name or former-name marker ("DBA Beta Shops", "F/K/A Acme"): a name that starts with one is dropped
-# (R26 c ii)
+# a between sentence that forms a contract has one of these words before its "between" (R27 c), or "by and
+# between", or "This" first and a document word before its "between"
+FORMATION_CUES = ("made", "entered into", "executed", "dated")
+# a trade-name or former-name marker ("Acme Inc. d/b/a Beta Shops", "F/K/A Acme"): a name that holds one as a
+# whole word is dropped (R26 c ii, R27 b)
 TRADE_MARKERS = frozenset("dba d/b/a d.b.a. oba fka f/k/a aka a/k/a t/a".split())
 _ARTICLES = frozenset({"the", "a", "an"})
+_MARKER_LEFT = "([{\"'\u201c\u2018"  # stripped before a word that may be a marker ...
+_MARKER_RIGHT = ")]}\"'\u201d\u2019,;:."  # ... and after it
+_LEADING_QUOTES = "\"'\u201c\u201d\u2018\u2019"  # skipped before the "This" of a formation sentence
+_THIS = re.compile(r"this(?![^\W_])")
+_LETTERS = re.compile(r"[^\W\d_]+")
 _QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}  # opening mark -> closing mark
 _CLOSING_QUOTES = "\"\u201d\u2019'"
 _BRACKETED_WORD = re.compile(r"\s*\([^()\s]+\)\s+(\S+)")  # "(UK) Ltd"
@@ -192,19 +206,32 @@ def _sentence_ends(text: str) -> list[int]:
 # --- the backing rules ----------------------------------------------------------------------------------------
 
 
+def _bare_word(token: str) -> str:
+    """`token` without the characters that are not letters or digits at either end ("(formerly" gives
+    "formerly", "e-mail:" gives "e-mail")."""
+    a, b = 0, len(token)
+    while a < b and not token[a].isalnum():
+        a += 1
+    while b > a and not token[b - 1].isalnum():
+        b -= 1
+    return token[a:b]
+
+
 def _letterhead(text: str, start: int, end: int) -> bool:
-    """The occurrence starts the line or follows only "From:"; the rest of the line has no sentence end and is
-    at most `LETTERHEAD_REST_CHARS` characters; and the line does not end mid-sentence: in "," or in an
-    all-letter word that starts in lower case and is not a legal suffix ("... a diplomatic notification,
-    dated", R26 c v)."""
+    """The occurrence starts the line or follows only "From:"; the rest of the line has no sentence end, is at
+    most `LETTERHEAD_REST_CHARS` characters, and holds no all-letter word that starts in lower case other than a
+    link or contact word of `LETTERHEAD_WORDS` (R27 d, superseding R26 c v): a line that goes on in prose ("...
+    announce that Canada", "registered in England") is the first line of a sentence, not a letterhead."""
     if _collapse(text[:start]).casefold() not in ("", "from:"):
         return False
     rest = text[end:]
     if len(rest.strip()) > LETTERHEAD_REST_CHARS or _sentence_ends(rest):
         return False
-    words = text.split()
-    last = words[-1] if words else ""
-    return not (last.endswith(",") or (last.isalpha() and last[0].islower() and not _suffix(last)))
+    for token in rest.split():
+        word = _bare_word(token)
+        if word.isalpha() and word[0].islower() and word.casefold() not in LETTERHEAD_WORDS:
+            return False
+    return True
 
 
 def _before(text: str, start: int) -> str:
@@ -294,6 +321,39 @@ def _side_by_side(text: str) -> bool:
     return len(_NAME_CUE.findall(_collapse(text).casefold())) >= 2
 
 
+def _document_word(word: str) -> bool:
+    """A listed document word, or one with a final "s" (`word` is case-folded; R25 b)."""
+    return word in DOCUMENT_WORDS or (word.endswith("s") and word[:-1] in DOCUMENT_WORDS)
+
+
+def _formation(text: str) -> bool:
+    """A formation sentence (R27 c): a between sentence (`places._between`) that holds "by and between", or
+    "made", "entered into", "executed" or "dated" anywhere before its "between", or that starts (after an
+    enumerator or a quote) with "This" in any case and holds a document word (R25 b) before its "between".
+    The comparison is on whitespace-collapsed, lower-cased text, on word boundaries; linear."""
+    low = _collapse(text).lower()
+    if not _between(low):
+        return False
+    betweens = []
+    at = _find_word(low, "between")
+    while at >= 0:
+        betweens.append(at)
+        at = _find_word(low, "between", at + 7)
+    last = betweens[-1]
+    if any(_follows(low, _follows(low, b, "and"), "by") >= 0 for b in betweens):
+        return True
+    if any(0 <= _find_word(low, cue, 0, last) for cue in FORMATION_CUES):
+        return True
+    head = low.lstrip(_LEADING_QUOTES)
+    first = head.split(" ", 1)
+    if len(first) == 2 and _ENUMERATOR.fullmatch(first[0]):
+        head = first[1].lstrip(_LEADING_QUOTES)
+    start = len(low) - len(head)
+    if not _THIS.match(head) or start >= last:
+        return False
+    return any(_document_word(m.group()) for m in _LETTERS.finditer(low, start, last))
+
+
 @dataclass
 class _Info:
     """A passage the model read, with what the rules need to know about it."""
@@ -303,6 +363,7 @@ class _Info:
     ranges: set[tuple[int, int]] = field(default_factory=set)  # the role definitions' name ranges
     above: bool = False  # the line directly above a "By:" or "Name:" line in a signature
     beside: bool = False  # ... above one that holds two or more such cues: two blocks side by side (R26 c i)
+    formation: bool = False  # a formation sentence (R27 c): the only passage where party.between backs
     _depth: list[int] | None = None
     _spans: list[tuple[int, int]] | None = None
 
@@ -372,7 +433,7 @@ class _Context:
         live = [line for line in document.lines() if not line.excluded and line.text.strip()]
         index = {line.id: k for k, line in enumerate(live)}
         for _, passage in read_passages(found):
-            self.infos[(passage.line_ids, passage.text)] = _Info(passage)
+            self.infos[(passage.line_ids, passage.text)] = _Info(passage, formation=_formation(passage.text))
         self.definitions: list[tuple[RoleDefinition, Passage]] = []
         for place in found:
             for i, passage in enumerate(place.passages):
@@ -396,8 +457,14 @@ class _Context:
                             info.beside = True
                         else:
                             info.above = True
-        kinds = {place.kind for place in found}
-        self.contract = "between" in kinds or any(place.definitions for place in found)
+        # a contract: a role definition, or a formation sentence among the sentences party.between may back in
+        # (R27 c); a between sentence with no formation cue ("open between nine and three") is none
+        self.contract = any(place.definitions for place in found) or any(
+            _formation(passage.text)
+            for place in found
+            if place.kind in ("between", "issued-by")
+            for passage in place.passages
+        )
         self.terms: set[str] = set()
         for info in self.infos.values():
             text = info.passage.text
@@ -464,7 +531,7 @@ class _Context:
                 if _whole_line(text, s, e) or prefix == "for" or _BEHALF_ALONE.fullmatch(prefix):
                     found.append("issuer.signature")
         else:
-            if whole and sentence and info.between(s, e) and _left_edge(text, s):
+            if whole and sentence and info.formation and info.between(s, e) and _left_edge(text, s):
                 found.append("party.between")
             if (s, e) in info.ranges:
                 found.append("party.definition")
@@ -532,35 +599,21 @@ def _document_type(name: str) -> bool:
 
 
 def _trade_marked(name: str) -> bool:
-    """The name's first word, case-folded, is a trade-name or former-name marker ("DBA Beta Shops", "OBA
-    Seattle Software Developers"; a trailing ",", ":", ";" or full stop is ignored): the marker joins another
-    name of a party to it, so the reply is not one name as the text writes it (R26 c ii)."""
-    words = name.split()
-    if not words:
-        return False
-    first = words[0].casefold().rstrip(",;:.")
-    return any(first == marker.rstrip(".") for marker in TRADE_MARKERS)
-
-
-def _run_together(name: str) -> bool:
-    """Two names run together: a legal suffix written with a capital is followed by a word that starts with a
-    capital and is not a legal suffix, a link or a particle in any case ("SLICON SMELTERS PTY LTD ESPACIO
-    INFORMATION TECHNOLOGY, S.A.", "Acme Ltd Beta Corp"; R26 c iii). Known cost: one name in which a suffix is
-    followed by a capitalised word ("Acme AG London Branch")."""
-    words = name.split()
-    for word, nxt in zip(words, words[1:], strict=False):
-        if not (word[:1].isupper() and _suffix(word) and nxt[:1].isupper()):
-            continue
-        bare = nxt.rstrip(",").casefold()
-        if not _suffix(nxt) and bare not in LINKS and bare not in PARTICLES:
+    """A word of the name, case-folded, is a trade-name or former-name marker ("OBA Seattle Software
+    Developers", "Summit Outdoor Holdings, Inc. d/b/a TrailPeak Gear"; an opening bracket or quote before it and
+    a closing one, ",", ":", ";" or a full stop after it are ignored): the marker joins another name of a party
+    to it, so the reply is not one name as the text writes it (R26 c ii, R27 b)."""
+    markers = {marker.rstrip(".") for marker in TRADE_MARKERS}
+    for word in name.split():
+        if word.casefold().lstrip(_MARKER_LEFT).rstrip(_MARKER_RIGHT) in markers:
             return True
     return False
 
 
 def _no_name(name: str) -> bool:
-    """A reply name that is no value and no proposal: a document's title or type (R25 b), a name that starts
-    with a trade-name marker (R26 c ii) or two names run together after a legal suffix (R26 c iii)."""
-    return _document_type(name) or _trade_marked(name) or _run_together(name)
+    """A reply name that is no value and no proposal: a document's title or type (R25 b) or a name that holds
+    a trade-name marker (R26 c ii, R27 b)."""
+    return _document_type(name) or _trade_marked(name)
 
 
 def _capital(char: str) -> bool:
@@ -711,7 +764,7 @@ def name_document(
         for raw in values:
             name = _clean(raw)
             if not _lead(name) or _no_name(_lead(name)):
-                continue  # no value and no proposal, even as a role term (R25 b, R26 c ii-iii)
+                continue  # no value and no proposal, even as a role term (R25 b, R26 c ii)
             decision = context.role_term(_role_head(name), given)
             if decision[0] == "drop":
                 continue
