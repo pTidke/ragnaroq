@@ -5,6 +5,7 @@ import random
 
 from ragnaroq.semantic.groups import LEGAL_SUFFIXES, Groups, group, key
 from ragnaroq.semantic.model import Alias, DocumentMetadata, Name, Proposal
+from ragnaroq.semantic.overrides import load_settings
 
 _BASE = {
     "format": "md",
@@ -43,6 +44,20 @@ def doc(path, issuers=(), parties=(), proposed=(), aliases=()):
             "aliases": [Alias(full=f, short=s, line_ids=["l2"], cite="p. 2") for f, s in aliases],
         }
     )
+
+
+def spelled(base, i):
+    """`base` with the case of its letters and a dot after some of them set by the bits of `i`: the same
+    key for every `i`, a different text for each (up to 2 ** 14 for seven letters)."""
+    out, bit = [], 0
+    for char in base:
+        if char.isalpha():
+            out.append(char.upper() if i >> bit & 1 else char.lower())
+            out.append("." if i >> (bit + 7) & 1 else "")
+            bit += 1
+        else:
+            out.append(char)
+    return "".join(out)
 
 
 def by_name(groups: Groups):
@@ -259,7 +274,24 @@ def test_a_proposal_reaching_two_confirmed_groups_still_merges_nothing():
     ]
     groups = group(docs, {})
     assert [g.name for g in groups.groups] == ["IRS", "SEC"]
-    assert groups.proposals[0].group in {"IRS", "SEC"}
+    # Named for the smallest group name it reaches, in either order of the documents.
+    assert groups.proposals[0].group == "IRS"
+    assert group(docs[::-1], {}).proposals[0].group == "IRS"
+
+
+def test_a_proposal_whose_own_key_is_confirmed_takes_that_group_not_the_smallest_reached():
+    docs = [
+        doc("a.md", parties=["IRS", "SEC"]),
+        doc(
+            "b.md",
+            proposed=[("party", "Federal Agency"), ("party", "SEC")],
+            aliases=[("Federal Agency", "IRS"), ("Federal Agency", "SEC")],
+        ),
+    ]
+    groups = group(docs, {})
+    assert [g.name for g in groups.groups] == ["IRS", "SEC"]
+    where = {p.text: p.group for p in groups.proposals}
+    assert where == {"SEC": "SEC", "Federal Agency": "IRS"}
 
 
 def test_a_proposal_entry_carries_the_confirm_line():
@@ -383,6 +415,76 @@ def test_the_result_does_not_depend_on_the_order_of_documents_or_values():
         assert group([*perm, docs[4]], table).groups == want.groups
 
 
+def test_an_acronym_is_never_the_name_while_a_full_variant_exists():
+    # "BANKCORP" is the longer text, but an acronym of 2 to 8 capitals: "Bank Co" names the group.
+    both = group([doc("a.md", parties=["BANKCORP", "Bank Co"], aliases=[("Bank Co", "BANKCORP")])], {})
+    assert [(g.name, g.variants) for g in both.groups] == [("Bank Co", ["BANKCORP", "Bank Co"])]
+    # "I.R.S." is longer than "Irs" and has the same key, but is an acronym once its dots are removed.
+    dotted = group([doc("a.md", parties=["Irs", "I.R.S."])], {})
+    assert [(g.name, g.variants) for g in dotted.groups] == [("Irs", ["I.R.S.", "Irs"])]
+
+
+def test_alias_edges_are_applied_in_sorted_order_whatever_the_document_order():
+    docs = [
+        doc("a.md", parties=["AAA", "BBB", "Shared Corp"]),
+        doc("b.md", aliases=[("Shared Corp", "AAA")]),
+        doc("c.md", aliases=[("Shared Corp", "BBB")]),
+    ]
+    table = {"X": ["AAA"], "Y": ["BBB"]}
+    want = [("X", ["AAA", "Shared Corp"]), ("Y", ["BBB"])]
+    for order in itertools.permutations(docs):
+        got = group(list(order), table)
+        assert [(g.name, g.variants) for g in got.groups] == want
+
+
+def test_whitespace_in_a_variant_or_a_name_is_collapsed():
+    groups = group([doc("a.md", parties=["Acme  Ltd", "Acme\nLtd", " Acme Ltd "])], {})
+    assert [(g.name, g.variants) for g in groups.groups] == [("Acme Ltd", ["Acme Ltd"])]
+    proposal = group([doc("a.md", proposed=[("party", "Beta\t Corp"), ("party", "Beta   Corp")])], {})
+    assert {p.group for p in proposal.proposals} == {"Beta Corp"}
+
+
+def test_a_value_whose_key_is_empty_is_ignored():
+    docs = [
+        doc("a.md", parties=[".,", "Acme Ltd"], issuers=["-"], proposed=[("party", "--"), ("issuer", "'")]),
+        doc("b.md", parties=["IRS"], aliases=[("..", "IRS"), ("Internal Revenue Service", "..")]),
+    ]
+    groups = group(docs, {})
+    assert [g.name for g in groups.groups] == ["Acme Ltd", "IRS"]
+    assert groups.proposals == []
+    assert groups.labels(docs[0]) == (["-"], [".,", "Acme Ltd"])
+
+
+def test_the_confirm_line_always_loads():
+    odd = [
+        "Acme\x7fLtd",
+        "Acme\x00\x1f\x08Ltd",
+        'Acme "\\Ltd\\"',
+        "Acme\ud800Ltd",
+        "Acme Ltdé\U0001f600",
+        "Acme\tLtd\n",
+    ]
+    docs = [doc('x/"odd"\\\x7f.md', proposed=[("issuer", t) for t in odd] + [("party", t) for t in odd])]
+    entries = group(docs, {}).proposals
+    assert len(entries) == 2 * len(odd)
+    for entry in entries:
+        loaded = load_settings(f"[confirm]\n{entry.confirm}\n").confirm
+        assert list(loaded) == [entry.path]
+        values = loaded[entry.path].issuer if entry.role == "issuer" else loaded[entry.path].parties
+        assert values == (entry.text.replace("\ud800", "�"),)
+
+
+def test_many_proposals_with_one_key_are_named_once_per_component():
+    import time
+
+    docs = [doc(f"d{i}.md", proposed=[("party", spelled("Acme Ltd", i + 16))]) for i in range(8000)]
+    start = time.perf_counter()
+    got = group(docs, {})
+    elapsed = time.perf_counter() - start
+    assert len(got.proposals) == 8000 and len({p.group for p in got.proposals}) == 1
+    assert elapsed < 1.0
+
+
 def test_grouping_is_near_linear():
     import time
 
@@ -392,6 +494,7 @@ def test_grouping_is_near_linear():
                 f"d{i}.md",
                 parties=[f"Company {i % 500} Ltd", f"COMPANY {i % 500} LIMITED"],
                 aliases=[(f"Company {i % 500} Ltd", f"C{i % 500 % 26}{chr(65 + i % 26)}")],
+                proposed=[("party", spelled(f"Prop{i % 5} Ltd", i // 5))],
             )
             for i in range(n)
         ]

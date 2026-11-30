@@ -137,9 +137,20 @@ class Groups:
         return names(meta.issuers), names(meta.parties)
 
 
+_SURROGATES = re.compile(r"[\ud800-\udfff]")
+
+
+def _toml_string(text: str) -> str:
+    """A TOML basic string that loads back as `text`. JSON quoting escapes the quote, the backslash and
+    the control characters below U+0020; TOML also forbids DEL, and a lone surrogate cannot be written
+    at all, so it becomes U+FFFD."""
+    quoted = json.dumps(_SURROGATES.sub("\ufffd", text), ensure_ascii=False)
+    return quoted.replace("\x7f", "\\u007f")
+
+
 def _confirm_line(path: str, role: Role, text: str) -> str:
     field_name = "issuer" if role == "issuer" else "parties"
-    return f"{json.dumps(path, ensure_ascii=False)} = {{ {field_name} = [{json.dumps(text, ensure_ascii=False)}] }}"
+    return f"{_toml_string(path)} = {{ {field_name} = [{_toml_string(text)}] }}"
 
 
 def group(documents: Sequence[DocumentMetadata], aliases: Mapping[str, Sequence[str]]) -> Groups:
@@ -196,16 +207,22 @@ def group(documents: Sequence[DocumentMetadata], aliases: Mapping[str, Sequence[
     only: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for path, _, text, _, _ in proposed:
         only[second.find(key(text))][_variant(text)].add(path)
+    component_names: dict[str, str] = {}  # each component is named once, however many proposals it has
+
+    def component_name(root: str) -> str:
+        if root not in component_names:
+            if reached.get(root):
+                component_names[root] = min(reached[root])
+            else:
+                component_names[root] = second.owner.get(root) or _name_of_variants(
+                    {v: len(p) for v, p in only[root].items()}
+                )
+        return component_names[root]
+
     entries: list[ProposalEntry] = []
     for path, role, text, reason, cite in proposed:
         k = key(text)
-        root = second.find(k)
-        if k in by_key:
-            name = by_key[k]
-        elif reached.get(root):
-            name = min(reached[root])
-        else:
-            name = second.owner.get(root) or _name_of_variants({v: len(p) for v, p in only[root].items()})
+        name = by_key[k] if k in by_key else component_name(second.find(k))
         entries.append(
             ProposalEntry(
                 path=path,
