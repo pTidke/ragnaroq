@@ -103,6 +103,7 @@ def _line_index(text: str) -> tuple[dict[tuple[str, str], int], dict[str, int]]:
         sub = _SUB.match(line)
         if sub:
             lines.setdefault((sub.group(1), sub.group(2)), number)
+            inside = None  # a table header ends the current table, taken or not, as in `_line_of`
             continue
         header = _HEADER.match(line)
         if header:

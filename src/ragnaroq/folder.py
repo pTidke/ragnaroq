@@ -1131,7 +1131,6 @@ def _write_folder_files(
 
 _TABLES_OFF = "ragnaroq.toml: {tables} not applied, because the names stage is off (pass --semantic)."
 _NAMES_FAILURES = ("names.timeout", "names.failed", "names.budget")
-_TRIED = ("names.timeout", "names.failed")  # the flags of a document the model was asked and did not answer
 
 
 def _stage_off_note(chosen: Settings, notes: list[str]) -> None:
@@ -1177,9 +1176,9 @@ def _name_files(
     grounds the cached answer again. `names` says what `metadata.json` was made from: a final outcome
     stamps the expected value, anything else (timeout, failure, spent budget, a file that could not be
     made, an interrupted run) leaves `RETRY`, so the next run acts on the file with or without a namer.
-    Files whose last attempt was not final go after the others, and among them those the model was
-    not asked yet before those it failed on, so one document that fails every run cannot spend the
-    budget before the rest have been tried."""
+    Three tiers, path order within each: files not RETRY; RETRY files the budget skipped (their
+    metadata holds only `names.budget`); every other RETRY file. A document that fails every run then
+    alternates between the last two tiers and cannot spend the budget before the rest have been tried."""
     named = {entry.path for entry in entries if entry.status in ("ok", "review")}
     if namer is None:
         _stage_off_note(chosen, notes)
@@ -1188,10 +1187,12 @@ def _name_files(
     identity = reader_identity(namer) if namer is not None else None
 
     def turn(entry: FileEntry) -> int:
+        """Tier 1: not RETRY. Tier 2: RETRY whose metadata holds only `names.budget` (skipped, never
+        failed). Tier 3: every other RETRY."""
         if entry.names != RETRY:
             return 0
-        rules = {flag.rule for flag in outputs[entry.file_id][0].flags}
-        return 2 if rules & set(_TRIED) else 1
+        rules = {flag.rule for flag in outputs[entry.file_id][0].flags if flag.rule.startswith("names.")}
+        return 1 if rules == {"names.budget"} else 2
 
     todo = [e for e in entries if e.status in ("ok", "review") and e.file_id in outputs]
     todo.sort(key=turn)  # stable: path order within each turn
@@ -1270,11 +1271,6 @@ def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, b
             "places": names.places,
             "flags": [*keep, *names.flags],
         }
-        spent = {flag.rule for flag in names.flags} == {"names.budget"}
-        if spent and any(flag.rule in _TRIED for flag in meta.flags):
-            update["flags"] = (
-                meta.flags
-            )  # not asked this run: what the last attempt found stays, and is what puts it last
         final = written is not None and written.failure is None
         if written is not None and written != cached:
             _rewrite_at(held, entry.file_id, "names.json", written.to_json())

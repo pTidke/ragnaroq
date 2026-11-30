@@ -328,3 +328,13 @@ def test_the_index_gives_the_line_the_scan_gives(text):
     for table in ("confirm", "reject", "names"):
         for key in ("a", "é", "b", "pat/x.md", "bare", "absent"):
             assert s.line_of(table, key) == _line_of(text, key, table), (table, key)
+
+
+@pytest.mark.parametrize("table", ["reject", "confirm"])
+def test_a_table_header_the_index_does_not_take_ends_the_current_table(table):
+    from ragnaroq.semantic.overrides import _line_of
+
+    text = f'[{table}]\n[{table}.\'a.md\']\n"b.md" = ["X"]'  # line 3 is under [table.'a.md'], not [table]
+    s = Settings(text=text)
+    assert s.line_of(table, "b.md") == _line_of(text, "b.md", table) == 1
+    assert s.line_of(table, "a.md") == _line_of(text, "a.md", table) == 2

@@ -1,5 +1,6 @@
 """The folder's names pass: each document is named from its stored reading and the answer is cached per file."""
 
+import errno
 import json
 import os
 import stat
@@ -758,7 +759,7 @@ def test_a_document_that_fails_every_run_does_not_starve_the_others_of_the_budge
 
     namer = FakeNamer(picky)
     config = Config(names=NamesSettings(budget_seconds=1e-9))  # one document a run
-    for _ in range(len(FILES)):
+    for _ in range(2 * len(FILES)):  # contract.md takes every other run (R22(b))
         report = run(root, config, namer=namer)
     stamps = {e.path: e.names for e in report.manifest.files}
     assert stamps["contract.md"] == folder.RETRY
@@ -915,3 +916,65 @@ def test_a_stored_document_that_does_not_validate_is_a_note_and_the_stamp_is_ret
     assert len(notes) == 1 and notes[0].endswith("); they are tried again next run")
     assert entries(report)["contract.md"].names == folder.RETRY
     assert all(entries(report)[p].names not in ("", folder.RETRY) for p in FILES if p != "contract.md")
+
+
+# ---------------------------------------------------------------- R22: three tiers, names.budget, guards
+
+
+def test_a_failure_after_the_model_call_goes_in_the_last_tier_and_keeps_no_untried_document_from_the_budget(
+    root, monkeypatch
+):
+    config = Config(names=NamesSettings(budget_seconds=1e-9))  # one document a run
+    real, victim = folder._rewrite_at, folder.file_id("contract.md")
+
+    def failing(held, file_id, name, data):
+        if file_id == victim and name == "names.json":
+            raise OSError(errno.EIO, "disk")
+        return real(held, file_id, name, data)
+
+    monkeypatch.setattr(folder, "_rewrite_at", failing)
+    namer = FakeNamer(EVERY)
+    run(root, config, namer=namer)  # contract.md is asked, spends the budget, and cannot be written
+    assert len(namer.calls) == 1 and rules_of(metadata_of(root, "contract.md")) == []
+    assert entry_of(root, "contract.md").names == folder.RETRY
+    run(root, config, namer=namer)  # the others were skipped by the budget: they go first
+    assert len(namer.calls) == 2 and "Acme Ltd and Beta Corp" not in namer.calls[1]
+    assert entry_of(root, "notice.md").names not in ("", folder.RETRY)
+
+
+def test_a_document_skipped_by_the_budget_holds_names_budget_only(root):
+    config = Config(names=NamesSettings(budget_seconds=1e-9))
+    run(root, config, namer=FakeNamer(EVERY))  # contract.md named; the rest skipped
+    run(root)  # no namer
+    run(root, config, namer=FakeNamer(broken, version="fake 3"))  # contract.md fails
+    assert rules_of(metadata_of(root, "contract.md")) == ["names.failed"]
+    run(root, config, namer=FakeNamer(EVERY, version="fake 3"))  # others go first; contract.md skipped
+    assert rules_of(metadata_of(root, "contract.md")) == ["names.budget"]
+    assert entry_of(root, "contract.md").names == folder.RETRY
+
+
+def test_an_ok_file_whose_metadata_could_not_be_read_at_make_time_is_not_named(root, monkeypatch):
+    real = folder._load_outputs
+
+    def loading(held, entry):
+        return None if entry.path == "notice.md" else real(held, entry)
+
+    monkeypatch.setattr(folder, "_load_outputs", loading)
+    namer = FakeNamer(EVERY)
+    report = run(root, namer=namer)
+    assert len(namer.calls) == len(FILES) - 1
+    assert entries(report)["notice.md"].names == ""
+    assert any("The metadata of notice.md could not be read" in note for note in report.notes)
+    assert not any("could not be made" in note or "KeyError" in note for note in report.notes)
+
+
+def test_a_file_whose_last_attempt_was_not_final_is_stamped_retry_once_not_every_run(root, monkeypatch):
+    run(root)
+    written = recording(monkeypatch)
+    run(root, namer=FakeNamer(broken))
+    victim = folder.file_id("contract.md")
+    stamps = [json.loads(d)["names"] for i, n, d in written if i == victim and n == "entry.json"]
+    assert stamps == [folder.RETRY]
+    del written[:]
+    run(root, namer=FakeNamer(broken))  # still failing, already RETRY: no second write of the stamp
+    assert [1 for i, n, d in written if i == victim and n == "entry.json"] == []
