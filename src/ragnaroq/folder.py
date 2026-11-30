@@ -14,6 +14,11 @@ size, the override that applies to it, a new chunking rule) its metadata and chu
 from the `document.json` it already has. A 0.3 index is upgraded this way: its PDFs, xlsx and csv
 readings are kept. `ragnaroq.toml` at the folder's root may name a strategy for files.
 
+With a `namer` (a names reader, see semantic/stage.py) a last pass names each ok or review file from its
+stored `document.json`: it never reads the original, never runs OCR and never re-cuts chunks. The model's
+reply is kept in the file's `names.json`; `names` in the file's entry says what the metadata was made from
+(the file, its reading, the model, and the file's `[confirm]` and `[reject]`).
+
 Someone may be writing into the folder while it is indexed, so nothing here works by path
 after a first open: `.ragnaroq` is opened once and its descriptor held; `files/` and `tmp/`
 are opened from it; every write, rename and removal inside it names a file relative to one
@@ -36,7 +41,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError, model_serializer
 
 from . import __version__, figures, isolation, structure
 from .config import Config
@@ -60,6 +65,7 @@ from .semantic.folder import CatalogueEntry, PlanEntry, folder_metadata, plan_en
 from .semantic.model import DocumentMetadata, Grounded
 from .semantic.overrides import Override, OverrideError, Settings
 from .semantic.rules import CHUNKING_VERSION
+from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identity, result_key, run_stage
 
 MANIFEST_VERSION = "0.4.0"
 READABLE_MANIFESTS = ("0.3.0", MANIFEST_VERSION)  # a 0.3 manifest is upgraded, not read again
@@ -69,6 +75,7 @@ OVERRIDES_LIMIT = 1 << 20  # a ragnaroq.toml larger than this is not a settings 
 LEGACY_VERSION = "0.3.0"  # the package version 0.3's reading key held
 READ_TRIES = 3  # a file that keeps changing while it is read is given up on
 HEAD = 64 * 1024  # what is read to tell what a file is
+NAMES_LIMIT = 1 << 26  # a names.json larger than this is not one
 TIMEOUT_TRIES = 2  # a file that timed out is tried once more, then left until it or the settings change
 
 # A failure that may not happen again: the file is read again next run. A refusal (a zip bomb,
@@ -106,6 +113,17 @@ class FileEntry(Model):
     rule: str = ""  # for a failed file, the rule of its blocking flag
     attempts: int = 0  # how many times in a row this file's bytes and settings ended in a timeout
     limit: float = 0  # for file.timeout the seconds, for file.memory the MB, it failed under
+    names: str = ""  # the names key installed (see _name_files); "" when the file has no names
+    labels: str = ""  # the key of the labels its chunks carry (the relabel pass)
+
+    @model_serializer(mode="wrap")
+    def _leave_out_empty_keys(self, handler):
+        """A file with no names and no labels is written as it was before they existed."""
+        data = handler(self)
+        for key in ("names", "labels"):
+            if data.get(key) == "":
+                del data[key]
+        return data
 
 
 class Manifest(Model):
@@ -257,6 +275,46 @@ def _write_file(held: _State, name: str, write_to: Callable) -> None:
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(part, name, src_dir_fd=held.tmp, dst_dir_fd=held.state)
+
+
+def _rewrite_at(held: _State, file_id: str, name: str, data: bytes) -> None:
+    """Replace `files/<file_id>/<name>` through a part file, so it is whole or as it was. The part is
+    made in `tmp/` (which every run clears) and moved with both folders named by descriptor, inside
+    `.ragnaroq`, so the move never leaves one file system and never follows a link."""
+    folder = _existing_dir(file_id, held.files)
+    if folder is None:
+        raise FileNotFoundError(errno.ENOENT, f"the output of {file_id} is gone")
+    part = f"{file_id}.{name}.part"
+    try:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, _PRIVATE_FILE, dir_fd=held.tmp)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(part, name, src_dir_fd=held.tmp, dst_dir_fd=folder)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(part, dir_fd=held.tmp)
+            raise
+    finally:
+        os.close(folder)
+
+
+def _keep_names_cache(held: _State, file_id: str, out: Path) -> None:
+    """Copy the `names.json` of the file's last output (if there is a plain one) into `out`, the new
+    output about to replace it, so a file read again or cut again keeps what the model said."""
+    folder = _existing_dir(file_id, held.files)
+    if folder is None:
+        return
+    try:
+        data = _read_at("names.json", folder, NAMES_LIMIT + 1)
+    except OSError:
+        return
+    finally:
+        os.close(folder)
+    if len(data) <= NAMES_LIMIT:
+        (out / "names.json").write_bytes(data)
 
 
 def _load_manifest(held: _State, notes: list[str]) -> Manifest | None:
@@ -619,6 +677,7 @@ class _Context:
     held: _State = field(default=None)
     describer: object = None  # writes a sentence for each image; None leaves images as they are
     described_failed: int = 0  # images it failed on, for the run's notes
+    namer: NameReader | None = None  # names each document from its stored reading; None leaves them unnamed
 
 
 def _write_mentions(document: Document, out: Path) -> None:
@@ -836,11 +895,13 @@ def _rechunk(held: _State, entry: FileEntry, override: Override | None, config: 
         _write_mentions(document, out)
         (out / "images").mkdir(exist_ok=True)
         renewed = entry.model_copy(deep=True)
+        renewed.names = renewed.labels = ""  # the new metadata has no names: the pass runs again
         renewed.chunking = _chunking_key(config, override)
         renewed.chunk_ids = _chunk_ids_in(out)
         if entry.status != "failed":
             renewed.strategy = _strategy_in(out)
             renewed.counts = {**document.summary, "chunks": len(renewed.chunk_ids)}
+        _keep_names_cache(held, entry.file_id, out)
         _install(held, out, renewed)
         return renewed
     finally:
@@ -999,12 +1060,14 @@ def index(
     engines: Sequence[OcrEngine] | None = None,
     third_reader: LineReader | None = None,
     describer=None,
+    namer: NameReader | None = None,
     fresh: bool = False,
     progress: Callable[[str, str], None] | None = None,
 ) -> IndexReport:
     """Index the folder `root` (see the module's docstring). `engines=None` uses the OCR
     engines installed here; `[]` reads text layers only. `describer` (off by default) writes a
-    sentence for each image, kept as a label. `fresh` reads every file again."""
+    sentence for each image, kept as a label. `namer` (off by default) names each document's issuer
+    and parties from its stored reading. `fresh` reads every file again."""
     if os.name != "posix" or not hasattr(os, "fwalk"):
         raise FolderError("ragnaroq index works on Linux and macOS only in this version.")
     root = Path(root)
@@ -1025,7 +1088,16 @@ def index(
         stack.callback(os.close, tmp)
         held = _State(root_fd, state, files, tmp)
         return _run(
-            held, os.path.realpath(root), config, engines, third_reader, describer, fresh, progress, chosen
+            held,
+            os.path.realpath(root),
+            config,
+            engines,
+            third_reader,
+            describer,
+            fresh,
+            progress,
+            chosen,
+            namer,
         )
 
 
@@ -1053,8 +1125,144 @@ def _write_folder_files(
     _write_file(held, "chunking-plan.md", lambda h: h.write(plan_markdown(documents).encode()))
 
 
+_TABLES_OFF = "ragnaroq.toml: {tables} not applied, because the names stage is off (pass --semantic)."
+_NAMES_FAILURES = ("names.timeout", "names.failed", "names.budget")
+
+
+def _stage_off_note(chosen: Settings, notes: list[str]) -> None:
+    tables = [f"[{name}]" for name in ("names", "confirm", "reject") if getattr(chosen, name)]
+    if not tables:
+        return
+    listed = tables[0] if len(tables) == 1 else f"{', '.join(tables[:-1])} and {tables[-1]}"
+    notes.append(_TABLES_OFF.format(tables=f"{listed} {'is' if len(tables) == 1 else 'are'}"))
+
+
+def _unapplied_notes(chosen: Settings, named: set[str], notes: list[str]) -> None:
+    """A `[confirm]` or `[reject]` for a path that is not an ok or review file of this run."""
+    for table in ("confirm", "reject"):
+        for path in getattr(chosen, table):
+            if path not in named:
+                notes.append(
+                    f"ragnaroq.toml line {chosen.line_of(table, path)}: {path} is not a file of the folder "
+                    f"that was read; its [{table}] is not applied."
+                )
+
+
+def _name_files(
+    held: _State,
+    entries: list[FileEntry],
+    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
+    chosen: Settings,
+    namer: NameReader | None,
+    config: Config,
+    notes: list[str],
+) -> None:
+    """The names pass: after the files are read and before the folder's files are written, each ok or
+    review file whose `names` is not what it should be is named again from its stored `document.json`
+    (never the original), or, with no namer, has its names taken off. The model is asked only when
+    `names.json` holds no answer for the file's names key; editing `[confirm]` or `[reject]` only
+    grounds the cached answer again. A file the model could not answer (timeout, failure, spent
+    budget) keeps its old `names`, so the next run tries it again."""
+    named = {entry.path for entry in entries if entry.status in ("ok", "review")}
+    if namer is None:
+        _stage_off_note(chosen, notes)
+    else:
+        _unapplied_notes(chosen, named, notes)
+    budget = Budget(config.names.budget_seconds)
+    unread = 0
+    for entry in entries:
+        if entry.status not in ("ok", "review") or entry.file_id not in outputs:
+            continue
+        confirm, reject = chosen.confirm.get(entry.path), chosen.reject.get(entry.path)
+        expected = ""
+        if namer is not None:
+            key = names_key(entry.sha256, entry.settings, reader_identity(namer))
+            expected = result_key(key, confirm, reject)
+        if entry.names == expected:
+            continue
+        try:
+            flags = _name_one(held, entry, outputs, chosen, namer, expected, config, budget, notes)
+        except (OSError, ValueError) as error:  # one file's names never stop the run
+            what = (error.strerror or error) if isinstance(error, OSError) else type(error).__name__
+            notes.append(
+                f"the names of {entry.path} could not be written ({what}); they are tried again next run"
+            )
+            continue
+        unread += any(flag.rule in _NAMES_FAILURES for flag in flags)
+    if unread:
+        notes.append(f"{unread} documents could not be read by the names model.")
+
+
+def _name_one(held, entry, outputs, chosen, namer, expected, config, budget, notes) -> list:
+    """Name one file (see `_name_files`); returns the flags its metadata now carries."""
+    confirm, reject = chosen.confirm.get(entry.path), chosen.reject.get(entry.path)
+    meta, found = outputs[entry.file_id]
+    keep = [flag for flag in meta.flags if not flag.rule.startswith("names.")]
+    final = True
+    if namer is None:  # the stage is off: the names go, `names.json` stays for when it is on again
+        update = {"issuers": [], "parties": [], "proposed": [], "aliases": [], "places": [], "flags": keep}
+        written = None
+    else:
+        folder = _existing_dir(entry.file_id, held.files)
+        if folder is None:
+            raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
+        try:
+            document = Document.model_validate_json(_read_at("document.json", folder, 1 << 30))
+            try:
+                cached = Cached.from_json(_read_at("names.json", folder, NAMES_LIMIT))
+            except OSError:  # none there, or not a plain file: nothing is cached
+                cached = None
+        finally:
+            os.close(folder)
+        key = names_key(entry.sha256, entry.settings, reader_identity(namer))
+        names, written = run_stage(
+            document,
+            namer,
+            config.names,
+            key=key,
+            cached=cached,
+            budget=budget,
+            confirm=confirm,
+            reject=reject,
+        )
+        for _, text, reason in names.unconfirmed:
+            line = chosen.line_of("confirm", entry.path)
+            notes.append(
+                f'ragnaroq.toml line {line}: "{text}" is {reason} in {entry.path}; it is not confirmed.'
+            )
+        update = {
+            "issuers": names.issuers,
+            "parties": names.parties,
+            "proposed": names.proposed,
+            "aliases": names.aliases,
+            "places": names.places,
+            "flags": [*keep, *names.flags],
+        }
+        final = written is not None and written.failure is None
+        if written is not None and written != cached:
+            _rewrite_at(held, entry.file_id, "names.json", written.to_json())
+    renewed = meta.model_copy(update=update)
+    if renewed != meta:
+        _rewrite_at(held, entry.file_id, "metadata.json", renewed.model_dump_json(indent=2).encode("utf8"))
+        outputs[entry.file_id] = (renewed, found)
+    if final:
+        stamped = entry.model_copy(update={"names": expected})
+        _rewrite_at(held, entry.file_id, "entry.json", stamped.model_dump_json(indent=2).encode("utf8"))
+        entry.names = expected
+    return renewed.flags
+
+
 def _run(
-    held: _State, real_root, config, engines, third_reader, describer, fresh, progress, chosen: Settings
+    held: _State,
+    real_root,
+    config,
+    engines,
+    third_reader,
+    describer,
+    fresh,
+    progress,
+    chosen: Settings,
+    namer: NameReader | None = None,
 ) -> IndexReport:
     notes: list[str] = []
     if engines is None:
@@ -1076,7 +1284,7 @@ def _run(
                 pass
 
     with FileReader(config) as worker:
-        context = _Context(config, engines, third_reader, worker, held, describer)
+        context = _Context(config, engines, third_reader, worker, held, describer, namer=namer)
 
         def process(
             found: Found, read: Read, hashed: str, previous: FileEntry | None, override: Override | None
@@ -1116,6 +1324,7 @@ def _run(
                     again = previous is not None and previous.sha256 == entry.sha256
                     again = again and previous.settings == entry.settings and previous.limit == entry.limit
                     entry.attempts = previous.attempts + 1 if again else 1
+                _keep_names_cache(held, entry.file_id, out)
                 _install(held, out, entry)
                 return entry
             finally:
@@ -1182,6 +1391,7 @@ def _run(
     if context.described_failed:
         notes.append(f"{context.described_failed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
+    _name_files(held, entries, outputs, chosen, namer, config, notes)
     manifest = Manifest(files=entries)
     changes = compare(old, manifest, leftover)
     _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))
