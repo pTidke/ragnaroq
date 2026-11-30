@@ -5,6 +5,7 @@ import importlib.metadata
 import io
 import os
 import platform
+import stat
 import tempfile
 import unicodedata
 from collections.abc import Sequence
@@ -350,8 +351,13 @@ def _replace_file(path: Path, data: bytes) -> None:
     the new one and an interruption leaves no half-written file."""
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
+        umask = os.umask(0)
+        os.umask(umask)
+        os.fchmod(handle, 0o666 & ~umask)  # as a plain write makes it, not mkstemp's 0600
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temporary, path)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
@@ -381,10 +387,12 @@ def name_outputs(out: Path, document: Document, namer: NameReader, config: Confi
     from .semantic.model import DocumentMetadata
 
     out = Path(out)
-    key = names_key(document.source.sha256, config.reading_sha256(), reader_identity(namer))
+    # the folder's reading key, without chunk_chars: a change of chunk size asks the model nothing (spec 8)
+    key = names_key(document.source.sha256, config.folder_reading_sha256(), reader_identity(namer))
     cached = None
     try:
-        if (out / "names.json").stat().st_size <= NAMES_CACHE_LIMIT:
+        state = (out / "names.json").lstat()
+        if stat.S_ISREG(state.st_mode) and state.st_size <= NAMES_CACHE_LIMIT:  # never a FIFO or a link
             cached = Cached.from_json((out / "names.json").read_bytes())
     except OSError:  # none there, or not a file: nothing is cached
         pass

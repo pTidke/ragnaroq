@@ -242,7 +242,7 @@ def test_convert_semantic_writes_names_and_labels_its_chunks(stand, tmp_path, co
     cached = Cached.from_json((out / "names.json").read_bytes())
     document = ragnaroq.Document.model_validate_json((out / "document.json").read_text(encoding="utf8"))
     config = Config()
-    key = names_key(document.source.sha256, config.reading_sha256(), reader_identity(stand.namer))
+    key = names_key(document.source.sha256, config.folder_reading_sha256(), reader_identity(stand.namer))
     assert cached is not None and cached.key == key and cached.failure is None
     # the printed summary is the one convert always printed
     assert set(json.loads(capsys.readouterr().out)) == {"summary", "files"}
@@ -359,3 +359,49 @@ def test_name_outputs_reads_no_source_and_writes_only_what_changed(tmp_path):
     assert [p.text for p in metadata_of(out).parties] == ["Acme Ltd"]
     assert chunks_of(out)[0]["metadata"]["parties"] == ["Acme Ltd"]
     assert Cached.from_json((out / "names.json").read_bytes()).model == "fake fake 2"
+
+
+def _converted(tmp_path, config):
+    source = tmp_path / "contract.md"
+    source.write_text(CONTRACT, encoding="utf8")
+    result = isolation.read_file(source.read_bytes(), "contract.md", config, base=None)
+    out = tmp_path / "o"
+    write(result.document, out, config, result.images)
+    return result.document, out
+
+
+def test_a_change_of_chunk_size_asks_the_model_nothing(tmp_path):
+    document, out = _converted(tmp_path, Config())
+    namer = FakeNamer(both)
+    name_outputs(out, document, namer, Config())
+    name_outputs(out, document, namer, Config(chunk_chars=Config().chunk_chars // 2))
+    assert len(namer.calls) == 1
+
+
+def test_a_second_run_drops_the_names_flags_of_the_first(tmp_path):
+    document, out = _converted(tmp_path, Config())
+
+    def broken(_):
+        raise RuntimeError("no model")
+
+    name_outputs(out, document, FakeNamer(broken), Config())
+    assert [f.rule for f in metadata_of(out).flags if f.rule.startswith("names.")] == ["names.failed"]
+    name_outputs(out, document, FakeNamer(both), Config())
+    assert [f.rule for f in metadata_of(out).flags if f.rule.startswith("names.")] == []
+    assert [p.text for p in metadata_of(out).parties] == ["Acme Ltd", "Beta Corp"]
+
+
+def test_rewritten_files_keep_the_modes_a_plain_write_gives(tmp_path):
+    document, out = _converted(tmp_path, Config())
+    plain = (out / "document.json").stat().st_mode & 0o777
+    name_outputs(out, document, FakeNamer(both), Config())
+    for name in ("names.json", "metadata.json", "chunks.jsonl"):
+        assert (out / name).stat().st_mode & 0o777 == plain, name
+
+
+def test_a_names_json_that_is_a_fifo_is_not_read(tmp_path):
+    document, out = _converted(tmp_path, Config())
+    os.mkfifo(out / "names.json")
+    namer = FakeNamer(both)
+    name_outputs(out, document, namer, Config())  # would block forever if the FIFO were read
+    assert len(namer.calls) == 1 and (out / "names.json").is_file()

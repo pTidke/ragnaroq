@@ -194,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             "--semantic-seconds",
             type=_seconds,
             metavar="SECONDS",
-            help="Seconds the names model may spend on one document (default 60)",
+            help=f"Seconds the names model may spend on one document (default {NamesSettings().seconds:g})",
         )
         command.add_argument(
             "--semantic-budget",
