@@ -3,6 +3,7 @@
 Exit codes: 0 everything accepted by rule; 2 files were written but something needs a
 person; 1 the file (for `index`, any file) could not be processed, or, for `evaluate`, a file
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
+`evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
 """
 
 import argparse
@@ -145,6 +146,12 @@ def main(argv: list[str] | None = None) -> int:
         "--chunking",
         metavar="QUESTIONS",
         help="A JSON Lines file of questions: compare 0.3's chunker with the current one instead",
+    )
+    check.add_argument(
+        "--names",
+        metavar="LABELS",
+        help="A JSON Lines file of hand-written labels (a path with issuer and parties as entities with "
+        "ids): score the issuer and parties on the chunks with the names model, instead",
     )
     check.add_argument("--lang", default="eng")
     check.add_argument("--dpi", type=int, default=200)
@@ -290,7 +297,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     namer = None
-    if args.command in ("convert", "index") and args.semantic:
+    if (args.command in ("convert", "index") and args.semantic) or (
+        args.command == "evaluate" and args.names
+    ):
         from .semantic.namer import LocalNamer
 
         namer = LocalNamer(model_dir=args.semantic_models, download=args.semantic_download)
@@ -299,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
         except (EngineUnavailable, OSError) as error:
             print(json.dumps({"error": str(error)}), file=sys.stderr)
             return 1
-    elif args.command == "evaluate" and args.semantic:
+    elif args.command == "evaluate" and args.semantic and not args.names:
         print("--semantic has no effect on evaluate.", file=sys.stderr)
 
     describer = None
@@ -331,6 +340,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.same_letters:
             config = replace(config, policy=replace(config.policy, same_letters=True))
         config = _names_limits(args, with_budget(config))
+        if args.names:
+            return _names(args, config, namer)
         if args.chunking:
             return _chunking(args, config)
         try:
@@ -534,6 +545,37 @@ def _summary(report, root) -> None:
             }
         )
     )
+
+
+def _names(args, config, namer) -> int:
+    from . import nameeval
+
+    try:
+        report = nameeval.run_names(Path(args.folder), Path(args.names), config, namer)
+        files = nameeval.write_names(report, Path(args.out))
+    except (folder.FolderError, EngineUnavailable, OSError, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    for name, why in report.unread.items():
+        print(json.dumps({"error": f"{name} was not read: {why}"}), file=sys.stderr)
+    shown = {
+        role: {"right": s.right, "wrong": s.wrong, "labelled": s.labelled, "covered": s.covered}
+        | {"coverage": None if s.coverage is None else round(s.coverage, 3)}
+        | {"proposals_right": s.proposals_right, "proposals_wrong": s.proposals_wrong}
+        for role, s in (("issuer", report.issuer), ("parties", report.parties))
+    }
+    print(
+        json.dumps(
+            {
+                **shown,
+                "unquoted": report.unquoted,
+                "model": report.model,
+                **({"unread": list(report.unread)} if report.unread else {}),
+                "files": {k: str(v) for k, v in files.items()},
+            }
+        )
+    )
+    return 1 if report.wrong or report.unread else 0
 
 
 def _chunking(args, config) -> int:
