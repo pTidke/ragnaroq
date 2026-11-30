@@ -1549,7 +1549,8 @@ def test_a_name_may_start_with_a_digit():  # R18(a)
 
 
 def test_a_name_after_by_outside_the_signature_place_does_not_make_a_signatory_party():  # R18(e), R27(c)
-    text = f"Terms By: Acme Ltd, made between Acme Ltd and Beta Corp.\n\n{FILL}"
+    # the "This" form: as a title, "By:" before "between" would be a field label (R29 a i)
+    text = f"This Agreement By: Acme Ltd, made between Acme Ltd and Beta Corp.\n\n{FILL}"
     assert party_pairs(named(text, Reply((), ("Acme Ltd",)))) == [("Acme Ltd", "party.between")]
 
 
@@ -2835,3 +2836,314 @@ def test_the_rules_digest_follows_round_four_constants(monkeypatch):  # R28
         assert rules_digest() != first, attribute
         monkeypatch.undo()
     assert rules_digest() == first
+
+
+# --- Task 15, tuning round 5 (R29) ------------------------------------------------------------------------------
+
+# R29(a)(iii): a title's first word is none of these function and part-reference words
+FUNCTION_WORDS = """about above according after against along also although among and around as at because before
+    besides between beyond but by concerning despite during except following for from further however if in
+    including into like moreover nor notwithstanding of on once or per pursuant regarding since so subject than
+    then though through throughout to toward towards under unless until upon via when where whereas whether while
+    with within without yet chapter article section subsection part subpart paragraph subparagraph clause
+    item""".split()
+
+
+def backs_no_party(sentence, parties):
+    """The sentence, alone in a document, backs none of `parties` (the real model's reply): each is a proposal."""
+    names = named(f"{sentence}\n\n{FILL}", Reply((), parties))
+    return names.parties == [] and proposed(names) == list(parties)
+
+
+# R29(a)(i): a field label. Round 4's skeptics' Federal Register notices, read as govinfo HTML, with the parties
+# qwen3-1.7b gave (party.between backed each at bf15862): FERC combined notices' descriptions in the shapes of real
+# notices 2025-19265, 2024-09690 and others, an SSA matching notice, an FMC synopsis and an NRC biweekly notice.
+FIELD_LABELS = [
+    (
+        "Description: Sec. 205(d) Rate Filing: 2025-09-29 EIM Entity Agreement Between CAISO and Power Watch to be "
+        "effective 11/29/2025.",
+        ("CAISO", "Power Watch"),
+    ),
+    (
+        "Description: 205(d) Rate Filing: Lease Agreement between Atrisco Solar and Atrisco Solar SF to be effective "
+        "5/1/2024.",
+        ("Atrisco Solar", "Atrisco Solar SF"),
+    ),
+    (
+        "Description: § 205(d) Rate Filing: Amended and Restated Interconnection Agreement between Georgia Power "
+        "Company and Oglethorpe Power Corporation to be effective 1/1/2027.",
+        ("Georgia Power Company", "Oglethorpe Power Corporation"),
+    ),
+    (
+        "Description: Sec. 4(d) Rate Filing: Negotiated Rate Agreement between Columbia Gulf Transmission, LLC and "
+        "Spotlight Energy, LLC to be effective 11/1/2025.",
+        ("Columbia Gulf Transmission, LLC", "Spotlight Energy, LLC"),
+    ),
+    (
+        "Description: Tariff Amendment: Notice of Cancellation of Network Integration Transmission Service "
+        "Agreement between Tucson Electric Power Company and Mohave Electric Cooperative, Inc. to be effective "
+        "9/30/2025.",
+        ("Tucson Electric Power Company", "Mohave Electric Cooperative, Inc."),
+    ),
+    (
+        "PURPOSE(S): Computer Matching Agreement between SSA and OPM, SSA Match #1307, sets forth the terms, "
+        "conditions, and safeguards under which OPM will disclose civil service benefit and payment data to SSA.",
+        ("SSA", "OPM"),
+    ),
+    (
+        "Synopsis: The Amendment revises the space charter arrangement between Matson Navigation Company, Inc. and "
+        "Pasha Hawaii Holdings LLC to add a weekly call at Kahului.",
+        ("Matson Navigation Company, Inc.", "Pasha Hawaii Holdings LLC"),
+    ),
+    (
+        "Brief Description of Amendments: The amendments would revise the operating licenses to reflect the "
+        "revised Nuclear Operating Agreement between Southern Nuclear Operating Company, Inc. and Georgia Power "
+        "Company.",
+        ("Southern Nuclear Operating Company, Inc.", "Georgia Power Company"),
+    ),
+]
+
+
+@pytest.mark.parametrize("sentence, parties", FIELD_LABELS)
+def test_a_field_label_before_the_last_between_makes_no_formation_sentence(sentence, parties):  # R29(a)(i)
+    assert backs_no_party(sentence, parties)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Agreement No.: 201425-001 Slot Exchange Agreement between Acme Ltd and Beta Corp.",
+        "Title of Collection: Cooperative Agreement between Acme Ltd and Beta Corp.",
+        "SUPPLEMENTARY INFORMATION: Supply Agreement between Acme Ltd and Beta Corp.",
+        "Supply Agreement No.: 42 between Acme Ltd and Beta Corp.",  # after the document word, before "between"
+        "Supply Agreement between the parties, Ref: 7, between Acme Ltd and Beta Corp.",  # before the last one
+        "“Filing:” Supply Agreement between Acme Ltd and Beta Corp.",  # closing quotes are stripped
+        '"Filing:" Supply Agreement between Acme Ltd and Beta Corp.',
+        "``Filing:'' Supply Agreement between Acme Ltd and Beta Corp.",  # govinfo's quotes
+        "‘Filing:’ Supply Agreement between Acme Ltd and Beta Corp.",  # single quotes
+        "(a) Filing: Supply Agreement between Acme Ltd and Beta Corp.",  # after an enumerator
+        "Filing : Supply Agreement between Acme Ltd and Beta Corp.",  # a colon alone is a token too
+    ],
+)
+def test_a_token_ending_in_a_colon_before_the_last_between_is_a_field_label(sentence):  # R29(a)(i)
+    assert not is_formation(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Supply Agreement between Acme Ltd and Beta Corp re: prices.",  # after the last "between"
+        "Supply Agreement of 10:30 between Acme Ltd and Beta Corp.",  # a colon inside a token
+        "Supply Agreement (Filing:)x between Acme Ltd and Beta Corp.",  # a colon that does not end its token
+    ],
+)
+def test_a_colon_after_the_last_between_or_inside_a_token_keeps_the_title(sentence):  # R29(a)(i)
+    assert is_formation(sentence)
+
+
+# R29(a)(ii): a clause break before the first document word. Round 4's coverage skeptic's CUAD-style guaranty
+# (qwen3-1.7b gave the borrower, a party of another agreement) and its CBP notice under the USMCA.
+@pytest.mark.parametrize(
+    "sentence, parties",
+    [
+        (
+            "WHEREAS, the Loan Agreement between Pacific Western Bank and Summit Ridge Operating LLC provides for "
+            "term loans in an aggregate principal amount of $25,000,000;",
+            ("Summit Ridge Operating LLC",),
+        ),
+        (
+            "On July 1, 2020, the Agreement between the United States of America, the United Mexican States, and "
+            "Canada (USMCA) entered into force.",
+            ("United States of America", "United Mexican States"),
+        ),
+    ],
+)
+def test_a_recital_or_a_dated_clause_about_another_agreement_makes_no_parties(sentence, parties):  # R29(a)
+    assert backs_no_party(sentence, parties)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "NOW, THEREFORE, the Supply Agreement between Acme Ltd and Beta Corp is amended as follows.",
+        "Effective July 1, 2020, the Supply Agreement between Acme Ltd and Beta Corp is amended.",
+        "Effective Immediately; the Supply Agreement between Acme Ltd and Beta Corp ends.",  # a semicolon
+        "Recitals A, B and C, Supply Agreement between Acme Ltd and Beta Corp.",
+    ],
+)
+def test_a_clause_break_before_the_first_document_word_makes_no_title(sentence):  # R29(a)(ii)
+    assert not is_formation(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Supply Agreement, dated May 1, 2020, between Acme Ltd and Beta Corp.",  # the document word's own token
+        "Supply Agreement dated May 1, 2020 between Acme Ltd and Beta Corp.",  # after the document word
+        "INTELLECTUAL PROPERTY AGREEMENT, dated as of May 1, 2020, by and between Acme Ltd and Beta Corp.",
+        "Supply \u201cServices,\u201d Agreement between Acme Ltd and Beta Corp.",  # (ii) strips no closing quote
+    ],
+)
+def test_a_comma_on_or_after_the_first_document_word_keeps_the_title(sentence):  # R29(a)(ii)
+    assert is_formation(sentence)
+
+
+def test_the_function_words_are_the_specified_ones():  # R29(a)(iii)
+    from ragnaroq.semantic import names as names_module
+
+    assert names_module.FUNCTION_WORDS == frozenset(FUNCTION_WORDS)
+
+
+@pytest.mark.parametrize("word", FUNCTION_WORDS)
+def test_a_title_cannot_start_with_a_function_or_part_reference_word(word):  # R29(a)(iii)
+    assert not is_formation(f"{word.title()} the Supply Agreement between Acme Ltd and Beta Corp.")
+
+
+@pytest.mark.parametrize(
+    "sentence, parties",
+    [
+        # prepositions: round 4's precision skeptic's DOJ and SEC notices (qwen3-1.7b's parties)
+        (
+            "Under the Settlement Agreement between the United States, on behalf of the Environmental Protection "
+            "Agency (``EPA''), and Gulf Coast Refining Holdings, LLC and its affiliated debtors, EPA will receive an "
+            "allowed general unsecured claim of $4,500,000 for response costs incurred at the Bayou Verde Superfund "
+            "Site in Harris County, Texas.",
+            ("United States",),
+        ),
+        (
+            "Pursuant to the Regulatory Services Agreement between MIAX Sapphire, LLC and the Financial Industry "
+            "Regulatory Authority, Inc. (``FINRA''), FINRA performs certain cross-market surveillance and "
+            "investigative services for the Exchange.",
+            ("FINRA",),
+        ),
+        # a recital word: the guaranty's recital without its comma
+        (
+            "WHEREAS the Loan Agreement between Pacific Western Bank and Summit Ridge Operating LLC provides for "
+            "term loans in an aggregate principal amount of $25,000,000;",
+            ("Summit Ridge Operating LLC",),
+        ),
+        # a part-reference word: round 4's coverage skeptic's CBP notice under the USMCA
+        (
+            "Chapter 4 of the Agreement between the United States of America, the United Mexican States, and "
+            "Canada sets out the rules of origin that a vehicle must meet to qualify for preferential tariff "
+            "treatment.",
+            ("United States of America", "United Mexican States", "Canada"),
+        ),
+    ],
+)
+def test_a_preposition_a_recital_word_or_a_part_reference_first_makes_no_parties(
+    sentence, parties
+):  # R29(a)(iii)
+    assert backs_no_party(sentence, parties)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "UNDER THE SUPPLY AGREEMENT BETWEEN Acme Ltd and Beta Corp, fees are due.",  # case-folded
+        "(a) Under the Supply Agreement between Acme Ltd and Beta Corp, fees are due.",  # after an enumerator
+        "Section 4.2 of the Supply Agreement between Acme Ltd and Beta Corp is deleted.",
+        "Subject to the Supply Agreement between Acme Ltd and Beta Corp, fees are due.",
+    ],
+)
+def test_a_function_word_first_in_any_case_and_after_an_enumerator_makes_no_title(sentence):  # R29(a)(iii)
+    assert not is_formation(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "This Agreement (Ref.: 42) is made between Acme Ltd and Beta Corp.",  # a colon
+        "This, the Supply Agreement, is made between Acme Ltd and Beta Corp.",  # a comma before the document word
+        "This Agreement, dated as of May 1, 2020: by and between Acme Ltd and Beta Corp.",
+    ],
+)
+def test_the_this_form_is_unchanged(sentence):  # R29(a): the three requirements are the title form's only
+    assert is_formation(sentence)
+
+
+# R29(a): one notion of the formation sentence serves the party test, party.between and the issuer gate. A FERC
+# combined notice laid out one paragraph per line: its description is no formation sentence, so the notice makes
+# no parties, and its letterhead backs the issuer again (R28 b: a document that makes parties has no letterhead).
+FERC_NOTICE = [
+    "DEPARTMENT OF ENERGY",
+    "Federal Energy Regulatory Commission",
+    "Combined Notice of Filings #1",
+    "Take notice that the Commission received the following electric rate filings:",
+    "Docket Numbers: ER27-212-000.",
+    "Applicants: Georgia Power Company.",
+    FIELD_LABELS[2][0],
+    "Filed Date: 11/2/26.",
+    "Comment Date: 5 p.m. ET 11/23/26.",
+    FILL,
+]
+
+
+def test_a_notice_whose_title_sentence_is_a_field_makes_no_parties_and_keeps_its_letterhead():  # R29(a), R28(b)
+    reply = Reply(("Federal Energy Regulatory Commission",), FIELD_LABELS[2][1])
+    names = named("\n\n".join(FERC_NOTICE), reply)
+    assert names.parties == [] and proposed(names) == list(FIELD_LABELS[2][1])
+    assert issuer_pairs(names) == [("Federal Energy Regulatory Commission", "issuer.letterhead")]
+
+
+# R29(b): the six survivors of round 4's coverage skeptic's mutations
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "(a)the Supply Agreement between Acme Ltd and Beta Corp.",  # it starts like "(a)" but is no enumerator
+        "(iv)The Supply Agreement between Acme Ltd and Beta Corp.",  # ... like "(iv)"
+    ],
+)
+def test_an_enumerator_is_a_whole_token(sentence):  # R28(a), R29(b): the enumerator's fullmatch
+    assert not is_formation(sentence)
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "This Letter of Agreement is made between Acme Ltd and Beta Corp.",  # "letter" only directly before
+        "LETTER OF AGREEMENT between Acme Ltd and Beta Corp.",
+        "This Memorandum Agreement is made between Acme Ltd and Beta Corp.",  # "memorandum" only before "of ..."
+        "MEMORANDUM AGREEMENT between Acme Ltd and Beta Corp.",
+    ],
+)
+def test_a_letter_of_agreement_and_a_memorandum_agreement_are_no_contract_words(sentence):  # R28(a), R29(b)
+    assert not is_formation(sentence)
+
+
+def test_the_party_test_counts_a_formation_sentence_the_model_did_not_read():  # R28(b), R29(b)
+    # the formation sentence is longer than the model's input: model_input skips it, but the between place holds it
+    long = "This Agreement is made between Acme Ltd and Beta Corp " + " ".join(["word"] * 900) + "."
+    text = f'{long}\n\nGamma Bank plc (the "Agent") holds the deposit.\n\n{FILL}'
+    document = doc(text)
+    found = places(document)
+    assert [p.passages[0].text for p in found if p.kind == "between"] == [long]
+    assert long not in [passage.text for _, passage in read_passages(found)]
+    names = name_document(document, found, Reply((), ("Gamma Bank plc",)), model="m")
+    assert party_pairs(names) == [("Gamma Bank plc", "party.definition")]
+
+
+def test_a_formation_sentence_that_is_not_its_places_first_passage_makes_parties():  # R28(b), R29(b)
+    # as in the tuning set's real/cuad-ip-11.pdf, a between sentence that forms nothing comes first
+    text = f"The office is open between nine and three.\n\n{FORMATION[0]}\n\n{FILL}"
+    document = doc(text)
+    assert [len(p.passages) for p in places(document) if p.kind == "between"] == [2]
+    names = named(document, Reply((), ("Acme Ltd", "Beta Corp")))
+    assert party_pairs(names) == [("Acme Ltd", "party.between"), ("Beta Corp", "party.between")]
+
+
+def test_the_staggered_cue_collapses_leading_whitespace_on_the_line_after_the_cue_line():  # R28(e), R29(b)
+    glued = "ACME HOLDINGS BETA CORP"
+    names = named(
+        signed([glued, "By: ____", "  By: ____", "Name: Jane Roe Name: John Doe"]), Reply((), (glued,))
+    )
+    assert names.parties == [] and proposed(names) == [glued]
+
+
+def test_the_rules_digest_follows_the_function_words(monkeypatch):  # R29
+    from ragnaroq.semantic import names as names_module
+    from ragnaroq.semantic.stage import rules_digest
+
+    first = rules_digest()
+    monkeypatch.setattr(names_module, "FUNCTION_WORDS", names_module.FUNCTION_WORDS | {"zzz"})
+    assert rules_digest() != first

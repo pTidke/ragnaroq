@@ -482,6 +482,213 @@ In the skeptics' replay, 9 wrong values stay open, all issuer.letterhead, and no
 
 Zero wrong values for issuer and for parties for both candidates, both within 6 GiB (4.52 GiB and 4.98 GiB). Parties coverage: qwen3-1.7b 57.8% passes the floor of 0.5; qwen3-0.6b 46.7% does not. Issuer coverage, reported with no floor: 30.4% and 21.7%. So qwen3-1.7b is the one candidate that passes the gate, and by the winner rule (R26 a) the winner is **qwen3-1.7b**: median 4.88 seconds, p95 10.05 seconds and maximum 15.65 seconds per document, peak resident memory 4.52 GiB.
 
+### Round 5 (ruling R29)
+
+#### Why
+
+Round 4's two skeptics wrote 80 more documents in the shapes the held-out sources take and read them as a folder does: Federal Register notices as govinfo HTML, irs.gov documents as double-spaced PDFs, and CUAD-style EDGAR PDFs with a "Source:" footer on each page. They then asked the real qwen3-1.7b (greedy, `places()` then `model_input`, `LocalNamer`). The precision skeptic's 34 documents (21 Federal Register, 9 irs.gov, 4 CUAD) put 16 wrong values on chunks at bf15862, 13 of them opened by R28 (a)(ii). The coverage skeptic's 46 documents (19 Federal Register, 27 CUAD) put 24 wrong values on chunks: 23 parties on Federal Register notices, 18 of them from 9 of 12 FERC combined notices, and a guaranty's borrower. All were party.between values in sentences that R28 (a)(ii)'s title form counts as formation sentences and R27 (c) did not: FERC descriptions ("Description: § 205(d) Rate Filing: Amended and Restated Interconnection Agreement between Georgia Power Company and Oglethorpe Power Corporation ..."), Federal Register field labels ("PURPOSE(S): Computer Matching Agreement between SSA and OPM", "Synopsis: The Amendment ... between"), prepositional openers ("Under the Settlement Agreement between", "Pursuant to the Regulatory Services Agreement between"), and a CUAD recital ("WHEREAS, the Loan Agreement between Pacific Western Bank and Summit Ridge Operating LLC"). Each describes an agreement between others, so R28 (h)'s exception applies: the real winning model gave wrong values on a held-out kind. R29 narrows R28 (a)(ii) only; every other finding is a known limit (below). After this round the rules freeze (R29 e).
+
+Each part was made test first in `tests/test_names.py` (section "Task 15, tuning round 5 (R29)": 18 tests, 134 cases), with the skeptics' real passages and the parties qwen3-1.7b gave for them, and small invented sentences for each part's edges. Of the 134 cases, 115 fail at bf15862: every case of what (a) refuses. The other 19 pass at bf15862: 10 are the boundaries of what (a) keeps (a colon after the last "between" or inside a token, a comma on or after the document word, a comma inside closing quotes, the "This" form with a colon or a comma), and 9 are R29 (b)'s six survivors, which pin behaviour that already held. Each of the 19 fails under its own mutation.
+
+Every new rule part, and each of the six survivors, was then taken out or changed on its own, one mutation at a time: 111 mutations. They were: (iii) taken out, each of its 79 words taken out, its case-folding, the enumerator skip and a check over every title word; (i) taken out, its quote strip and each of the 4 closing quotes, its range ending at the first "between" or at the document word or covering every token, a colon anywhere in a token, and (i) applied to the "This" form; (ii) taken out, the comma, the semicolon, its range through the document word or up to the last "between", a quote strip, and (ii) applied to the "This" form; the digest's new constant; the six survivors in the coverage skeptic's own mutation texts; and R18 (e), the rule of the one changed test. 109 fail at least one test. The 2 that survive are equivalent: they let (i) and (ii) also look at the enumerator token. An enumerator ("1.", "(a)", "(iv)") always ends in "." or ")", so it can never end in ":", "," or ";", and no test can tell them apart.
+
+`places.py` is unchanged, and so is the model input. It is byte for byte the same for all 48 tuning documents (SHA-256 of the 48 inputs `a26f05d1fadd7ebc...` at bf15862 and after) and for all 189 recorded documents of this round's replay. The prompt is unchanged too, so the bake-off's replies are those of rounds 2 to 4, and every difference is a rule's. The rules digest is pinned again (`85a70e7435e3abb0...`, with the new constant `FUNCTION_WORDS`); `NAMES_VERSION` stays "1" (R3).
+
+#### The changes
+
+The title form of the formation sentence (R28 (a)(ii), `names._formation`) also requires three things, after the optional enumerator. The "This" form (R28 (a)(i)) is unchanged. One notion of the formation sentence still serves the party test, party.between and the issuer gate (R28 b).
+
+- **(i) No field label.** No whitespace token before the sentence's last "between" token ends in ":", once closing quotation marks (`"`, `”`, `’`, `'`) are stripped from its end. Examples: "Description:", "Filing:", "Synopsis:", "PURPOSE(S):", "Agreement No.:", "SUPPLEMENTARY INFORMATION:", "Title of Collection:". Cases it closes:
+  - FERC combined notices' descriptions: "Description: Sec. 205(d) Rate Filing: 2025-09-29 EIM Entity Agreement Between CAISO and Power Watch ...", "Description: 205(d) Rate Filing: Lease Agreement between Atrisco Solar and Atrisco Solar SF ...", "Description: § 205(d) Rate Filing: Amended and Restated Interconnection Agreement between Georgia Power Company and Oglethorpe Power Corporation ...", "Description: Sec. 4(d) Rate Filing: Negotiated Rate Agreement between Columbia Gulf Transmission, LLC and Spotlight Energy, LLC ...", "Description: Tariff Amendment: Notice of Cancellation of ... Agreement between ...", "Description: Petition for Approval of Stipulation and Settlement Agreement between Texas Eastern Transmission, LP and its Shippers", and "Applicants: ... Description: ..." when govinfo's text runs two fields into one sentence.
+  - The SSA matching notice's "PURPOSE(S): Computer Matching Agreement between SSA and OPM, ...".
+  - FMC synopses: "Synopsis: The Amendment revises the space charter arrangement between Matson Navigation Company, Inc. and Pasha Hawaii Holdings LLC ...".
+  - The NRC notice's "Brief Description of Amendments: The amendments would revise ... the revised Nuclear Operating Agreement between ...".
+  - The CBP notice's "SUPPLEMENTARY INFORMATION: Background On July 1, 2020, the Agreement between ...", which (ii) also closes.
+- **(ii) No clause break.** No whitespace token before the first document word's token ends in "," or ";". Closing quotes are not stripped here, so a comma inside them is no break, and a comma on the document word's own token ("AGREEMENT, dated ...") or after it is none either. Cases it closes:
+  - The coverage skeptic's six CUAD-style recitals: "WHEREAS, the Loan Agreement between Pacific Western Bank and Summit Ridge Operating LLC provides ..." (a guaranty), and the same shape in a sublicense, a consent, a joinder, a sublease and a subordination agreement. (iii) closes these too.
+  - "On July 1, 2020, the Agreement between the United States of America, the United Mexican States, and Canada (USMCA) entered into force".
+- **(iii) No function or part-reference word first** (`names.FUNCTION_WORDS`). The first word, case-folded, is none of: about above according after against along also although among and around as at because before besides between beyond but by concerning despite during except following for from further however if in including into like moreover nor notwithstanding of on once or per pursuant regarding since so subject than then though through throughout to toward towards under unless until upon via when where whereas whether while with within without yet chapter article section subsection part subpart paragraph subparagraph clause item. Cases it closes:
+  - "Under the Settlement Agreement between the United States, on behalf of the Environmental Protection Agency (``EPA''), and Gulf Coast Refining Holdings, LLC ...".
+  - "Under the Memorandum of Understanding Between the FCC and USAC ...".
+  - "Pursuant to the Memorandum of Understanding between the Forest Service and the Bureau of Land Management, ...".
+  - CUAD-style recitals after an enumerator: "A. Pursuant to the Loan Agreement between ...", "A. Pursuant to the Asset Purchase Agreement between ...".
+  - The irs.gov paragraphs "Under the Totalization Agreement between the United States and Brazil, ..." and "Under the Memorandum of Understanding between the IRS and Hacienda, ...".
+  - "Chapter 4 of the Agreement between the United States of America, the United Mexican States, and Canada sets out ...".
+  - The recitals of (ii), through "WHEREAS".
+- **(b) Tests.**
+  - Each part has its own tests: the skeptics' real passages with qwen3-1.7b's parties, and edge cases that each part's mutations fail.
+  - The word list is asserted exactly, and each of the 79 words has a behaviour case, so taking any one word out fails a test. The preposition, recital-word and part-reference cases use real shapes ("Under the Settlement Agreement", "Pursuant to the Regulatory Services Agreement", "WHEREAS the Loan Agreement", "Chapter 4 of the Agreement").
+  - A FERC notice laid out one paragraph per line now makes no parties, and its letterhead backs its issuer again (R28 b).
+  - The six survivors of round 4's coverage skeptic are killed:
+    - The enumerator must match a whole token: "(a)the Supply Agreement" and "(iv)The Supply Agreement" are no titles.
+    - "Letter of Agreement" and "Memorandum Agreement" are no contract words.
+    - The party test counts a formation sentence that a between place holds even when the model did not read it (a preamble of about 4,500 characters, which `model_input` skips because it is longer than the model's 4,000-character input).
+    - The party test counts a formation sentence that is not its place's first passage.
+    - `_same_cue` collapses leading whitespace on the line after the cue line.
+  - A digest test follows `FUNCTION_WORDS`.
+- **(c) The spec**, section 4, states the three requirements, their examples and their cost. Its stale line ("One name can hold both roles in one document, for example a contract one party issued") now says that since R18 (f) and R28 (b) no rule backs an issuer in a document that makes parties, so only `[confirm]` can give one name both roles.
+
+#### Measured effect
+
+**The narrowing check.** This round's replay holds 189 recorded documents:
+- the 48 tuning documents;
+- round 2's skeptic's 25 (`r26`);
+- round 3's skeptic's 36 (`r27/sk`);
+- round 4's precision skeptic's 34 (`r28/p`);
+- round 4's coverage skeptic's 46 (`r28/c`).
+
+Their between and issued-by places hold 113 formation sentences at bf15862. After R29 they hold 66. Every one of the 66 is one of the 113: 47 were removed and none was added. Counting the parts cumulatively, in the order (i), (ii), (iii): (i) removes 33, then (ii) 6 more, then (iii) 8 more.
+- (i): 33 passages. They are 26 FERC descriptions, among them two govinfo sentences that run "Applicants: ..., Inc. Description: ..." together and that (ii) also refuses; the SSA "PURPOSE(S):" passage; the 4 FMC "Synopsis:" passages; the NRC "Brief Description of Amendments:" passage; and the CBP "SUPPLEMENTARY INFORMATION: ... On July 1, 2020, the Agreement between" passage, which (ii) also refuses.
+- (ii): the 6 WHEREAS recitals, which (iii) also refuses.
+- (iii): 8 passages. They are "Under ..." (DOJ, FCC, two irs.gov), "Pursuant to ..." (USDA) and "A. Pursuant to ..." (two CUAD recitals), and "Chapter 4 of the Agreement between".
+
+None of the 47 is in the tuning set or in round 2's or round 3's documents.
+
+**Oracle and greedy** (as in rounds 1 to 4): each column adds one part to the one before. Nothing changes at any step, because the tuning set's one title-form formation sentence (`real/cuad-ip-11.pdf`: "INTELLECTUAL PROPERTY AGREEMENT, dated as of September 27, 2018 ..., by and between HONEYWELL INTERNATIONAL INC. ...") has no colon or clause break before its document word and starts with no listed word. Every other formation sentence of the tuning set starts with "This".
+
+| Measure, role | bf15862 (round 4) | + (i) | + (ii) | + (iii): round 5 |
+| --- | --- | --- | --- | --- |
+| oracle, issuer | 8/23 (34.8%), 0 wrong | 8/23, 0 wrong | 8/23, 0 wrong | 8/23 (34.8%), 0 wrong |
+| oracle, parties | 28/45 (62.2%), 0 wrong | 28/45, 0 wrong | 28/45, 0 wrong | 28/45 (62.2%), 0 wrong |
+| greedy, issuer | 6/23 (26.1%), 24 wrong | 6/23, 24 wrong | 6/23, 24 wrong | 6/23 (26.1%), 24 wrong |
+| greedy, parties | 23/45 (51.1%), 16 wrong | 23/45, 16 wrong | 23/45, 16 wrong | 23/45 (51.1%), 16 wrong |
+| greedy-iss, issuer | 8/23, 35 wrong | 8/23, 35 wrong | 8/23, 35 wrong | 8/23, 35 wrong |
+| fields-iss, issuer | 8/23, 60 wrong | 8/23, 60 wrong | 8/23, 60 wrong | 8/23, 60 wrong |
+
+**The skeptics' recorded replies.** These are the 208 recorded replies of rounds 2 to 4:
+- round 2's `r26/replies*.json` (59 replies);
+- round 3's `r27/sk/replies-docs27*-<pin>.json` (69);
+- round 4's precision skeptic's `r28/p/out/replies-docs28*.json` (34, qwen3-1.7b);
+- round 4's coverage skeptic's `r28/c/*/_out/replies-qwen3-1.7b.json` (46).
+
+Each was replayed through the rules at bf15862 and after each part, and each value was judged by this README's labelling rules for both roles:
+- a Federal Register notice's issuer is the agency of its `AGENCY:` line, and the notice has no parties;
+- an irs.gov document's issuer is the IRS where the document names it;
+- a contract has the parties it makes and no issuer;
+- a letter's issuer is its sender;
+- a value that glues two names is wrong.
+
+The labels are round 4's for rounds 2 and 3's documents and the precision skeptic's own for its documents. For the coverage skeptic's documents they were written from their text: a guaranty's parties are its guarantor and lender, and a joinder's are its new holder and the company it is made for.
+
+| Replay | bf15862 | + (i) | + (ii) | + (iii): round 5 |
+| --- | --- | --- | --- | --- |
+| Wrong values | 49 | 19 | 18 | 17 |
+| Right values | 113 | 113 | 111 | 107 |
+
+Overall: 32 wrong values closed, 17 still open, none newly opened, 6 right values lost and none gained. No issuer value changes: a document that no longer makes parties may back its letterhead again (R28 b), but none of these replies names an issuer on such a line (govinfo notices have no opening place). All 32 closed values come from qwen3-1.7b replies, because round 4's skeptics ran only that model. By part: (i) closes 30, (ii) 1 and (iii) 1. (ii) costs 2 right values and (iii) 4.
+
+| Skeptic's document | Value (role) | bf15862 | Round 5 | Part |
+| --- | --- | --- | --- | --- |
+| FERC combined notice (joint use, interconnection; coverage) | Southern California Edison Company, City of Colton, Arizona Public Service Company, Salt River Project Agricultural Improvement and Power District (party) | party.between, wrong | proposal | (i) closed |
+| FERC combined notice ("Applicants: ... Description: ..."; coverage) | Basin Electric Power Cooperative (party) | party.between, wrong | proposal | (i) closed |
+| FERC combined notices, 7 (Duke, El Paso, Georgia, Idaho, NorthWestern, PNM, SPP settlement; coverage) | Duke Energy Progress, LLC, Town of Waynesville, El Paso Electric Company, Buena Vista Energy, LLC, Georgia Power Company, Oglethorpe Power Corporation, Idaho Power Company, Bonneville Power Administration, NorthWestern Corporation, Montana-Dakota Utilities Co., Public Service Company of New Mexico, Arroyo Solar LLC, Southwest Power Pool, Inc. (party) | party.between, wrong | proposal | (i) closed |
+| SSA computer matching notice (coverage) | SSA, OPM (party) | party.between, wrong | proposal | (i) closed |
+| FERC combined notices, 4 (EIM entity, lease, Ohio Edison, gas settlement; precision) | CAISO, Power Watch, Atrisco Solar, Atrisco Solar SF, Ohio Edison, Columbia Gulf Transmission, LLC, Spotlight Energy, LLC, Texas Eastern Transmission, LP (party) | party.between, wrong | proposal | (i) closed |
+| FMC agreements notice (precision) | Matson Navigation Company, Inc., Pasha Hawaii Holdings LLC (party) | party.between, wrong | proposal | (i) closed |
+| CUAD-style guaranty, WHEREAS recital (coverage) | Summit Ridge Operating LLC (party) | party.between, wrong | proposal | (ii) closed |
+| DOJ bankruptcy settlement notice, "Under the Settlement Agreement between" (precision) | United States (party) | party.between, wrong | proposal | (iii) closed |
+| private letter ruling (round 2) | Internal Revenue Service Department of the Treasury (issuer) | issuer.letterhead, wrong (both models, 4 replies) | the same | still open |
+| FERC notices, 2 (round 3) | DEPARTMENT OF ENERGY (issuer) | issuer.letterhead, wrong (qwen3-0.6b) | the same | still open |
+| BLM memorandum of understanding notice (round 3) | DEPARTMENT OF THE INTERIOR (issuer) | issuer.letterhead, wrong (qwen3-0.6b) | the same | still open |
+| memo on a supply agreement (round 3) | Group Legal, Halden Group plc (issuer) | issuer.letterhead, wrong (qwen3-0.6b) | the same | still open |
+| letter agreement (round 3) | Cascade Labs LLC (issuer) | issuer.letterhead, wrong (qwen3-0.6b) | the same | still open |
+| DOJ consent decree notice, title sentence (coverage) | Lone Star Cement Company (party) | party.between, wrong | the same | still open |
+| FDA notice reprinting an MOU (coverage) | Food and Drug Administration, State of Colorado Department of Agriculture (party) | party.between, wrong | the same | still open |
+| EPA notice, "This proposed Settlement Agreement between" (precision) | Environmental Protection Agency, Ridgeline Air Coalition (party) | party.between, wrong | the same | still open |
+| NRC Agreement State notice, "III. Proposed Agreement Between" (precision) | Nuclear Regulatory Commission (party) | party.between, wrong | the same | still open |
+| SEC notice, "Purpose Pursuant to the Regulatory Services Agreement between" (precision) | FINRA (party) | party.between, wrong | the same | still open |
+| irs.gov revenue procedure with a model agreement (precision) | Silver Mesa Casino LLC (party) | party.between, wrong | the same | still open |
+| CUAD-style consent and joinder "by and among", recital "A. Pursuant to the Loan Agreement between" (precision) | Acme Holdings, Inc., Acme Retail LLC, Bayview Equipment Finance Corp. (party) | party.definition, right | proposal | (iii) lost |
+| CUAD-style supply agreement "by and among", recital "A. Pursuant to the Asset Purchase Agreement between" (precision) | Harbor Medical Supply Co. (party) | party.between (in the recital), right | proposal | (iii) lost |
+| CUAD-style guaranty "made ... by X ... in favor of Y" (coverage) | Pacific Western Bank (party) | party.definition, right | proposal | (ii) lost |
+| CUAD-style joinder "made ... by X ... for the benefit of Y" (coverage) | Corridor Health, Inc. (party) | party.definition, right | proposal | (ii) lost |
+
+Each lost right value was backed at bf15862 only because a recital about another agreement made the document pass the party test. Its own preamble has no "between" ("by and among", "made ... by X in favor of Y"), so the loss is the known cost of R28 (b) that the coverage skeptic measured.
+
+The real candidates, scored by the bake-off (`references/results/2026-11-30-names-bakeoff-round5.md`). Its commit line reads "bf15862 ... with changes not committed" because it ran on the working tree that round 5's commit then recorded. It ran alone on the machine, one candidate per process.
+
+| Candidate | Run | Wrong values (issuer, parties) | Covered issuers | Covered parties | Median, p95 seconds | Peak memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen3-1.7b | round 4 | 0, 0 | 7/23 (30.4%) | 26/45 (57.8%) | 4.88, 10.05 | 4.52 GiB |
+| qwen3-1.7b | round 5 | 0, 0 | 7/23 (30.4%) | 26/45 (57.8%) | 4.89, 10.33 | 4.50 GiB |
+| qwen3-0.6b | round 4 | 0, 0 | 5/23 (21.7%) | 21/45 (46.7%) | 4.34, 7.84 | 4.98 GiB |
+| qwen3-0.6b | round 5 | 0, 0 | 5/23 (21.7%) | 21/45 (46.7%) | 4.50, 7.29 | 4.98 GiB |
+
+The numbers of round 5 per candidate and role:
+
+| Candidate | Role | Right values | Wrong values | Covered entities | Coverage | Proposals right, wrong |
+| --- | --- | --- | --- | --- | --- | --- |
+| qwen3-1.7b | issuer | 7 | 0 | 7 of 23 | 30.4% | 1, 24 |
+| qwen3-1.7b | parties | 26 | 0 | 26 of 45 | 57.8% | 8, 9 |
+| qwen3-0.6b | issuer | 5 | 0 | 5 of 23 | 21.7% | 0, 6 |
+| qwen3-0.6b | parties | 21 | 0 | 21 of 45 | 46.7% | 7, 0 |
+
+Both candidates were asked about 46 documents, and no read failed or timed out. The names they gave that the text does not hold were 5 (1.7b) and 20 (0.6b), as in rounds 2 to 4. Seconds per document, maximum: 15.64 (1.7b) and 7.67 (0.6b). Wall time: 285 s and 247 s. The raw results (`.json`) are equal to round 4's apart from the times, the memory, the commit and the date: every reply, backed value, proposal and missed entity is the same. That is what the narrowing check predicts, since no formation sentence of the tuning set changes. So no part of R29 changes a real number on the tuning set. The times change from run to run; the replies do not.
+
+Tests changed from rounds 1 to 4, and why (none is removed):
+
+- `test_a_name_after_by_outside_the_signature_place_does_not_make_a_signatory_party` (R18 e). "Terms By: Acme Ltd, made between Acme Ltd and Beta Corp." becomes "This Agreement By: Acme Ltd, made between Acme Ltd and Beta Corp.". As a title, "By:" before "between" is a field label now (R29 a i), so the sentence would form nothing and the test would no longer test R18 (e). The "This" form keeps it a formation sentence. The test still fails when R18 (e)'s signature-place condition is taken out (mutation `r18e-anywhere`).
+- `test_the_names_version_pins_the_rules` pins the new digest.
+
+#### Wrong values after round 5
+
+On the tuning set: none, for either candidate and either role.
+
+In the skeptics' replay, 17 wrong values stay open. None is newly opened. Each was open at bf15862 and is a residual that R29 does not narrow:
+
+- `Internal Revenue Service Department of the Treasury` (issuer, issuer.letterhead), round 2's private letter ruling, from both models (4 replies, each `{"issuer": ["Internal Revenue Service Department of the Treasury"], "parties": []}`). The passage is the opening's first line, `Internal Revenue Service Department of the Treasury`: two bodies on one letterhead line, with nothing after them.
+- `DEPARTMENT OF ENERGY` (issuer, issuer.letterhead), round 3's two FERC notices, from qwen3-0.6b (reply `{"issuer": ["DEPARTMENT OF ENERGY", "Federal Energy Regulatory Commission"], "parties": []}`). The passage is the opening's line `DEPARTMENT OF ENERGY` above `Federal Energy Regulatory Commission`, in a notice laid out one paragraph per line. The labels name the sub-agency only.
+- `DEPARTMENT OF THE INTERIOR` (issuer, issuer.letterhead), round 3's BLM notice, from qwen3-0.6b (reply `{"issuer": ["DEPARTMENT OF THE INTERIOR", "Bureau of Land Management"], "parties": []}`). The passage is the opening's line `DEPARTMENT OF THE INTERIOR`.
+- `Group Legal, Halden Group plc` (issuer, issuer.letterhead), round 3's memo, from qwen3-0.6b (reply `{"issuer": ["Group Legal, Halden Group plc"], "parties": []}`). The passage is the line `From: Group Legal, Halden Group plc`: a department and its company in one field.
+- `Cascade Labs LLC` (issuer, issuer.letterhead), round 3's letter agreement, from qwen3-0.6b (reply `{"issuer": ["NORTHWIND PHARMACEUTICALS, INC.", "Cascade Labs LLC"], "parties": []}`). The passage is the addressee's line `Cascade Labs LLC` in the letter's opening.
+- `Lone Star Cement Company` (party, party.between), round 4's coverage skeptic's DOJ notice (qwen3-1.7b, reply `{"issuer": [], "parties": ["The United States", "Lone Star Cement Company"]}`). The passage is "Settlement Agreement between the United States and Lone Star Cement Company resolves the claims in the complaint for violations of the Clean Air Act at the company's kiln in Hays County, Texas.": a title sentence at a sentence start that describes another agreement.
+- `Food and Drug Administration` and `State of Colorado Department of Agriculture` (party, party.between), round 4's coverage skeptic's FDA notice that reprints an MOU (qwen3-1.7b, reply `{"issuer": ["Food and Drug Administration", "State of Colorado Department of Agriculture"], "parties": ["Food and Drug Administration", "State of Colorado Department of Agriculture"]}`). The passage is "Memorandum of Understanding Between the Food and Drug Administration and the State of Colorado Department of Agriculture I. Purpose This Memorandum of Understanding (MOU) between the United States Food and Drug Administration and the State of Colorado Department of Agriculture establishes ...": the reprinted heading, glued to the MOU's own first sentence, forms the reprinted MOU.
+- `Environmental Protection Agency` and `Ridgeline Air Coalition` (party, party.between), round 4's precision skeptic's EPA notice (qwen3-1.7b, reply `{"issuer": [], "parties": ["Environmental Protection Agency", "Ridgeline Air Coalition"]}`). The passage is "This proposed Settlement Agreement between the Environmental Protection Agency and the Ridgeline Air Coalition would establish deadlines ...": the "This" form, which R29 leaves unchanged.
+- `Nuclear Regulatory Commission` (party, party.between), round 4's precision skeptic's NRC Agreement State notice (qwen3-1.7b, reply `{"issuer": ["FEDERAL REGISTER"], "parties": ["Nuclear Regulatory Commission", "State of Connecticut"]}`). The passage is "Proposed Agreement Between the Nuclear Regulatory Commission and the State of Connecticut for the Discontinuance of Certain Commission Regulatory Authority ... as Amended Whereas, The U.S.": the in-body heading "III. Proposed Agreement Between ...", whose numeral "III." ends the sentence before it.
+- `FINRA` (party, party.between), round 4's precision skeptic's SEC notice (qwen3-1.7b, reply `{"issuer": ["MIAX Sapphire, LLC"], "parties": ["FINRA"]}`). The passage is "Purpose Pursuant to the Regulatory Services Agreement between MIAX Sapphire, LLC and the Financial Industry Regulatory Authority, Inc. (``FINRA''), FINRA performs certain cross-market surveillance and investigative services for the Exchange.". The heading "Purpose" stands glued before "Pursuant", so the sentence's first word is "Purpose", which is no function word, and (iii) does not refuse it. The same sentence without the heading is refused (`test_a_preposition_a_recital_word_or_a_part_reference_first_makes_no_parties`).
+- `Silver Mesa Casino LLC` (party, party.between), round 4's precision skeptic's irs.gov revenue procedure that prints a model agreement with a sample name (qwen3-1.7b, reply `{"issuer": ["Internal Revenue Service"], "parties": ["Silver Mesa Casino LLC"]}`). The passage is "This Agreement is made between the Internal Revenue Service and Silver Mesa Casino LLC.".
+
+#### Known costs
+
+- (i): a title preamble with a field label before its last "between" ("SUPPLY AGREEMENT No.: 42 between ...", or a "By:" or "Ref:" inside a title before "between"). Its parties are backed only through another formation sentence or a "This" preamble. No tuning document and no recorded contract has this shape.
+- (ii): a title preamble with a clause break before its document word ("ACME, INC. SUPPLY AGREEMENT between ...", "Effective May 1, 2020, Supply Agreement between ..."). None in the tuning set or the recorded contracts.
+- (iii): a title preamble whose first word is a listed one ("Section 2 Supply Agreement between ...", "Part B Agreement between ..."). None in the tuning set or the recorded contracts.
+- Through the party test (R28 b), each part also costs the parties of a contract whose own preamble has no "between", when at bf15862 a recital about another agreement was its only formation sentence. In the replay that is 6 right values over 4 documents: (ii) 2 and (iii) 4 (the table above). The tuning set loses nothing.
+
+#### Verdict of Step 3, under the owner's gate
+
+Both candidates have zero wrong values for issuer and for parties, and both are within 6 GiB (4.50 GiB and 4.98 GiB). Parties coverage: qwen3-1.7b's 57.8% passes the floor of 0.5, and qwen3-0.6b's 46.7% does not. Issuer coverage, reported with no floor, is 30.4% and 21.7%. So qwen3-1.7b is the one candidate that passes the gate, and by the winner rule (R26 a) the winner is **qwen3-1.7b**: median 4.89 seconds, p95 10.33 seconds and maximum 15.64 seconds per document, peak resident memory 4.50 GiB. Under R29 (e) the rules now freeze.
+
+### Known limits
+
+What the rules leave after tuning rounds 1 to 5, in plain words, for the CHANGELOG's "Known limits". The list covers every finding of the skeptics of rounds 2 to 4 that was not fixed, and the values this round's replay leaves open. Round 5's own skeptics run after this round; under R29 (e) their findings are recorded, not tuned. Each limit either loses a right name or lets a wrong one through in an uncommon shape. A lost name stays a proposal in `metadata.json`, so `[confirm]` can still give it.
+
+Names that are missed (coverage):
+
+- **A contract whose preamble does not say "between".** Examples: "by and among" with three or more parties, "made ... by X and Y", "made by X in favor of Y" or "for the benefit of Y", and the UK "PARTIES (1) ... (2) ...". Such a contract makes parties only when another sentence near its start forms it. "This Agreement constitutes the entire agreement between the parties" counts, but only when it falls on the first three pages or in the first fifth of the text, so short contracts are rescued and long ones are not. Without such a sentence, no definition, signature or between rule backs its parties.
+- **A preamble that is not a sentence of its own.** It may be glued in one sentence after a lower-case legend or an EDGAR header ("Execution version - confidential JOINT VENTURE AGREEMENT THIS JOINT VENTURE AGREEMENT ..."), or split in two ("This Consulting Agreement ... is dated as of March 3, 2014. It is made between ...").
+- **Sentences that name the parties without forming the document.** Examples: "Reference is hereby made to that certain ... Agreement ... between ...", and "The clauses made regarding services and products between the Customer and EIT.".
+- **A title preamble the title test refuses.** It refuses a title that starts with an article ("The Supply Agreement between ...") or with a function or part-reference word ("Section 2 Supply Agreement between ..."). It also refuses one with a field label or a clause break before "between" ("SUPPLY AGREEMENT No.: 42 between ...", "ACME, INC. SUPPLY AGREEMENT between ..."), and one with a lower-case word up to its document word ("Supply terms between ...").
+- **A name wrapped at a line break just before a dotted legal suffix** ("HMM Co.,\nLtd."). It ends the between span early, so the between rule misses the name. Federal Register text and PDFs wrap often.
+- **A right name above two signature blocks.** No signature rule backs the line above two blocks side by side, or above a staggered pair of "By:" or "Name:" lines. That includes a limited partnership that signs through its general partner ("RIVERSIDE ENERGY PARTNERS LIMITED PARTNERSHIP" above "By: Riverside GP LLC, its general partner" and "By: /s/ ...").
+- **A side letter that the other party countersigns.** Its "Re: Side Letter to the Supply Agreement dated ... between ..." line forms nothing, so the countersigning party is no party.
+- **An issuer in a document that has a between sentence, a bracketed role definition or a formation sentence.** No issuing cue ("issued by", "on behalf of") and no signature line backs it there. "This notice is issued by Ashworth District Council" is lost because the notice also says "The car park will be closed between 6 January and 28 February 2027". A contract has an issuer only through `[confirm]`, even one its party issued on its own letterhead.
+- **Issuers named only where no rule reads.** These are a Federal Register notice's `AGENCY:` field and the subject of a sentence ("the IRS published"). Issuer coverage is reported with no floor.
+- **Real names of shapes the rules drop.** These are a name that starts or ends with a document word (agreement, notice, report and the others), one that holds a trade-name marker or phrase ("Formerly Yours Bakery", "Known As Productions"), one that starts in lower case ("eBay Inc."), and one made only of role words.
+- **A letterhead line that goes on in lower-case prose** ("Acme Ltd, registered in England") **or ends in a link word** ("of", "and", "the", "&").
+
+Wrong values that can still reach chunks (precision), in shapes the skeptics found uncommon:
+
+- **A title sentence at a sentence start that describes another agreement:** "Settlement Agreement between the United States and Lone Star Cement Company resolves ...".
+- **A numbered in-body heading:** "III. Proposed Agreement Between the Nuclear Regulatory Commission and the State of Connecticut ...". Its numeral ends the sentence before it, so the heading reads as a title.
+- **A heading glued before a prepositional opener:** "Purpose Pursuant to the Regulatory Services Agreement between ...". The first word is the heading, not "Pursuant".
+- **A notice that reprints an agreement or a memorandum of understanding.** Its heading or its "This Memorandum of Understanding ... between ..." forms the reprinted document, and agencies the reply gives as parties are backed.
+- **"This proposed Settlement Agreement between ..."** in a notice.
+- **A model agreement printed with a sample name:** "This Agreement is made between the Internal Revenue Service and Silver Mesa Casino LLC.".
+- **A private letter ruling's first line that sets two bodies side by side:** "Internal Revenue Service Department of the Treasury" is backed as one issuer.
+- **For qwen3-0.6b only (not the winner)**, in notices, memos and letters laid out one paragraph per line, a letterhead line that is not the issuer: a department above its sub-agency ("DEPARTMENT OF ENERGY" above "Federal Energy Regulatory Commission"), a department and its company in one "From:" field ("Group Legal, Halden Group plc"), and a letter's addressee ("Cascade Labs LLC"). A govinfo notice has no opening place, so its department line cannot arise this way.
+- **From before tuning (R17 e, R18), unchanged.** A reply that runs two names together with clean edges ("Acme Ltd and Beta Corp") is backed whole. So is a name mentioned inside a between span that is not one of the things it joins, and a heading line given as an issuer whose first and last words are not document words.
+
 ## Sources
 
 CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0, Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.

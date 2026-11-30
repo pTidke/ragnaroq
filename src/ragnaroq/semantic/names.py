@@ -89,6 +89,17 @@ CONTRACT_WORDS = frozenset(
 )
 # the lower-case words a title may hold before its document word (R28 a ii; "&", also allowed, has no letter)
 TITLE_LINKS = frozenset("of to and for the".split())
+# a title's first word is none of these function and part-reference words: "Under the Settlement Agreement
+# between", "WHEREAS the Loan Agreement between" and "Chapter 4 of the Agreement between" refer to an
+# agreement between others, they do not form the document (R29 a iii)
+FUNCTION_WORDS = frozenset(
+    """about above according after against along also although among and around as at because before
+    besides between beyond but by concerning despite during except following for from further however if in
+    including into like moreover nor notwithstanding of on once or per pursuant regarding since so subject
+    than then though through throughout to toward towards under unless until upon via when where whereas
+    whether while with within without yet chapter article section subsection part subpart paragraph
+    subparagraph clause item""".split()
+)
 # a trade-name or former-name marker ("Acme Inc. d/b/a Beta Shops", "F/K/A Acme"): a name that holds one as a
 # whole word is dropped (R26 c ii, R27 b, R28 c)
 TRADE_MARKERS = frozenset(
@@ -357,13 +368,17 @@ def _contract_word(words: list[str], k: int) -> bool:
 
 
 def _formation(text: str) -> bool:
-    """A formation sentence (R28 a, superseding R27 c): a between sentence (`places._between`) that, after an
-    optional enumerator ("1.", "(a)"), either starts with "This" in any case, or starts with a title: every word
-    up to and including the first document word starts with a capital letter or a digit or is a link of
-    `TITLE_LINKS`, and the first word is no article ("The", "A", "An" in any case). Either way the first document
-    word (R25 b, a final "s" allowed) stands before the sentence's last "between" and is a contract word
-    (`_contract_word`). A word is a whitespace token without the characters that are not letters or digits at
-    either end (`_bare_word`, so an opening quote is no part of it); an empty one is skipped. Linear."""
+    """A formation sentence (R28 a, superseding R27 c; R29 a): a between sentence (`places._between`)
+    that, after an optional enumerator ("1.", "(a)"), either starts with "This" in any case, or starts with a
+    title: every word up to and including the first document word starts with a capital letter or a digit or
+    is a link of `TITLE_LINKS`, and the first word is no article ("The", "A", "An" in any case) and none of
+    `FUNCTION_WORDS` (case-folded); no whitespace token before the last "between" token ends in ":" once
+    closing quotes are stripped (a field label: "Description:", "PURPOSE(S):"); and no whitespace token before
+    the first document word's token ends in "," or ";" (a clause break: "WHEREAS, the", "On July 1, 2020,
+    the"). Either way the first document word (R25 b, a final "s" allowed) stands before the sentence's last
+    "between" and is a contract word (`_contract_word`). A word is a whitespace token without the characters
+    that are not letters or digits at either end (`_bare_word`, so an opening quote is no part of it); an
+    empty one is skipped. Linear."""
     tokens = text.split()
     if not _between(" ".join(tokens).lower()):
         return False
@@ -378,6 +393,12 @@ def _formation(text: str) -> bool:
         return True
     if folded[0] in _ARTICLES:
         return False
+    if folded[0] in FUNCTION_WORDS:  # "Under the ...", "WHEREAS the ...", "Chapter 4 of the ..." (R29 a iii)
+        return False
+    if any(token.rstrip(_CLOSING_QUOTES).endswith(":") for token in tokens[skip:last]):
+        return False  # a field label (R29 a i)
+    if any(token.endswith((",", ";")) for token in tokens[skip : words[found][0]]):
+        return False  # a clause break (R29 a ii)
     return all(_capital(word[0]) or word in TITLE_LINKS for _, word in words[: found + 1])
 
 
