@@ -11,13 +11,21 @@ from ragnaroq.config import Config
 from ragnaroq.readers import read_bytes
 from ragnaroq.semantic import paragraphs
 from ragnaroq.semantic.places import (
+    BETWEEN_PAGES,
     BETWEEN_SENTENCES,
+    BETWEEN_SHARE,
     DEFINITIONS,
     ISSUED_BY_SENTENCES,
+    ISSUING_CUES,
+    LINKS,
     MODEL_INPUT_CHARS,
     OPENING_CHARS,
     OPENING_LINES,
+    OPENING_STOP_WORDS,
+    SIGNATURE_CHARS,
+    SIGNATURE_CUES,
     SIGNATURE_LINES,
+    SUFFIXES,
     Passage,
     Place,
     model_input,
@@ -504,3 +512,74 @@ def test_the_name_scan_is_bounded_by_two_hundred_characters():
     start = time.perf_counter()
     assert len(spelled_out("Zed " * 50_000 + "(ZED) " * 5_000)) <= 55_000
     assert time.perf_counter() - start < 2
+
+
+def test_the_constants_and_cue_lists_are_the_specified_ones():
+    assert (OPENING_LINES, OPENING_CHARS, OPENING_STOP_WORDS) == (12, 1000, 30)
+    assert (ISSUED_BY_SENTENCES, BETWEEN_SENTENCES, BETWEEN_SHARE, BETWEEN_PAGES, DEFINITIONS) == (
+        3, 3, 0.2, 3, 10,
+    )  # fmt: skip
+    assert (SIGNATURE_LINES, SIGNATURE_CHARS, MODEL_INPUT_CHARS) == (15, 1000, 4000)
+    assert ISSUING_CUES == ("issued by", "published by", "prepared by", "by order of", "on behalf of")
+    assert SIGNATURE_CUES == (
+        "signed", "for and on behalf of", "by:", "name:", "title:", "authorised signatory", "authorized signatory",
+    )  # fmt: skip
+    assert LINKS == {"of", "the", "for", "&"}
+    assert {"ltd", "inc", "plc", "llc", "llp", "lp", "pvt", "co", "corp", "limited", "gmbh", "ag", "sa", "nv", "bv", "pty", "na"} == SUFFIXES  # fmt: skip
+
+
+def test_each_issuing_and_signature_cue_is_matched():
+    for cue in ISSUING_CUES:
+        doc = md_document(f"Heading\n\nThis report is {cue} Acme Group today.")
+        assert len(kind(places(doc), "issued-by").passages) == 1, cue
+    for cue in SIGNATURE_CUES:
+        lines = ["Heading"] + [f"Body line {k}" for k in range(30)]
+        lines.insert(5, f"{cue} Somebody")
+        doc = md_document("\n\n".join(lines))
+        assert f"{cue} Somebody" in texts(kind(places(doc), "signature")), cue
+
+
+def test_role_definitions_after_a_bracket_free_paragraph_are_kept():
+    full = "Issued by Acme. Published by Beta. Prepared by Gamma. Made between Acme and Beta. "
+    full += "Made between Cee and Dee. Made between Eee and Eff."
+    doc = md_document(
+        f'Heading\n\n{full}\n\nA plain paragraph with no brackets.\n\nlater Gamma Ltd (the "Supplier") agrees.'
+    )
+    found = kind(places(doc), "definition")
+    assert [(d.name, d.term) for d in found.definitions] == [("Gamma Ltd", "Supplier")]
+    text = (
+        "Issued by Alpha Group. Published by Beta Group. Prepared by Gamma Group. "
+        + "This is made between Xylo and Yoyo. " * 3
+    )
+    doc = md_document(
+        text + '\n\nNo brackets here.\n\nAcme Ltd (the "Seller") and Beta Corp ("Buyer") agree.'
+    )
+    found = kind(places(doc), "definition")
+    assert [d.term for d in found.definitions] == ["Seller", "Buyer"]
+
+
+def test_abbreviations_in_a_name_do_not_cut_it():
+    def names(text):
+        return [d.name for d in role_definitions(text)]
+
+    assert names('Smith Bros. ("Seller")') == ["Smith Bros."]
+    assert names('Acme Mfg. Co ("A")') == ["Acme Mfg. Co"]
+    assert names('U.S. Steel Corp ("X")') == ["U.S. Steel Corp"]
+    assert names('Bank of America, N.A. ("B")') == ["Bank of America, N.A."]
+    assert names('U.S. Bank National Association (the "Trustee")') == ["U.S. Bank National Association"]
+    assert names('J.P. Morgan Chase & Co. (the "Bank")') == ["J.P. Morgan Chase & Co."]
+    assert names('St. Mary Hospital (the "Hospital")') == ["St. Mary Hospital"]
+    for name in ("Acme S.A.", "Acme L.L.C.", "Acme Group N.V.", "Acme Group L.P.", "Acme Group Bros."):
+        assert names(f'{name} (the "Seller")') == [name]
+    assert names('Bank for International Settlements ("BIS")') == ["Bank for International Settlements"]
+
+
+def test_the_definition_passage_holds_the_bracket_even_after_a_dotted_suffix():
+    for name in ("Acme Group Corp.", "Acme Group Pty.", "Acme Group LLC.", "Acme Group GmbH."):
+        doc = md_document(f'This is a contract by {name} (the "Seller") agrees to sell.')
+        found = kind(places(doc), "definition")
+        assert len(found.passages) == 1
+        passage, d = found.passages[0], found.definitions[0]
+        assert '(the "Seller")' in passage.text, name
+        assert passage.text[d.start : d.end] == d.name and d.name.endswith(name.split()[-1]), name
+        assert d.term == "Seller"

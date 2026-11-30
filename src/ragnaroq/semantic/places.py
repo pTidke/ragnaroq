@@ -42,7 +42,7 @@ NAME_CHARS = 200  # ... and this many characters (a longer name is dropped in Ta
 TERM_CHARS = 60  # a role term is at most this long
 LINKS = frozenset({"of", "the", "for", "&"})
 SUFFIXES = frozenset(
-    {"ltd", "inc", "plc", "llc", "llp", "lp", "pvt", "co", "corp", "limited", "gmbh", "ag", "sa", "nv", "bv", "pty"}
+    {"ltd", "inc", "plc", "llc", "llp", "lp", "pvt", "co", "corp", "limited", "gmbh", "ag", "sa", "nv", "bv", "pty", "na"}
 )  # fmt: skip
 QUOTES = '"“”'
 _WORD = re.compile(r"\S+")
@@ -127,13 +127,14 @@ def _between(low: str) -> bool:
 
 
 def _suffix(word: str) -> bool:
-    return word.lower().strip(".,") in SUFFIXES
+    return word.lower().replace(".", "").strip(",") in SUFFIXES  # "N.A." is "na"
 
 
 def _name_before(text: str, stop: int) -> tuple[int, int] | None:
     """The range of the name that ends just before `text[stop]`: words are taken backwards, at most ten
     and within 200 characters, while each starts with a capital, or is `&`, `of`, `the` or `for`, or is a
-    legal suffix. A comma, "and", a word ending a sentence and any other lower-case word stop the scan.
+    legal suffix. A comma, "and" and any other lower-case word stop the scan (a word ending in a full stop
+    does not: "Bros.", "U.S." and "N.A." belong to names).
     Leading `of`, `the`, `for` and `&` are dropped."""
     low = max(0, stop - NAME_CHARS)
     window = text[low:stop]
@@ -153,8 +154,6 @@ def _name_before(text: str, stop: int) -> tuple[int, int] | None:
         if not bare:
             break
         if bare.lower() == "and":
-            break
-        if bare[-1] in ".:;)!?" and not _suffix(bare) and not (len(bare) == 2 and bare[0].isalpha()):
             break
         if not (bare[0].isupper() or bare.lower() in LINKS or bare == "&" or _suffix(bare)):
             break
@@ -218,13 +217,14 @@ def _quoted(text: str, bracket: int) -> tuple[str, int] | None:
     return term, after + 1
 
 
-def _definitions(text: str, limit: int | None = None) -> list[RoleDefinition]:
-    found: list[RoleDefinition] = []
+def _definitions(text: str, limit: int | None = None) -> list[tuple[RoleDefinition, int]]:
+    """Each role definition with the index of its opening bracket."""
+    found: list[tuple[RoleDefinition, int]] = []
     at = text.find("(")
     while at >= 0 and (limit is None or len(found) < limit):
         quoted = _quoted(text, at)
         if quoted and (name := _name_before(text, at)):
-            found.append(RoleDefinition(text[name[0] : name[1]], quoted[0], name[0], name[1]))
+            found.append((RoleDefinition(text[name[0] : name[1]], quoted[0], name[0], name[1]), at))
         at = text.find("(", at + 1)
     return found
 
@@ -232,7 +232,7 @@ def _definitions(text: str, limit: int | None = None) -> list[RoleDefinition]:
 def role_definitions(text: str) -> list[RoleDefinition]:
     """Each `NAME (the "Term")`, `NAME (hereinafter "the Term")` and `NAME ("Term")` in `text`, with straight
     or curly quotes: the name's range, and the term without a leading "the"."""
-    return _definitions(text)
+    return [d for d, _ in _definitions(text)]
 
 
 def _inner_name(text: str, bracket: int) -> tuple[int, int, int] | None:
@@ -443,7 +443,11 @@ def _sentence_places(
         )
         want_defined = len(defined) < DEFINITIONS and "(" in segment.text
         if not (want_issued or want_between or want_defined):
-            if len(issued) >= ISSUED_BY_SENTENCES and len(between) >= BETWEEN_SENTENCES:
+            if (
+                len(issued) >= ISSUED_BY_SENTENCES
+                and len(between) >= BETWEEN_SENTENCES
+                and len(defined) >= DEFINITIONS
+            ):
                 break
             continue
         low = segment.text.lower()
@@ -467,9 +471,12 @@ def _sentence_places(
                 if want_between and len(between) < BETWEEN_SENTENCES and _between(low_piece):
                     if made := _sentence(segment, a, b):
                         between.append(made[0])
-        for d in found:
+        for d, bracket in found:
+            # the passage runs from the sentence the name starts in to the one holding the bracket: a dotted
+            # suffix ("Corp.") can end a sentence between them
             k = max(bisect_right(starts, d.start) - 1, 0)
-            made = _sentence(segment, *ranges[k])
+            j = max(bisect_right(starts, bracket) - 1, k)
+            made = _sentence(segment, ranges[k][0], ranges[j][1])
             if made is None:
                 continue
             passage, first = made
