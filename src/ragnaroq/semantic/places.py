@@ -194,6 +194,31 @@ def _dotted_ok(bare: str) -> bool:
     return _suffix(bare) or _initial(bare) or bare.rstrip(".").lower() in ABBREVIATIONS
 
 
+def word_kind(word: str, nxt: str | None = None) -> str:
+    """How the name scan treats `word`, the whitespace-separated word before `nxt` (the word to its right in
+    the name, or None when it would be the last): "stop" (a clean stop: the name does not include it), "take"
+    (a name word) or "refuse" (a capitalised word ending in a full stop that is neither a legal suffix, an
+    initial nor a listed abbreviation: a name holding it would be cut or glued). A word ending in a comma is
+    taken only directly before a legal suffix."""
+    bare = word.rstrip(",")
+    if not bare:
+        return "stop"
+    if bare.lower() in STOP_WORDS or bare in CAPS_STOPS or bare[-1] in _CLOSERS:
+        return "stop"
+    if bare != word and nxt is not None and not _suffix(nxt):
+        return "stop"
+    if bare == "&":
+        return "take"
+    if not any(c.isalpha() for c in bare):
+        return "stop"
+    if not bare[0].isupper():
+        linked = bare.lower() in LINKS or bare in PARTICLES or _suffix(bare)
+        return "take" if bare[0].isalpha() and linked else "stop"
+    if bare[-1] == "." and not _dotted_ok(bare):
+        return "refuse"
+    return "take"
+
+
 def _scan(text: str, stop: int) -> tuple[int, int, bool] | None:
     """The name that ends just before `text[stop]`, as `(start, end, reached_the_start_of_text)`, or None.
 
@@ -209,29 +234,14 @@ def _scan(text: str, stop: int) -> tuple[int, int, bool] | None:
     stopper: str | None = None
     for start, end in reversed(words):
         word = text[start:end]
-        bare = word.rstrip(",")
-        if not bare:
-            stopper = word
-            break
         nxt = text[taken[-1][0] : taken[-1][1]] if taken else ""
-        lower = bare.lower()
-        if lower in STOP_WORDS or bare in CAPS_STOPS or bare[-1] in _CLOSERS:
+        kind = word_kind(word, nxt if taken else None)
+        if kind == "stop":
             stopper = word
             break
-        if bare != word and taken and not _suffix(nxt):
-            stopper = word  # a comma word is taken only directly before a legal suffix
-            break
-        if bare == "&":
-            pass
-        elif not any(c.isalpha() for c in bare):
-            stopper = word
-            break
-        elif not bare[0].isupper():
-            if not (bare[0].isalpha() and (lower in LINKS or bare in PARTICLES or _suffix(bare))):
-                stopper = word
-                break
-        elif bare[-1] == "." and not _dotted_ok(bare):
+        if kind == "refuse":
             return None  # a sentence end or an unlisted abbreviation: the name would be cut or glued
+        bare = word.rstrip(",")
         if bare[-1] == "." and _suffix(bare) and taken and not _suffix(nxt):
             return None  # a dotted legal suffix followed by a non-suffix: a sentence end or two names
         if len(taken) == NAME_WORDS:

@@ -25,8 +25,10 @@ from .places import (
     _dotted_ok,
     _find_word,
     _quoted,
+    _suffix,
     read_passages,
     spelled_out,
+    word_kind,
 )
 
 MAX_NAMES = 10
@@ -41,7 +43,16 @@ BACKING = (
     "party.signature",
 )
 LETTERHEAD_REST_CHARS = 80  # the rest of a letterhead line after the name
-_FENCE = re.compile(r"```(?:json)?[ \t]*\n?(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_NEXT_WORD = re.compile(r"\s*(\S+)")
+_ENUMERATOR = re.compile(r"\((?:\d+|[A-Za-z]|[ivxlcdmIVXLCDM]+)\)|(?:\d+|[A-Za-z])\.")
+ROLE_WORDS = frozenset(
+    """company corporation firm entity party seller buyer purchaser vendor supplier customer client contractor
+    subcontractor consultant licensor licensee lessor lessee landlord tenant borrower lender employer employee
+    distributor manufacturer reseller agent principal franchisor franchisee provider recipient discloser partner
+    member owner operator sponsor investor guarantor assignor assignee grantor grantee trustee beneficiary
+    affiliate subsidiary parent user issuer holder bank government authority department agency commission board
+    ministry office service council committee secretary director administrator""".split()
+)
 _SENTENCE_MARK = re.compile(r"[.!?]")
 _SPAN_END = re.compile(r";|,\s*(?:which|who|whose|that)(?![^\W_])|\swhereas(?![^\W_])", re.IGNORECASE)
 _ACRONYM = re.compile(r"[A-Z]{2,8}")
@@ -60,8 +71,13 @@ def parse_reply(raw: str) -> Reply | None:
     a JSON object with exactly the keys `issuer` and `parties`, each a list of at most `MAX_NAMES` strings.
     Anything else is `None`."""
     text = raw.strip()
-    if match := _FENCE.fullmatch(text):
-        text = match.group(1).strip()
+    if text.startswith("```"):
+        end = text.find("\n")
+        if end < 0 or text[:end].rstrip().lower() not in ("```", "```json") or not text.endswith("```"):
+            return None
+        if end + 1 > len(text) - 3:
+            return None
+        text = text[end + 1 : len(text) - 3].strip()
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
@@ -149,10 +165,44 @@ def _issued_by(text: str, start: int) -> bool:
     head = text[max(0, start - 40) : start].rstrip().lower()
     if head.endswith("the") and (len(head) == 3 or head[-4].isspace()):
         head = head[:-3].rstrip()
-    return any(
-        head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum())
-        for cue in ISSUING_CUES
-    )
+    for cue in ISSUING_CUES:
+        if head.endswith(cue) and (len(head) == len(cue) or not head[-len(cue) - 1].isalnum()):
+            before = head[: -len(cue)].rstrip()
+            if (
+                cue == "on behalf of"
+                and before.endswith("for and")
+                and (len(before) == 7 or not before[-8].isalnum())
+            ):
+                continue  # "For and on behalf of" is a signature cue
+            return True
+    return False
+
+
+def _runs_on(text: str, end: int) -> bool:
+    """True when the name ending at `text[end]` goes on into a longer one: "," and a legal suffix, or a next
+    word that the name scan would take (`places.word_kind`; a comma on that word is ignored, as the scan
+    ignores one on the last word of a name)."""
+    if end >= len(text):
+        return False
+    if text[end] == ",":
+        match = _NEXT_WORD.match(text, end + 1)
+        return match is not None and _suffix(match.group(1))
+    if not text[end].isspace():
+        return False
+    match = _NEXT_WORD.match(text, end)
+    return match is not None and word_kind(match.group(1).rstrip(",")) != "stop"
+
+
+def _left_edge(text: str, start: int) -> bool:
+    """The word before the occurrence (one "the" in any case skipped) is "between" or "and", ends in ",", ";"
+    or ":", or is an enumerator ("(1)", "(a)", "1.", "a.")."""
+    words = text[max(0, start - 200) : start].split()
+    if words and words[-1].lower() == "the":
+        words.pop()
+    if not words:
+        return False
+    word = words[-1]
+    return word.lower() in ("between", "and") or word[-1] in ",;:" or _ENUMERATOR.fullmatch(word) is not None
 
 
 def _whole_line(text: str, start: int, end: int) -> bool:
@@ -296,7 +346,7 @@ class _Context:
             if only in given:
                 return ("replace", only)
             return ("propose", *matches[0])
-        if key in self.terms or _role_shaped(name):
+        if key in self.terms or _role_shaped(name) or _role_word(key):
             return ("drop",)
         return ("keep",)
 
@@ -324,25 +374,32 @@ class _Context:
         info, s, e = occurrence.info, occurrence.start, occurrence.end
         text = info.passage.text
         found = []
+        whole = not _runs_on(text, e)  # every rule but a definition's exact range needs the whole name
+        signing = "signature" in info.kinds
         if role == "issuer":
-            if "opening" in info.kinds and _letterhead(text, s, e):
+            if whole and "opening" in info.kinds and _letterhead(text, s, e):
                 found.append("issuer.letterhead")
-            if _issued_by(text, s):
+            if whole and _issued_by(text, s) and not (signing and self.contract):
                 found.append("issuer.issued-by")
-            if "signature" in info.kinds and not self.contract:
+            if whole and signing and not self.contract:
                 prefix = text[:s].strip().lower()
                 if _whole_line(text, s, e) or prefix in ("for", "on behalf of"):
                     found.append("issuer.signature")
         else:
-            if info.between(s, e):
+            if whole and info.between(s, e) and _left_edge(text, s):
                 found.append("party.between")
             if (s, e) in info.ranges:
                 found.append("party.definition")
-            if "signature" in info.kinds and self.contract:
+            if whole and signing and self.contract:
                 prefix = re.sub(r"[\s:]+$", "", text[:s].strip().lower())
                 if prefix == "for and on behalf of" or (info.above and _whole_line(text, s, e)):
                     found.append("party.signature")
         return found
+
+
+def _role_word(key: str) -> bool:
+    """A listed role word, alone or with a final "s" (`key` is case-folded, a leading "the" removed)."""
+    return key in ROLE_WORDS or (key.endswith("s") and key[:-1] in ROLE_WORDS)
 
 
 def _role_shaped(name: str) -> bool:
