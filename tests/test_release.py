@@ -426,6 +426,214 @@ def test_the_readme_gives_the_held_out_and_tuning_numbers():
         ], name
 
 
+# --- the bake-off and the development set, parsed from the stored reports and the names record ------------
+
+NAMES_RECORD = (ROOT / "references" / "names" / "README.md").read_text(encoding="utf8")
+BAKEOFF = "2026-11-30-names-bakeoff-round5.md"  # the bake-off at the rules of round 5, which chose the model
+
+
+def bakeoff(name: str = BAKEOFF) -> dict:
+    """Each candidate's summary row of a stored bake-off report, and the chosen model's 95th percentile."""
+    text = (RESULTS / name).read_text(encoding="utf8")
+    rows = {}
+    for candidate, wrong, coverage, memory in re.findall(
+        r"^\| (qwen3-[\d.]+b) \| (\d+, \d+) \| ([\d.]+%, [\d.]+%) \| \d+, \d+ \| [\d.]+ \| ([\d.]+ GiB) \|",
+        text,
+        re.M,
+    ):
+        issuer, parties = coverage.split(", ")
+        rows[candidate] = {"wrong": wrong, "issuer": issuer, "parties": parties, "memory": memory}
+    chosen = text.split("\n## qwen3-1.7b\n")[1].split("\n## ")[0]
+    rows["qwen3-1.7b"]["p95"] = re.search(
+        r"^\| Seconds per document, 95th percentile \| ([\d.]+) \|$", chosen, re.M
+    ).group(1)
+    rows["machine"] = re.search(r"^Machine: (\d+) CPUs, ([\d.]+) GiB RAM,", text, re.M).groups()
+    return rows
+
+
+def test_the_model_choice_is_written_from_the_bakeoff_report():
+    report = bakeoff()
+    chosen, other = report["qwen3-1.7b"], report["qwen3-0.6b"]
+    assert chosen["wrong"] == other["wrong"] == "0, 0"
+    cpus, ram = report["machine"]
+    memories = sorted(
+        float(bakeoff(path.name)["qwen3-1.7b"]["memory"].split()[0])
+        for path in RESULTS.glob("2026-11-30-names-bakeoff*.md")
+    )
+    assert len(memories) == 6
+    measured = " ".join(section(entry(VERSION), "Measured").split())
+    assert (
+        f"Qwen3-1.7B covered more (issuer {chosen['issuer']} against {other['issuer']}, parties "
+        f"{chosen['parties']} against {other['parties']})" in measured
+    )
+    assert (
+        f"On the build machine ({cpus} CPUs, {ram} GiB of RAM, no GPU) its peak resident memory was "
+        f"{chosen['memory']} in that bake-off ({memories[0]:.2f} to {memories[-1]:.2f} GiB over the "
+        f"{_WORDS[len(memories)]} bake-off runs)" in measured
+    )
+    default = NamesSettings().seconds
+    assert math.ceil(3 * float(chosen["p95"])) == default
+    assert (
+        f"The per-document limit of {default:g} seconds is three times its 95th percentile there "
+        f"({chosen['p95']} seconds), rounded up" in measured
+    )
+    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    assert (
+        f"On {cpus} CPUs, {ram} GiB of RAM and no GPU it peaked at {chosen['memory']} of resident memory"
+        in (limits)
+    )
+    readme = " ".join(_names_section().split())
+    assert (
+        f"On the build machine ({cpus} CPUs, {ram} GiB of RAM, no GPU) it peaked at {chosen['memory']} of "
+        "resident memory in the bake-off that chose it" in readme
+    )
+    assert (
+        f"The default limit of {default:g} seconds is three times the 95th percentile measured when the model "
+        f"was chosen ({chosen['p95']} seconds), rounded up" in readme
+    )
+
+
+def _counts(text: str) -> tuple[int, int, int]:
+    """`right / wrong / labelled`, the labelled count written with or without a thousands comma."""
+    right, wrong, labelled = (int(part.replace(",", "")) for part in text.split(" / "))
+    return right, wrong, labelled
+
+
+def _dev(right: int, wrong: int, labelled: int) -> str:
+    """A development-set count as the changelog writes it: the coverage always to one decimal."""
+    return f"{right} / {wrong} / {labelled:,} ({100 * right / labelled:.1f}%)"
+
+
+def development() -> dict:
+    """The development set's numbers, from the names record's tables and lists."""
+    record = " ".join(NAMES_RECORD.split())
+    kinds = dict(
+        (kind, int(count))
+        for kind, count in re.findall(
+            r"^\| `(cuad|fr-matched|fr-random|irs)` \| (\d+) \|", NAMES_RECORD, re.M
+        )
+    )
+    fitting = re.search(
+        r"\*\*Fitting half:\*\* (\d+) documents \(cuad (\d+), fr-matched (\d+), fr-random (\d+), irs (\d+)\)\. "
+        r"They hold (\d+) labelled parties, all in contracts, and (\d+) labelled issuers",
+        record,
+    ).groups()
+    checking = int(re.search(r"\*\*Checking half:\*\* (\d+) documents\.", record).group(1))
+    row = re.search(
+        r"^\| all \| (\d+) \| ([\d /.()%]+?) \| \*\*([\d /.()%]+?)\*\* \| ([\d /.()%]+?) \| \*\*([\d /.()%]+?)\*\* \|$",
+        NAMES_RECORD,
+        re.M,
+    ).groups()
+    halves = {}
+    for label in (
+        "Checking half, frozen rules",
+        "Checking half, after the guard",
+        "Whole development set, after the guard",
+    ):
+        issuer, parties = re.search(
+            rf"^\| {re.escape(label)} \| ([\d /]+?) \| ([\d /]+?)(?: \([\d.]+%\))? \|$", NAMES_RECORD, re.M
+        ).groups()
+        halves[label] = {"issuer": _counts(issuer), "parties": _counts(parties)}
+
+    def strip(cell: str) -> tuple[int, int, int]:
+        return _counts(cell.split(" (")[0])
+
+    a = re.search(
+        r"re-backed from the model's kept replies without asking it again, gives parties (\d+) of (\d+) "
+        r"\((\d+)%\) with no wrong value and issuer (\d+) of (\d+)\.",
+        record,
+    ).groups()
+    missed = re.search(r"It gave (\d+) of the (\d+) missed parties right", record).groups()
+    return {
+        "kinds": kinds,
+        "fitting": [int(n) for n in fitting],
+        "checking": checking,
+        "round5": {"parties": strip(row[1]), "issuer": strip(row[3])},
+        "final": {"parties": strip(row[2]), "issuer": strip(row[4])},
+        "documents": int(row[0]),
+        "halves": halves,
+        "a": [int(n) for n in a],
+        "missed": [int(n) for n in missed],
+    }
+
+
+def test_the_development_set_numbers_add_up():
+    dev = development()
+    kinds = dev["kinds"]
+    total = sum(kinds.values())
+    fitting, cuad, matched, random, irs, parties, issuers = dev["fitting"]
+    assert total == fitting + dev["checking"] == 1202
+    assert fitting == dev["documents"] == cuad + matched + random + irs
+    whole = dev["halves"]["Whole development set, after the guard"]
+    checked = dev["halves"]["Checking half, after the guard"]
+    frozen = dev["halves"]["Checking half, frozen rules"]
+    final = dev["final"]
+    assert (final["parties"][2], final["issuer"][2]) == (parties, issuers)
+    for role in ("parties", "issuer"):
+        assert whole[role][2] == final[role][2] + checked[role][2]  # labelled: fitting plus checking
+        assert whole[role][0] == final[role][0] + checked[role][0]  # right: fitting plus checking
+        assert whole[role][1] == final[role][1] + checked[role][1] == 0
+    assert frozen["parties"][0] == checked["parties"][0] and frozen["parties"][1] == 1
+    assert dev["a"][2] == round(100 * dev["a"][0] / dev["a"][1])
+    a = names_report("heldout-a")["parties"]
+    assert dev["missed"][1] == a["labelled"] - a["covered"]
+
+
+def test_the_development_set_and_set_a_numbers_are_copied_from_the_names_record():
+    dev = development()
+    kinds = dev["kinds"]
+    fitting, cuad, matched, random, irs, _, _ = dev["fitting"]
+    measured = " ".join(section(entry(VERSION), "Measured").split())
+    total = sum(kinds.values())
+    assert (
+        f"{total:,} real documents from outside every reference set ({kinds['cuad']} CUAD contracts, "
+        f"{kinds['fr-matched'] + kinds['fr-random']} Federal Register notices and {kinds['irs']} irs.gov documents)"
+        in measured
+    )
+    assert f"a fitting half ({fitting} documents) and a checking half ({dev['checking']})" in measured
+    for label, rules_ in (("at the rules of round 5", dev["round5"]), ("at the final rules", dev["final"])):
+        assert (
+            f"Fitting half, {label}: parties {_dev(*rules_['parties'])}, issuer {_dev(*rules_['issuer'])}."
+            in measured
+        ), label
+    frozen = dev["halves"]["Checking half, frozen rules"]
+    checked = dev["halves"]["Checking half, after the guard"]
+    whole = dev["halves"]["Whole development set, after the guard"]
+    issuer = "{} / {} / {:,}"
+    assert (
+        f"Checking half, scored once at the frozen rules: parties {_dev(*frozen['parties'])}, "
+        f"issuer {issuer.format(*frozen['issuer'])}." in measured
+    )
+    assert (
+        f"After the guard: parties {_dev(*checked['parties'])}, issuer {issuer.format(*checked['issuer'])}"
+        in measured
+    )
+    assert (
+        f"The whole development set, after the guard: parties {_dev(*whole['parties'])}, "
+        f"issuer {issuer.format(*whole['issuer'])}." in measured
+    )
+    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    assert (
+        f"{cuad} real CUAD contracts, {matched + random} Federal Register notices and {irs} irs.gov documents"
+        in limits
+    )
+    right, labelled, share, issuer_right, issuer_labelled = dev["a"]
+    assert issuer_right == 0
+    assert (
+        f"Set A under the final rules,** re-backed from the model's kept replies without asking it again: "
+        f"parties {right} / 0 / {labelled} ({share}%), issuer 0 / 0 / {issuer_labelled}." in measured
+    )
+    missed, of = dev["missed"]
+    assert f"it gave {missed} of the {of} missed parties right" in measured
+    evaluating = " ".join(DOCS["evaluating.md"].split())
+    assert f"a development set of {total:,} real documents" in evaluating
+    assert (
+        f"gives parties {right} / 0 / {labelled} ({share}%) and issuer 0 / 0 / {issuer_labelled}"
+        in evaluating
+    )
+    assert f"it gave {missed} of the {of} missed parties right" in evaluating
+
+
 def test_the_readme_says_how_to_upgrade_from_0_4_0():
     assert README.index("### Upgrading from 0.4.0") < README.index("### Upgrading from 0.3")
     block = README.split("### Upgrading from 0.4.0")[1].split("\n### ")[0]

@@ -892,6 +892,8 @@ Each change is a general shape of documents, stated in plain words. None names a
 - `names.json` caches only the model's raw reply, and round 6 changes nothing the model reads. Every cached reply is still what the model would answer, and the rules back it again on every run.
 - No released version has names yet.
 
+The digest covers the constants, cue lists and prompt, not the code of the rules, and a folder's run names a file again only when its `names.json` key changes, which holds `NAMES_VERSION` and not the digest. So an index keeps the names it backed until `NAMES_VERSION` changes. For the release (R3 allows a re-pin before it), `test_the_names_version_pins_the_rule_code` also pins the SHA-256 of the text of `places.py`, `names.py`, `namer.py` and `stage.py` as they were when held-out set B was scored (4f6ffe6): `910ebec169b4ab7a0fb436ddfc799bb0b547be7fcae74568afa6ce0e3139e5a6`. After 0.4.1 any edit to them fails that test, and `NAMES_VERSION` is bumped when the edit can change a reply or what a rule backs or proposes.
+
 #### Measured effect
 
 The fitting half, at the rules of round 5 and of round 6 (right / wrong / labelled, with coverage):

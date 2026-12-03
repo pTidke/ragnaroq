@@ -3,6 +3,7 @@
 import hashlib
 import json
 from dataclasses import FrozenInstanceError, replace
+from pathlib import Path
 
 import pytest
 from conftest import FakeNamer, reply
@@ -439,6 +440,50 @@ def test_the_names_version_pins_the_rules():
         "1",
         "b8276d24788b7825c5c5e50d45c3210be93af540f9c5c3ddbd332b44a3109b36",
     )
+
+
+# The source files that hold the code of the places, the grounding and backing rules, the reader and the stage.
+RULE_CODE = ("places.py", "names.py", "namer.py", "stage.py")
+
+
+def rule_code_digest() -> str:
+    """The SHA-256 of the text of the RULE_CODE files, each read as text, so line endings do not count."""
+    folder = Path(stage.__file__).parent
+    digest = hashlib.sha256()
+    for name in RULE_CODE:
+        digest.update(
+            name.encode("utf8") + b"\0" + (folder / name).read_text(encoding="utf8").encode("utf8") + b"\0"
+        )
+    return digest.hexdigest()
+
+
+def test_the_names_version_pins_the_rule_code():
+    # `rules_digest` covers the constants, cue lists and prompt, not the code of the rules, and `names.json` is
+    # keyed by NAMES_VERSION alone, so a run names a file again only when NAMES_VERSION changes. This pins the
+    # code as it was when held-out set B was scored (commit 4f6ffe6): any edit to these files fails it. After
+    # 0.4.1, bump NAMES_VERSION when the edit can change a reply or what a rule backs or proposes (every file is
+    # then named again), and update the digest here either way.
+    assert (NAMES_VERSION, rule_code_digest()) == (
+        "1",
+        "910ebec169b4ab7a0fb436ddfc799bb0b547be7fcae74568afa6ce0e3139e5a6",
+    )
+
+
+def test_the_rule_code_digest_follows_an_edit(tmp_path, monkeypatch):
+    first = rule_code_digest()
+    for name in RULE_CODE:
+        (tmp_path / name).write_bytes(
+            (Path(stage.__file__).parent / name).read_text(encoding="utf8").encode()
+        )
+    monkeypatch.setattr(stage, "__file__", str(tmp_path / "stage.py"))
+    assert rule_code_digest() == first
+    for name in RULE_CODE:
+        original = (tmp_path / name).read_bytes()
+        (tmp_path / name).write_bytes(original.replace(b"\n", b"\r\n"))  # line endings do not count
+        assert rule_code_digest() == first, name
+        (tmp_path / name).write_bytes(original + b"# an edit\n")
+        assert rule_code_digest() != first, name
+        (tmp_path / name).write_bytes(original)
 
 
 def test_the_rules_digest_is_stable_and_follows_a_constant(monkeypatch):
