@@ -181,6 +181,19 @@ def test_issued_by_and_between_keep_at_most_three_sentences_each():
     assert texts(kind(found, "issued-by"))[0] == "This notice is issued by Acme Limited."
 
 
+def test_a_paragraph_that_also_holds_an_issuing_cue_still_keeps_three_between_sentences():
+    # the issuing cue keeps the sentence loop going after the third between sentence: the cap must hold alone
+    made = " ".join(f"This deal number {k} is made between Acme and Beta on the same day." for k in range(5))
+    doc = md_document(f"Heading\n\nIt is issued by the Board. {made}")
+    found = places(doc)
+    assert texts(kind(found, "issued-by")) == ["It is issued by the Board."]
+    assert texts(kind(found, "between")) == [
+        f"This deal number {k} is made between Acme and Beta on the same day."
+        for k in range(BETWEEN_SENTENCES)
+    ]
+    assert len(kind(found, "between").passages) == BETWEEN_SENTENCES == 3
+
+
 def test_between_sentences_follow_the_rule_on_word_boundaries():
     def between(sentence):
         found = places(md_document(f"Heading line.\n\n{sentence}"))
@@ -298,6 +311,16 @@ def test_the_definition_place_has_one_passage_for_each_definition():
 def test_a_definition_place_keeps_ten():
     assert len(kind(places(big_document()), "definition").definitions) == DEFINITIONS == 10
     assert len(kind(places(big_document()), "definition").passages) == 10
+
+
+def test_the_ten_definitions_are_counted_across_paragraphs():
+    def paragraph(numbers):
+        return " ".join(f'Party{k} Ltd (the "Role{k}") is a party.' for k in numbers)
+
+    doc = md_document(f"Heading\n\n{paragraph(range(6))}\n\n{paragraph(range(6, 12))}")
+    place = kind(places(doc), "definition")
+    assert len(place.definitions) == len(place.passages) == DEFINITIONS == 10
+    assert [(d.name, d.term) for d in place.definitions] == [(f"Party{k} Ltd", f"Role{k}") for k in range(10)]
 
 
 def glossary(paras, document):
@@ -510,6 +533,20 @@ def test_the_model_input_adds_whole_passages_only():
     assert model_input([Place("opening", (passage("y" * MODEL_INPUT_CHARS),))]) == ""  # none fits: no marker
     exact = "z" * (MODEL_INPUT_CHARS - len("[opening]\n"))
     assert model_input([Place("opening", (passage(exact),))]) == "[opening]\n" + exact
+
+
+def test_the_newline_between_two_places_counts_towards_the_cap():
+    kinds_ = ("opening", "issued-by", "between", "signature")
+    room = MODEL_INPUT_CHARS - sum(len(f"[{name}]\n") for name in kinds_)
+    sizes = [room // 4] * 3 + [room - 3 * (room // 4)]
+    found = [Place(name, (passage("abcd"[k] * sizes[k], f"l{k}"),)) for k, name in enumerate(kinds_)]
+    # the four places fit the cap exactly without the newline that joins one place to the next ...
+    assert sum(len(f"[{p.kind}]\n") + len(p.text) for p in found) == MODEL_INPUT_CHARS
+    text = model_input(found)
+    # ... and with those three newlines the last does not, so it is left out
+    assert len(text) <= MODEL_INPUT_CHARS
+    assert text == "\n".join(f"[{p.kind}]\n{p.text}" for p in found[:3])
+    assert found[-1].text not in text and "[signature]" not in text
 
 
 # --- hostile text -------------------------------------------------------------------------------------------
