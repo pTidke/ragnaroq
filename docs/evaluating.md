@@ -192,7 +192,7 @@ The run accepts clean text-layer lines without an OCR cross-check, as `--trust-n
 - the model's identity, and that the run was scored with `--trust-native`;
 - for issuer and for parties: values right and wrong, entities labelled and covered, the coverage, and proposals right and wrong;
 - the names the model gave that the text it read does not hold, dropped as unquoted;
-- the model's seconds for each document it was asked, with the median, the 95th percentile and the maximum;
+- the model's seconds for each document it was asked, with the median, the 95th percentile and the maximum (the one-time load of the model is not counted);
 - every wrong value with the reason, every missed entity with its names, and every labelled file that was not read, with why.
 
 `names.json` is the same for the same run apart from the seconds.
@@ -203,12 +203,22 @@ The exit code is `1` when any value on a chunk is wrong, or when a labelled file
 
 `references/names/` holds three sets, each labelled by hand:
 
-- **The tuning set:** 20 generated documents about invented organisations and 28 real ones (CUAD contracts, irs.gov documents and Federal Register notices). The cues, the prompt, the examples and the model were chosen on it alone.
-- **Held-out sets A and B:** public contracts from CUAD, irs.gov documents and Federal Register notices, none of them in the tuning set, labelled and committed before any rule existed. Set A is scored once, with the code frozen. Set B is kept unread for the one case where A fails the gate: the cause is then fixed on the tuning set only, and B is scored once.
+- **The tuning set:** 20 generated documents about invented organisations and 28 real ones (CUAD contracts, irs.gov documents and Federal Register notices). The cues, the prompt, the examples and the model were chosen on it.
+- **Held-out sets A and B:** public contracts from CUAD, irs.gov documents and Federal Register notices, none of them in the tuning set, labelled and committed before any rule existed. Set A is scored once, with the code frozen. Set B is kept unread for the one case where A fails the gate. The causes are then fixed without tuning on set A's text, the code is frozen again, and B is scored once.
 
-The gate, on set A: zero wrong values on chunks, for issuer and parties alike, and coverage of at least half the labelled parties. Issuer coverage is reported, with no floor. On the tuning set most issuers are named only where the rules do not look, such as the Federal Register's `AGENCY:` field or the subject of "the IRS published", so even a perfect reply reaches about a third of them. The owner set this gate on 30 November 2026.
+The gate: zero wrong values on chunks, for issuer and parties alike, and coverage of at least half the labelled parties, on a held-out set scored once with the frozen code. Issuer coverage is reported, with no floor, because most issuers are named only where the rules do not look, such as the Federal Register's `AGENCY:` field or the subject of "the IRS published". The gate was set on 30 November 2026.
 
-<!-- TODO after Task 16: the scores of held-out set A and of the tuning set (right and wrong values, coverage and seconds for issuer and parties), and the names of their reports in references/results/ -->
+Each count is right / wrong / labelled, with the coverage. Seconds are the median, the 95th percentile and the maximum for each document the model was asked, on the build machine (4 CPUs, 15.7 GiB of RAM, no GPU); the one-time load of the model is not counted.
+
+| Run | Issuer | Parties | Dropped as unquoted | Seconds | Report |
+| --- | --- | --- | --- | --- | --- |
+| Held-out set A, scored once, at the rules frozen after tuning round 5 | 0 / 0 / 26 (0%) | 14 / 2 / 40 (35%) | 8 | 6.65, 10.25, 14.61 (31 documents) | `references/results/2026-11-30-names-heldout-a.md` |
+| Held-out set B, scored once, at the final rules | 0 / 0 / 27 (0%) | 23 / 0 / 40 (57.5%) | 7 | 7.01, 11.78, 12.01 (33 documents) | `references/results/2026-12-03-names-heldout-b.md` |
+| The tuning set, at the final rules | 7 / 0 / 23 (30.4%) | 30 / 0 / 45 (66.7%) | 5 | 5.30, 10.42, 19.29 (46 documents) | `references/results/2026-12-03-names-tuning.md` |
+
+Proposals are apart: on set A, 1 right and 27 wrong for issuer and 17 right and 2 wrong for parties; on set B, 2 right and 24 wrong for issuer and 10 right and 4 wrong for parties; on the tuning set, 1 right and 24 wrong for issuer and 3 right and 9 wrong for parties.
+
+Set A failed the gate: two wrong parties, and 35% of the parties. The wrong values were two people named in a party clause as directors of the companies that are the parties. The model was not the main limit: it gave 17 of the 26 missed parties right, and the party test refused real preambles, so no rule backed them. The causes were fixed without tuning on set A's text, on the tuning set and on half of a development set of 1,202 real documents from outside every reference set, and checked once on its other half. Set B, scored once at those frozen rules, passes: no wrong value, and 57.5% of the parties. Set A, re-backed under the final rules from the model's kept replies, gives parties 22 / 0 / 40 (55%) and issuer 0 / 0 / 26; it is no longer an independent estimate, since its diagnosis shaped the fix. `references/results/2026-11-30-names-tuning.md` is the tuning set at the rules set A was scored at, kept as history. The CHANGELOG's 0.4.1 entry has the development set's numbers.
 
 `references/names/README.md` says how the labels were written and how each set was made.
 

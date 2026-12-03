@@ -47,26 +47,28 @@ PDF ─▶ preflight ─▶ text layer + geometry ─▶ OCR (scan, or cross-che
        chunks.jsonl    for a vector index, with citations
 ```
 
-The core uses no language model and makes no network call. Model stages planned on the roadmap are optional and local by default.
+The core uses no language model and makes no network call. Model stages, such as the names stage of 0.4.1, are optional and local by default.
 
 ## Status
 
-Version 0.4: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. `docs/porting-from-the-lab.md` lists what moves across and in what order.
+Version 0.4.1: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. `docs/porting-from-the-lab.md` lists what moves across and in what order.
 
-The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [docs/roadmap.md](docs/roadmap.md) sets out the stages, the principles and the milestones. [docs/chunking.md](docs/chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule; the model that adds fields and a second opinion is the next release.
+The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [docs/roadmap.md](docs/roadmap.md) sets out the stages, the principles and the milestones. [docs/chunking.md](docs/chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later.
 
 | Area | State |
 | --- | --- |
-| Output contract and JSON schema | Working, versioned `0.4.0`; a 0.1, 0.2 or 0.3 `document.json` still loads |
+| Output contract and JSON schema | Working, versioned `0.4.1`; a 0.1 to 0.4.0 `document.json` still loads |
 | `ragnaroq index`: a folder made ready for retrieval, with incremental runs | Working (0.3), on Linux and macOS only |
-| `metadata.json` for each document and for a folder: title, kind, dates, periods, amounts, references, structure, a catalogue, links between documents and a glossary, every value grounded in its lines | Working (0.4), made by rules. Fields that need a language model (issuer, parties, entities, topics) are not there yet |
+| `metadata.json` for each document and for a folder: title, kind, dates, periods, amounts, references, structure, a catalogue, links between documents and a glossary, every value grounded in its lines | Working (0.4), made by rules. Entities, topics and the document's own type, which need a language model, are not there yet |
+| Issuer and parties: a small local model reads the places where a document names them, rules back each name, and the names are two filter keys on every chunk | Working (0.4.1), optional, off by default (`--semantic`, `ragnaroq[semantic]`). Measured on a held-out set: no wrong value on a chunk, 57.5% of the parties covered, no issuer. See [Names](#names-issuer-and-parties) |
 | Eight chunking strategies, one chosen for each document by fixed rules, with the choice and its reasons written to `chunking-plan.json` and `chunking-plan.md` | Working (0.4); measured, see [Measuring the chunks](#measuring-the-chunks) |
-| `ragnaroq.toml`: a strategy, `max_chars` and `min_chars` for a file or a pattern | Working (0.4) |
+| `ragnaroq.toml`: a strategy, `max_chars` and `min_chars` for a file or a pattern; `[names]`, `[confirm]` and `[reject]` for the names | Working (0.4; the names tables in 0.4.1) |
 | `ragnaroq evaluate --chunking`: where the passage that answers a question ranks among the chunks, 0.4's against 0.3's | Working (0.4) |
+| `ragnaroq evaluate --names`: the issuer and parties on the chunks against hand-written labels | Working (0.4.1), on Linux and macOS only |
 | Readers for Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV, each line anchored to its place in the file | Working (0.3); the demo folder scores 100% on every exact format. Not read: charts, `.doc`, `.xls`, `.ppt` |
 | Images in those files: saved, described from the file's own caption or alt text or from OCR | Working (0.3); PDF images are not extracted yet |
 | A model's one-sentence description of an image | Working, optional, off by default (`--describe-images`, `ragnaroq[describe]`) |
-| Chunks that load into Qdrant, Chroma, Pinecone, pgvector and others, and `changes.json` to keep a database in sync | Working (0.3; filter keys for dates, periods, references and defined terms in 0.4); see [docs/vector-databases.md](docs/vector-databases.md) |
+| Chunks that load into Qdrant, Chroma, Pinecone, pgvector and others, and `changes.json` to keep a database in sync | Working (0.3; filter keys for dates, periods, references and defined terms in 0.4, for the issuer and the parties in 0.4.1); see [docs/vector-databases.md](docs/vector-databases.md) |
 | Text-layer reading with line and table-cell boxes | Working |
 | Scanned pages through Tesseract (command-line program) | Working, tested with the real program |
 | Cross-check of the text layer against an OCR reading | Working |
@@ -186,10 +188,11 @@ my-folder/
     manifest.json     every file: path, sha256, reader, status, counts, strategy, chunk ids, error
     changes.json      this run against the last: files and chunk ids added, changed, removed
     chunks.jsonl      every chunk of the folder, ready for a vector database
-    metadata.json     the folder's master file: catalogue, documents, links, glossary
+    metadata.json     the folder's master file: catalogue, documents, links, glossary, names, proposals
     chunking-plan.json, chunking-plan.md   each document's strategy and the reasons for it
     lock              stops two runs at once
-    files/<file-id>/  document.json, document.md, chunks.jsonl, metadata.json, mentions.json, entry.json, images/
+    files/<file-id>/  document.json, document.md, chunks.jsonl, metadata.json, mentions.json, entry.json, images/,
+                      and names.json with --semantic
 ```
 
 A file's id is a UUID made from its path, so an edited file keeps its place. The status of a file is `ok`, `review`, `failed` or `skipped`. A file needs `review` when a line, table or image is not accepted, or when a flag on the file or one of its parts says something was not read or not read with certainty (`chart.not-read`, `md.too-deep`, `json.duplicate-key`, `encoding.guessed`, a line limit and the rest). Three flags only inform and do not count: `image.tiny-skipped`, `docx.headers-footers` and `pptx.footers`. A PDF counts as before: any table, and only blocking flags on the file or a page. Skipped files are listed with the reason: hidden files and folders, symbolic links that lead outside the folder, empty files, files over 100 MiB, and files of a type it does not read (`unsupported`). A symbolic link to a file inside the folder is read.
@@ -254,7 +257,8 @@ The sentence is a label, marked "(model)" in the chunk's `embedding_text` and in
 
 ### Known limits
 
-- PDF tables are one chunk each, not cut into rows. LangExtract fields and a language model's second opinion on the plan are the next release.
+- PDF tables are one chunk each, not cut into rows. The fields that need more understanding (other entities, the topics, the document's own type and its main date) and a language model's second opinion on the plan come in a later release.
+- **Names (0.4.1).** Only the few places where a document names its issuer and parties are read, and a strict rule must back each name, so many right names stay proposals and most issuers are missed. [Limits of the names](#limits-of-the-names) has the rest.
 - Charts in Word, Excel and PowerPoint, and Excel chart sheets, are not read. Each is flagged `chart.not-read`.
 - Excel cell comments are left out, flagged `xlsx.comments`, and shapes and text boxes on a sheet are flagged `xlsx.shapes-not-read`, not read.
 - `.doc`, `.xls` and `.ppt` are not read, and neither are OpenDocument files.
@@ -284,7 +288,7 @@ A chunk's `text` is the file's own text, raw, not escaped. Escape it before you 
 | `embedding_text` | What to embed: the title and heading, then the text |
 | `text` | What to show |
 | `anchors` | Where it came from: for a PDF a page, bounding box and line ids per page; for a spreadsheet table its cell range; otherwise `from` and `to` anchors per part. `metadata.anchors_json` holds the same as a string, capped at 20,000 bytes |
-| `metadata` | No nulls, the same keys on every chunk, 33 of them: `schema_version`, `file_id`, `path`, `file_type`, `file_sha256`, `kind`, `status`, `rules`, `sources`, `cite`, `part`, `part_index`, `page_first`, `page_last`, `heading`, `title`, `chars`, `anchors_json`, `image_path`, and, new in 0.4, `strategy`, `parent_id`, `parent_cite`, `heading_path`, `dates`, `date_first`, `date_last`, `periods`, `references`, `terms`, `issuer`, `parties`, `scripts`, `part_of`. Every value is a string, integer, float or boolean, except `dates`, `periods`, `references`, `terms`, `issuer` and `parties`, which are lists of strings |
+| `metadata` | No nulls, the same keys on every chunk, 33 of them: `schema_version`, `file_id`, `path`, `file_type`, `file_sha256`, `kind`, `status`, `rules`, `sources`, `cite`, `part`, `part_index`, `page_first`, `page_last`, `heading`, `title`, `chars`, `anchors_json`, `image_path`, and, new in 0.4, `strategy`, `parent_id`, `parent_cite`, `heading_path`, `dates`, `date_first`, `date_last`, `periods`, `references`, `terms`, `scripts`, `part_of`, and, new in 0.4.1, `issuer` and `parties`, which stand after `terms`. Every value is a string, integer, float or boolean, except `dates`, `periods`, `references`, `terms`, `issuer` and `parties`, which are lists of strings |
 | `metadata.cite` | A citation on every chunk: `native.pdf, p. 1`, `rates.xlsx, Rates!A1:D12`, `guide.docx, ¶18–¶24` |
 | `metadata.status`, `metadata.rules` | `accepted`, `flagged` or `blocked`, and the rules that fired (comma-separated). Filter on this |
 | `metadata.sources` | `native`, `ocr:tesseract`, … (comma-separated) |
@@ -297,10 +301,15 @@ The new keys, in 0.4:
 | `parent_id`, `parent_cite` | The chunk's parent (its section, numbered paragraph, question, table, slide or record) as a UUID and a citation; every chunk of one parent has the same. Search with a small chunk, answer with its parent |
 | `heading_path` | The headings above the chunk, `Part II › Section 4` |
 | `dates`, `periods`, `references`, `terms` | Lists of strings: the ISO dates, the periods, the references (`section 10(46)`) and the defined terms in the chunk, in order, each once, at most 50 values. A chunk with none holds `[""]`, because Chroma refuses an empty list and every chunk keeps the same keys |
-| `issuer`, `parties` | Lists of strings: the names of the issuing body and of the parties of the document the chunk is from, the same on every chunk of it (at most 50 values each). A chunk with none holds `[""]` |
 | `date_first`, `date_last` | The earliest and the latest date of the chunk as integers, `YYYYMMDD`, `0` when there is none, for range filters |
 | `scripts` | The scripts of the whole lines the chunk is cut from (`Latn`, `Deva`), usually one. A table's, and a heading-led chunk's, may name two: `Deva+Latn`; so may a chunk cut from a line that holds two scripts |
 | `part_of` | `2/3` when a unit was split into three pieces and this is the second, else `""` |
+
+The new keys, in 0.4.1:
+
+| Key | Holds |
+| --- | --- |
+| `issuer`, `parties` | Lists of strings: the names of the issuing body and of the parties of the document the chunk is from, the same on every chunk of it (at most 50 values each). A chunk with none holds `[""]`, and so does every chunk when the names stage is off ([Names](#names-issuer-and-parties)) |
 
 A figure is its own chunk, with `kind` `image`, its description as the text and its saved file in `image_path` (relative to the file's folder in `.ragnaroq/files/`).
 
@@ -335,9 +344,9 @@ A document's entry holds:
 
 A list field holds at most 1,000 values. Past that it is cut and the entry carries the flag `metadata.list-limit`, naming the field. Every pattern is linear in the text, so a hostile file cannot stall a run.
 
-The folder's file has four parts: a `catalogue` (every file, with its title, kind and status; a file that failed or was skipped has no entry of its own), the `documents`, the `links` between them (a file that names another file by its name or path, and a reference to a numbered instrument such as `Notification No. 1/2026` to the document whose title holds the same reference), and a `glossary` of every defined term, sorted by term, then path. It is made again at the end of every run from the files' entries, which is cheap.
+The folder's file has six parts: a `catalogue` (every file, with its title, kind and status; a file that failed or was skipped has no entry of its own), the `documents`, the `links` between them (a file that names another file by its name or path, and a reference to a numbered instrument such as `Notification No. 1/2026` to the document whose title holds the same reference), a `glossary` of every defined term, sorted by term, then path, and the `names` and `proposals` of the names stage (empty when it is off). It is made again at the end of every run from the files' entries, which is cheap.
 
-What needs understanding, such as the issuer, the parties, the entities, the topics and the document's own type ("circular", "invoice"), is not in 0.4. It is the next release, with a language model.
+The issuer and the parties are read by an optional local model in 0.4.1 ([Names](#names-issuer-and-parties)). With it on, a document's entry also holds `issuers`, `parties`, `proposed`, `aliases` and `places`, and the folder's file fills `names` and `proposals`. What needs more understanding, such as other entities, the topics and the document's own type ("circular", "invoice"), comes in a later release.
 
 ## Names: issuer and parties
 
@@ -347,8 +356,8 @@ Two keys on every chunk hold them:
 
 | Key | Holds |
 | --- | --- |
-| `issuer` | The names of the bodies the document says issued it: its letterhead, an "issued by" sentence, the signature of a notice or a letter |
-| `parties` | The names of the parties a contract or agreement is made between, people included when the document makes them parties |
+| `issuer` | The names of the bodies the document says issued it: its letterhead, an "Issued by" sentence, the signature of a notice or a letter |
+| `parties` | The names of the parties a signed contract or agreement is made between, people included when the document makes them parties |
 
 Both are lists of strings, the same on every chunk of a document, and each value is the name of its group in the folder ([Grouping names](#grouping-names)). A list holds at most 50 values, and a chunk with none holds `[""]`, as the other list keys do. Only names that a rule backed or that you confirmed are there, and only from accepted lines. The stage never changes a chunk's `text`, `embedding_text` or id, so a change of names needs no new embeddings: a store updates the payload. [docs/vector-databases.md](docs/vector-databases.md) shows the filters.
 
@@ -358,40 +367,72 @@ pip install "ragnaroq[semantic]"
 ragnaroq index ./my-folder --semantic --semantic-download
 ```
 
+The rules are strict on purpose: a wrong name on a chunk would be a wrong filter, so they let a right name go before they let a wrong one through. On the held-out documents they were scored on, no value on a chunk was wrong, 57.5% of the labelled parties reached the chunks and no issuer did ([Measuring the names](#measuring-the-names)). A name the model found that no rule backs is kept as a proposal, and one line of `ragnaroq.toml` confirms it.
+
 ### How names are found
 
-**Places.** Rules pick the places where a document names its issuer and parties, from the stored `document.json`. Excluded lines are left out. Each place is a run of whole lines:
+**Places.** Rules pick the places where a document names its issuer and parties, from the stored `document.json`. Excluded lines are left out. Each place is a run of whole lines or sentences:
 
 | Place | What it is | Caps |
 | --- | --- | --- |
-| `opening` | The first lines: letterhead, title block, "From:", "To:" and reference lines, up to the first body paragraph after the title. For a deck, the first slide; for a sheet, its title rows; a table at the start adds its cells | 12 lines, 1,000 characters |
+| `opening` | The first lines: letterhead, title block, "From:", "To:" and reference lines, up to the first body paragraph of more than 30 words; a table among them adds its cells. For a deck, the first slide; for a sheet, the rows of its first table | 12 lines, 1,000 characters |
 | `issued-by` | A sentence with "issued by", "published by", "prepared by", "by order of" or "on behalf of" | 3 sentences |
-| `between` | A sentence with "between … and …", "by and between" or "made / entered into … between", in the first fifth of the document or its first three pages | 3 sentences |
+| `between` | A sentence with "between … and …", "by and between" or "made / entered into … between", on the first three pages or in the first fifth of the document | 3 sentences |
 | `definition` | A bracketed role definition: `Acme Ltd (the "Contractor")`, `Acme Ltd (hereinafter "the Supplier")`, `Acme Ltd ("Licensee")` | 10 |
-| `signature` | The last lines, and each line with "Signed", "For and on behalf of", "By:", "Name:", "Title:" or "Authorised signatory", with the line above it | 15 lines, 1,000 characters |
+| `signature` | The last lines, and each line that starts with "Signed", "For and on behalf of", "By:", "Name:", "Title:" or "Authorised signatory", with the line above it | 15 lines, 1,000 characters |
 
 The lines each place took are recorded in the document's `places`, so a reviewer can see what was read.
 
-**A pinned local model reads them.** The places go to the model in document order, each under a marker that names its kind (`[opening]`, `[between]`), at most 4,000 characters a document. A passage that would pass that limit is left out, and a later, shorter one still goes in. A document with no place gets no model call. The model has a fixed prompt and a few fixed examples, which are invented and tied to no domain, and answers with JSON of exactly the shape `{"issuer": [...], "parties": [...]}`. Anything else, or more than 10 names in a list, gives no names and the flag `names.unreadable`. Decoding is greedy, with at most 200 new tokens, so on one machine the same files and the same input give the same reply.
+**A pinned local model reads them.** The places go to the model in document order, each under a marker that names its kind (`[opening]`, `[between]`), at most 4,000 characters a document. A passage that is in two places goes once. A passage that would pass the limit is left out, and a later, shorter one still goes in. A document with no place gets no model call. The model has a fixed prompt and three fixed examples (a notice, a contract and a letter, about invented organisations). It answers with JSON of exactly the shape `{"issuer": [...], "parties": [...]}`, which may stand in one fenced `json` block. Anything else, or more than 10 names in a list, gives no names and the flag `names.unreadable`. Decoding is greedy, with at most 200 new tokens, so on one machine the same files and the same input give the same reply.
 
-**Exact quotes.** A name counts only where it stands, exactly as the model wrote it, in a passage the model read: the same letters, case and punctuation, with only runs of whitespace forgiven, and not inside a longer word ("Acme" inside "Acmeco" does not count). A name the text does not hold is dropped, and the flag `names.unquoted` counts the drops. Before that search a name is cleaned: surrounding quotes, a trailing `,`, `:` or `;`, and leading lower-case words such as "the" are removed. Then it must look like a name. It is dropped when it is a role word or a run of them ("the Seller", "Party A", "Disclosing Party"), a document's title or type ("Services Agreement", "Revenue Procedure"), starts with a cue or a trade-name marker ("By", "Signed", "dba", "fka"), carries a description after a comma ("Acme Ltd, a company incorporated in England"), or is two names run together ("Acme Pty Ltd Beta S.A."). A role term the document defines ("the Contractor" in `Acme Ltd (the "Contractor")`) becomes the defined name only when the model also gives that name itself; otherwise the defined name is a proposal.
+**Exact quotes.** A name counts only where it stands as the model wrote it, in a passage the model read: the same letters, case and punctuation, with only runs of whitespace forgiven, and not inside a longer word ("Acme" inside "Acmeco" does not count). A party is also found in the text's own spelling when that differs from the reply's only in letter case, or in how a quote mark or apostrophe is written ("ACME LTD" for "Acme Ltd", "O’Neil" for "O'Neil"). The reply's own spelling is tried first, and the value is written as the text spells it. An issuer must match exactly. A name the text does not hold is dropped, and the flag `names.unquoted` counts the drops.
+
+Before that search a name is cleaned: surrounding quotes, a trailing `,`, `:` or `;`, and leading lower-case words such as "the" are removed. A lower-case word that holds a capital or a digit ("eBay", "i3") is a name word and stays. The name must then look like a name. If it does not, it is dropped, with no value and no proposal. It is dropped when it:
+
+- is a role word or a run of them ("the Seller", "Party A", "Disclosing Party", "Director");
+- starts or ends with a document word, as a document's title or type does ("Services Agreement", "Revenue Procedure");
+- holds a trade-name or former-name marker ("dba", "d/b/a", "fka", "formerly", "trading as", "known as");
+- holds a word of punctuation alone, other than "&" or a dash ("Acme Ltd / Beta Inc.", "Section 2 --- Prices", "[●]");
+- starts with a cue ("By", "Signed", "Issued by", "To") or with a legal suffix, or holds ":";
+- has a description after a comma ("Acme Ltd, a company incorporated in England");
+- ends in "of", "the", "for", "and", "&" or a particle such as "de" or "van";
+- is shorter than 2 characters or longer than 200.
+
+A role term the document defines ("the Contractor" in `Acme Ltd (the "Contractor")`) becomes the defined name only when the model also gives that name itself. Otherwise the defined name is a proposal (`named only by its role term`). A role term defined with two names, or with none, is dropped.
+
+**Which documents have parties.** A document makes parties only when its parties executed it. It needs both of these:
+
+- **An execution block:** a line that starts with "By:", "Name:", "Its:", "Per:", "Signature:", "/s/", "Signed by", "Signed for" or "Authorised signatory:" (each written with a capital), or with "In witness whereof" or "Accepted and agreed" in any case, or that ends in "(Seal)".
+- **A naming signal:** a formation sentence in a between or issued-by place, or a contract title on a line of the opening.
+
+A formation sentence forms the document. It holds "between" (or, with no "between", "among" or "amongst"). It starts with "This", or with a title: every word up to its first document word starts with a capital letter or a digit (to, and, for, the and "&" aside), and its first word is not "The", "A", "An" or a word such as "Under", "Whereas" or "Section". Either way, its first document word stands before that "between" and is a contract word. These form the document: "This Agreement is made between …", "THIS SOFTWARE DEVELOPMENT AGREEMENT … by and between …", "Supply Agreement dated … between …". A sentence about an agreement between others forms nothing: "The proposed Consent Decree, entered into between …", "Under the Settlement Agreement between …", "Approval of the … Compact Amendment Between …" (a title with "of" before its document word), "Description: … Agreement between …" (a field label).
+
+A contract title is a line of the opening whose words all start with a capital or a digit (of, to, and, for and the aside), and whose first or last word is a contract word: "AGENCY AGREEMENT", "Exhibit 10.65", "Contract of Employment". The contract words are agreement, contract, licence, license, lease, deed, amendment, addendum, schedule, exhibit, annex, appendix, terms, conditions and statement, with "memorandum" only in "memorandum of understanding" or "memorandum of agreement", and "letter" only in "letter agreement".
+
+So an unsigned contract makes no parties, and nor does a notice or a guidance document with no execution line. A role definition or a "Party A:" label alone is no naming signal, because notices define short names too.
+
+**One role for each document.** No rule backs an issuer in a document that makes parties, and no rule backs a party in one that does not. The rules that back an issuer from a sentence or a signature work only in a document with no between place, no role definition, no formation sentence and no contract title: the issuer gate. The letterhead rule works only in a document with no formation sentence and no contract title. So a contract has an issuer only through `[confirm]`.
 
 **A backing rule for each role.** The model says which role a name has. A rule must then back that same role at one of the name's occurrences, and its name is recorded in `backed_by`:
 
 | Rule | Backs a name that stands |
 | --- | --- |
-| `issuer.letterhead` | On a line of the opening that holds the name and at most a short address or contact part: not a sentence, not a line that ends mid-sentence, with no cue of another role before the name ("To", "Dear", "Attention", "under", "for"). In a contract, a name that is one of its parties is not its issuer by its letterhead |
-| `issuer.issued-by` | Straight after an issuing cue in its sentence, in a document that is not a contract (it has no `between` place and no role definition) |
-| `issuer.signature` | In the signature of a document that is not a contract: on a line of its own, or after "For" or "On behalf of" |
-| `party.between` | In a between clause, as one of the things it joins |
-| `party.definition` | As the exact name of a bracketed role definition |
-| `party.signature` | In the signature of a contract: after "For and on behalf of", or alone on the line directly above a "By:" or "Name:" line. A line that holds two signature blocks side by side backs nothing |
+| `issuer.letterhead` | At the start of a line of the opening, or after "From:" alone. The rest of the line is at most a short address or contact part: no sentence, no lower-case word but links and contact words (tel, fax, email), and no "of", "and", "the" or "&" at its end. The name ends like an organisation's: in a legal suffix, or in a word such as authority, bank, board, council, department, office, service, trust or university. In a document with a between place or a role definition, a name the reply also gives as a party, or that a role definition names, is not backed (`a party of this contract`) |
+| `issuer.issued-by` | In a document that passes the issuer gate, right after an issuing cue that starts its sentence: "Issued by", "Published by", "Prepared by", "By order of" or "On behalf of" (also "For and on behalf of", and any of them after "Signed"), with one "the" allowed. "This notice is issued by X" backs nothing |
+| `issuer.signature` | In the signature of a document that passes the issuer gate, on a line of its own or after "For" or "On behalf of", ending like an organisation's name |
+| `party.between` | In a formation sentence, after its "between", "among" or "amongst" and before the clause ends (at ";", ", which", "whereas" or the sentence's end, outside brackets), as one of the things it joins: right after that word or "and" (one "the" skipped), after a comma, semicolon or colon, or after an enumerator such as "(1)". Also a name that is a whole line of the opening directly after a "BETWEEN" or "AND" line, or directly before an "and" line (a cover block), and a whole name after "Party A:" or "PARTY 1 :" at the start of a line of the opening (a party label). A cover block's or party label's name holds no capitalised "TO", "ON" or "BY" |
+| `party.definition` | As the exact name of a bracketed role definition (`Acme Ltd (the "Supplier")`), or as a whole name followed by its own role definition, with at most a short descriptor that starts with "a" or "an" between them ('Beta Corp, a Delaware corporation ("Beta")'), standing after "between", "and", "by", a comma, a semicolon, a colon or an enumerator. Never in a recital (a passage that starts with "Whereas"), and never right after "of", or "of" and "the", "a" or "an" ('a wholly owned subsidiary of Gamma plc ("Gamma")') |
+| `party.signature` | In the signature: after "For and on behalf of", or alone on the line directly above a "By:" or "Name:" line. A line above two signature blocks side by side backs a name only when the line is exactly two of the reply's party names, or one of them twice |
 
-The occurrence must be the whole name, not the start of a longer one: "Acme" is not backed by "Acme Ltd", "Acme-Beta Ltd" or "Acme (UK) Ltd". A name after "By:" or "Name:" in a signature is a person who signs; it is never a party. One name can hold both roles in one document, but it is never moved from the role the model gave it to the other.
+Every rule but a definition's exact range needs the whole name, not the start of a longer one: "Acme" is not backed by "Acme Ltd", "Acme-Beta Ltd" or "Acme (UK) Ltd". A name is never moved from the role the model gave it to the other.
+
+**People.** A person can be a party when the document makes them one, such as an employee in an employment contract. A person who signs for an organisation is not: a name after "By:" or "Name:" in a signature is a proposal (`signs for a party`). Nor is a person who acts for a party. No party rule backs a name after "represented by", "by its", "through its", "acting through", "in the person of", "legal representative" or "authorised representative" in its part of the clause. Nor does one back a name followed by ", acting on behalf of", ", acting for", or a title and "of" or "for" ("Mr. R. Kumar, Managing Director of Kumar Textiles Ltd"). The titles are director, president, chairman, chairwoman, chairperson, secretary, treasurer, CEO, CFO, COO and "chief … officer".
 
 **Proposals.** A name the text gives whose role no rule backs stays in the document's `metadata.json` as a proposal, with its role and a plain reason: `no rule backs issuer: the name follows "under the authority of"`, `signs for a party`, `a party of this contract` or `named only by its role term`. A proposal never reaches a chunk. The folder lists every proposal for review, and one line in `ragnaroq.toml` confirms one.
 
 **Only accepted lines.** A value reaches a chunk only when every line it cites is `accepted`. A name on a flagged or blocked line is a proposal (`line flagged`, `line blocked`), because a misread name would be a wrong filter value. So names from a text-layer PDF reach chunks only when its lines are accepted: cross-checked by OCR, or under `--trust-native`.
+
+[references/names/README.md](references/names/README.md) records each rule, why it was made and what it costs, round by round.
 
 ### Switching it on
 
@@ -399,12 +440,14 @@ The occurrence must be the whole name, not the start of a longer one: "Acme" is 
 
 - `--semantic-models DIR`: the folder that holds the model's files. Without it, the Hugging Face cache.
 - `--semantic-download`: fetch the missing files, into `--semantic-models` or the cache. Without it nothing is fetched, and a run whose files are missing stops with exit code `1` and a message that names this flag.
-- `--semantic-seconds SECONDS`: the time one document may take the model (default <!-- TODO after Task 16: the default time limit a document, set from the chosen model's measured times -->). A document over it gets no names and the flag `names.timeout`; a later run asks again only under a longer limit.
+- `--semantic-seconds SECONDS`: the time one document may take the model (default 31). A document over it gets no names and the flag `names.timeout`; a later run asks again only under a longer limit.
 - `--semantic-budget SECONDS`: the time the model may spend in one run. Documents it does not reach are flagged `names.budget`, and a later run names them.
 
-The extra `ragnaroq[semantic]` holds PyTorch and transformers, in the same ranges as `ragnaroq[vlm]`; the core install does not change. The model is <!-- TODO after Task 16: the chosen model, its licence and its download size -->. Its files are pinned to one revision and checked against SHA-256 sums before anything is loaded; they are safetensors only, and no code from the model's repository is run. It runs offline on a CPU, and only `--semantic-download` uses the network. On the build machine (4 CPUs, 15 GB, no GPU) it uses <!-- TODO after Task 16: the model's peak RAM, and its median and maximum seconds a document -->.
+The extra `ragnaroq[semantic]` holds PyTorch and transformers, in the same ranges as `ragnaroq[vlm]`; the core install does not change. The model is Qwen3-1.7B (`Qwen/Qwen3-1.7B`, Apache-2.0), loaded in bfloat16: about 4.1 GB of files. Its files are pinned to one revision and checked against SHA-256 sums before anything is loaded; they are safetensors only, and no code from the model's repository is run. It runs offline on a CPU, and only `--semantic-download` uses the network.
 
-Turning the stage on or off, or changing its model or its settings, never reads a file again, runs OCR or cuts chunks again: the stage reads only the stored `document.json`, and a change of names only relabels chunks. The `names.*` flags (`names.unquoted`, `names.unreadable`, `names.timeout`, `names.failed`, `names.budget`) only inform; they never change a file's status. An index run says on stderr how many documents the model could not read, and those are tried again on the next run.
+On the build machine (4 CPUs, 15.7 GiB of RAM, no GPU) it peaked at 4.50 GiB of resident memory in the bake-off that chose it. A document asked took a median of 5.30 seconds on the tuning set (95th percentile 10.42, maximum 19.29), and 7.01 seconds on held-out set B (95th percentile 11.78, maximum 12.01). The default limit of 31 seconds is three times the 95th percentile measured when the model was chosen (10.33 seconds), rounded up. The one-time load of the model is not counted in a document's seconds. A model that will not load fails the document (`names.failed`), and a later run asks again.
+
+Turning the stage on or off, or changing its model or its settings, never reads a file again, runs OCR or cuts chunks again: the stage reads only the stored `document.json`, and a change of names only relabels chunks. The `names.*` flags (`names.unquoted`, `names.unreadable`, `names.timeout`, `names.failed`, `names.budget`) only inform; they never change a file's status. An index run says on stderr how many documents the model could not read (timed out, failed, or not reached within the budget). A failed or skipped document is asked again on the next run, and a timed-out one only under a longer limit.
 
 `ragnaroq convert FILE --out DIR --semantic` names one file and labels its chunks in `DIR`. It reads no `ragnaroq.toml`, so `[names]`, `[confirm]` and `[reject]` do not apply to it.
 
@@ -449,15 +492,28 @@ A group's name is its `[names]` key if it has one. Otherwise it is the longest v
 
 ### Measuring the names
 
-`ragnaroq evaluate FOLDER --names LABELS --out DIR` names a copy of the folder and scores the values on its chunks against hand-written labels: a value is wrong when it is not a labelled name of that document and role, and a wrong merge is wrong. [docs/evaluating.md](docs/evaluating.md#evaluating-the-names) has the details. The release gate, on a held-out set of public contracts, irs.gov documents and Federal Register notices scored once: no wrong value on a chunk, for issuer and parties alike, and at least half the labelled parties covered. Issuer coverage is reported, with no floor. <!-- TODO after Task 16: the held-out set A scores: right and wrong values and coverage for issuer and parties, and the model's seconds a document -->
+`ragnaroq evaluate FOLDER --names LABELS --out DIR` names a copy of the folder and scores the values on its chunks against hand-written labels: a value is wrong when it is not a labelled name of that document and role, and a wrong merge is wrong. [docs/evaluating.md](docs/evaluating.md#evaluating-the-names) has the details.
+
+The release gate, on a held-out set of public contracts, irs.gov documents and Federal Register notices scored once: no wrong value on a chunk, for issuer and parties alike, and at least half the labelled parties covered. Issuer coverage is reported, with no floor.
+
+| Set | Issuer: right / wrong / labelled | Parties: right / wrong / labelled | Seconds a document asked: median, 95th percentile, maximum |
+| --- | --- | --- | --- |
+| Held-out set A, scored once, at the rules of tuning round 5 | 0 / 0 / 26 (0%) | 14 / 2 / 40 (35%) | 6.65, 10.25, 14.61 (31 documents) |
+| Held-out set B, scored once, at the final rules | 0 / 0 / 27 (0%) | 23 / 0 / 40 (57.5%) | 7.01, 11.78, 12.01 (33 documents) |
+| Tuning set, at the final rules | 7 / 0 / 23 (30.4%) | 30 / 0 / 45 (66.7%) | 5.30, 10.42, 19.29 (46 documents) |
+
+Set A failed the gate. The rules were then fixed on other documents (the tuning set and a development set of real documents from outside every reference set), frozen again, and set B, kept unread for this case, was scored once: it passes. The reports are in [references/results/](references/results), and the [changelog](CHANGELOG.md) gives every number.
 
 ### Limits of the names
 
-- Only the places are read. A name given only elsewhere is missed. Issuer coverage is low for this reason: many issuers are named only where the rules do not look, such as the `AGENCY:` field of a Federal Register notice or the subject of "the IRS published".
-- English only is measured. Other languages are best-effort.
-- A first index run of a folder, with no manifest yet, that is interrupted during the names pass reads every file again on the next run, as an interrupted first run always has.
-- The cache, and the same output for the same input, hold on one machine: another machine, or another version of PyTorch or transformers, may give another reply, and an upgrade of either asks the model again.
-- The time limit and the budget are wall-clock limits, so on a slow or busy machine they can change which documents get names.
+- **Only the places are read.** A name given only elsewhere is missed. Issuer coverage is low for this reason: many issuers are named only where the rules do not look, such as the `AGENCY:` field of a Federal Register notice or the subject of "the IRS published".
+- **Parties need a signed and named contract.** An unsigned contract, a draft or a form makes no parties. Neither does a signed one with no formation sentence and no contract title, such as "made by X and Y" under no title, or a guaranty.
+- **Many right names stay proposals.** A name on a flagged line, a name the rules cannot place in a clause they accept, and a party the model gives only as the issuer are not backed. `[confirm]` gives them.
+- **A few rare shapes can still put a wrong value on a chunk.** They include a letterhead taken as the issuer of a letter agreement or a guaranty that has no title line, a signed notice that quotes or reprints an agreement, a person with a title the rules do not list ("General Manager of"), a role definition of a company that is not a party (an insurer, a guarantor), and two columns read as one line.
+- **English only is measured.** Other languages are best-effort.
+- **An interrupted first run reads every file again.** A first index run of a folder, with no manifest yet, that is interrupted during the names pass reads every file again on the next run, as an interrupted first run always has.
+- **The cache holds on one machine.** The cache, and the same output for the same input, hold on one machine: another machine, or another version of PyTorch or transformers, may give another reply, and an upgrade of either asks the model again.
+- **The time limit and the budget are wall-clock limits,** so on a slow or busy machine they can change which documents get names.
 - [CHANGELOG.md](CHANGELOG.md) lists every limit of 0.4.1, with its cost.
 
 ## Chunking strategies
@@ -513,7 +569,7 @@ A `ragnaroq.toml` at the folder's root can name a strategy for a file or a patte
 "notes/*.md" = { strategy = "sentences", max_chars = 800, min_chars = 100 }
 ```
 
-An override sets `strategy` (one of the eight names), and may set `max_chars` (200 to 4,000; default `--chunk-chars`) and `min_chars` (0 to half of `max_chars`; default 200, or half of `max_chars` when that is less). Nothing else can be set: what each strategy keeps together is fixed, and shown in the plan. A mistake (an unknown strategy, an unknown key, a number outside its limits, invalid TOML, or any table or top-level key other than `[chunking]`, such as a misspelt `[chunkin]`) stops the run before any file is read, with a message that names the line; an unquoted pattern with a dot or a slash is told to be quoted. The file may therefore not hold another tool's settings. An empty file, or one of comments, has no overrides. Changing an override makes the chunks of the files it matches again, from their stored `document.json`, and no others.
+An override sets `strategy` (one of the eight names), and may set `max_chars` (200 to 4,000; default `--chunk-chars`) and `min_chars` (0 to half of `max_chars`; default 200, or half of `max_chars` when that is less). Nothing else can be set: what each strategy keeps together is fixed, and shown in the plan. A mistake (an unknown strategy, an unknown key, a number outside its limits, invalid TOML, or any table or top-level key other than `[chunking]` and the three names tables, `[names]`, `[confirm]` and `[reject]` (see [Names](#ragnaroqtoml-names-confirm-and-reject)), such as a misspelt `[chunkin]`) stops the run before any file is read, with a message that names the line; an unquoted pattern with a dot or a slash is told to be quoted. The file may therefore not hold another tool's settings. An empty file, or one of comments, has no overrides. Changing an override makes the chunks of the files it matches again, from their stored `document.json`, and no others.
 
 For one file, `ragnaroq convert notes.md --out out/ --strategy sentences` does the same without a file; the plan's reason then reads `override: --strategy NAME`.
 
@@ -568,6 +624,7 @@ src/ragnaroq/
   expected.py     answer keys for exact formats      isolation.py workers with time and memory limits
   semantic/       metadata.json: finders, rules      chunking/    the eight strategies and what they add
   chunkeval/      evaluate --chunking, BM25, 0.3's chunker as the baseline
+  nameeval/       evaluate --names: the issuer and parties on the chunks against hand-written labels
   cli.py
 schemas/                       document.schema.json and metadata.schema.json, generated; a test keeps them in sync
 tests/                         unit tests, generated files of every format, small fixtures and golden files
