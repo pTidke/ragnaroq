@@ -1,0 +1,146 @@
+{
+  "schema_version": "0.4.0",
+  "ragnaroq": "0.4.0",
+  "files": [
+    {
+      "path": "circular.pdf",
+      "file_id": "707d81af-f858-549e-aff6-4091092d256a",
+      "sha256": "df47ca54ab8a3eb2699ab88f13a7e0e150bd7a3c4b67e8dfc60bf0dd7eccce01",
+      "bytes": 1600,
+      "format": "pdf",
+      "reader": "pdfplumber 0.11.11, pypdf 6.21.4, pypdfium2 5.15.2",
+      "settings": "55abe8d52f5d3206c899b8d725d53106bd88a9bd7649cd930840ceafdec4818e",
+      "chunking": "180f7ce053021f14d45da54d41ebf1e09d3d2d056d6556ef1ce6f61fa2003f74",
+      "strategy": "single",
+      "status": "review",
+      "counts": {
+        "pages": 1,
+        "pages_failed": 0,
+        "pages_scanned": 0,
+        "lines": 3,
+        "accepted": 0,
+        "flagged": 3,
+        "blocked": 0,
+        "excluded": 0,
+        "tables": 0,
+        "figures": 0,
+        "figures_flagged": 0,
+        "figures_blocked": 0,
+        "chunks": 1
+      },
+      "chunk_ids": [
+        "b5b67de8-3aab-5f6c-8ef4-56dbf063a838"
+      ],
+      "error": "",
+      "skipped": "",
+      "rule": "",
+      "attempts": 0,
+      "limit": 0.0
+    },
+    {
+      "path": "contract.docx",
+      "file_id": "d4e1f0e1-7266-5312-ab99-0ce15363e956",
+      "sha256": "dac03b1bd734298ed99458ef1f84550606caa70bdc525f2dfe4198816fdd4b34",
+      "bytes": 36690,
+      "format": "docx",
+      "reader": "python-docx 1.2.0",
+      "settings": "8ca164aad692d0b8022e0da600666361a0bcacffb0d2b764e5e936e7d8ffea78",
+      "chunking": "180f7ce053021f14d45da54d41ebf1e09d3d2d056d6556ef1ce6f61fa2003f74",
+      "strategy": "single",
+      "status": "ok",
+      "counts": {
+        "pages": 1,
+        "pages_failed": 0,
+        "pages_scanned": 0,
+        "lines": 3,
+        "accepted": 3,
+        "flagged": 0,
+        "blocked": 0,
+        "excluded": 0,
+        "tables": 0,
+        "figures": 0,
+        "figures_flagged": 0,
+        "figures_blocked": 0,
+        "chunks": 1
+      },
+      "chunk_ids": [
+        "7683d263-f3dd-5136-a962-d93752ea3bae"
+      ],
+      "error": "",
+      "skipped": "",
+      "rule": "",
+      "attempts": 0,
+      "limit": 0.0
+    },
+    {
+      "path": "notice.md",
+      "file_id": "98f11e02-0027-5de3-9b3a-fc19778b8cf5",
+      "sha256": "ad7d204cb6e810a4f1d184d8b4bee550723adb29217c27d8f936b198797c0d7e",
+      "bytes": 128,
+      "format": "md",
+      "reader": "markdown-it-py 4.3.0",
+      "settings": "fa255e0a749933b39a1a88113d1014b6a49b338f53033faac829db765044590f",
+      "chunking": "180f7ce053021f14d45da54d41ebf1e09d3d2d056d6556ef1ce6f61fa2003f74",
+      "strategy": "single",
+      "status": "ok",
+      "counts": {
+        "pages": 1,
+        "pages_failed": 0,
+        "pages_scanned": 0,
+        "lines": 4,
+        "accepted": 4,
+        "flagged": 0,
+        "blocked": 0,
+        "excluded": 0,
+        "tables": 0,
+        "figures": 0,
+        "figures_flagged": 0,
+        "figures_blocked": 0,
+        "chunks": 1
+      },
+      "chunk_ids": [
+        "cc1e6e8d-5fed-55fb-b44b-531e2951e3e2"
+      ],
+      "error": "",
+      "skipped": "",
+      "rule": "",
+      "attempts": 0,
+      "limit": 0.0
+    },
+    {
+      "path": "ruling.md",
+      "file_id": "6ed40384-6cdc-53c3-85be-e31563448005",
+      "sha256": "ffa767c38a623e30c4eea66e61fef6281f3d46f41997c77494b8aaacb364816e",
+      "bytes": 68,
+      "format": "md",
+      "reader": "markdown-it-py 4.3.0",
+      "settings": "fa255e0a749933b39a1a88113d1014b6a49b338f53033faac829db765044590f",
+      "chunking": "180f7ce053021f14d45da54d41ebf1e09d3d2d056d6556ef1ce6f61fa2003f74",
+      "strategy": "single",
+      "status": "ok",
+      "counts": {
+        "pages": 1,
+        "pages_failed": 0,
+        "pages_scanned": 0,
+        "lines": 3,
+        "accepted": 3,
+        "flagged": 0,
+        "blocked": 0,
+        "excluded": 0,
+        "tables": 0,
+        "figures": 0,
+        "figures_flagged": 0,
+        "figures_blocked": 0,
+        "chunks": 1
+      },
+      "chunk_ids": [
+        "350adbc8-400a-5d10-9958-18d1c8d89b6b"
+      ],
+      "error": "",
+      "skipped": "",
+      "rule": "",
+      "attempts": 0,
+      "limit": 0.0
+    }
+  ]
+}

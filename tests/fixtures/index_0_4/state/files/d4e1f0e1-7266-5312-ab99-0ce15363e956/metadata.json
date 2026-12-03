@@ -1,0 +1,74 @@
+{
+  "schema_version": "0.4.0",
+  "path": "contract.docx",
+  "format": "docx",
+  "sha256": "dac03b1bd734298ed99458ef1f84550606caa70bdc525f2dfe4198816fdd4b34",
+  "title": {
+    "value": "",
+    "text": "Services Agreement",
+    "line_ids": [
+      "p1-l1"
+    ],
+    "cite": "¶1",
+    "status": "accepted"
+  },
+  "kind": {
+    "value": "prose",
+    "because": [
+      "qa_pairs = 0",
+      "numbered_paragraphs = 0",
+      "headings = 1"
+    ]
+  },
+  "dates": [],
+  "periods": [],
+  "amounts": [],
+  "references": [],
+  "files": [],
+  "structure": {
+    "headings": 1,
+    "heading_depth": 1,
+    "numbered_paragraphs": 0,
+    "provisos": 0,
+    "explanations": 0,
+    "qa_pairs": 0,
+    "definitions": [],
+    "tables": 0,
+    "table_share": 0.0,
+    "largest_table_chars": 0,
+    "figures": 0,
+    "slides": 0,
+    "records": 0
+  },
+  "length": {
+    "chars": 135,
+    "parts": 1
+  },
+  "scripts": [
+    {
+      "script": "Latn",
+      "share": 1.0,
+      "excluded": false
+    }
+  ],
+  "trust": {
+    "accepted": 1.0,
+    "flagged": 0.0,
+    "blocked": 0.0
+  },
+  "chunking": {
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 135 < 1500"
+    ],
+    "filters": []
+  },
+  "flags": []
+}

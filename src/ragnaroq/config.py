@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from dataclasses import asdict, dataclass, field
 
 
@@ -56,6 +57,36 @@ class ThirdReaderSettings:
     budget_seconds: float | None = None
 
 
+def _finite(value: object) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+@dataclass(frozen=True)
+class NamesSettings:
+    """How the names stage (semantic/stage.py) is run. It never changes what is read or how a file is cut,
+    so it is left out of the reading key and of `Config.sha256()`: a file is not read again because of it."""
+
+    # The time one document may take the model. A timeout is cached with the limit it was asked under, and
+    # asked again when a later run allows more. Three times the 95th percentile of the chosen model's time per
+    # document on the names tuning set (10.33 s), rounded up, and at least 30 (Task 15 Step 4).
+    seconds: float = 31.0
+    # Wall-clock limit for the whole stage in one run; documents not reached are skipped and flagged.
+    budget_seconds: float | None = None
+
+    def __post_init__(self):
+        if not _finite(self.seconds) or self.seconds <= 0:
+            raise ValueError(f"names.seconds must be a finite number greater than 0, not {self.seconds!r}")
+        if self.budget_seconds is not None and (not _finite(self.budget_seconds) or self.budget_seconds < 0):
+            raise ValueError(
+                f"names.budget_seconds must be None or a finite number of at least 0, not {self.budget_seconds!r}"
+            )
+
+
 @dataclass(frozen=True)
 class Config:
     dpi: int = 200
@@ -106,9 +137,12 @@ class Config:
     max_figure_ocr_lines: int = 20_000
     policy: Policy = field(default_factory=Policy)
     third_reader: ThirdReaderSettings = field(default_factory=ThirdReaderSettings)
+    names: NamesSettings = field(default_factory=NamesSettings)
 
     def sha256(self) -> str:
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+        # The names stage reads document.json and never changes it, so its settings are not part of it.
+        settings = {key: value for key, value in asdict(self).items() if key != "names"}
+        return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
     def reading_sha256(self) -> str:
         """The settings that change what is read, leaving out the decision policy: a
@@ -127,6 +161,8 @@ class Config:
         # The limits for JSON, CSV, XML and zip-based files do not change how a PDF is read.
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}
         ignored |= {"max_figure_ocr_lines"}
+        # Names are taken from document.json afterwards; they never decide how a file is read.
+        ignored |= {"names"}
         ignored |= set(also_ignored)
         settings = {key: value for key, value in asdict(self).items() if key not in ignored}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()

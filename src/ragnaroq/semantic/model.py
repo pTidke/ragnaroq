@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..model import Flag, Status
 
-METADATA_VERSION = "0.4.0"
+METADATA_VERSION = "0.4.1"
 
 
 class Model(BaseModel):
@@ -24,6 +24,64 @@ class Grounded(Model):
     line_ids: list[str]
     cite: str
     status: Status = Field(description="The lowest status of the lines it came from.")
+
+
+Role = Literal["issuer", "party"]
+PlaceKind = Literal["opening", "issued-by", "between", "definition", "signature"]
+Backer = Literal[
+    "issuer.letterhead",
+    "issuer.issued-by",
+    "issuer.signature",
+    "party.between",
+    "party.definition",
+    "party.signature",
+    "ragnaroq.toml",
+]
+
+
+_NAME_VALUE = (
+    '"" in a document\'s own metadata.json, where `text` is the name as written. In the `documents` of the '
+    "folder's .ragnaroq/metadata.json, the name of its group, the value its chunks carry."
+)
+_PROPOSAL_VALUE = (
+    'Always "" for a proposal: `text` is the name as written, and a proposal never reaches a chunk.'
+)
+
+
+class Name(Grounded):
+    """An issuer or a party, quoted from the lines it stands in, and the rule that backed its role."""
+
+    value: str | dict = Field(default="", description=_NAME_VALUE)
+    backed_by: Backer = Field(
+        description="The rule that backed the role: issuer.letterhead, issuer.issued-by, issuer.signature, "
+        "party.between, party.definition, party.signature, or ragnaroq.toml."
+    )
+    model: str = Field(default="", description="The model that found the name; empty when ragnaroq.toml did.")
+
+
+class Proposal(Grounded):
+    """A name no rule backed, or one from a line that is not accepted. It never reaches a chunk."""
+
+    value: str | dict = Field(default="", description=_PROPOSAL_VALUE)
+    role: Role = Field(description="The role the model gave it.")
+    reason: str = Field(description="Why no rule backed it, in plain words.")
+    model: str = Field(default="", description="The model that found the name.")
+
+
+class Alias(Model):
+    """A short form a document gives for a full name, such as `Full Name (the "Short")`."""
+
+    full: str
+    short: str
+    line_ids: list[str]
+    cite: str
+
+
+class PlaceRecord(Model):
+    """A place in the document where names are looked for, and the lines it spans."""
+
+    kind: PlaceKind
+    line_ids: list[str]
 
 
 class GroundedDefinition(Grounded):
@@ -93,6 +151,11 @@ class DocumentMetadata(Model):
     amounts: list[Grounded]
     references: list[Grounded]
     files: list[Grounded] = Field(default_factory=list)
+    issuers: list[Name] = Field(default_factory=list)
+    parties: list[Name] = Field(default_factory=list)
+    proposed: list[Proposal] = Field(default_factory=list)
+    aliases: list[Alias] = Field(default_factory=list)
+    places: list[PlaceRecord] = Field(default_factory=list)
     structure: StructureCounts
     length: Length
     scripts: list[ScriptShare]

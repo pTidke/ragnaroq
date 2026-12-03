@@ -1,12 +1,12 @@
-"""Chunks for a vector index, one JSON object per line (chunk format 0.4.0).
+"""Chunks for a vector index, one JSON object per line (chunk format 0.4.1).
 
 Every chunk has the same shape, so any vector database can load it as it stands: a UUID `id`, the
 `text` to show, the `embedding_text` to embed, and a `metadata` object that is flat (strings,
-integers, floats and booleans, never null; the four `LIST_KEYS` are non-empty lists of strings,
+integers, floats and booleans, never null; the six `LIST_KEYS` are non-empty lists of strings,
 `[""]` when there is none) with the same keys on every chunk. A citation is in `metadata["cite"]`,
 and the full anchors are in `anchors` and, as a string, in `metadata["anchors_json"]`. Index
 `embedding_text`; show `text`; filter on `status`, `dates`, `date_first`/`date_last`, `periods`,
-`references` and `terms`.
+`references`, `terms`, `issuer` and `parties`.
 
 `to_chunks` describes the document, chooses its strategy (or takes the plan it is given), and
 turns the strategy's pieces into chunks.
@@ -61,10 +61,13 @@ METADATA_KEYS = (
     "periods",
     "references",
     "terms",
+    "issuer",
+    "parties",
     "scripts",
     "part_of",
 )
-LIST_KEYS = ("dates", "periods", "references", "terms")
+LIST_KEYS = ("dates", "periods", "references", "terms", "issuer", "parties")
+NAME_KEYS = ("issuer", "parties")  # the two keys the relabel pass fills
 
 ANCHORS_JSON_LIMIT = 20_000  # UTF-8 bytes
 TRUNCATED = "chunk.anchors-truncated"
@@ -217,6 +220,8 @@ def _chunk(
         "periods": _listed(_found(find.periods, text)),
         "references": _listed(_found(find.references, text)),
         "terms": _listed(list(dict.fromkeys(piece.terms))),
+        "issuer": [""],  # filled by the relabel pass, from the folder's groups
+        "parties": [""],
         "scripts": "+".join(scripts),
         "part_of": f"{piece.part_of[0]}/{piece.part_of[1]}" if piece.part_of else "",
     }
@@ -277,3 +282,44 @@ def to_chunks(
 
 def to_jsonl(chunks: list[dict]) -> str:
     return "".join(json.dumps(chunk, ensure_ascii=False) + "\n" for chunk in chunks)
+
+
+def relabel_jsonl(text: str, issuer: list[str], parties: list[str]) -> tuple[str, list[str]]:
+    """`text` (chunks as JSON Lines) with every chunk's `issuer` and `parties` set to the given names
+    (each through `_listed`), and the ids of the chunks whose bytes changed: a list differs, or a key
+    was missing. Nothing else in a chunk changes. A chunk that lacks a key (one written by 0.4.0) gets
+    the key order of METADATA_KEYS with the missing keys filled and is stamped with SCHEMA_VERSION.
+    Every line stays, in order, and is written as `to_jsonl` writes it. A line that is not a chunk
+    object raises ValueError naming its number."""
+    lists = {"issuer": _listed(list(issuer)), "parties": _listed(list(parties))}
+    out: list[str] = []
+    changed: list[str] = []
+    # split on "\n" only: str.splitlines also cuts at U+2028, U+0085 and others that JSON text may hold
+    rows = text.split("\n")
+    if rows[-1] == "":
+        rows.pop()
+    for number, row in enumerate(rows, 1):
+        try:
+            chunk = json.loads(row)
+        except ValueError as error:
+            raise ValueError(f"line {number}: not JSON ({error})") from None
+        if not (
+            isinstance(chunk, dict)
+            and isinstance(chunk.get("id"), str)
+            and isinstance(chunk.get("metadata"), dict)
+        ):
+            raise ValueError(f"line {number}: not a chunk object (it needs an id and a metadata object)")
+        meta = chunk["metadata"]
+        if any(key not in meta for key in NAME_KEYS):
+            missing = [key for key in METADATA_KEYS if key not in meta and key not in NAME_KEYS]
+            if missing:
+                raise ValueError(f"line {number}: the chunk lacks the metadata keys {missing}")
+            meta = {key: lists[key] if key in NAME_KEYS else meta[key] for key in METADATA_KEYS}
+            meta["schema_version"] = SCHEMA_VERSION
+            chunk["metadata"] = meta
+            changed.append(chunk["id"])
+        elif any(meta[key] != lists[key] for key in NAME_KEYS):
+            meta.update(lists)
+            changed.append(chunk["id"])
+        out.append(json.dumps(chunk, ensure_ascii=False) + "\n")
+    return "".join(out), changed

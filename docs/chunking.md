@@ -2,7 +2,7 @@
 
 There is no single best way to cut documents into chunks. A FAQ, a legal notice, a spreadsheet and a slide deck each want something different. ragnaroq picks a strategy for each document from what `metadata.json` says about it, writes down the reason, and lets you override it.
 
-In 0.4 the choice is made by fixed rules over the metadata, so there is always a choice that can be explained and repeated. Nothing needs a language model, and the same folder and settings give the same plan and the same chunks, byte for byte. What is left for the next release is [below](#next-release).
+In 0.4 the choice is made by fixed rules over the metadata, so there is always a choice that can be explained and repeated. Nothing needs a language model, and the same folder and settings give the same plan and the same chunks, byte for byte. What is left for later releases is [below](#later-releases).
 
 ## What the plan looks like
 
@@ -62,7 +62,7 @@ From `metadata.json`, for each document:
 | `scripts` | `Latn`, `Deva` | chunks are cut by script: the script of the lines in a chunk, usually one (a table, a heading-led chunk, the last chunk with a trailing heading, and a chunk cut from a line that holds two scripts may name two) |
 | `trust` | 0.08 flagged | recorded; flagged lines are kept |
 
-`kind` is the first step. It uses its own small vocabulary, separate from the document's own type ("circular", "invoice"), which needs a language model and is the next release.
+`kind` is the first step. It uses its own small vocabulary, separate from the document's own type ("circular", "invoice"), which needs a language model and comes in a later release.
 
 ## The rules
 
@@ -124,11 +124,11 @@ Each costs something in 0.4; none loses text.
 
 [The changelog](../CHANGELOG.md) lists every limit of the release.
 
-## Next release
+## Later releases
 
-The design called for two more steps, and they are not in 0.4:
+The design called for two more steps. 0.4.1 took the first part of one: a local model reads the places where a document names its issuer and parties, and both are filters on every chunk (`issuer`, `parties`), with no change to the text that is embedded ([README](../README.md#names-issuer-and-parties)). The rest comes later:
 
-- **Fields that need understanding**, read by LangExtract on a local language model: the issuer, the parties and other entities, the topics, the document's own type and its main date. With them come filters on chunks by entity, and the entity's name in the text that is embedded.
+- **Other fields that need understanding:** other entities, the topics, the document's own type and its main date. With the entities come filters on chunks by entity. A name in the text that is embedded comes later too: 0.4.1 changes no `embedding_text`.
 - **A second opinion on the plan.** A small local model would read a document's metadata and the start of its text, and write its own suggestion into the plan. It could confirm the rules' choice or propose another from the known strategies, with parameters inside their limits; where it disagreed, a questions file or a person would settle it. `ragnaroq evaluate --chunking` is the referee for that.
 
 Until then a prose document's kind is the rules' guess, and the plan is made by rules alone or by your override.

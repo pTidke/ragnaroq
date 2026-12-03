@@ -2,7 +2,17 @@ import re
 
 import pytest
 
-from ragnaroq.semantic.overrides import Override, OverrideError, load, load_file, match
+from ragnaroq.semantic.overrides import (
+    TABLES,
+    Override,
+    OverrideError,
+    RoleValues,
+    Settings,
+    load,
+    load_file,
+    load_settings,
+    match,
+)
 
 
 def test_patterns_and_strategies_load_in_file_order():
@@ -64,7 +74,7 @@ def test_an_empty_file_or_one_of_comments_has_no_overrides(text):
 def test_a_table_or_key_other_than_chunking_is_an_error_naming_its_line(text, line, what):
     with pytest.raises(OverrideError, match=f"^line {line}: {re.escape(what)}") as caught:
         load(text)
-    assert "only a [chunking] table" in str(caught.value)
+    assert "holds only the tables [chunking], [names], [confirm] and [reject]" in str(caught.value)
 
 
 def test_a_near_miss_of_the_table_name_says_so():
@@ -173,3 +183,223 @@ def test_the_line_of_a_bad_key_is_found_in_every_shape(text, line):
 def test_an_error_at_the_end_of_the_file_names_its_last_line(text, line):
     with pytest.raises(OverrideError, match=f"^line {line}:"):
         load(text)
+
+
+NAMES = (
+    '[names]\n"Central Board of Direct Taxes" = ["CBDT", "C.B.D.T."]\n'
+    '[confirm]\n"circulars/c-7.pdf" = { issuer = ["CBDT"] }\n'
+    '[reject]\n"contracts/acme.docx" = { parties = ["Gamma plc"] }\n'
+)
+
+
+def test_the_three_name_tables_load():
+    s = load_settings(NAMES)
+    assert TABLES == ("chunking", "names", "confirm", "reject")
+    assert s.names == {"Central Board of Direct Taxes": ("CBDT", "C.B.D.T.")}
+    assert s.confirm["circulars/c-7.pdf"] == RoleValues(issuer=("CBDT",))
+    assert s.reject["contracts/acme.docx"].parties == ("Gamma plc",)
+    assert s.reject["contracts/acme.docx"].issuer == ()
+    assert s.chunking == [] and s.text == NAMES
+
+
+def test_settings_with_all_four_tables_and_load_still_returns_the_chunking_list():
+    text = '[chunking]\n"a.md" = "single"\n' + NAMES
+    assert load_settings(text).chunking == [Override("a.md", "single")]
+    assert load(text) == [Override("a.md", "single")]
+    assert Settings() == Settings([], {}, {}, {}, "")
+
+
+def test_line_of_gives_the_line_of_an_entry_in_each_table():
+    s = load_settings(NAMES)
+    assert s.line_of("names", "Central Board of Direct Taxes") == 2
+    assert s.line_of("confirm", "circulars/c-7.pdf") == 4
+    assert s.line_of("reject", "contracts/acme.docx") == 6
+    assert s.line_of("reject", "absent.pdf") == 5  # not found: the table's header, never 1
+
+
+def test_any_other_table_is_still_an_error_naming_its_line():
+    with pytest.raises(
+        OverrideError, match=r"line 1: unknown table \[aliases\]; ragnaroq.toml holds only the tables"
+    ):
+        load_settings("[aliases]\nx = 1\n")
+    with pytest.raises(OverrideError, match=r"did you mean \[names\]"):
+        load_settings("[name]\nx = 1\n")
+    with pytest.raises(OverrideError, match=r"did you mean \[confirm\]"):
+        load_settings("[confirms]\nx = 1\n")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ('[names]\n"A" = ["X"]\n"B" = ["X"]\n', 'line 3: "X" is listed under two names'),
+        ('[names]\n"A" = ["B"]\n"B" = ["Y"]\n', 'line 3: "B" is listed under two names'),
+        ('[names]\n"B" = ["Y"]\n"A" = ["B"]\n', 'line 3: "B" is listed under two names'),
+        ("[names]\nA = 3\n", "line 2: expected a list of names"),
+        ('[names]\nA = ["x", 4]\n', "line 2: expected a list of names"),
+        (
+            '[confirm]\n"a.pdf" = { issuers = ["X"] }\n',
+            "line 2: unknown key 'issuers'; the keys are issuer, parties",
+        ),
+        ('[reject]\n"a.pdf" = { parties = "X" }\n', "line 2: parties must be a list of names"),
+        ('[confirm]\n"a.pdf" = { issuer = [1] }\n', "line 2: issuer must be a list of names"),
+        ('[confirm]\n"a.pdf" = "X"\n', "line 2: expected a table"),
+        (
+            '[confirm]\n"ok.pdf" = { issuer = ["X"] }\n\n[confirm."b.pdf"]\nparty = ["X"]\n',
+            "line 4: unknown key 'party'",
+        ),
+    ],
+)
+def test_a_wrong_name_table_entry_names_its_line(text, message):
+    with pytest.raises(OverrideError, match=f"^{message}"):
+        load_settings(text)
+
+
+@pytest.mark.parametrize("table", ["confirm", "reject"])
+@pytest.mark.parametrize(
+    "path", ["a/*.pdf", "a?.pdf", "a[1].pdf", "contracts/Supply [signed].pdf", "scans/[!x]*?.pdf"]
+)
+def test_a_key_holding_a_pattern_character_is_the_literal_path_it_is(table, path):
+    # keys are looked up exactly, so '*', '?' and '[' are only characters of a file's name
+    text = f'[{table}]\n"other.pdf" = {{ parties = ["Y"] }}\n"{path}" = {{ issuer = ["X"] }}\n'
+    settings = load_settings(text)
+    assert getattr(settings, table) == {
+        "other.pdf": RoleValues(parties=("Y",)),
+        path: RoleValues(issuer=("X",)),
+    }
+    assert settings.line_of(table, path) == 3
+
+
+def test_a_name_listed_under_itself_is_not_a_conflict():
+    assert load_settings('[names]\n"A" = ["A", "B"]\n').names == {"A": ("A", "B")}
+
+
+FOLDED = "once case, punctuation and the short form of a legal suffix are set aside"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        # two variants that grouping folds to one key, under two names: one would take the other's documents
+        (
+            '[names]\n"Internal Revenue Service" = ["IRS"]\n"Inland Revenue" = ["I.R.S."]\n',
+            f'line 3: "I.R.S." is "IRS" of line 2 {FOLDED}',
+        ),
+        # two table names with one key
+        (
+            '[names]\n"Acme Ltd" = []\n"ACME LIMITED" = []\n',
+            f'line 3: "ACME LIMITED" is "Acme Ltd" of line 2 {FOLDED}',
+        ),
+        (
+            '[names]\n"Acme Ltd" = ["Acme"]\n\n"Beta" = ["B"]\n"ACME LIMITED" = ["A.C.M.E."]\n',
+            f'line 5: "ACME LIMITED" is "Acme Ltd" of line 2 {FOLDED}',
+        ),
+        # a table name whose key is another entry's variant's key, in either order
+        (
+            '[names]\n"Revenue Board" = ["Acme Inc."]\n"ACME INCORPORATED" = ["Acme"]\n',
+            f'line 3: "ACME INCORPORATED" is "Acme Inc." of line 2 {FOLDED}',
+        ),
+        (
+            '[names]\n"ACME INCORPORATED" = ["Acme"]\n"Revenue Board" = ["Acme Inc."]\n',
+            f'line 3: "Acme Inc." is "ACME INCORPORATED" of line 2 {FOLDED}',
+        ),
+        # the line of each entry is found however its key is written
+        (
+            "# names\n[names]\n'Internal Revenue Service' = ['IRS']\nInland = ['I.R.S.']\n",
+            f'line 4: "I.R.S." is "IRS" of line 3 {FOLDED}',
+        ),
+    ],
+)
+def test_two_entries_that_fold_to_one_name_are_an_error_naming_both_lines(text, message):
+    with pytest.raises(OverrideError, match=f"^{re.escape(message)}"):
+        load_settings(text)
+
+
+def test_a_name_and_its_own_variants_may_fold_to_one_key():
+    text = '[names]\n"Internal Revenue Service" = ["IRS", "I.R.S.", "irs"]\n"Acme Ltd" = ["ACME LIMITED", "Acme"]\n'
+    assert load_settings(text).names == {
+        "Internal Revenue Service": ("IRS", "I.R.S.", "irs"),
+        "Acme Ltd": ("ACME LIMITED", "Acme"),
+    }
+
+
+def test_spellings_that_fold_to_nothing_reach_no_group_and_are_no_clash():
+    # grouping drops a name whose key is empty, so two such variants under two names merge nothing
+    assert load_settings('[names]\n"A" = ["..."]\n"B" = ["-"]\n').names == {"A": ("...",), "B": ("-",)}
+
+
+def test_an_exact_duplicate_keeps_its_message():
+    with pytest.raises(OverrideError, match='^line 3: "X" is listed under two names$'):
+        load_settings('[names]\n"A" = ["X"]\n"B" = ["X"]\n')
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "hint"),
+    [
+        ('[names]\nA.B = ["x"]\n', 2, 'must be quoted, as "Central Board of Direct Taxes"'),
+        ('[confirm]\nfaq.pdf = { issuer = ["X"] }\n', 2, 'must be quoted, as "circulars/c-7.pdf"'),
+        ('[reject]\ndocs/a.pdf = { issuer = ["X"] }\n', 2, 'must be quoted, as "contracts/acme.docx"'),
+        ('[confirm]\nfaq.pdf = { issuer = ["X"] }\n', 2, "must be quoted"),
+        ('[chunking]\nfaq.pdf = "sentences"\n', 2, 'must be quoted, as "faq.pdf" = "sentences"'),
+    ],
+)
+def test_a_bare_dotted_or_slashed_key_in_any_table_gets_the_quote_hint(text, line, hint):
+    with pytest.raises(OverrideError, match=f"^line {line}: .*{re.escape(hint)}"):
+        load_settings(text)
+
+
+def test_a_toml_error_in_a_name_table_gets_the_hint_and_one_outside_gets_none():
+    with pytest.raises(OverrideError, match=r"^line 2: .*must be quoted"):
+        load_settings('[names]\ndocs/x = ["y"]\n')
+    with pytest.raises(OverrideError) as caught:
+        load_settings('x y = 1\n[names]\n"a" = ["b"]\n')
+    assert "quoted" not in str(caught.value)
+
+
+def test_a_name_table_that_is_not_a_table_names_its_line():
+    with pytest.raises(OverrideError, match=r"^line 1: \[names\] must be a table"):
+        load_settings("names = 1\n")
+    with pytest.raises(OverrideError, match=r"^line 2: \[reject\] must be a table"):
+        load_settings('# x\n[[reject]]\n"a.pdf" = 1\n')
+
+
+def test_line_of_answers_from_one_index_so_thousands_of_lookups_are_fast():
+    import time
+
+    lines = ['[confirm]\n"a.md" = { issuer = ["X"] }\n']
+    lines += [f'"gone/{n}.pdf" = {{ issuer = ["X"] }}\n' for n in range(5000)]
+    text = "".join(lines)
+    s = load_settings(text)
+    began = time.monotonic()
+    found = [s.line_of("confirm", f"folder/{n}.pdf") for n in range(5000)]  # none of them is in the file
+    assert time.monotonic() - began < 0.5
+    assert found == [1] * 5000  # not found: the table's header
+    assert [s.line_of("confirm", f"gone/{n}.pdf") for n in (0, 77, 4999)] == [3, 80, 5002]
+    assert s.line_of("confirm", "a.md") == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[confirm]\n"a" = { issuer = ["X"] }\n\'é\' = { parties = ["Y"] }\n"é".b = 1\n',
+        '# note\n\n[confirm]\n"a" = { issuer = ["X"] }\n[reject]\n"a" = { parties = ["Y"] }\n',
+        '[confirm]\n"a" = { issuer = ["X"] }\n[confirm."pat/x.md"]\nissuer = ["X"]\n[confirm.bare]\nissuer = ["X"]\n',
+        '[reject]\n"b" = { parties = ["Y"] }\n[confirm]\n"b" = { issuer = ["X"] }\n"b" = { issuer = ["Z"] }\n',
+    ],
+)
+def test_the_index_gives_the_line_the_scan_gives(text):
+    from ragnaroq.semantic.overrides import _line_of
+
+    s = Settings(text=text)
+    for table in ("confirm", "reject", "names"):
+        for key in ("a", "é", "b", "pat/x.md", "bare", "absent"):
+            assert s.line_of(table, key) == _line_of(text, key, table), (table, key)
+
+
+@pytest.mark.parametrize("table", ["reject", "confirm"])
+def test_a_table_header_the_index_does_not_take_ends_the_current_table(table):
+    from ragnaroq.semantic.overrides import _line_of
+
+    text = f'[{table}]\n[{table}.\'a.md\']\n"b.md" = ["X"]'  # line 3 is under [table.'a.md'], not [table]
+    s = Settings(text=text)
+    assert s.line_of(table, "b.md") == _line_of(text, "b.md", table) == 1
+    assert s.line_of(table, "a.md") == _line_of(text, "a.md", table) == 2

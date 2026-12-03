@@ -1,0 +1,19 @@
+RAGnaroq
+
+The source distribution of RAGnaroq includes third-party documents, used only as reference and test data
+under references/. The code of RAGnaroq is licensed under the Apache License 2.0 (LICENSE); these documents
+keep their own terms.
+
+Contract Understanding Atticus Dataset (CUAD) v1
+  The contracts named cuad-*.pdf under references/names/ are PDFs from CUAD v1, by The Atticus Project,
+  taken unmodified from the Hugging Face dataset theatticusproject/cuad at revision
+  a3c393f5d103fd0c516374e4fdff676c8176dcb1. CUAD is licensed under the Creative Commons Attribution 4.0
+  International licence (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Works of the United States government
+  The irs.gov documents under references/names/ and references/chunking/, and the Federal Register
+  notices from www.govinfo.gov under references/names/, are works of the United States government and are
+  in the public domain.
+
+references/names/README.md and references/chunking/README.md give the source and SHA-256 of each of these
+files.

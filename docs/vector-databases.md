@@ -6,9 +6,9 @@
 {"id": "6f1c…", "text": "…", "embedding_text": "…", "metadata": {…}, "anchors": […]}
 ```
 
-- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids, so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids.
+- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids, so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids. In rare cases two chunks of one file share an id: a long definition cut in pieces whose last piece holds exactly the next definition's sentence. The two hold the same `text` and `embedding_text`, so the snippets below keep one chunk for each id.
 - `embedding_text` is what to embed. `text` is what to show. `text` is the file's own text, raw: escape it before you render it as Markdown or HTML.
-- `metadata` is flat: every value is a string, integer, float or boolean, or, for four keys (`dates`, `periods`, `references`, `terms`), a non-empty list of strings. There are no nulls, no nesting, and every chunk has the same keys. It loads into stores that reject nested or null metadata. In 0.3 every value was a scalar; the four lists are new in 0.4, so a store can filter on them.
+- `metadata` is flat: every value is a string, integer, float or boolean, or, for six keys (`dates`, `periods`, `references`, `terms`, `issuer`, `parties`), a non-empty list of strings. There are no nulls, no nesting, and every chunk has the same keys. It loads into stores that reject nested or null metadata. In 0.3 every value was a scalar; the lists are new in 0.4 (`issuer` and `parties` in 0.4.1), so a store can filter on them.
 - `anchors` is the full list of places the chunk came from. `metadata["anchors_json"]` holds the same list as a string. It is cut to 20,000 bytes if needed, by dropping whole anchors from the end, so it is always valid JSON; a cut chunk carries the rule `chunk.anchors-truncated` in `metadata["rules"]`.
 - `metadata["cite"]` is a citation you can show as it is: `native.pdf, p. 1`, `rates.xlsx, Rates!A1:D12`, `guide.docx, ¶18–¶24`.
 - A table chunk of a file that is not a PDF holds a group of rows that fits `chunk_chars` (1,200 characters by default), with the table's header row repeated above it, so a long CSV or sheet never makes one record too large for Pinecone's 40 KB metadata limit. Only a single row longer than `chunk_chars` is a larger chunk. Only the rows and columns that hold a cell are shown, so a stray value far across a sheet does not widen every chunk. A PDF table is one chunk. Each table also has a `summary` chunk. Its `embedding_text` labels each cell with its header (`Sheet › Column: value`); `text` stays the Markdown grid.
@@ -35,6 +35,8 @@
 | `periods` | List of the normalised periods (`2026/2027`, `2026-04-01/2027-03-31`); `[""]` when none |
 | `references` | List of the normalised references (`section 10(46)`, `notification 1/2026`: lower case, `No.` dropped); `[""]` when none |
 | `terms` | List of the defined terms the chunk uses; `[""]` when none |
+| `issuer` | List of the names of the document's issuing body, the same on every chunk of the document; `[""]` when none |
+| `parties` | List of the names of the document's parties, the same on every chunk of the document; `[""]` when none |
 | `scripts` | The chunk's script (`Latn`, `Deva`). A table, a chunk led by a heading in another script, and a last chunk that a trailing heading in another script joined, may name two: `Deva+Latn` |
 | `part_of` | `2/3` when a unit was split into three pieces and this is the second, else `""` |
 
@@ -42,16 +44,22 @@ A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has 
 
 **Upgrading from 0.3.** The first run on a 0.3 folder changes nearly every chunk (format, keys and cuts), so `changes.json` lists almost all of them and the store needs the whole folder embedded again; the README's [Upgrading from 0.3](../README.md#upgrading-from-03) says what else changes.
 
+**Upgrading from 0.4.0.** The first run on a 0.4.0 folder reads no file again and cuts no chunk again. Every chunk gains the keys `issuer` and `parties` and the format `0.4.1`, so `changes.json` lists every chunk once in `chunks_changed`. Its id, `text` and `embedding_text` are unchanged, so update the payload and embed nothing again ([Payload-only updates](#payload-only-updates)); the README's [Upgrading from 0.4.0](../README.md#upgrading-from-040) says what else changes.
+
 ### Filtering on the lists
 
 An empty list is written `[""]`, not `[]`, because Chroma refuses an empty list and every chunk keeps the same keys. So a filter that asks for a value never matches an empty list, and to keep only the chunks that have a value, leave `[""]` out. For dates, `date_first > 0` does it on every store.
 
-The filters below pick the chunks that mention the date `2026-01-05` (swap the key for `periods`, `references` or `terms`). The Chroma and Qdrant lines were run against the chunks of the generated reference folder (Chroma 1.5.9, Qdrant's in-memory client); the Pinecone and pgvector lines were not run against a live service.
+The filters below pick the chunks that mention the date `2026-01-05` (swap the key for `periods`, `references`, `terms`, `issuer` or `parties`). The Chroma and Qdrant lines were run against the chunks of the generated reference folder (Chroma 1.5.9, Qdrant's in-memory client); the Pinecone and pgvector lines were not run against a live service. The `issuer` and `parties` lines take the same form as the `dates` line of the same store; Chroma's and Qdrant's were run too.
 
-- **Pinecone**: `$in` matches a list when any of its values is in the array. `index.query(vector=v, top_k=5, filter={"dates": {"$in": ["2026-01-05"]}})`. For a range, `{"date_first": {"$gte": 20260101}, "date_last": {"$lte": 20261231}}`. Pinecone takes a list of strings only, which is why the four lists hold strings.
+- **Pinecone**: `$in` matches a list when any of its values is in the array. `index.query(vector=v, top_k=5, filter={"dates": {"$in": ["2026-01-05"]}})`. For a range, `{"date_first": {"$gte": 20260101}, "date_last": {"$lte": 20261231}}`. Pinecone takes a list of strings only, which is why the six lists hold strings.
+  - By issuer: `index.query(vector=v, top_k=5, filter={"issuer": {"$in": ["Acme Ltd"]}})`. By party: `index.query(vector=v, top_k=5, filter={"parties": {"$in": ["Acme Ltd"]}})`.
 - **Chroma**: `$contains` checks a list for one value. `collection.query(query_embeddings=[v], n_results=5, where={"dates": {"$contains": "2026-01-05"}})`. Only chunks that have a date: `where={"dates": {"$not_contains": ""}}`. A range: `where={"$and": [{"date_first": {"$gte": 20260101}}, {"date_last": {"$lte": 20261231}}]}`.
+  - By issuer: `collection.query(query_embeddings=[v], n_results=5, where={"issuer": {"$contains": "Acme Ltd"}})`. By party: `collection.query(query_embeddings=[v], n_results=5, where={"parties": {"$contains": "Acme Ltd"}})`.
 - **Qdrant**: `MatchAny` on an array payload field matches when any of its values is in the list. `client.query_points("chunks", query=v, limit=5, query_filter=models.Filter(must=[models.FieldCondition(key="dates", match=models.MatchAny(any=["2026-01-05"]))]))`. Without the empty ones: `models.Filter(must_not=[models.FieldCondition(key="dates", match=models.MatchAny(any=[""]))])`.
+  - By issuer: `client.query_points("chunks", query=v, limit=5, query_filter=models.Filter(must=[models.FieldCondition(key="issuer", match=models.MatchAny(any=["Acme Ltd"]))]))`. By party: `client.query_points("chunks", query=v, limit=5, query_filter=models.Filter(must=[models.FieldCondition(key="parties", match=models.MatchAny(any=["Acme Ltd"]))]))`.
 - **pgvector**: with `metadata` as a `jsonb` column, `?|` is true when any of the strings is a value of the array. `db.execute("SELECT id, text FROM chunks WHERE metadata->'dates' ?| %s::text[] ORDER BY embedding <=> %s LIMIT 5", (["2026-01-05"], v))`. Without the empty ones: `WHERE NOT (metadata->'dates' ? '')`. An index on the key (`CREATE INDEX ON chunks USING gin ((metadata->'dates'))`) makes it quick.
+  - By issuer: `db.execute("SELECT id, text FROM chunks WHERE metadata->'issuer' ?| %s::text[] ORDER BY embedding <=> %s LIMIT 5", (["Acme Ltd"], v))`. By party: `db.execute("SELECT id, text FROM chunks WHERE metadata->'parties' ?| %s::text[] ORDER BY embedding <=> %s LIMIT 5", (["Acme Ltd"], v))`.
 
 **Chroma releases.** Chroma accepts a list as a metadata value from release 1.5.0 (9 February 2026). Chroma's own changelog announces it in its February 2026 entry, [Metadata arrays](https://www.trychroma.com/changelog/metadata-arrays) (trychroma.com/changelog/metadata-arrays), with `$contains` and `$not_contains` for arrays; that page does not name a release number, so the number comes from running it: `chromadb` 1.4.1, the release before 1.5.0, refuses a chunk's metadata (`Expected metadata value to be a str, int, float, bool, SparseVector, or None, got [...] which is a list`), and 1.5.0 takes it and answers `$contains`. Before 1.5.0, load `chunks.jsonl` into Chroma with each list joined into a string, or upgrade.
 
@@ -71,7 +79,7 @@ A second `ragnaroq index` writes `changes.json`, which says what differs from th
 }
 ```
 
-- **Upsert** `chunks_added` and `chunks_changed`. A changed chunk keeps its id because its path, its file's content and its lines are the same; the file was read again (other settings, another reader version), or only re-chunked (the file is not read again; its chunks are made again from the stored `document.json` because of another `--chunk-chars`, an override in `ragnaroq.toml` or a new chunking rule), and the chunk's text, status, rules or other metadata may differ. A chunk whose lines or cut changed has a new id: its old id is in `chunks_removed` and the new one in `chunks_added`. A file whose content changed gets new ids: its old ones are in `chunks_removed` and its new ones in `chunks_added`.
+- **Upsert** `chunks_added` and `chunks_changed`. A changed chunk keeps its id because its path, its file's content and its lines are the same; the file was read again (other settings, another reader version), or only re-chunked (the file is not read again; its chunks are made again from the stored `document.json` because of another `--chunk-chars`, an override in `ragnaroq.toml` or a new chunking rule), and the chunk's text, status, rules or other metadata may differ. A chunk is also in `chunks_changed`, though its file did not change, when only its `issuer` or `parties` changed: a new file renamed a group, `[names]`, `[confirm]` or `[reject]` was edited, or the names stage was turned on or off. Its `text` and `embedding_text` are then the same, so its embedding can stay ([Payload-only updates](#payload-only-updates)). A chunk whose lines or cut changed has a new id: its old id is in `chunks_removed` and the new one in `chunks_added`. A file whose content changed gets new ids: its old ones are in `chunks_removed` and its new ones in `chunks_added`.
 - **Delete** `chunks_removed`.
 - **On `reset`, drop every chunk whose id is not in `chunks.jsonl`.** `reset` is `true` when there was no usable last run to compare with (the first run, or a manifest that is missing or cannot be read), so `changes.json` cannot list what to delete.
 - Every chunk also carries `file_id`, so a store can delete a file's chunks by filter.
@@ -86,6 +94,7 @@ from pathlib import Path
 
 index = Path(".ragnaroq")
 chunks = [json.loads(line) for line in (index / "chunks.jsonl").read_text().splitlines()]
+chunks = list({chunk["id"]: chunk for chunk in chunks}.values())  # one chunk for each id
 changes = json.loads((index / "changes.json").read_text())
 removed = changes["chunks_removed"]  # ids that are no longer in chunks.jsonl
 vectors = embed([chunk["embedding_text"] for chunk in chunks])
@@ -100,7 +109,8 @@ from qdrant_client.models import Distance, PointStruct, PointIdsList, VectorPara
 client = QdrantClient(":memory:")  # or QdrantClient(url=...)
 if not client.collection_exists("chunks"):
     client.create_collection("chunks", vectors_config=VectorParams(size=len(vectors[0]), distance=Distance.COSINE))
-client.delete("chunks", points_selector=PointIdsList(points=removed))
+if removed:
+    client.delete("chunks", points_selector=PointIdsList(points=removed))
 client.upsert("chunks", [
     PointStruct(id=c["id"], vector=v, payload={"text": c["text"], **c["metadata"]})
     for c, v in zip(chunks, vectors)
@@ -151,7 +161,8 @@ with psycopg.connect("dbname=chunks") as db:
         "CREATE TABLE IF NOT EXISTS chunks (id uuid PRIMARY KEY, text text, embedding vector(%s), metadata jsonb)"
         % len(vectors[0])
     )
-    db.execute("DELETE FROM chunks WHERE id = ANY(%s::uuid[])", (removed,))
+    if removed:
+        db.execute("DELETE FROM chunks WHERE id = ANY(%s::uuid[])", (removed,))
     for c, v in zip(chunks, vectors):
         db.execute(
             "INSERT INTO chunks VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO UPDATE "
@@ -161,3 +172,51 @@ with psycopg.connect("dbname=chunks") as db:
 ```
 
 Weaviate, LanceDB and Milvus take the same fields: use `id` as the object id, `embedding_text` for the vector and `metadata` as properties.
+
+## Payload-only updates
+
+A chunk in `chunks_changed` whose file is not in `changed` was only relabelled: its `issuer` or `parties` changed, and its `text` and `embedding_text` did not. Set its payload and keep its vector. On the upgrade from 0.4.0 that is every chunk; after an edit of `[names]`, `[confirm]` or `[reject]`, or with the names stage turned on or off, it is every chunk those changes list. Embed and upsert the rest of `chunks_added` and `chunks_changed` as above.
+
+```python
+by_id = {chunk["id"]: chunk for chunk in chunks}
+changed_files = set(changes["changed"])
+relabelled = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_id"] not in changed_files]
+```
+
+Qdrant replaces each point's payload:
+
+```python
+from qdrant_client.models import OverwritePayloadOperation, SetPayload
+
+if relabelled:
+    client.batch_update_points("chunks", [
+        OverwritePayloadOperation(overwrite_payload=SetPayload(
+            payload={"text": by_id[i]["text"], **by_id[i]["metadata"]}, points=[i]
+        ))
+        for i in relabelled
+    ])
+```
+
+Chroma updates the metadata and leaves the embedding:
+
+```python
+if relabelled:
+    collection.update(ids=relabelled, metadatas=[by_id[i]["metadata"] for i in relabelled])
+```
+
+Pinecone sets the metadata of one record at a time:
+
+```python
+for i in relabelled:
+    index.update(id=i, set_metadata={"text": by_id[i]["text"], **by_id[i]["metadata"]})
+```
+
+pgvector updates the row:
+
+```python
+with psycopg.connect("dbname=chunks") as db:
+    for i in relabelled:
+        db.execute("UPDATE chunks SET metadata = %s WHERE id = %s", (json.dumps(by_id[i]["metadata"]), i))
+```
+
+The Qdrant and Chroma lines were run on an index upgraded from 0.4.0 (Chroma 1.5.9, Qdrant's in-memory client): the payloads gained the two keys and every vector stayed. The Pinecone and pgvector lines were not run against a live service.

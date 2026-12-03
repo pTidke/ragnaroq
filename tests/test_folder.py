@@ -83,7 +83,7 @@ def test_index_writes_the_folder_layout(demo):
         assert (folder_ / "images").is_dir()
     assert entry.file_id == file_id(entry.path)
     stored = Manifest.model_validate_json((state / "manifest.json").read_text())
-    assert stored == report.manifest and stored.schema_version == "0.4.0"
+    assert stored == report.manifest and stored.schema_version == "0.4.1"
     assert snapshot(demo) == before  # the originals are byte-identical, and nothing else is new
     assert sorted(p.name for p in demo.iterdir() if p.name != STATE) == sorted(before)
 
@@ -1418,7 +1418,7 @@ def test_a_run_writes_the_master_metadata_and_the_plan(tmp_path):
     for name in ("metadata.json", "chunking-plan.json", "chunking-plan.md", "manifest.json"):
         assert (state / name).is_file(), name
     folder_metadata = FolderMetadata.model_validate_json((state / "metadata.json").read_text(encoding="utf8"))
-    assert folder_metadata.schema_version == "0.4.0"
+    assert folder_metadata.schema_version == "0.4.1"
     found = entries(report)
     live = sorted(path for path, entry in found.items() if entry.status in ("ok", "review"))
     assert live == ["essay.md", "manual.md"]
@@ -1542,6 +1542,12 @@ def test_a_bad_ragnaroq_toml_stops_the_run_with_its_line(tmp_path, capsys):
     small(root, **{"ragnaroq.toml": "[chunking\n"})
     with pytest.raises(FolderError, match="line 1"):
         run(root)
+    small(root, **{"ragnaroq.toml": '[names]\n"A" = ["X"]\n"B" = ["X"]\n'})
+    with pytest.raises(FolderError, match=r'^ragnaroq.toml: line 3: "X" is listed under two names'):
+        run(root)
+    small(root, **{"ragnaroq.toml": "[aliases]\nx = 1\n"})
+    with pytest.raises(FolderError, match=r"line 1: unknown table \[aliases\].*\[reject\]$"):
+        run(root)
     (root / "ragnaroq.toml").write_bytes(b"\xff\xfe\x00 not utf-8 \xff")
     with pytest.raises(FolderError, match="ragnaroq.toml"):
         run(root)
@@ -1572,6 +1578,36 @@ def test_a_ragnaroq_toml_with_a_byte_order_mark_is_read(tmp_path):
     manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
     strategies = {entry["path"]: entry["strategy"] for entry in manifest["files"]}
     assert {strategies[path] for path in strategies if path.endswith(".md")} == {"single"}
+
+
+def test_load_overrides_gives_settings_with_the_text_and_empty_settings_without_a_file(tmp_path):
+    from ragnaroq.semantic.overrides import RoleValues, Settings
+
+    root = tmp_path / "root"
+    root.mkdir()
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        assert folder._load_overrides(fd, Config()) == Settings()
+        text = '[chunking]\n"a.md" = "single"\n[confirm]\n"a.md" = { issuer = ["X"] }\n'
+        (root / "ragnaroq.toml").write_text(text)
+        got = folder._load_overrides(fd, Config())
+    finally:
+        os.close(fd)
+    assert got.text == text and got.line_of("confirm", "a.md") == 4
+    assert got.confirm == {"a.md": RoleValues(issuer=("X",))}
+    assert [o.pattern for o in got.chunking] == ["a.md"]
+
+
+def test_the_name_tables_change_neither_the_chunking_key_nor_the_files(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **GENERATED_SUBSET)
+    plain = entries(run(root))
+    small(root, **{"ragnaroq.toml": '[names]\n"A" = ["B"]\n[confirm]\n"x.md" = { issuer = ["A"] }\n'})
+    again = entries(run(root))
+    for path, entry in plain.items():
+        assert (again[path].chunking, again[path].sha256) == (entry.chunking, entry.sha256), path
+    assert folder._chunking_key(Config(), None) == plain[next(iter(plain))].chunking
 
 
 def test_the_chunking_key_holds_chunk_chars_the_override_and_the_version(monkeypatch):
@@ -1708,7 +1744,7 @@ def test_a_0_3_index_keeps_its_pdf_readings(tmp_path, monkeypatch):
     monkeypatch.setattr(folder, "convert", real_convert)
     assert calls.paths == ["memo.docx"]  # the docx is read again, once; the PDFs are not
     found = entries(report)
-    assert report.manifest.schema_version == "0.4.0"
+    assert report.manifest.schema_version == "0.4.1"
     settings = folder._settings(Config(), [], None)
     assert found["circular.pdf"].settings == folder._hash(settings, "pdf")
     assert found["memo.docx"].settings == folder._hash(settings, "docx")
@@ -1744,7 +1780,7 @@ def test_a_carried_0_3_pdf_gains_heading_levels_from_its_font_sizes(tmp_path):
     report = run(root)
     entry = entries(report)["circular.pdf"]
     after = json.loads((file_folder(root, entry) / "document.json").read_text(encoding="utf8"))
-    assert after["schema_version"] == "0.4.0"
+    assert after["schema_version"] == "0.4.1"
     heads = [
         (ln["font_size"], ln["level"]) for p in after["pages"] for ln in p["lines"] if ln["role"] == "heading"
     ]
@@ -1987,7 +2023,7 @@ def test_folder_metadata_makes_links_glossary_and_catalogue_from_lookups():
     ]
     assert [d.path for d in result.documents] == ["a/one.md", "b/two.md", "c/two.md"]
     assert [f.text for f in result.documents[0].files] == ["two.md"]
-    assert result.catalogue == catalogue and result.schema_version == "0.4.0"
+    assert result.catalogue == catalogue and result.schema_version == "0.4.1"
     dumped = json.loads(result.model_dump_json(by_alias=True))
     assert "from" in dumped["links"][0] and "from_" not in dumped["links"][0]
 
@@ -2078,7 +2114,16 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
     assert files_of(demo, run(demo)) == first  # and back
     data = json.loads(first["metadata.json"])
     assert [d["path"] for d in data["documents"]] == sorted(d["path"] for d in data["documents"])
-    assert set(data) == {"schema_version", "catalogue", "documents", "links", "glossary"}
+    assert set(data) == {
+        "schema_version",
+        "catalogue",
+        "documents",
+        "links",
+        "glossary",
+        "names",
+        "proposals",
+    }
+    assert data["names"] == [] and data["proposals"] == []  # nothing produces names yet
 
 
 # ---------------------------------------------------------------- fix round 1 (task 16)

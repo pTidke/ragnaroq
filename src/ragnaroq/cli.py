@@ -3,21 +3,23 @@
 Exit codes: 0 everything accepted by rule; 2 files were written but something needs a
 person; 1 the file (for `index`, any file) could not be processed, or, for `evaluate`, a file
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
+`evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
 """
 
 import argparse
 import json
+import math
 import re
 import sys
 from dataclasses import replace
 from pathlib import Path
 
 from . import __version__, evaluate, folder, isolation, reference
-from .config import Config
+from .config import Config, NamesSettings
 from .isolation import BudgetExceeded
 from .model import Document
 from .ocr import EngineUnavailable, available
-from .pipeline import ConversionError, convert, write
+from .pipeline import ConversionError, convert, name_outputs, write
 from .policy import needs_review
 from .readers import ReaderRefused, ReaderUnavailable, detect
 from .reference import PROFILES
@@ -50,6 +52,28 @@ def _chunk_chars(text: str) -> int:
     value = int(text) if text.isascii() and text.isdigit() else None
     if value is None or not low <= value <= high:
         raise argparse.ArgumentTypeError(f"must be a whole number from {low} to {high}")
+    return value
+
+
+def _seconds(text: str) -> float:
+    """`--semantic-seconds`: a finite number of seconds greater than 0 (what NamesSettings accepts)."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("must be a number of seconds greater than 0")
+    return value
+
+
+def _budget(text: str) -> float:
+    """`--semantic-budget`: a finite number of seconds, 0 or more (0 spends the budget at once)."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("must be a number of seconds, 0 or more")
     return value
 
 
@@ -123,6 +147,12 @@ def main(argv: list[str] | None = None) -> int:
         metavar="QUESTIONS",
         help="A JSON Lines file of questions: compare 0.3's chunker with the current one instead",
     )
+    check.add_argument(
+        "--names",
+        metavar="LABELS",
+        help="A JSON Lines file of hand-written labels (a path with issuer and parties as entities with "
+        "ids): score the issuer and parties on the chunks with the names model, instead",
+    )
     check.add_argument("--lang", default="eng")
     check.add_argument("--dpi", type=int, default=200)
     check.add_argument("--exclude-script", action="append", default=[])
@@ -153,6 +183,31 @@ def main(argv: list[str] | None = None) -> int:
         )
         command.add_argument(
             "--third-reader-budget", type=float, help="Seconds the third reader may spend on each document"
+        )
+        command.add_argument(
+            "--semantic",
+            action="store_true",
+            help="Let a small local model name each document's issuer and parties; only names the text "
+            "gives, on accepted lines, reach the chunks",
+        )
+        command.add_argument("--semantic-models", help="Folder with the names model's files")
+        command.add_argument(
+            "--semantic-download",
+            action="store_true",
+            help="Fetch missing model files into --semantic-models, or the Hugging Face cache when that "
+            "is not given",
+        )
+        command.add_argument(
+            "--semantic-seconds",
+            type=_seconds,
+            metavar="SECONDS",
+            help=f"Seconds the names model may spend on one document (default {NamesSettings().seconds:g})",
+        )
+        command.add_argument(
+            "--semantic-budget",
+            type=_budget,
+            metavar="SECONDS",
+            help="Seconds the names model may spend in one run; documents not reached are flagged",
         )
     for command in (run, idx):
         command.add_argument(
@@ -241,6 +296,21 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"error": str(error)}), file=sys.stderr)
             return 1
 
+    namer = None
+    if (args.command in ("convert", "index") and args.semantic) or (
+        args.command == "evaluate" and args.names
+    ):
+        from .semantic.namer import LocalNamer
+
+        namer = LocalNamer(model_dir=args.semantic_models, download=args.semantic_download)
+        try:
+            namer.check()
+        except (EngineUnavailable, OSError) as error:
+            print(json.dumps({"error": str(error)}), file=sys.stderr)
+            return 1
+    elif args.command == "evaluate" and args.semantic and not args.names:
+        print("--semantic has no effect on evaluate.", file=sys.stderr)
+
     describer = None
     if args.command == "index" and args.describe_images:
         from .ocr.describe import SmolVlm
@@ -269,7 +339,9 @@ def main(argv: list[str] | None = None) -> int:
             config = replace(config, policy=replace(config.policy, min_similarity=args.min_similarity))
         if args.same_letters:
             config = replace(config, policy=replace(config.policy, same_letters=True))
-        config = with_budget(config)
+        config = _names_limits(args, with_budget(config))
+        if args.names:
+            return _names(args, config, namer)
         if args.chunking:
             return _chunking(args, config)
         try:
@@ -301,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         too_high = limit is not None and (rates["critical_false_accept_rate"] or 0) > limit
         return 3 if too_high else 1 if failed else 0
     if args.command == "index":
-        return _index(args, with_budget, engines_here, third_reader, describer)
+        return _index(args, with_budget, engines_here, third_reader, describer, namer)
     config = _output_options(
         args,
         Config(
@@ -355,6 +427,14 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    if namer is not None:
+        try:
+            name_outputs(Path(args.out), document, namer, config)
+        except (OSError, ValueError) as error:
+            what = (error.strerror or error) if isinstance(error, OSError) else error
+            print(json.dumps({"error": f"The names could not be written ({what})."}), file=sys.stderr)
+            return 1
+        _failed_names_note(Path(args.out))
     print(json.dumps({"summary": document.summary, "files": {k: str(v) for k, v in files.items()}}))
     return 2 if needs_review(document) else 0
 
@@ -372,7 +452,34 @@ def _output_options(args, config: Config) -> Config:
         config = replace(config, page_memory_mb=args.page_memory_mb)
     if args.file_timeout is not None:
         config = replace(config, file_timeout_seconds=args.file_timeout)
-    return config
+    return _names_limits(args, config)
+
+
+def _names_limits(args, config: Config) -> Config:
+    """`--semantic-seconds` and `--semantic-budget` as the config's names settings (they change neither what
+    is read nor how a file is cut, so no key moves)."""
+    if args.semantic_seconds is None and args.semantic_budget is None:
+        return config
+    settings = NamesSettings(
+        seconds=config.names.seconds if args.semantic_seconds is None else args.semantic_seconds,
+        budget_seconds=config.names.budget_seconds if args.semantic_budget is None else args.semantic_budget,
+    )
+    return replace(config, names=settings)
+
+
+def _failed_names_note(out: Path) -> None:
+    """One line on stderr when the model gave no answer for the document (a timeout, a failure or a spent
+    budget; the flag is in metadata.json). Best effort: it never changes an exit code."""
+    try:
+        flags = json.loads((out / "metadata.json").read_text(encoding="utf8"))["flags"]
+        failed = {f["rule"] for f in flags} & {"names.timeout", "names.failed", "names.budget"}
+        if failed:
+            print(
+                f"The document could not be read by the names model ({', '.join(sorted(failed))}).",
+                file=sys.stderr,
+            )
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
 
 
 def _plain(text: str) -> str:
@@ -380,7 +487,7 @@ def _plain(text: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda found: f"\\x{ord(found.group()):02x}", text)
 
 
-def _index(args, with_budget, engines_here, third_reader, describer=None) -> int:
+def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None) -> int:
     config = Config(
         dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
     )
@@ -396,6 +503,7 @@ def _index(args, with_budget, engines_here, third_reader, describer=None) -> int
             engines=engines,
             third_reader=third_reader,
             describer=describer,
+            namer=namer,
             fresh=args.fresh,
             progress=lambda path, status: print(f"{status:8} {_plain(path)}", file=sys.stderr, flush=True),
         )
@@ -437,6 +545,37 @@ def _summary(report, root) -> None:
             }
         )
     )
+
+
+def _names(args, config, namer) -> int:
+    from . import nameeval
+
+    try:
+        report = nameeval.run_names(Path(args.folder), Path(args.names), config, namer)
+        files = nameeval.write_names(report, Path(args.out))
+    except (folder.FolderError, EngineUnavailable, OSError, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    for name, why in report.unread.items():
+        print(json.dumps({"error": f"{name} was not read: {why}"}), file=sys.stderr)
+    shown = {
+        role: {"right": s.right, "wrong": s.wrong, "labelled": s.labelled, "covered": s.covered}
+        | {"coverage": None if s.coverage is None else round(s.coverage, 3)}
+        | {"proposals_right": s.proposals_right, "proposals_wrong": s.proposals_wrong}
+        for role, s in (("issuer", report.issuer), ("parties", report.parties))
+    }
+    print(
+        json.dumps(
+            {
+                **shown,
+                "unquoted": report.unquoted,
+                "model": report.model,
+                **({"unread": list(report.unread)} if report.unread else {}),
+                "files": {k: str(v) for k, v in files.items()},
+            }
+        )
+    )
+    return 1 if report.wrong or report.unread else 0
 
 
 def _chunking(args, config) -> int:

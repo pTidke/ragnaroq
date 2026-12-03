@@ -1,0 +1,196 @@
+{
+  "schema_version": "0.4.0",
+  "source": {
+    "sha256": "df47ca54ab8a3eb2699ab88f13a7e0e150bd7a3c4b67e8dfc60bf0dd7eccce01",
+    "bytes": 1600,
+    "filename": "circular.pdf",
+    "pages": 1,
+    "format": "pdf"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.4.0",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "pdfplumber": "0.11.11",
+      "pypdf": "6.21.4",
+      "pypdfium2": "5.15.2",
+      "pydantic": "2.14.4",
+      "Pillow": "13.0.0",
+      "python": "3.13.18"
+    }
+  },
+  "created_at": "2026-01-01T00:00:00+00:00",
+  "title": "Circular 12",
+  "pages": [
+    {
+      "number": 1,
+      "width": 612.0,
+      "height": 792.0,
+      "rotation": 0,
+      "kind": "native",
+      "name": null,
+      "lines": [
+        {
+          "id": "p1-l1",
+          "page": 1,
+          "order": 0,
+          "box": {
+            "x0": 72.0,
+            "top": 76.13999999999999,
+            "x1": 175.38000000000002,
+            "bottom": 96.13999999999999
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              76.14,
+              175.38,
+              96.14
+            ]
+          },
+          "value": null,
+          "raw": "Circular 12",
+          "text": "Circular 12",
+          "source": "native",
+          "readings": [],
+          "font_size": 20.0,
+          "bold": true,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "level": 1,
+          "paragraph": 0,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l2",
+          "page": 1,
+          "order": 1,
+          "box": {
+            "x0": 72.0,
+            "top": 112.48400000000004,
+            "x1": 308.1,
+            "bottom": 124.48400000000004
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              112.48,
+              308.1,
+              124.48
+            ]
+          },
+          "value": null,
+          "raw": "Issued by the Central Board of Direct Taxes.",
+          "text": "Issued by the Central Board of Direct Taxes.",
+          "source": "native",
+          "readings": [],
+          "font_size": 12.0,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 1,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l3",
+          "page": 1,
+          "order": 2,
+          "box": {
+            "x0": 72.0,
+            "top": 132.48400000000004,
+            "x1": 316.77600000000007,
+            "bottom": 144.48400000000004
+          },
+          "anchor": {
+            "type": "pdf",
+            "page": 1,
+            "box": [
+              72.0,
+              132.48,
+              316.78,
+              144.48
+            ]
+          },
+          "value": null,
+          "raw": "The deadline for filing is the last day of March.",
+          "text": "The deadline for filing is the last day of March.",
+          "source": "native",
+          "readings": [],
+          "font_size": 12.0,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 2,
+          "table_id": null,
+          "status": "flagged",
+          "flags": [
+            {
+              "rule": "crosscheck.not-run",
+              "severity": "review",
+              "message": "No independent reading was available to confirm it."
+            }
+          ],
+          "resolution": null,
+          "excluded": null
+        }
+      ],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {
+        "native_characters": 104.0,
+        "image_fraction": 0.0,
+        "tables": 0.0
+      }
+    }
+  ],
+  "flags": [],
+  "summary": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 3,
+    "accepted": 0,
+    "flagged": 3,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0
+  }
+}

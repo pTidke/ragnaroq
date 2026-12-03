@@ -1,0 +1,35 @@
+{
+  "path": "notice.md",
+  "file_id": "98f11e02-0027-5de3-9b3a-fc19778b8cf5",
+  "sha256": "ad7d204cb6e810a4f1d184d8b4bee550723adb29217c27d8f936b198797c0d7e",
+  "bytes": 128,
+  "format": "md",
+  "reader": "markdown-it-py 4.3.0",
+  "settings": "fa255e0a749933b39a1a88113d1014b6a49b338f53033faac829db765044590f",
+  "chunking": "180f7ce053021f14d45da54d41ebf1e09d3d2d056d6556ef1ce6f61fa2003f74",
+  "strategy": "single",
+  "status": "ok",
+  "counts": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 4,
+    "accepted": 4,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0,
+    "chunks": 1
+  },
+  "chunk_ids": [
+    "cc1e6e8d-5fed-55fb-b44b-531e2951e3e2"
+  ],
+  "error": "",
+  "skipped": "",
+  "rule": "",
+  "attempts": 0,
+  "limit": 0.0
+}

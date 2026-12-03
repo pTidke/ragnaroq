@@ -1,0 +1,74 @@
+{
+  "schema_version": "0.4.0",
+  "path": "circular.pdf",
+  "format": "pdf",
+  "sha256": "df47ca54ab8a3eb2699ab88f13a7e0e150bd7a3c4b67e8dfc60bf0dd7eccce01",
+  "title": {
+    "value": "",
+    "text": "Circular 12",
+    "line_ids": [
+      "p1-l1"
+    ],
+    "cite": "p. 1",
+    "status": "flagged"
+  },
+  "kind": {
+    "value": "prose",
+    "because": [
+      "qa_pairs = 0",
+      "numbered_paragraphs = 0",
+      "headings = 1"
+    ]
+  },
+  "dates": [],
+  "periods": [],
+  "amounts": [],
+  "references": [],
+  "files": [],
+  "structure": {
+    "headings": 1,
+    "heading_depth": 1,
+    "numbered_paragraphs": 0,
+    "provisos": 0,
+    "explanations": 0,
+    "qa_pairs": 0,
+    "definitions": [],
+    "tables": 0,
+    "table_share": 0.0,
+    "largest_table_chars": 0,
+    "figures": 0,
+    "slides": 0,
+    "records": 0
+  },
+  "length": {
+    "chars": 104,
+    "parts": 1
+  },
+  "scripts": [
+    {
+      "script": "Latn",
+      "share": 1.0,
+      "excluded": false
+    }
+  ],
+  "trust": {
+    "accepted": 0.0,
+    "flagged": 1.0,
+    "blocked": 0.0
+  },
+  "chunking": {
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 104 < 1500"
+    ],
+    "filters": []
+  },
+  "flags": []
+}

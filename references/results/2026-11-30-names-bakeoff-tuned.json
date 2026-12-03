@@ -1,0 +1,969 @@
+{
+  "candidates": {
+    "qwen3-0.6b": {
+      "issuer": {
+        "coverage": 0.21739130434782608,
+        "covered": 5,
+        "labelled": 23,
+        "proposals_right": 0,
+        "proposals_wrong": 5,
+        "right": 5,
+        "wrong": 0
+      },
+      "missed": [
+        {
+          "id": "nvra",
+          "names": [
+            "NVRA"
+          ],
+          "path": "generated/circular-clinics.md",
+          "role": "issuer"
+        },
+        {
+          "id": "calder-vale-education-trust",
+          "names": [
+            "Calder Vale Education Trust",
+            "CVET"
+          ],
+          "path": "generated/circular-schools.html",
+          "role": "issuer"
+        },
+        {
+          "id": "rowan-hill-dental-ltd",
+          "names": [
+            "Rowan Hill Dental Ltd"
+          ],
+          "path": "generated/employment-pryce.docx",
+          "role": "parties"
+        },
+        {
+          "id": "marlow-rivers-authority",
+          "names": [
+            "Marlow Rivers Authority"
+          ],
+          "path": "generated/memo-river.docx",
+          "role": "issuer"
+        },
+        {
+          "id": "brightwater-university",
+          "names": [
+            "Brightwater University"
+          ],
+          "path": "generated/mou-council.docx",
+          "role": "parties"
+        },
+        {
+          "id": "oakfield-district-council",
+          "names": [
+            "Oakfield District Council"
+          ],
+          "path": "generated/mou-council.docx",
+          "role": "parties"
+        },
+        {
+          "id": "tribute-pharmaceuticals-inc",
+          "names": [
+            "Tribute Pharmaceuticals Inc."
+          ],
+          "path": "real/cuad-agency-agreements-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "paperexchange-com-llc",
+          "names": [
+            "PaperExchange.com, LLC",
+            "PaperExchange",
+            "PAPEREXCHANGE.COM, LLC",
+            "PAPEREXCHANGE",
+            "PaperExchange.com"
+          ],
+          "path": "real/cuad-co-branding-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "verticalnet-inc",
+          "names": [
+            "VerticalNet, Inc.",
+            "VerticalNet",
+            "VERTICALNET, INC.",
+            "VERTICALNET"
+          ],
+          "path": "real/cuad-co-branding-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "pelican-delivers-inc",
+          "names": [
+            "Pelican Delivers Inc.",
+            "PELICAN DELIVERS, INC."
+          ],
+          "path": "real/cuad-development-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-brazil-distribuidora-de-technologias-ltda",
+          "names": [
+            "ScanSource Brazil Distribuidora de Technologias, Ltda.",
+            "ScanSource Brazil",
+            "SCANSOURCE BRASIL DISTRIBUIDORA DE TECHNOLOGIAS"
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-de-mexico-s-de-r-l-de-c-v",
+          "names": [
+            "SCANSOURCE DE MEXICO S. DE R.L. DE C.V.",
+            "ScanSource Mexico"
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-inc",
+          "names": [
+            "ScanSource, Inc.",
+            "ScanSource",
+            "SCANSOURCE, INC."
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-latin-america-inc",
+          "names": [
+            "ScanSource Latin America, Inc.",
+            "ScanSource Latin America",
+            "SCANSOURCE LATIN AMERICA, INC."
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "xplore-technologies-corporation-of-america",
+          "names": [
+            "Xplore Technologies Corporation of America",
+            "Xplore",
+            "XPLORE TECHNOLOGIES CORPORATION OF AMERICA"
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "zebra-technologies-do-brasil-comercio-de-produtos-de-informatica-ltda",
+          "names": [
+            "Zebra Technologies do Brasil - Comércio de Produtos de Informåtica Ltda.",
+            "Zebra Brazil",
+            "ZEBRA TECHNOLOGIES DO BRASIL- COMÉRCIO DE"
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "blackwell-science-ltd",
+          "names": [
+            "Blackwell Science Ltd",
+            "Blackwell Science Limited"
+          ],
+          "path": "real/cuad-hosting-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "healthgate-data-corp",
+          "names": [
+            "Healthgate Data Corp",
+            "HealthGate"
+          ],
+          "path": "real/cuad-hosting-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "ncc-escrow-international-limited",
+          "names": [
+            "NCC Escrow International Limited",
+            "NCC ESCROW INTERNATIONAL LIMITED",
+            "NCC ESCROW INTERNATIONAL",
+            "NCC Escrow International",
+            "NCC"
+          ],
+          "path": "real/cuad-hosting-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "garrett-motion-inc",
+          "names": [
+            "GARRETT MOTION INC.",
+            "Garrett Motion Inc."
+          ],
+          "path": "real/cuad-ip-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "honeywell-international-inc",
+          "names": [
+            "HONEYWELL INTERNATIONAL INC.",
+            "Honeywell",
+            "Honeywell International Inc.",
+            "HONEYWELL"
+          ],
+          "path": "real/cuad-ip-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "bank-of-america-na",
+          "names": [
+            "Bank of America, N.A.",
+            "Bank of America"
+          ],
+          "path": "real/cuad-maintenance-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "espacio-information-technology-sa",
+          "names": [
+            "ESPACIO INFORMATION TECHNOLOGY, SA.",
+            "ESPACIO INFORMATION TECHNOLOGY, S.A.",
+            "EIT"
+          ],
+          "path": "real/cuad-outsourcing-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "silicon-smelters-pty-ltd",
+          "names": [
+            "SILICON SMELTERS « Pty » Ltd",
+            "SILICON SMELTERS",
+            "Silicon Smelters"
+          ],
+          "path": "real/cuad-outsourcing-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "inde-living-holdings-inc",
+          "names": [
+            "Inde Living Holdings, Inc.",
+            "Inde Living Holdings, Inc",
+            "IndeLiving Holdings, Inc."
+          ],
+          "path": "real/cuad-reseller-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "shenzhen-lohas-supply-chain-management-co-ltd",
+          "names": [
+            "Shenzhen LOHAS Supply Chain Management Co., Ltd."
+          ],
+          "path": "real/cuad-supply-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "commodity-futures-trading-commission",
+          "names": [
+            "Commodity Futures Trading Commission",
+            "CFTC",
+            "COMMODITY FUTURES TRADING COMMISSION"
+          ],
+          "path": "real/fr-2026-22890.html",
+          "role": "issuer"
+        },
+        {
+          "id": "tennessee-valley-authority",
+          "names": [
+            "TENNESSEE VALLEY AUTHORITY",
+            "TVA"
+          ],
+          "path": "real/fr-2026-22900.html",
+          "role": "issuer"
+        },
+        {
+          "id": "committee-for-purchase-from-people-who-are-blind-or-severely-disabled",
+          "names": [
+            "COMMITTEE FOR PURCHASE FROM PEOPLE WHO ARE BLIND OR SEVERELY DISABLED",
+            "Committee for Purchase From People Who Are Blind or Severely Disabled"
+          ],
+          "path": "real/fr-2026-22972.html",
+          "role": "issuer"
+        },
+        {
+          "id": "securities-and-exchange-commission",
+          "names": [
+            "Securities and Exchange Commission",
+            "SECURITIES AND EXCHANGE COMMISSION"
+          ],
+          "path": "real/fr-2026-23088.html",
+          "role": "issuer"
+        },
+        {
+          "id": "commodity-futures-trading-commission",
+          "names": [
+            "Commodity Futures Trading Commission",
+            "COMMODITY FUTURES TRADING COMMISSION",
+            "CFTC"
+          ],
+          "path": "real/fr-2026-23203.html",
+          "role": "issuer"
+        },
+        {
+          "id": "securities-and-exchange-commission",
+          "names": [
+            "SECURITIES AND EXCHANGE COMMISSION",
+            "Securities and Exchange Commission",
+            "SEC"
+          ],
+          "path": "real/fr-2026-23325.html",
+          "role": "issuer"
+        },
+        {
+          "id": "institute-of-museum-and-library-services",
+          "names": [
+            "Institute of Museum and Library Services",
+            "IMLS"
+          ],
+          "path": "real/fr-2026-24115.html",
+          "role": "issuer"
+        },
+        {
+          "id": "institute-of-museum-and-library-services",
+          "names": [
+            "Institute of Museum and Library Services",
+            "IMLS"
+          ],
+          "path": "real/fr-2026-24163.html",
+          "role": "issuer"
+        },
+        {
+          "id": "department-of-the-treasury",
+          "names": [
+            "Department of the Treasury",
+            "Treasury Department"
+          ],
+          "path": "real/irs-a-25-02.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-a-25-02.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-n-26-01.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-rp-25-08.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-rp-25-09.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service"
+          ],
+          "path": "real/irs-rp-26-09.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "IRS"
+          ],
+          "path": "real/irs-rp-26-10.pdf",
+          "role": "issuer"
+        }
+      ],
+      "model": "namer Qwen/Qwen3-0.6B@c1899de289a0 float32 torch=2.15.0+cu132 transformers=5.24.1 recipe=names-1",
+      "parties": {
+        "coverage": 0.4888888888888889,
+        "covered": 22,
+        "labelled": 45,
+        "proposals_right": 4,
+        "proposals_wrong": 0,
+        "right": 22,
+        "wrong": 1
+      },
+      "peak_rss_kib": 5219384,
+      "reads": {
+        "asked": 47,
+        "failures": 0,
+        "timeouts": 0
+      },
+      "seconds": [
+        3.924945213002502,
+        4.331985869001073,
+        4.457531582003867,
+        4.040155851995223,
+        3.4491052640005364,
+        3.4170237989965244,
+        4.766085889998067,
+        3.310596830000577,
+        4.121405172001687,
+        4.675295259999984,
+        4.053555546001007,
+        3.1366400009937934,
+        3.530344156002684,
+        4.443997594004031,
+        3.3318096279981546,
+        3.576606710004853,
+        4.219048037004541,
+        5.201259761000983,
+        4.920935132999148,
+        3.4681538790027844,
+        6.2311425279986,
+        5.831188634001592,
+        6.6503054830027395,
+        6.1218354949960485,
+        4.544191652996233,
+        6.726014088002557,
+        5.937330236003618,
+        5.160896378998586,
+        4.627187519006839,
+        7.962403672005166,
+        8.054438967999886,
+        6.198939308997069,
+        6.318496594998578,
+        2.8358144300000276,
+        4.416217597005016,
+        7.226623178001319,
+        3.136390076993848,
+        3.2300379750013235,
+        3.275217773996701,
+        4.5691178560009575,
+        4.2352724649972515,
+        5.059632597003656,
+        4.206240171995887,
+        5.2415434759968775,
+        6.275680010003271,
+        4.664890193998872,
+        6.523186498998257
+      ],
+      "seconds_summary": {
+        "maximum": 8.054438967999886,
+        "median": 4.544191652996233,
+        "p95": 7.226623178001319
+      },
+      "trust_native": true,
+      "unquoted": 17,
+      "unread": {},
+      "wall_seconds": 261.0466833800019,
+      "wrong": [
+        {
+          "ids": [],
+          "path": "real/cuad-development-11.pdf",
+          "reason": "the name is under no label id",
+          "role": "parties",
+          "value": "OBA Seattle Software Developers"
+        }
+      ]
+    },
+    "qwen3-1.7b": {
+      "issuer": {
+        "coverage": 0.30434782608695654,
+        "covered": 7,
+        "labelled": 23,
+        "proposals_right": 1,
+        "proposals_wrong": 26,
+        "right": 7,
+        "wrong": 3
+      },
+      "missed": [
+        {
+          "id": "calder-vale-education-trust",
+          "names": [
+            "Calder Vale Education Trust",
+            "CVET"
+          ],
+          "path": "generated/circular-schools.html",
+          "role": "issuer"
+        },
+        {
+          "id": "rowan-hill-dental-ltd",
+          "names": [
+            "Rowan Hill Dental Ltd"
+          ],
+          "path": "generated/employment-pryce.docx",
+          "role": "parties"
+        },
+        {
+          "id": "tribute-pharmaceuticals-inc",
+          "names": [
+            "Tribute Pharmaceuticals Inc."
+          ],
+          "path": "real/cuad-agency-agreements-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "pelican-delivers-inc",
+          "names": [
+            "Pelican Delivers Inc.",
+            "PELICAN DELIVERS, INC."
+          ],
+          "path": "real/cuad-development-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-brazil-distribuidora-de-technologias-ltda",
+          "names": [
+            "ScanSource Brazil Distribuidora de Technologias, Ltda.",
+            "ScanSource Brazil",
+            "SCANSOURCE BRASIL DISTRIBUIDORA DE TECHNOLOGIAS"
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-de-mexico-s-de-r-l-de-c-v",
+          "names": [
+            "SCANSOURCE DE MEXICO S. DE R.L. DE C.V.",
+            "ScanSource Mexico"
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-inc",
+          "names": [
+            "ScanSource, Inc.",
+            "ScanSource",
+            "SCANSOURCE, INC."
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "scansource-latin-america-inc",
+          "names": [
+            "ScanSource Latin America, Inc.",
+            "ScanSource Latin America",
+            "SCANSOURCE LATIN AMERICA, INC."
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "zebra-technologies-do-brasil-comercio-de-produtos-de-informatica-ltda",
+          "names": [
+            "Zebra Technologies do Brasil - Comércio de Produtos de Informåtica Ltda.",
+            "Zebra Brazil",
+            "ZEBRA TECHNOLOGIES DO BRASIL- COMÉRCIO DE"
+          ],
+          "path": "real/cuad-distributor-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "blackwell-science-ltd",
+          "names": [
+            "Blackwell Science Ltd",
+            "Blackwell Science Limited"
+          ],
+          "path": "real/cuad-hosting-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "healthgate-data-corp",
+          "names": [
+            "Healthgate Data Corp",
+            "HealthGate"
+          ],
+          "path": "real/cuad-hosting-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "bank-of-america-na",
+          "names": [
+            "Bank of America, N.A.",
+            "Bank of America"
+          ],
+          "path": "real/cuad-maintenance-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "espacio-information-technology-sa",
+          "names": [
+            "ESPACIO INFORMATION TECHNOLOGY, SA.",
+            "ESPACIO INFORMATION TECHNOLOGY, S.A.",
+            "EIT"
+          ],
+          "path": "real/cuad-outsourcing-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "silicon-smelters-pty-ltd",
+          "names": [
+            "SILICON SMELTERS « Pty » Ltd",
+            "SILICON SMELTERS",
+            "Silicon Smelters"
+          ],
+          "path": "real/cuad-outsourcing-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "inde-living-holdings-inc",
+          "names": [
+            "Inde Living Holdings, Inc.",
+            "Inde Living Holdings, Inc",
+            "IndeLiving Holdings, Inc."
+          ],
+          "path": "real/cuad-reseller-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "shenzhen-lohas-supply-chain-management-co-ltd",
+          "names": [
+            "Shenzhen LOHAS Supply Chain Management Co., Ltd."
+          ],
+          "path": "real/cuad-supply-11.pdf",
+          "role": "parties"
+        },
+        {
+          "id": "commodity-futures-trading-commission",
+          "names": [
+            "Commodity Futures Trading Commission",
+            "CFTC",
+            "COMMODITY FUTURES TRADING COMMISSION"
+          ],
+          "path": "real/fr-2026-22890.html",
+          "role": "issuer"
+        },
+        {
+          "id": "tennessee-valley-authority",
+          "names": [
+            "TENNESSEE VALLEY AUTHORITY",
+            "TVA"
+          ],
+          "path": "real/fr-2026-22900.html",
+          "role": "issuer"
+        },
+        {
+          "id": "committee-for-purchase-from-people-who-are-blind-or-severely-disabled",
+          "names": [
+            "COMMITTEE FOR PURCHASE FROM PEOPLE WHO ARE BLIND OR SEVERELY DISABLED",
+            "Committee for Purchase From People Who Are Blind or Severely Disabled"
+          ],
+          "path": "real/fr-2026-22972.html",
+          "role": "issuer"
+        },
+        {
+          "id": "securities-and-exchange-commission",
+          "names": [
+            "Securities and Exchange Commission",
+            "SECURITIES AND EXCHANGE COMMISSION"
+          ],
+          "path": "real/fr-2026-23088.html",
+          "role": "issuer"
+        },
+        {
+          "id": "commodity-futures-trading-commission",
+          "names": [
+            "Commodity Futures Trading Commission",
+            "COMMODITY FUTURES TRADING COMMISSION",
+            "CFTC"
+          ],
+          "path": "real/fr-2026-23203.html",
+          "role": "issuer"
+        },
+        {
+          "id": "securities-and-exchange-commission",
+          "names": [
+            "SECURITIES AND EXCHANGE COMMISSION",
+            "Securities and Exchange Commission",
+            "SEC"
+          ],
+          "path": "real/fr-2026-23325.html",
+          "role": "issuer"
+        },
+        {
+          "id": "institute-of-museum-and-library-services",
+          "names": [
+            "Institute of Museum and Library Services",
+            "IMLS"
+          ],
+          "path": "real/fr-2026-24115.html",
+          "role": "issuer"
+        },
+        {
+          "id": "institute-of-museum-and-library-services",
+          "names": [
+            "Institute of Museum and Library Services",
+            "IMLS"
+          ],
+          "path": "real/fr-2026-24163.html",
+          "role": "issuer"
+        },
+        {
+          "id": "department-of-the-treasury",
+          "names": [
+            "Department of the Treasury",
+            "Treasury Department"
+          ],
+          "path": "real/irs-a-25-02.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-a-25-02.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-n-26-01.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-rp-25-08.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service",
+            "IRS"
+          ],
+          "path": "real/irs-rp-25-09.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "Internal Revenue Service"
+          ],
+          "path": "real/irs-rp-26-09.pdf",
+          "role": "issuer"
+        },
+        {
+          "id": "internal-revenue-service",
+          "names": [
+            "IRS"
+          ],
+          "path": "real/irs-rp-26-10.pdf",
+          "role": "issuer"
+        }
+      ],
+      "model": "namer Qwen/Qwen3-1.7B@70d244cc86cc bfloat16 torch=2.15.0+cu132 transformers=5.24.1 recipe=names-1",
+      "parties": {
+        "coverage": 0.6666666666666666,
+        "covered": 30,
+        "labelled": 45,
+        "proposals_right": 4,
+        "proposals_wrong": 5,
+        "right": 30,
+        "wrong": 3
+      },
+      "peak_rss_kib": 4775656,
+      "reads": {
+        "asked": 47,
+        "failures": 0,
+        "timeouts": 0
+      },
+      "seconds": [
+        4.180059749996872,
+        3.996463750998373,
+        4.848447607000708,
+        4.679972086996713,
+        3.159742363000987,
+        3.2105562970027677,
+        3.981020898994757,
+        5.19681786900037,
+        5.663505165997776,
+        5.083254247001605,
+        6.501719132000289,
+        4.651670489998651,
+        5.353897948996746,
+        6.0911653179937275,
+        3.521385280000686,
+        4.117490343996906,
+        5.337076682997576,
+        5.011613073002081,
+        6.377095770003507,
+        3.2002579559994047,
+        5.697301095002331,
+        6.714048435998848,
+        6.556803203005984,
+        16.266577005997533,
+        5.86791343799996,
+        9.818529539996234,
+        7.438516752001306,
+        4.949187701000483,
+        6.674269051996816,
+        8.37655917200027,
+        8.718571901998075,
+        6.749342857998272,
+        4.253201381005056,
+        3.128349867001816,
+        4.804494443000294,
+        5.570439486000396,
+        3.427587763995689,
+        5.203911971999332,
+        6.754295514998375,
+        4.851383609006007,
+        4.941690287996607,
+        5.402269008001895,
+        5.781170777998341,
+        4.78376764299901,
+        4.76252202699834,
+        6.229867402005766,
+        10.901236552999762
+      ],
+      "seconds_summary": {
+        "maximum": 16.266577005997533,
+        "median": 5.203911971999332,
+        "p95": 9.818529539996234
+      },
+      "trust_native": true,
+      "unquoted": 4,
+      "unread": {},
+      "wall_seconds": 308.4065860589981,
+      "wrong": [
+        {
+          "ids": [],
+          "path": "real/cuad-development-11.pdf",
+          "reason": "the name is under no label id",
+          "role": "parties",
+          "value": "OBA Seattle Software Developers"
+        },
+        {
+          "ids": [],
+          "path": "real/cuad-distributor-11.pdf",
+          "reason": "the name is under no label id",
+          "role": "parties",
+          "value": "PRODUTOS DESCANSOURCE LATIN AMERICA, INC."
+        },
+        {
+          "ids": [
+            "blackwell-science-ltd"
+          ],
+          "path": "real/cuad-hosting-11.pdf",
+          "reason": "the document has no entity in this role in the labels",
+          "role": "issuer",
+          "value": "Blackwell Science Ltd"
+        },
+        {
+          "ids": [
+            "espacio-information-technology-sa"
+          ],
+          "path": "real/cuad-outsourcing-11.pdf",
+          "reason": "the document has no entity in this role in the labels",
+          "role": "issuer",
+          "value": "EIT"
+        },
+        {
+          "ids": [],
+          "path": "real/cuad-outsourcing-11.pdf",
+          "reason": "the name is under no label id",
+          "role": "parties",
+          "value": "SLICON SMELTERS PTY LTD ESPACIO INFORMATION TECHNOLOGY, S.A."
+        },
+        {
+          "ids": [],
+          "path": "real/irs-a-24-05.pdf",
+          "reason": "the name is under no label id",
+          "role": "issuer",
+          "value": "The Government of the United States"
+        }
+      ]
+    }
+  },
+  "command": "python references/names/bakeoff.py --models DIR --pins qwen3-1.7b,qwen3-0.6b",
+  "commit": "c3915fe906b8a8a7b7d5f7901427bc06b70a1ddb with changes not committed",
+  "date": "2026-11-30",
+  "files": [
+    "generated/circular-clinics.md",
+    "generated/circular-schools.html",
+    "generated/consultancy-rao.pdf",
+    "generated/employment-pryce.docx",
+    "generated/guidance-filing.md",
+    "generated/leaflet-recycling.pdf",
+    "generated/letter-credit.pdf",
+    "generated/letter-supplier.docx",
+    "generated/licence-brandt.md",
+    "generated/licence-oyelaran.html",
+    "generated/maintenance-agreement.html",
+    "generated/memo-river.docx",
+    "generated/mou-council.docx",
+    "generated/mou-port.md",
+    "generated/notice-opening-hours.md",
+    "generated/notice-roadworks.pdf",
+    "generated/notice-water.docx",
+    "generated/services-agreement.docx",
+    "generated/supply-agreement.pdf",
+    "generated/template-letter.docx",
+    "real/cuad-agency-agreements-11.pdf",
+    "real/cuad-co-branding-11.pdf",
+    "real/cuad-development-11.pdf",
+    "real/cuad-distributor-11.pdf",
+    "real/cuad-hosting-11.pdf",
+    "real/cuad-ip-11.pdf",
+    "real/cuad-license-agreements-11.pdf",
+    "real/cuad-maintenance-11.pdf",
+    "real/cuad-outsourcing-11.pdf",
+    "real/cuad-reseller-11.pdf",
+    "real/cuad-sponsorship-11.pdf",
+    "real/cuad-supply-11.pdf",
+    "real/fr-2026-22890.html",
+    "real/fr-2026-22900.html",
+    "real/fr-2026-22972.html",
+    "real/fr-2026-23088.html",
+    "real/fr-2026-23203.html",
+    "real/fr-2026-23325.html",
+    "real/fr-2026-24115.html",
+    "real/fr-2026-24163.html",
+    "real/irs-a-24-05.pdf",
+    "real/irs-a-25-02.pdf",
+    "real/irs-n-26-01.pdf",
+    "real/irs-rp-25-06.pdf",
+    "real/irs-rp-25-08.pdf",
+    "real/irs-rp-25-09.pdf",
+    "real/irs-rp-26-09.pdf",
+    "real/irs-rp-26-10.pdf"
+  ],
+  "label_lines": 48,
+  "limit": null,
+  "machine": {
+    "cpus": 4,
+    "os": "Linux 6.18.44-fc-v880 x86_64",
+    "python": "3.13.18",
+    "ram_bytes": 16868675584
+  },
+  "not_asked": [],
+  "not_run": [
+    "Gemma 4 E2B and Qwen3-4B, the larger models the design named, fit within the floor only when quantised. Loading either with torch alone needs 8 to 10 GB before any quantisation, more than the floor of 6 GiB of peak resident memory, and the one CPU route that avoids that, llama.cpp, has no wheel for this platform (plan deviation 10).",
+    "SmolLM3-3B was dropped before the bake-off: its chat template writes today's date into the prompt, so the same document would be asked a different question each day and its names would not be repeatable. The names model refuses a chat template that reads the date."
+  ],
+  "seconds_limit": 600.0,
+  "set_files": 48,
+  "trust_native": true
+}

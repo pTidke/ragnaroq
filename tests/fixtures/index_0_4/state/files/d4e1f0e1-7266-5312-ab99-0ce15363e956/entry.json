@@ -1,0 +1,35 @@
+{
+  "path": "contract.docx",
+  "file_id": "d4e1f0e1-7266-5312-ab99-0ce15363e956",
+  "sha256": "dac03b1bd734298ed99458ef1f84550606caa70bdc525f2dfe4198816fdd4b34",
+  "bytes": 36690,
+  "format": "docx",
+  "reader": "python-docx 1.2.0",
+  "settings": "8ca164aad692d0b8022e0da600666361a0bcacffb0d2b764e5e936e7d8ffea78",
+  "chunking": "180f7ce053021f14d45da54d41ebf1e09d3d2d056d6556ef1ce6f61fa2003f74",
+  "strategy": "single",
+  "status": "ok",
+  "counts": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 3,
+    "accepted": 3,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0,
+    "chunks": 1
+  },
+  "chunk_ids": [
+    "7683d263-f3dd-5136-a962-d93752ea3bae"
+  ],
+  "error": "",
+  "skipped": "",
+  "rule": "",
+  "attempts": 0,
+  "limit": 0.0
+}
