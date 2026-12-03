@@ -24,15 +24,8 @@ VERSION = "0.4.1"
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
-DOCS = {
-    name: (ROOT / "docs" / name).read_text(encoding="utf8")
-    for name in (
-        "chunking.md",
-        "vector-databases.md",
-        "roadmap.md",
-        "evaluating.md",
-    )
-}
+# Every user doc, keyed by file name, so the guards on application names, rulings and links cover them all.
+DOCS = {path.name: path.read_text(encoding="utf8") for path in sorted((ROOT / "docs").glob("*.md"))}
 RESULTS = ROOT / "references" / "results"
 GENERATED = (RESULTS / "2026-11-27-chunking-generated.md").read_text(encoding="utf8")
 PUBLIC = (RESULTS / "2026-11-27-chunking-public.md").read_text(encoding="utf8")
