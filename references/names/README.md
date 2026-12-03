@@ -47,6 +47,12 @@ The cause, found by reading the pinned model's replies on a private copy of set 
 
 The next step (the owner's decision, plan Task 16 Step 3): fix these causes on a larger development set of real documents from outside every reference set, freeze again, and score set B once. Round 6, under Tuning below, is that fix.
 
+### Set B: scored once, the gate passes
+
+Set B was scored once, at the rules frozen after round 6 and its one guard (commit 4f6ffe6), with the pinned Qwen3-1.7B (`references/results/2026-12-03-names-heldout-b.md`). Issuer: 0 of 27 covered, no wrong value. Parties: 23 of 40 covered (57.5%), no wrong value. So the gate passes. Nothing read set B before this score: no rule, cue or prompt was tuned on it, and its labels are as committed in Task 1.
+
+Under the same rules, the private copy of set A, re-backed from the model's kept replies without asking it again, gives parties 22 of 40 (55%) with no wrong value and issuer 0 of 26. Set A is no longer an independent estimate, since its diagnosis shaped round 6; this run only checks that the fix holds on the documents that showed the causes.
+
 ## Tuning set
 
 `tuning/` is the set the names stage is tuned on: cues, the prompt, the examples and the model are chosen against it and, from round 6, against the fitting half of a development set of real documents (Round 6 below), and against nothing else. It is disjoint from `heldout-a/` and `heldout-b/` (a test compares SHA-256 and source ids), and `tuning.labels.jsonl` labels it in the format of the Labels section above, with paths relative to `tuning/` (`generated/notice-water.docx`, `real/fr-2026-22890.html`).
@@ -1008,6 +1014,18 @@ The guard only removes backing. On the kept replies both sets score exactly as b
 Each of these three shapes stands in one contract of the two sets. Of the 62 role definitions that the name scan takes right after "of" in their contracts, 2 are those two parties, and 3 more name a labelled party that the frozen rules did not back by that definition either. The other 57 name laws, places, bodies, terms and related companies ("State of Delaware", "Code of Federal Regulations", "American Arbitration Association", 'a wholly-owned subsidiary of Nuveen Investments, Inc.'). Elsewhere the guard loses a party defined right after "of" in more shapes (Known limits). The checking half is no longer an untouched estimate, since its one wrong value shaped this guard.
 
 Its tests in `tests/test_names.py` fail on the frozen rules in 50 cases: 37 pin what it refuses, and 13 pin parties it loses, as known limits. Each part of the guard, changed by one line, fails a test, except applying it to descriptor definitions: their entry edge already refuses a name after "of", so no text tells the two apart. Comparing "of" or the article without its punctuation also fails a test. No constant changed, so the rules digest and `NAMES_VERSION` stay.
+
+#### The checking half and set B
+
+The checking half was scored by a run that changes no rule, at the frozen rules and again after the guard, from the kept replies (no document's model input changed, so the model was not asked again):
+
+| | Issuer (right / wrong / labelled) | Parties (right / wrong / labelled) |
+| --- | --- | --- |
+| Checking half, frozen rules | 0 / 0 / 417 | 68 / 1 / 129 (52.7%) |
+| Checking half, after the guard | 0 / 0 / 417 | 68 / 0 / 129 (52.7%) |
+| Whole development set, after the guard | 1 / 0 / 1172 | 206 / 0 / 475 (43.4%) |
+
+The guard removed the one wrong party and changed nothing else there: no entity was gained or lost, and the missed names are the same. The fitting half and the tuning set score as before the guard. Held-out set B was then scored once at these rules and passed the gate (see "Set B" above).
 
 ### Known limits
 

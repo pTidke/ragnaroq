@@ -358,7 +358,7 @@ Because grouping is folder-wide, a new file can change a group's name. At the en
 - coverage of at least half the labelled parties.
 - Issuer coverage is reported, with no floor. The owner set this on 2026-11-30, after the tuning set showed that most issuers are named only where these rules do not look: the Federal Register's AGENCY field, or the subject of a sentence such as "the IRS published". Even a perfect reply could reach about a third of the tuning set's issuers.
 
-**If set A fails the gate,** 0.4.1 is held. The cause is fixed on the tuning set only. Set A did fail, and the owner then widened this: the cause is fixed on the tuning set and on the fitting half of a development set of real documents from outside every reference set. Its checking half is scored once after the freeze (`references/names/README.md`, "Round 6"). The code is frozen again and scored once on set B, and the release ships only if set B passes. Set A's result and the change are recorded either way. If set B also fails, the owner decides.
+**If set A fails the gate,** 0.4.1 is held. The cause is fixed on the tuning set only. Set A did fail, and the owner then widened this: the cause is fixed on the tuning set and on the fitting half of a development set of real documents from outside every reference set. Its checking half is scored once after the freeze (`references/names/README.md`, "Round 6"). The code is frozen again and scored once on set B, and the release ships only if set B passes. Set A's result and the change are recorded either way. If set B also fails, the owner decides. Set B, scored once at the rules frozen after round 6, passed: no wrong value, parties 23 of 40 covered, issuer 0 of 27 (`references/results/2026-12-03-names-heldout-b.md`).
 
 ### 10. Release
 
