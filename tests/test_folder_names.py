@@ -339,7 +339,7 @@ def test_a_file_with_a_bracket_in_its_name_is_confirmed_by_the_line_its_proposal
 def test_a_key_that_looks_like_a_pattern_and_matches_no_file_says_a_key_is_an_exact_path(root):
     (root / "ragnaroq.toml").write_text(
         '[confirm]\n"*.md" = { issuer = ["Acme Ltd"] }\n"gone.md" = { parties = ["Acme Ltd"] }\n\n'
-        '[reject]\n"contract?.md" = { parties = ["Beta Corp"] }\n"notes/[a-z].md" = { parties = ["X"] }\n',
+        '[reject]\n"contr?ct.md" = { parties = ["Beta Corp"] }\n"notes/[a-z].md" = { parties = ["X"] }\n',
         encoding="utf8",
     )
     report = run(root, namer=FakeNamer(EVERY))
@@ -347,13 +347,14 @@ def test_a_key_that_looks_like_a_pattern_and_matches_no_file_says_a_key_is_an_ex
     assert report.notes == [
         f"ragnaroq.toml line 2: *.md is not a file of the folder that was read; its [confirm] is not applied{hint}.",
         "ragnaroq.toml line 3: gone.md is not a file of the folder that was read; its [confirm] is not applied.",
-        f"ragnaroq.toml line 6: contract?.md is not a file of the folder that was read; its [reject] is not "
+        f"ragnaroq.toml line 6: contr?ct.md is not a file of the folder that was read; its [reject] is not "
         f"applied{hint}.",
         f"ragnaroq.toml line 7: notes/[a-z].md is not a file of the folder that was read; its [reject] is not "
         f"applied{hint}.",
     ]
-    # a key is never matched as a pattern: contract.md keeps the party "contract?.md" would reject
+    # a key is never matched as a pattern: "contr?ct.md" and "*.md" would match these files as globs
     assert texts(metadata_of(root, "contract.md").parties) == ["Acme Ltd", "Beta Corp"]
+    assert metadata_of(root, "unbacked.md").issuers == []
 
 
 def test_a_value_that_cannot_be_confirmed_is_a_note_with_its_reason(root):

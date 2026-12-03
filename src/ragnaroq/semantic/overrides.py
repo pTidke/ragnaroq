@@ -249,10 +249,12 @@ def _entry_error(text: str, table: str, key: str, error: ValueError, dotted_hint
 
 def _names(data: dict, text: str) -> dict[str, tuple[str, ...]]:
     """`[names]`. Grouping reduces every name to its `groups.key`, which sets aside case, punctuation
-    and legal suffixes, so two entries whose spellings share a key would merge, or one would take the
-    other's documents without a word. That is an error naming both lines; a name and its own variants
+    and the short form of a legal suffix (Ltd is Limited; Ltd is never Inc). If two entries' spellings
+    shared a key, the entry first in sorted order would take that spelling, and the documents that use
+    it, from the other without a word. That is an error naming both lines; a name and its own variants
     may share a key. A spelling whose key is empty reaches no group, so it clashes with nothing."""
-    from .groups import key  # here, not at the top: groups loads the metadata models, [chunking] needs none
+    # kept local, so importing overrides (rules, names, stage, cli) does not load groups
+    from .groups import key
 
     found: dict[str, tuple[str, ...]] = {}
     owner: dict[str, str] = {}  # a variant, and the name it is listed under
@@ -276,7 +278,7 @@ def _names(data: dict, text: str) -> dict[str, tuple[str, ...]]:
                 number, other = _line_of(text, name, "names"), _line_of(text, first_name, "names")
                 raise OverrideError(
                     f'line {number}: "{spelling}" is "{first}" of line {other} once case, punctuation '
-                    "and legal suffixes are set aside"
+                    "and the short form of a legal suffix are set aside"
                 )
         found[name] = variants
         for variant in variants:

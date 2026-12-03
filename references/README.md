@@ -100,7 +100,7 @@ Before the build, the same rule was simulated on stored readings of the 0.1 refe
 
 ## CBDT set (0.2.2)
 
-Indian tax documents from the Central Board of Direct Taxes, the kind All About Tax reads. They were downloaded by hand from incometaxindia.gov.in on 26 November 2026; the site refuses automated downloads. Only pages with their own text layer can be an answer key, so two of the five files sent were usable:
+Indian tax documents from the Central Board of Direct Taxes. They were downloaded by hand from incometaxindia.gov.in on 26 November 2026; the site refuses automated downloads. Only pages with their own text layer can be an answer key, so two of the five files sent were usable:
 
 | File | Pages used | SHA-256 |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ ragnaroq evaluate refs/cbdt --out results/cbdt --exclude-script Deva --easyocr-m
 ragnaroq evaluate refs/cbdt --out results/cbdt-third --exclude-script Deva --easyocr-models ~/easyocr-models --third-reader
 ```
 
-`--exclude-script Deva` leaves the Hindi-only lines out, as All About Tax is set up; the notification's Hindi text layer is itself broken ("रािपत्र" for "राजपत्र"). The results, with the 0.2.2 rules and answer key (4 profiles, 379 lines):
+`--exclude-script Deva` leaves the Hindi-only lines out; the notification's Hindi text layer is itself broken ("रािपत्र" for "राजपत्र"). The results, with the 0.2.2 rules and answer key (4 profiles, 379 lines):
 
 | | Two readers | With the third reader |
 | --- | --- | --- |

@@ -273,7 +273,7 @@ def test_a_name_listed_under_itself_is_not_a_conflict():
     assert load_settings('[names]\n"A" = ["A", "B"]\n').names == {"A": ("A", "B")}
 
 
-FOLDED = "once case, punctuation and legal suffixes are set aside"
+FOLDED = "once case, punctuation and the short form of a legal suffix are set aside"
 
 
 @pytest.mark.parametrize(

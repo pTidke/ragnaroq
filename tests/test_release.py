@@ -1153,7 +1153,8 @@ def test_relative_links_resolve(name):
 
 
 def test_no_document_names_an_application():
-    for text in (README, CHANGELOG, *DOCS.values()):
+    references = (ROOT / "references" / "README.md").read_text(encoding="utf8")  # linked from the docs
+    for text in (README, CHANGELOG, references, *DOCS.values()):
         assert "All About Tax" not in text
         assert "allabouttax" not in text.lower()
 
