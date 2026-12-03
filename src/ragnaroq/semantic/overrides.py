@@ -248,8 +248,15 @@ def _entry_error(text: str, table: str, key: str, error: ValueError, dotted_hint
 
 
 def _names(data: dict, text: str) -> dict[str, tuple[str, ...]]:
+    """`[names]`. Grouping reduces every name to its `groups.key`, which sets aside case, punctuation
+    and legal suffixes, so two entries whose spellings share a key would merge, or one would take the
+    other's documents without a word. That is an error naming both lines; a name and its own variants
+    may share a key. A spelling whose key is empty reaches no group, so it clashes with nothing."""
+    from .groups import key  # here, not at the top: groups loads the metadata models, [chunking] needs none
+
     found: dict[str, tuple[str, ...]] = {}
     owner: dict[str, str] = {}  # a variant, and the name it is listed under
+    folded: dict[str, tuple[str, str]] = {}  # a key, the first spelling with it and that entry's name
     for name, value in _table(data, text, "names").items():
         try:
             if not name.strip():
@@ -262,9 +269,20 @@ def _names(data: dict, text: str) -> dict[str, tuple[str, ...]]:
         if taken:
             number = _line_of(text, name, "names")
             raise OverrideError(f'line {number}: "{taken[0]}" is listed under two names')
+        spellings = [(spelling, key(spelling)) for spelling in (name, *variants)]
+        for spelling, folded_key in spellings:
+            first, first_name = folded.get(folded_key, (spelling, name))
+            if folded_key and first_name != name:
+                number, other = _line_of(text, name, "names"), _line_of(text, first_name, "names")
+                raise OverrideError(
+                    f'line {number}: "{spelling}" is "{first}" of line {other} once case, punctuation '
+                    "and legal suffixes are set aside"
+                )
         found[name] = variants
         for variant in variants:
             owner.setdefault(variant, name)
+        for spelling, folded_key in spellings:
+            folded.setdefault(folded_key, (spelling, name))
     return found
 
 

@@ -273,6 +273,65 @@ def test_a_name_listed_under_itself_is_not_a_conflict():
     assert load_settings('[names]\n"A" = ["A", "B"]\n').names == {"A": ("A", "B")}
 
 
+FOLDED = "once case, punctuation and legal suffixes are set aside"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        # two variants that grouping folds to one key, under two names: one would take the other's documents
+        (
+            '[names]\n"Internal Revenue Service" = ["IRS"]\n"Inland Revenue" = ["I.R.S."]\n',
+            f'line 3: "I.R.S." is "IRS" of line 2 {FOLDED}',
+        ),
+        # two table names with one key
+        (
+            '[names]\n"Acme Ltd" = []\n"ACME LIMITED" = []\n',
+            f'line 3: "ACME LIMITED" is "Acme Ltd" of line 2 {FOLDED}',
+        ),
+        (
+            '[names]\n"Acme Ltd" = ["Acme"]\n\n"Beta" = ["B"]\n"ACME LIMITED" = ["A.C.M.E."]\n',
+            f'line 5: "ACME LIMITED" is "Acme Ltd" of line 2 {FOLDED}',
+        ),
+        # a table name whose key is another entry's variant's key, in either order
+        (
+            '[names]\n"Revenue Board" = ["Acme Inc."]\n"ACME INCORPORATED" = ["Acme"]\n',
+            f'line 3: "ACME INCORPORATED" is "Acme Inc." of line 2 {FOLDED}',
+        ),
+        (
+            '[names]\n"ACME INCORPORATED" = ["Acme"]\n"Revenue Board" = ["Acme Inc."]\n',
+            f'line 3: "Acme Inc." is "ACME INCORPORATED" of line 2 {FOLDED}',
+        ),
+        # the line of each entry is found however its key is written
+        (
+            "# names\n[names]\n'Internal Revenue Service' = ['IRS']\nInland = ['I.R.S.']\n",
+            f'line 4: "I.R.S." is "IRS" of line 3 {FOLDED}',
+        ),
+    ],
+)
+def test_two_entries_that_fold_to_one_name_are_an_error_naming_both_lines(text, message):
+    with pytest.raises(OverrideError, match=f"^{re.escape(message)}"):
+        load_settings(text)
+
+
+def test_a_name_and_its_own_variants_may_fold_to_one_key():
+    text = '[names]\n"Internal Revenue Service" = ["IRS", "I.R.S.", "irs"]\n"Acme Ltd" = ["ACME LIMITED", "Acme"]\n'
+    assert load_settings(text).names == {
+        "Internal Revenue Service": ("IRS", "I.R.S.", "irs"),
+        "Acme Ltd": ("ACME LIMITED", "Acme"),
+    }
+
+
+def test_spellings_that_fold_to_nothing_reach_no_group_and_are_no_clash():
+    # grouping drops a name whose key is empty, so two such variants under two names merge nothing
+    assert load_settings('[names]\n"A" = ["..."]\n"B" = ["-"]\n').names == {"A": ("...",), "B": ("-",)}
+
+
+def test_an_exact_duplicate_keeps_its_message():
+    with pytest.raises(OverrideError, match='^line 3: "X" is listed under two names$'):
+        load_settings('[names]\n"A" = ["X"]\n"B" = ["X"]\n')
+
+
 @pytest.mark.parametrize(
     ("text", "line", "hint"),
     [
