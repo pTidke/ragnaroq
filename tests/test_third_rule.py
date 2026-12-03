@@ -212,8 +212,11 @@ def test_a_mark_inside_a_word_is_content():
 
 def test_a_superscript_is_not_the_digit_it_looks_like():
     rows = [
-        ("Deduction under section 801 is allowed.", "Deduction under section 80 is allowed.",
-         "Deduction under section 80¹ is allowed."),
+        (
+            "Deduction under section 801 is allowed.",
+            "Deduction under section 80 is allowed.",
+            "Deduction under section 80¹ is allowed.",
+        ),
         ("Total income 12,5001", "Total income 12,500", "Total income 12,500¹"),
     ]
     for row in rows:
