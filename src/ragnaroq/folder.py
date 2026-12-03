@@ -1566,6 +1566,11 @@ def _run(
     ordered = [outputs[entry.file_id][0] for entry in entries if entry.file_id in outputs]
     groups = group(ordered, chosen.names if namer is not None else {})
     relabelled = _relabel(held, entries, outputs, groups, before, kept, notes)
+    if old is not None and old.schema_version != MANIFEST_VERSION:
+        # An upgrade: every chunk gains keys. The manifest is written last, so a run that resumes an
+        # interrupted upgrade still finds the old version here, and lists every chunk again, those it had
+        # already relabelled too (their bytes no longer change). Listing a chunk twice is safe.
+        relabelled |= {chunk_id for entry in entries for chunk_id in entry.chunk_ids}
     manifest = Manifest(files=entries)
     changes = compare(old, manifest, leftover, relabelled)
     _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))

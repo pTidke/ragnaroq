@@ -1297,8 +1297,9 @@ def test_an_interrupted_relabel_is_listed_by_the_next_run(tmp_path, monkeypatch)
     assert issuers_on(root, "x1.md") == issuers_on(root, "x2.md") == {(FULL,)}
 
 
-@pytest.mark.parametrize("stage", ["off", "on"])
-def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_path, monkeypatch):
+def index_0_4(tmp_path):
+    """A copy of the 0.4.0 index fixture, with the reading settings of the readers installed here, as
+    (root, its manifest, the ids of its chunks, each chunk's text and embedded text by id)."""
     source = Path(__file__).parent / "fixtures" / "index_0_4"
     root = tmp_path / "root"
     shutil.copytree(source / "source", root)
@@ -1325,6 +1326,12 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
                 embedded[chunk["id"]] = (chunk["text"], chunk["embedding_text"])
     (root / STATE / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
     assert len(old_ids) >= 4
+    return root, manifest, old_ids, embedded
+
+
+@pytest.mark.parametrize("stage", ["off", "on"])
+def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_path, monkeypatch):
+    root, manifest, old_ids, embedded = index_0_4(tmp_path)
     reads = count_reads(monkeypatch)
     namer = FakeNamer(CBDT) if stage == "on" else None
     report = run(root, namer=namer)
@@ -1359,6 +1366,61 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
         json.loads((root / STATE / "metadata.json").read_text(encoding="utf8"))["schema_version"] == "0.4.1"
     )
     run(root, namer=FakeNamer(CBDT) if stage == "on" else None)
+    assert changes(root)["chunks_changed"] == [] and reads.paths == []
+
+
+class _Stopped(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("stage", ["off", "on"])
+@pytest.mark.parametrize("stop", ["chunks", "manifest"])
+def test_an_interrupted_upgrade_from_0_4_0_lists_every_chunk_on_the_next_run(
+    stop, stage, tmp_path, monkeypatch
+):
+    # The upgrade run stops after the first file's chunks.jsonl is relabelled, or at the manifest's write
+    # (its changes.json, already written, is not applied by a consumer of a run that failed). The manifest
+    # is still 0.4.0, so the next run lists every chunk again, those already relabelled too.
+    root, _, old_ids, embedded = index_0_4(tmp_path)
+    namer = FakeNamer(CBDT) if stage == "on" else None
+    if stop == "chunks":
+        real = folder._rewrite_at
+
+        def stopping(held, file_id, name, data):
+            real(held, file_id, name, data)
+            if name == "chunks.jsonl":
+                raise _Stopped
+
+        monkeypatch.setattr(folder, "_rewrite_at", stopping)
+    else:
+        real = folder._write_file
+
+        def stopping(held, name, write_to):
+            if name == "manifest.json":
+                raise _Stopped
+            real(held, name, write_to)
+
+        monkeypatch.setattr(folder, "_write_file", stopping)
+    with pytest.raises(_Stopped):
+        run(root, namer=namer)
+    monkeypatch.undo()
+    stamped = [
+        json.loads(line)["metadata"].get("schema_version")
+        for own in (root / STATE / "files").glob("*/chunks.jsonl")
+        for line in own.read_text(encoding="utf8").splitlines()
+    ]
+    assert "0.4.1" in stamped  # some chunks were relabelled before the stop
+    manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    assert manifest["schema_version"] == "0.4.0"
+    reads = count_reads(monkeypatch)
+    run(root, namer=namer)
+    assert reads.paths == []
+    assert changes(root)["chunks_changed"] == sorted(old_ids)
+    assert changes(root)["chunks_added"] == changes(root)["chunks_removed"] == []
+    found = chunks_of(root)
+    assert {c["id"]: (c["text"], c["embedding_text"]) for c in found} == embedded
+    assert {c["metadata"]["schema_version"] for c in found} == {"0.4.1"}
+    run(root, namer=namer)  # the manifest is 0.4.1 now: nothing more to list
     assert changes(root)["chunks_changed"] == [] and reads.paths == []
 
 
