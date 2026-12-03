@@ -20,7 +20,6 @@ from .paragraphs import locate, paragraphs
 from .places import (
     _CLOSERS,
     CAPS_STOPS,
-    ISSUING_CUES,
     LINKS,
     PARTICLES,
     STOP_WORDS,
@@ -152,11 +151,16 @@ _PARTY_WORDS = re.compile(r"(?:the|The) \S+ (?:Party|Parties)")
 _ISSUING_START = re.compile(
     r"(?:signed )?(?:(?:for,? (?:and|&),? )?on behalf of|issued by|published by|prepared by|by order of)"
 )
-# an execution block (R33 rule 1 a): a line that starts with a signature cue written with a capital ("By:",
-# "By /s/", "/s/", "\s\", "Name:", "Its:", "Per:", "Signature:", "Signed by", "Signed for", "Authorized
-# Signatory:", "Legal Representative:"), a testimonium ("IN WITNESS WHEREOF") or an acceptance ("Accepted and
-# agreed", "Agreed and accepted", "Acknowledged and agreed", "Accepted as of") in any case; or a line that ends
-# in a seal or signature mark (`_MARKS`, case-folded)
+# an execution block (R33 rule 1 a): a line that starts with a signature cue written with a capital: "By",
+# "Name", "Its", "Per" or "Signature" in title or upper case, then a colon with any space before it ("By:",
+# "NAME :"); "By /s/" or "BY /s/"; "/s/"; "\s\"; "Signed" or "SIGNED", then "by" or "for" in lower or upper
+# case as a whole word ("Signed by", "SIGNED FOR", "Signed BY"); "Authorized", "Authorised" or "Legal" in title
+# or upper case, then "Signatory" or "Representative" in title, lower or upper case, then a colon with any
+# space before it ("Authorised signatory:", "LEGAL REPRESENTATIVE :"). Or the line starts with a testimonium in
+# any case ("IN WITNESS WHEREOF", "in witness hereof"), or with an acceptance in any case: "accepted", "agreed",
+# "acknowledged" or "confirmed", an optional "to", then "and" or "&", then one of the four as a whole word
+# ("Accepted and agreed", "Agreed to and accepted"), or "accepted as of". Or the line ends in a seal or
+# signature mark (`_MARKS`, case-folded).
 _EXECUTION = re.compile(
     r"(?:B[Yy]|N(?:ame|AME)|I(?:ts|TS)|P(?:er|ER)|S(?:ignature|IGNATURE))\s*:|B[Yy]\s+/s/|/s/|\\s\\"
     r"|(?:Signed|SIGNED)\s+(?:by|BY|for|FOR)(?![^\W_])"
@@ -343,19 +347,13 @@ def _ends_with(head: str, cue: str) -> bool:
 
 
 def _issued_by(text: str, start: int) -> bool:
-    """An issuing cue, an optional "the ", then the occurrence. "On behalf of" in any spelling ("for and on
-    behalf of", "for, & on behalf of") ends in the cue. The cue starts the sentence, after at most "Signed"
-    (`_ISSUING_START`: "Issued by X under ...", "Signed for and on behalf of X"): a cue after other words is
-    about something else the sentence names ("guidance issued by the X", "The shares are issued by the X"),
-    not about this document (R33 rule 4). The caller asks only in a document that is not a contract (R26 c
-    iv)."""
-    if start == 0 or not text[start - 1].isspace():
-        return False
-    head = _before(text, start)
-    if _ends_with(head, "the"):
-        head = head[:-3].rstrip()
-    if not any(_ends_with(head, cue) for cue in ISSUING_CUES):
-        return False
+    """An issuing cue, an optional "the ", then the occurrence, and the cue starts the sentence, after at most
+    "Signed": the whole text before the occurrence, whitespace-collapsed and case-folded with one final "the"
+    removed, matches `_ISSUING_START` ("Issued by X under ...", "Signed for and on behalf of X"; "on behalf of"
+    in any spelling: "for and on behalf of", "for, & on behalf of"). Every form of it ends in a cue of
+    `places.ISSUING_CUES`. A cue after other words is about something else the sentence names ("guidance
+    issued by the X", "The shares are issued by the X"), not about this document (R33 rule 4). The caller asks
+    only in a document that is not a contract (R26 c iv)."""
     prefix = _collapse(text[:start]).casefold()
     if _ends_with(prefix, "the"):
         prefix = prefix[:-3].rstrip()
@@ -447,12 +445,13 @@ def _defined_after(text: str, end: int) -> bool:
 
 
 def _representative(text: str, start: int, end: int) -> bool:
-    """The occurrence names a person who acts for a party, not a party: the words before it, back to the last
-    "between", "among", "amongst", "and" or ";", hold a representative cue (`_REP_BEFORE`: "Acme Ltd,
-    represented by its director, John Smith", "Legal Representative: Zhang San"), or it is directly followed
-    by a person's title and "of" or "for", or by "on behalf of" (`_REP_AFTER`: "Mr. R. Kumar, Managing
-    Director of Kumar Textiles Ltd", "Peter Grant, acting on behalf of Grant Media LLC") (R33 rule 12)."""
-    head = _collapse(text[max(0, start - _WINDOW) : start]).casefold()
+    """The occurrence names a person who acts for a party, not a party: the text before it in its passage,
+    whitespace-collapsed and case-folded and taken back to the last "between", "among", "amongst", "and" or ";"
+    however far that is, holds a representative cue (`_REP_BEFORE`: "Acme Ltd, represented by its director,
+    John Smith", "Legal Representative: Zhang San"), or it is directly followed by a person's title and "of" or
+    "for", or by "on behalf of" (`_REP_AFTER`: "Mr. R. Kumar, Managing Director of Kumar Textiles Ltd", "Peter
+    Grant, acting on behalf of Grant Media LLC") (R33 rule 12)."""
+    head = _collapse(text[:start]).casefold()
     joints = [m.end() for m in _JOINT.finditer(head)]
     if _REP_BEFORE.search(head, joints[-1] if joints else 0):
         return True
@@ -527,9 +526,10 @@ def _contract_word(words: list[str], k: int) -> bool:
 
 
 def _formation(text: str) -> bool:
-    """A formation sentence (R28 a, superseding R27 c; R29 a): a between sentence (`places._between`), or
-    failing that one that holds a word of `LIST_WORDS` ("by and among"; "between" below then means that word,
-    R33 rule 5), that, after an optional enumerator ("1.", "(a)"), either starts with "This" in any case,
+    """A formation sentence (R28 a, superseding R27 c; R29 a): a between sentence (`places._between`), or one
+    that holds no "between" but a word of `LIST_WORDS` ("by and among"; "between" below then means that word,
+    R33 rule 5: only an issued-by place can hold such a sentence, as the between place takes between sentences
+    only), that, after an optional enumerator ("1.", "(a)"), either starts with "This" in any case,
     or starts with a title: every word up to and including the first document word starts with a capital
     letter or a digit or is a link of `FORMATION_LINKS` (no "of", R33 rule 6), and the first word is no
     article ("The", "A", "An" in any case) and none of `FUNCTION_WORDS` (case-folded); no whitespace token
@@ -543,8 +543,8 @@ def _formation(text: str) -> bool:
     low = " ".join(tokens).lower()
     if _between(low):
         anchors: tuple[str, ...] = ("between",)
-    elif any(_find_word(low, word) >= 0 for word in LIST_WORDS):
-        anchors = LIST_WORDS
+    elif _find_word(low, "between") < 0 and any(_find_word(low, word) >= 0 for word in LIST_WORDS):
+        anchors = LIST_WORDS  # "... shares costs between them" is no between sentence, and no among one
     else:
         return False
     last = max(k for k, token in enumerate(tokens) if any(_find_word(token.lower(), a) >= 0 for a in anchors))
