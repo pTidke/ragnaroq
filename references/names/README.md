@@ -846,7 +846,7 @@ Each change is a general shape of documents, stated in plain words. None names a
     - ", " and an optional "its", "the", "a" or "an", up to two words, a title and "of" or "for" ("Mr. R. Kumar, Managing Director of Kumar Textiles Ltd"). The title is director, president, chairman, chairwoman, chairperson, secretary, treasurer, CEO, CFO, COO or "chief ... officer".
 
   Why: held-out set A's 2 wrong values. The cue-before shape stands 35 times in 23 contracts of the fitting half.
-- **(13) A company defined by its tie to a party is no party.** A role definition does not back a name that directly follows a relation word and "of". A relation word is a listed role word or a word ending in "holder": 'a wholly owned subsidiary of Gamma Holdings plc ("Gamma")'.
+- **(13) A company defined by its tie to a party is no party.** A role definition does not back a name that directly follows a relation word and "of". A relation word is a listed role word or a word ending in "holder": 'a wholly owned subsidiary of Gamma Holdings plc ("Gamma")'. A guard added after the checking half widened this rule to any word before "of", with one article allowed (see "A guard after the checking half" below).
 - **(14) A recital defines no party.** A role definition does not back a name in a passage whose first word is "whereas", in any case. Recital definitions in 13 contracts of the fitting half define places, regulators and parent companies, not parties.
 
 **Names.**
@@ -996,6 +996,12 @@ The rules have zero wrong values for both roles on the fitting half and on the t
 
 The rules freeze after this round. The development set's checking half and then held-out set B are each scored once.
 
+#### A guard after the checking half
+
+The checking half, scored once at the frozen rules, gave one wrong party: a group named in a person's descriptor ('Mr. X, in his individual capacity and as a member of the Y Group (the "Y Designee")'). The definition's name scan stops at "member of the" and takes "Y Group", and rule 13 let it through because "the" stood between "of" and the name. The owner allowed one narrow guard before held-out set B, if it cost at most 2 right parties on the fitting half and the tuning set together and added no wrong value. The guard: a role definition, as its exact range or as a descriptor definition, does not back a name that directly follows the word "of", or "of" and one article ("the", "a" or "an"), in any letter case. The word before "of" no longer matters, so rule 13's list of relation words is gone: the guard refuses every name it refused. A name that holds "of" ("Bank of America, N.A.", "the Government of Canada") starts before it and is not touched. The guard only removes backing, and its measured cost is nothing: both sets score exactly as before (the fitting half's parties 138 / 0 / 346 and issuer 1 / 0 / 755, the tuning set's parties 30 / 0 / 45 and issuer 7 / 0 / 23), because no definition there backs a reply name right after "of". Elsewhere it loses a party defined right after "of" (Known limits). The checking half is no longer an untouched estimate, since its one wrong value shaped this guard.
+
+Its tests in `tests/test_names.py` fail on the frozen rules in 39 cases. Each part of the guard, changed by one line, fails a test, except applying it to descriptor definitions: their entry edge already refuses a name after "of", so no text tells the two apart. No constant changed, so the rules digest and `NAMES_VERSION` stay.
+
 ### Known limits
 
 What the rules leave after tuning rounds 1 to 6, in plain words, for the CHANGELOG's "Known limits". The list covers:
@@ -1024,6 +1030,7 @@ Names that are missed (coverage):
   - by a cover block, a party label or a signature block.
 
   So "This Agreement is made by and among Acme Ltd, Beta Corp and Gamma plc" backs none of them, and a party with no definition of its own (Gamma plc beside two defined ones) stays a proposal. The same holds for the UK "PARTIES (1) ... (2) ..." form, a "made ... by X and Y" preamble and a between sentence the formation test refuses.
+- **A party defined directly after "of".** A role definition does not back a name right after the word "of", or "of" and one article, as it may name a body tied to a party. So 'in favour of Delta Bank plc (the "Lender")' and 'signs on behalf of the Government of Canada (the "Government")' back neither name by their definitions, and each stays a proposal unless a between span, a cover block, a party label or a signature block backs it. No reply name of the fitting half or the tuning set is lost this way.
 - **A preamble that is not a sentence of its own.** It may be glued in one sentence after something else:
   - a lower-case legend or an EDGAR header ("Execution version - confidential JOINT VENTURE AGREEMENT THIS JOINT VENTURE AGREEMENT ...");
   - a subtitle line that names the parties with a comma ("Between American Diabetes Association and Freeze Tag, Inc. This Agreement ... by and between ...");
@@ -1097,12 +1104,12 @@ Wrong values that can still reach chunks (precision):
   - "partner of", "in his capacity as", "representing" and "John Smith (Director)".
 
   No contract of the fitting half shows any of them in three documents.
-- **A role definition of a company that is not a party.** A role definition backs a company the reply gives as a party, unless one of two things holds. It may follow a relation word and "of" directly ('a wholly owned subsidiary of Gamma plc ("Gamma")'). Or it may stand in a recital, a passage that starts with "Whereas". Otherwise it is backed, for example:
+- **A role definition of a company that is not a party.** A role definition backs a company the reply gives as a party, unless one of two things holds. It may follow the word "of" directly, or "of" and one article ('a wholly owned subsidiary of Gamma plc ("Gamma")', 'a member of the Y Group (the "Y Designee")'). Or it may stand in a recital, a passage that starts with "Whereas". Otherwise it is backed, for example:
   - an insurer, an agent, a payroll provider or a firm of solicitors defined in the contract: 'Delta Insurance plc (the "Insurer")', 'Smith & Co LLP (the "Supplier's Solicitors")', 'Delta Payroll Ltd (the "Payroll Provider")';
   - a guarantor outside the party clause: 'guaranteed by Gamma plc, a company registered in England (the "Guarantor")';
-  - a company tied to a party in other words: 'a subsidiary of the Delta Ltd ("Delta")', 'an affiliate of the Gamma Holdings Inc. ("Gamma")', 'whose parent company is Gamma plc ("Gamma")'.
+  - a company tied to a party in other words than "of": 'whose parent company is Gamma plc ("Gamma")'.
 
-  Only invented documents show these wrong values. One of the 111 real CUAD contracts of the fitting half names a company after "a member of the" ("Federal Home Loan Bank of Cincinnati"), and the model did not give it.
+  Only invented documents show these wrong values.
 - **Two columns read as one line.** When a page's two columns are read side by side, a between span runs on into the next column. "... made between Acme Ltd and Gamma Freight Ltd will collect ..." backs Gamma Freight Ltd, the first words of the other column, when the reply gives it ("Delta Shipping Ltd" in the same way).
 - **A first line that sets two bodies side by side and ends in an organisation word.** An irs.gov notice whose header reads "Department of the Treasury Internal Revenue Service" on one line has the whole line backed as one issuer. The chosen model gave it on an invented notice. None of the 76 irs.gov documents of the fitting half opens this way. A private letter ruling's "Internal Revenue Service Department of the Treasury" ends in "Treasury", which is no organisation word, so its line is not backed.
 - **For the smaller candidate model only (not chosen).** In notices, memos and letters laid out one paragraph per line, that model gave letterhead lines that are not the issuer. Two of them are still backed when given:
