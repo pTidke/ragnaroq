@@ -78,6 +78,17 @@ def test_a_0_4_0_document_still_loads_and_is_restamped():
     assert Document.model_validate(stored).schema_version == VERSION
 
 
+def test_the_notice_credits_the_third_party_data_and_ships_with_the_licence():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
+    assert project["license"] == "Apache-2.0"
+    assert project["license-files"] == ["LICENSE", "NOTICE"]
+    notice = " ".join((ROOT / "NOTICE").read_text(encoding="utf8").split())
+    credit = (ROOT / "references" / "names" / "README.md").read_text(encoding="utf8")  # the names record
+    for phrase in ("CUAD", "The Atticus Project", "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"):
+        assert phrase in notice and phrase in credit, phrase
+    assert "public domain" in notice
+
+
 def test_the_command_line_says_the_version(capsys):
     with pytest.raises(SystemExit) as stopped:
         main(["--version"])

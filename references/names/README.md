@@ -1173,7 +1173,7 @@ The model and the run:
 
 ## Sources
 
-CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0, Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.
+CUAD files come from the Contract Understanding Atticus Dataset (CUAD) v1, The Atticus Project, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), Hugging Face dataset `theatticusproject/cuad` at revision `a3c393f5d103fd0c516374e4fdff676c8176dcb1`. Only the PDFs under `CUAD_v1/full_contract_pdf/` of at most 300 KB were taken, unmodified.
 
 irs.gov documents and Federal Register notices are works of the United States government and are in the public domain. The irs.gov documents come from `https://www.irs.gov/pub/irs-drop/`. The Federal Register notices are govinfo's per-document HTML (`https://www.govinfo.gov/content/pkg/FR-<publication date>/html/<document_number>.htm`, saved as `fr-<document_number>.html`), one notice per file (Ruling R6: federalregister.gov serves notice bodies only behind bot protection, and its PDF pages carry several notices in two columns that RAGnaroq reads interleaved). The Federal Register API was used for metadata only (agencies, page length, publication date). govinfo's pages carry stray NUL bytes, which RAGnaroq refuses; they were removed when the file was saved (`fr-2026-23030.html` and `fr-2026-23345.html` had them), so the SHA-256 is of the saved file.
 

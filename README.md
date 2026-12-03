@@ -728,4 +728,4 @@ A few tests measure time. Some compare ratios, not seconds, so a slow machine al
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE). The reference sets hold third-party documents with their own terms: CUAD contracts under CC BY 4.0, and irs.gov documents and Federal Register notices in the public domain. [NOTICE](NOTICE) credits them.
