@@ -77,7 +77,7 @@ def test_a_0_4_0_metadata_file_still_validates():
     assert document.aliases == []
     assert document.places == []
     assert document.schema_version == "0.4.0"
-    assert METADATA_VERSION == "0.4.0"
+    assert METADATA_VERSION == "0.4.1"
 
 
 def test_a_0_4_0_folder_metadata_still_validates():

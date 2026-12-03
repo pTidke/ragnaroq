@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 — 2026-12-03
+## 0.4.1 — 3 December 2026
 
 Issuer and parties, read by a local model and backed by rules. An optional stage reads the few places where a document names who issued it and who its parties are, with a small pinned model on a CPU. Rules check every name the model gives. Only names that a rule backs, on accepted lines, reach two new filter keys on every chunk. Nothing is read again: a 0.4.0 index is upgraded in place, and no chunk needs a new embedding. Reading, chunking and the PDF numbers are unchanged.
 
@@ -109,6 +109,7 @@ The model and the run:
 - **English only is measured.** Other languages are best-effort.
 - **The cache is per machine.** `names.json` is keyed by the model's identity, which includes the PyTorch and transformers versions, and the same output for the same input holds on one machine with the same model files. Another machine may give another reply.
 - **The time limit and the budget are wall-clock limits,** so on a slow or busy machine they can change which documents get names.
+- **An upgraded document keeps its metadata stamp.** After the upgrade of a 0.4.0 index, each document's own `metadata.json`, and its entry in the folder's `documents`, still says `0.4.0` until its file is read or cut into chunks again, even when the stage has added its names. The folder's `metadata.json`, the manifest and every chunk say `0.4.1`.
 - **An interrupted first index run reads every file again.** A first run interrupted during the names pass reads every file again on the next run, as an interrupted first run did before: the manifest is written at the end. A later run, or the upgrade of a 0.4.0 index, does not.
 - **`evaluate --names` is POSIX-only,** because it runs `index`. `ragnaroq index` stays POSIX-only; `ragnaroq convert` works anywhere.
 - **`convert --semantic` reads no `ragnaroq.toml`,** so `[names]`, `[confirm]` and `[reject]` apply to `index` only, and its grouping is the one document's own.

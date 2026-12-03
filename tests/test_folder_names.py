@@ -1304,9 +1304,12 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
     shutil.copytree(source / "source", root)
     shutil.copytree(source / "state", root / STATE)
     manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
-    assert manifest["ragnaroq"] == "0.4.0"
+    assert manifest["ragnaroq"] == manifest["schema_version"] == "0.4.0"
+    assert (
+        json.loads((root / STATE / "metadata.json").read_text(encoding="utf8"))["schema_version"] == "0.4.0"
+    )
     settings = folder._settings(Config(), [], None)
-    old_ids = set()
+    old_ids, embedded = set(), {}
     for item in manifest["files"]:  # the readers installed here, not the ones that made the fixture
         item["settings"] = folder._hash(settings, item["format"])
         old_ids.update(item["chunk_ids"])
@@ -1317,6 +1320,9 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
         if item["chunk_ids"]:
             lines = (root / STATE / "files" / item["file_id"] / "chunks.jsonl").read_text().splitlines()
             assert all("issuer" not in json.loads(line)["metadata"] for line in lines)
+            for chunk in map(json.loads, lines):
+                assert chunk["metadata"]["schema_version"] == "0.4.0"
+                embedded[chunk["id"]] = (chunk["text"], chunk["embedding_text"])
     (root / STATE / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
     assert len(old_ids) >= 4
     reads = count_reads(monkeypatch)
@@ -1337,6 +1343,21 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
     else:
         assert (FULL,) in {tuple(c["metadata"]["issuer"]) for c in found}
     assert report.manifest.files
+    # every chunk, in the folder's file and in each file's own, is stamped 0.4.1 with the same text to embed
+    assert {c["id"]: (c["text"], c["embedding_text"]) for c in found} == embedded
+    own_chunks = [
+        json.loads(line)
+        for item in manifest["files"]
+        if item["chunk_ids"]
+        for line in (root / STATE / "files" / item["file_id"] / "chunks.jsonl").read_text().splitlines()
+    ]
+    assert len(own_chunks) == len(found)
+    assert {c["metadata"]["schema_version"] for c in [*found, *own_chunks]} == {"0.4.1"}
+    stored = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    assert stored["schema_version"] == stored["ragnaroq"] == report.manifest.schema_version == "0.4.1"
+    assert (
+        json.loads((root / STATE / "metadata.json").read_text(encoding="utf8"))["schema_version"] == "0.4.1"
+    )
     run(root, namer=FakeNamer(CBDT) if stage == "on" else None)
     assert changes(root)["chunks_changed"] == [] and reads.paths == []
 

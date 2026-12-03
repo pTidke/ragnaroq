@@ -1,18 +1,26 @@
-"""Release 0.4.0: the version, and the documents that describe the release, checked against the code and
-the stored reports they quote."""
+"""Release 0.4.1: the version, and the documents that describe the release, checked against the code and
+the stored reports they quote. The changelog keeps the 0.4.0 entry, and its tests stay below."""
 
 import json
+import math
 import re
 import tomllib
+import typing
 from pathlib import Path
 
 import pytest
 
 import ragnaroq
 from ragnaroq.cli import main
-from ragnaroq.export.chunks import LIST_KEYS, METADATA_KEYS
-from ragnaroq.semantic import overrides, rules
+from ragnaroq.config import NamesSettings
+from ragnaroq.export.chunks import LIST_KEYS, METADATA_KEYS, NAME_KEYS
+from ragnaroq.folder import MANIFEST_VERSION, READABLE_MANIFESTS
+from ragnaroq.model import SCHEMA_VERSION, Document
+from ragnaroq.nameeval import load_labels
+from ragnaroq.semantic import namer, names, overrides, places, rules
+from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
 
+VERSION = "0.4.1"
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
@@ -28,6 +36,13 @@ DOCS = {
 RESULTS = ROOT / "references" / "results"
 GENERATED = (RESULTS / "2026-11-27-chunking-generated.md").read_text(encoding="utf8")
 PUBLIC = (RESULTS / "2026-11-27-chunking-public.md").read_text(encoding="utf8")
+# The three names reports the 0.4.1 documents quote: the held-out sets, each scored once, and the tuning set
+# at the rules held-out set B was scored at.
+NAMES_REPORTS = {
+    "heldout-a": "2026-11-30-names-heldout-a.md",
+    "heldout-b": "2026-12-03-names-heldout-b.md",
+    "tuning": "2026-12-03-names-tuning.md",
+}
 
 
 def entry(version: str) -> str:
@@ -46,17 +61,35 @@ def section(text: str, title: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_4_0_everywhere_it_is_pinned():
+def test_the_version_is_0_4_1_everywhere_it_is_pinned():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
-    assert project["version"] == "0.4.0"
-    assert ragnaroq.__version__ == "0.4.0"
+    assert project["version"] == VERSION
+    assert ragnaroq.__version__ == VERSION
+    # the formats: document.json, the chunks (stamped with SCHEMA_VERSION), the metadata and the manifest
+    assert SCHEMA_VERSION == METADATA_VERSION == MANIFEST_VERSION == VERSION
+    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", VERSION)  # a 0.4.0 index is upgraded, not read again
+
+
+def test_a_0_4_0_document_still_loads_and_is_restamped():
+    field = Document.model_fields["schema_version"]
+    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", VERSION)
+    assert field.description == (
+        f'The contract version. A stored "0.1.0" to "0.4.0" document loads, and is restamped "{VERSION}".'
+    )
+    stored = json.loads(
+        (ROOT / "tests" / "fixtures" / "index_0_4" / "state" / "files")
+        .joinpath("6ed40384-6cdc-53c3-85be-e31563448005", "document.json")
+        .read_text(encoding="utf8")
+    )
+    assert stored["schema_version"] == "0.4.0"
+    assert Document.model_validate(stored).schema_version == VERSION
 
 
 def test_the_command_line_says_the_version(capsys):
     with pytest.raises(SystemExit) as stopped:
         main(["--version"])
     assert stopped.value.code == 0
-    assert capsys.readouterr().out.strip() == "0.4.0"
+    assert capsys.readouterr().out.strip() == VERSION
 
 
 @pytest.mark.parametrize(
@@ -66,14 +99,457 @@ def test_the_schema_files_are_in_step_with_the_models(capsys, flags, name):
     assert main(["schema", *flags]) == 0
     stored = (ROOT / "schemas" / name).read_text(encoding="utf8")
     assert json.loads(capsys.readouterr().out) == json.loads(stored)
+    assert json.loads(stored)["properties"]["schema_version"]["default"] == VERSION
 
 
-# --- the changelog -------------------------------------------------------------------------------------------
+# --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_4_0_dated_29_november_2026():
-    first = re.search(r"^## (.*)$", CHANGELOG, re.M).group(1)
-    assert first == "0.4.0 — 29 November 2026"
+def test_the_changelog_opens_with_0_4_1_and_keeps_0_4_0():
+    headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
+    assert headings[:2] == [f"{VERSION} — 3 December 2026", "0.4.0 — 29 November 2026"]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Added", "Changed", "Measured", "Known limits"]
+
+
+_WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+_FRACTIONS = {0.2: "fifth", 0.25: "quarter", 0.5: "half"}
+
+
+def _code(word: str) -> str:
+    return f"`{word}`"
+
+
+def _listed(words: list[str]) -> str:
+    """Words as the documents list them: `a`, `b` and `c`."""
+    return ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def test_the_changelog_added_names_every_new_thing_of_0_4_1():
+    added = " ".join(section(entry(VERSION), "Added").split())
+    pin = namer.CANDIDATES[namer.DEFAULT]
+    for word in (
+        *map(_code, NAME_KEYS),
+        *(_code(f"[{table}]") for table in overrides.TABLES[1:]),
+        "`--semantic`",
+        "`ragnaroq[semantic]`",
+        "`ragnaroq evaluate --names`",
+        "`names.json`",
+        "`--semantic-models DIR`",
+        "`--semantic-download`",
+        "`--semantic-seconds`",
+        "`--semantic-budget`",
+        *map(_code, ("names.unquoted", "names.unreadable", "names.timeout", "names.failed", "names.budget")),
+        *map(_code, names.BACKING),
+        *typing.get_args(PlaceKind),
+        *map(_code, ("issuers", "proposed", "aliases", "places", "proposals", "backed_by")),
+        "CC BY 4.0",
+    ):
+        assert word in added, word
+    for phrase in (
+        f"at most {places.MODEL_INPUT_CHARS:,} characters a document",
+        f"more than {names.MAX_NAMES} names in a list",
+        f"at most {namer.MAX_NEW_TOKENS} new tokens",
+        f"A list holds at most {rules.CHUNK_LIST_LIMIT} values",
+        f"(default {NamesSettings().seconds:g} seconds)",
+        f"The model is Qwen3-1.7B (`{pin.repo}` at revision `{pin.revision[:12]}`, Apache-2.0, loaded in "
+        f"{pin.dtype}, recipe `{namer.RECIPE}`), about {pin.size} of files",
+    ):
+        assert phrase in added, phrase
+
+
+def test_the_changelog_changed_of_0_4_1_says_what_moved():
+    changed = " ".join(section(entry(VERSION), "Changed").split())
+    tables = [_code(f"[{table}]") for table in overrides.TABLES]
+    for phrase in (
+        f"Format versions are `{VERSION}`",
+        f"restamped `{VERSION}`",
+        f"Chunks have {len(METADATA_KEYS)} metadata keys",
+        "two more than in 0.4.0",
+        "`chunks_changed`",
+        "no file is read again, no OCR runs and no chunk is cut again",
+        "`embedding_text` never change",
+        '"Upgrading from 0.4.0"',
+        f"holds {_WORDS[len(tables)]} tables:** {_listed(tables)}",
+    ):
+        assert phrase in changed, phrase
+
+
+def names_share(covered: int, labelled: int) -> str:
+    """A coverage as the documents write it: a percentage to one decimal, without a trailing `.0`."""
+    return f"{100 * covered / labelled:.1f}".removesuffix(".0") + "%"
+
+
+def names_report(name: str) -> dict:
+    """The numbers of one stored names report, parsed from its text as `evaluate --names` writes it."""
+    text = (RESULTS / NAMES_REPORTS[name]).read_text(encoding="utf8")
+    report: dict = {"file": NAMES_REPORTS[name]}
+    for role in ("issuer", "parties"):
+        block = re.search(rf"^## {role.capitalize()}\n(.*?)(?=^## |\Z)", text, re.S | re.M).group(1)
+        fields = {
+            key.replace(" ", "_"): value for key, value in re.findall(r"^- ([a-z ]+): (\S+)$", block, re.M)
+        }
+        score = {key: int(value) for key, value in fields.items() if key != "coverage"}
+        assert set(score) == {"right", "wrong", "labelled", "covered", "proposals_right", "proposals_wrong"}
+        assert fields["coverage"] == f"{score['covered'] / score['labelled']:.0%}"  # read as it was written
+        report[role] = {**score, "share": names_share(score["covered"], score["labelled"])}
+    report["dropped"] = int(re.search(r"^Names the model gave .*\(dropped\): (\d+)$", text, re.M).group(1))
+    asked, median, p95, maximum = re.search(
+        r"^Seconds per document asked \((\d+)\): median ([\d.]+), 95th percentile ([\d.]+), maximum ([\d.]+)$",
+        text,
+        re.M,
+    ).groups()
+    report["seconds"] = {"asked": int(asked), "median": median, "p95": p95, "max": maximum}
+    report["commit"] = re.search(r" at commit ([0-9a-f]{7,40})\b", text).group(1)
+    gate = re.search(r"\bGate \(.*?\): \*\*(passes|fails)\*\*", text)
+    report["gate"] = gate.group(1) if gate else None
+    report["model"] = re.search(
+        r"^Model: namer (\S+)@([0-9a-f]+) (\S+) .*\brecipe=(\S+)$", text, re.M
+    ).groups()
+    return report
+
+
+def _score(role: dict) -> str:
+    return f"{role['right']} / {role['wrong']} / {role['labelled']} ({role['share']})"
+
+
+def _bullets(text: str) -> list[str]:
+    """The top-level bullets of a section, each with what is indented under it, on one line."""
+    return [
+        " ".join(part.split()) for part in re.split(r"^(?=- )", text, flags=re.M) if part.startswith("- ")
+    ]
+
+
+@pytest.mark.parametrize("name", NAMES_REPORTS)
+def test_the_changelog_measured_copies_every_number_of_the_names_reports(name):
+    report = names_report(name)
+    cited = f"`references/results/{report['file']}`"
+    held = [bullet for bullet in _bullets(section(entry(VERSION), "Measured")) if cited in bullet]
+    assert len(held) == 1, cited
+    bullet = held[0]
+    for role in ("issuer", "parties"):
+        score = report[role]
+        assert (
+            f"{role} {_score(score)}, proposals {score['proposals_right']} right and "
+            f"{score['proposals_wrong']} wrong;" in bullet
+        ), role
+    assert re.search(rf"(?<![\d.]){report['dropped']} names (?:the model gave|dropped)", bullet)
+    seconds = report["seconds"]
+    assert (
+        f"seconds, for {seconds['asked']} documents: median {seconds['median']}, 95th percentile "
+        f"{seconds['p95']}, maximum {seconds['max']}." in bullet
+    )
+    assert f"(commit {report['commit']}; {cited}" in bullet
+    if report["gate"] is not None:
+        verdict = {"passes": "passed", "fails": "failed"}[report["gate"]]
+        assert re.match(rf"- \*\*Held-out set [AB] {verdict}\.\*\*", bullet)
+
+
+@pytest.mark.parametrize("name", NAMES_REPORTS)
+def test_every_report_was_made_with_the_pinned_model(name):
+    pin = namer.CANDIDATES[namer.DEFAULT]
+    repo, revision, dtype, recipe = names_report(name)["model"]
+    assert (repo, dtype, recipe) == (pin.repo, pin.dtype, namer.RECIPE)
+    assert pin.revision.startswith(revision)
+    measured = " ".join(section(entry(VERSION), "Measured").split())
+    assert f"`{repo}` at revision `{revision}`, {dtype}, recipe `{recipe}`" in measured
+
+
+def test_the_changelog_states_the_gate_and_how_set_b_came_to_be_scored():
+    measured = " ".join(section(entry(VERSION), "Measured").split())
+    a, b = names_report("heldout-a"), names_report("heldout-b")
+    assert (a["gate"], b["gate"]) == ("fails", "passes")
+    for phrase in (
+        "Zero wrong values on chunks, for issuer and parties alike, and at least half the labelled parties covered",
+        "Issuer coverage is reported, with no floor",
+        "Why set B was needed",
+        "scored once",
+        "re-backed from the model's kept replies",
+        "It is not an independent estimate",
+        f"{b['parties']['share']} of the parties: the gate passes",
+        "The development set:",
+    ):
+        assert phrase in measured, phrase
+
+
+def test_the_changelog_known_limits_of_0_4_1_are_all_there():
+    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    tuning = names_report("tuning")["seconds"]
+    for phrase in (
+        "Names given only outside the places are missed",
+        "Names from a text-layer PDF reach chunks only when its lines are accepted: cross-checked by OCR, "
+        "or under `--trust-native`",
+        "Gemma 4 E2B and Qwen3-4B were not compared",
+        "only when quantised",
+        "8 GB",
+        "English only is measured",
+        "The model's choice, and its RAM and time on the build machine",
+        f"a median of {tuning['median']} seconds (95th percentile {tuning['p95']}, maximum {tuning['max']}) "
+        "on the tuning set",
+        "The cache is per machine",
+        "`evaluate --names` is POSIX-only",
+        "An upgraded document keeps its metadata stamp",
+        "Wrong values that can still reach chunks",
+        "They come later",
+        "From 0.4.0",
+    ):
+        assert phrase in limits, phrase
+
+
+# --- the README's names section, built from the constants ---------------------------------------------------
+
+
+def _names_section() -> str:
+    return README.split("\n## Names: issuer and parties\n")[1].split("\n## ")[0]
+
+
+def _row(text: str, first: str) -> str:
+    return next((line for line in text.splitlines() if line.startswith(f"| {first} |")), "")
+
+
+def _names_problems(text: str) -> list[str]:
+    """What the README's names section does not state as the code has it."""
+    flat = " ".join(text.split())
+    pin = namer.CANDIDATES[namer.DEFAULT]
+    tables = [_code(f"[{table}]") for table in overrides.TABLES]
+    phrases = [
+        f"at most {places.MODEL_INPUT_CHARS:,} characters a document",
+        f"A list holds at most {rules.CHUNK_LIST_LIMIT} values",
+        f"more than {names.MAX_NAMES} names in a list",
+        f"at most {namer.MAX_NEW_TOKENS} new tokens",
+        f"shorter than {names.MIN_NAME_CHARS} characters or longer than {names.MAX_NAME_CHARS}",
+        f"(default {NamesSettings().seconds:g})",
+        f"(`{pin.repo}`, Apache-2.0), loaded in {pin.dtype}: about {pin.size} of files",
+        f"### `ragnaroq.toml`: {_listed(tables[1:])}",
+        f"{_WORDS[len(tables) - 1].capitalize()} tables join {tables[0]}",
+    ]
+    problems = [phrase for phrase in phrases if phrase not in flat]
+    problems += [f"no [{table}] example" for table in overrides.TABLES[1:] if f"\n[{table}]\n" not in text]
+    caps = {
+        "opening": f"{places.OPENING_LINES} lines, {places.OPENING_CHARS:,} characters",
+        "issued-by": f"{places.ISSUED_BY_SENTENCES} sentences",
+        "between": f"{places.BETWEEN_SENTENCES} sentences",
+        "definition": f"{places.DEFINITIONS}",
+        "signature": f"{places.SIGNATURE_LINES} lines, {places.SIGNATURE_CHARS:,} characters",
+    }
+    assert set(caps) == set(typing.get_args(PlaceKind))
+    problems += [kind for kind, cap in caps.items() if not _row(text, f"`{kind}`").endswith(f"| {cap} |")]
+    inside = {
+        "opening": [f"more than {places.OPENING_STOP_WORDS} words"],
+        "issued-by": [f'"{cue}"' for cue in places.ISSUING_CUES],
+        "between": [
+            f"on the first {_WORDS.get(places.BETWEEN_PAGES, places.BETWEEN_PAGES)} pages or in the first "
+            f"{_FRACTIONS.get(places.BETWEEN_SHARE, places.BETWEEN_SHARE)} of the document"
+        ],
+    }
+    problems += [
+        phrase
+        for kind, needed in inside.items()
+        for phrase in needed
+        if phrase not in _row(text, f"`{kind}`")
+    ]
+    backing = re.findall(r"^\| `((?:issuer|party)\.[a-z-]+)` \|", text, re.M)
+    if backing != list(names.BACKING):
+        problems.append(f"the backing rules table lists {backing}")
+    problems += [key for key in NAME_KEYS if not _row(text, f"`{key}`")]
+    return problems
+
+
+def test_the_readme_names_section_is_written_from_the_constants():
+    assert _names_problems(_names_section()) == []
+    default = NamesSettings().seconds
+    measured = float(
+        re.search(r"three times the 95th percentile .*? \(([\d.]+) seconds\), rounded up", README).group(1)
+    )
+    assert math.ceil(3 * measured) == default
+
+
+_NAMES_CONSTANTS = [
+    (places, "MODEL_INPUT_CHARS", 3000),
+    (rules, "CHUNK_LIST_LIMIT", 40),
+    (names, "MAX_NAMES", 12),
+    (namer, "MAX_NEW_TOKENS", 256),
+    (names, "MIN_NAME_CHARS", 3),
+    (names, "MAX_NAME_CHARS", 150),
+    (places, "OPENING_LINES", 10),
+    (places, "OPENING_CHARS", 1200),
+    (places, "OPENING_STOP_WORDS", 40),
+    (places, "ISSUED_BY_SENTENCES", 2),
+    (places, "BETWEEN_SENTENCES", 4),
+    (places, "BETWEEN_PAGES", 2),
+    (places, "BETWEEN_SHARE", 0.25),
+    (places, "DEFINITIONS", 8),
+    (places, "SIGNATURE_LINES", 12),
+    (places, "SIGNATURE_CHARS", 800),
+    (places, "ISSUING_CUES", (*places.ISSUING_CUES, "signed by")),
+    (names, "BACKING", (*names.BACKING, "party.cover")),
+    (overrides, "TABLES", (*overrides.TABLES, "aliases")),
+]
+
+
+@pytest.mark.parametrize(
+    ("module", "constant", "other"), _NAMES_CONSTANTS, ids=[c for _, c, _ in _NAMES_CONSTANTS]
+)
+def test_changing_a_names_constant_makes_the_readme_check_fail(monkeypatch, module, constant, other):
+    assert _names_problems(_names_section()) == []
+    monkeypatch.setattr(module, constant, other)
+    assert _names_problems(_names_section()) != []
+
+
+def test_the_readme_gives_the_held_out_and_tuning_numbers():
+    flat = " ".join(README.split())
+    a, b, tuning = (names_report(name) for name in NAMES_REPORTS)
+    assert b["issuer"]["right"] == b["issuer"]["wrong"] == b["parties"]["wrong"] == 0
+    status = _row(
+        README,
+        "Issuer and parties: a small local model reads the places where a document names them, "
+        "rules back each name, and the names are two filter keys on every chunk",
+    )
+    assert f"no wrong value on a chunk, {b['parties']['share']} of the parties covered, no issuer" in status
+    assert (
+        f"no value on a chunk was wrong, {b['parties']['share']} of the labelled parties reached the chunks and "
+        "no issuer did" in flat
+    )
+    t, s = tuning["seconds"], b["seconds"]
+    assert (
+        f"median of {t['median']} seconds on the tuning set (95th percentile {t['p95']}, maximum {t['max']}), "
+        f"and {s['median']} seconds on held-out set B (95th percentile {s['p95']}, maximum {s['max']})"
+        in flat
+    )
+    rows = {"heldout-a": "Held-out set A", "heldout-b": "Held-out set B", "tuning": "Tuning set"}
+    for name, report in zip(NAMES_REPORTS, (a, b, tuning), strict=True):
+        row = next(line for line in README.splitlines() if line.startswith(f"| {rows[name]}, "))
+        seconds = report["seconds"]
+        assert [cell.strip() for cell in row.strip("|").split("|")][1:] == [
+            _score(report["issuer"]),
+            _score(report["parties"]),
+            f"{seconds['median']}, {seconds['p95']}, {seconds['max']} ({seconds['asked']} documents)",
+        ], name
+
+
+def test_the_readme_says_how_to_upgrade_from_0_4_0():
+    assert README.index("### Upgrading from 0.4.0") < README.index("### Upgrading from 0.3")
+    block = README.split("### Upgrading from 0.4.0")[1].split("\n### ")[0]
+    flat = " ".join(block.split())
+    for phrase in (
+        f"the manifest becomes `{VERSION}`",
+        "No file is read again and no OCR runs",
+        "The chunks are not cut again",
+        f"stamped `{VERSION}`",
+        "lists every chunk in `chunks_changed` of `changes.json`, once",
+        "A chunk's id, `text` and `embedding_text` are unchanged",
+        "no new embeddings are needed",
+        "keeps the stamp `0.4.0` until its file is read or cut into chunks again",
+        '`[""]`',
+        "`--semantic`",
+        _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),
+    ):
+        assert phrase in flat, phrase
+    assert "(../README.md#upgrading-from-040)" in DOCS["vector-databases.md"]
+
+
+def test_the_readme_upgrade_from_0_3_lands_on_0_4_1():
+    block = " ".join(README.split("### Upgrading from 0.3")[1].split("\n### ")[0].split())
+    golden = sorted((ROOT / "tests" / "golden" / "baseline-0.3").glob("*.jsonl"))[0]
+    keys_0_3 = json.loads(golden.read_text(encoding="utf8").splitlines()[0])["metadata"]
+    added = [key for key in METADATA_KEYS if key not in keys_0_3]
+    assert set(NAME_KEYS) <= set(added)
+    assert f"the manifest becomes `{VERSION}`" in block
+    assert (
+        f"the format is `{VERSION}` ({len(added)} new metadata keys, `issuer` and `parties` among them)"
+        in block
+    )
+    tables = [_code(f"[{table}]") for table in overrides.TABLES]
+    assert f"one that holds any table other than {_listed(tables)} is refused" in block
+
+
+def test_the_readme_is_about_0_4_1():
+    assert f"Version {VERSION}:" in README
+    assert f"versioned `{VERSION}`" in README
+    assert "versioned `0.4.0`" not in README
+    assert "## Names: issuer and parties" in README and "### Measuring the names" in README
+    assert "(#names-issuer-and-parties)" in README
+
+
+# --- the roadmap and docs/evaluating.md for 0.4.1 -----------------------------------------------------------
+
+
+def test_the_roadmap_marks_issuer_and_parties_done_and_the_rest_later():
+    text = DOCS["roadmap.md"]
+    done = next(line for line in text.splitlines() if line.startswith("| **0.4** ✓"))
+    assert "by rule" in done
+    row = next(line for line in text.splitlines() if line.startswith("| 0.4.x |"))
+    now, later = row.split("Later:")
+    assert "Issuer and parties done in 0.4.1" in now
+    for field in ("type", "topics", "main date", "second opinion"):
+        assert field in later, field
+    b = names_report("heldout-b")
+    issuer, parties = b["issuer"], b["parties"]
+    assert (
+        f"parties {parties['right']} of {parties['labelled']} ({parties['share']}), "
+        f"issuer {issuer['right']} of {issuer['labelled']}" in now
+    )
+    a = names_report("heldout-a")["parties"]
+    assert f"({a['wrong']} wrong parties, {a['share']} of the parties)" in now
+    assert "| 0.5 |" in text
+
+
+def test_evaluating_md_describes_evaluate_names(tmp_path, capsys):
+    part = DOCS["evaluating.md"].split("\n## Evaluating the names\n")[1].split("\n## ")[0]
+    flat = " ".join(part.split())
+    for needle in (
+        "ragnaroq evaluate FOLDER --names LABELS --out",
+        "`--semantic-models`",
+        "`--semantic-download`",
+        "`--semantic-seconds`",
+        "`--semantic-budget`",
+        "`--trust-native`",
+        "**Coverage**",
+        "**Proposals**",
+        "`names.md` and `names.json`",
+        "The exit code is `1` when any value on a chunk is wrong",
+        "Linux and macOS only",
+        "Held-out sets A and B",
+        "The gate:",
+    ):
+        assert needle in flat, needle
+    examples = [line for line in part.splitlines() if line.startswith('{"path"')]
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text("\n".join(examples) + "\n", encoding="utf8")
+    assert len(load_labels(labels)) == len(examples) == 2  # the labels shown are labels the command reads
+    with pytest.raises(SystemExit):
+        main(["evaluate", "--help"])
+    assert "--names" in capsys.readouterr().out
+    for name in NAMES_REPORTS:
+        report = names_report(name)
+        cited = f"`references/results/{report['file']}`"
+        row = next(line for line in part.splitlines() if line.startswith("| ") and cited in line)
+        seconds = report["seconds"]
+        assert [cell.strip() for cell in row.strip("|").split("|")][1:] == [
+            _score(report["issuer"]),
+            _score(report["parties"]),
+            str(report["dropped"]),
+            f"{seconds['median']}, {seconds['p95']}, {seconds['max']} ({seconds['asked']} documents)",
+            cited,
+        ], name
+        issuer, parties = report["issuer"], report["parties"]
+        assert (
+            f"{issuer['proposals_right']} right and {issuer['proposals_wrong']} wrong for issuer and "
+            f"{parties['proposals_right']} right and {parties['proposals_wrong']} wrong for parties" in flat
+        ), name
+
+
+def test_no_document_for_readers_names_a_ruling_or_a_plan_task():
+    texts = {"README.md": README, "CHANGELOG.md": CHANGELOG}
+    texts |= {path.name: path.read_text(encoding="utf8") for path in sorted((ROOT / "docs").glob("*.md"))}
+    for name, text in texts.items():
+        assert not re.findall(r"(?<![\w-])R[1-9]\d?(?![\w-])", text), name
+        assert not re.findall(r"\b(?:Task|Step) \d+\b", text), name
+
+
+# --- the changelog: the 0.4.0 entry, kept -------------------------------------------------------------------
+
+
+def test_the_changelog_keeps_the_0_4_0_entry():
     assert [t for t in re.findall(r"^### (.*)$", entry("0.4.0"), re.M)] == [
         "Added",
         "Changed",
@@ -250,9 +726,7 @@ def test_the_docs_say_which_schema_the_command_prints_and_which_scripts_a_chunk_
 # --- the README ----------------------------------------------------------------------------------------------
 
 
-def test_the_readme_is_about_0_4():
-    assert "Version 0.4" in README
-    assert "versioned `0.4.0`" in README
+def test_the_readme_keeps_its_0_4_sections():
     assert "versioned `0.3.0`" not in README
     assert "works on Linux and macOS only in 0.3" not in README
     for heading in (
@@ -389,14 +863,23 @@ def test_chunking_md_says_what_is_built():
     assert "1,200" in text
     assert "2,000" not in text
     assert "All About Tax" not in text
-    assert "Ollama" not in text.split("## Next release")[0]
-    assert "## Next release" in text
+    built = text.split("\n## Later releases\n")[0]
+    assert "## Next release" not in text and built != text
+    assert "Ollama" not in built
     assert "whole sentences" in text
     assert "kept" in text and "blocked" in text and "excluded" in text
     for name in rules.STRATEGIES:
         assert f"**{name}**" in text, name
     assert "include_flagged" not in text
-    assert "ragnaroq plan --accept" not in text.split("## Next release")[0]
+    assert "ragnaroq plan --accept" not in built
+    later = " ".join(text.split("\n## Later releases\n")[1].split("\n## ")[0].split())
+    for phrase in (
+        "0.4.1 took the first part",
+        "`issuer`, `parties`",
+        "A second opinion on the plan",
+        "comes later",
+    ):
+        assert phrase in later, phrase
 
 
 # --- docs/vector-databases.md --------------------------------------------------------------------------------
@@ -424,15 +907,6 @@ def test_the_vector_database_guide_names_every_key_and_each_filter():
 
 
 # --- docs/roadmap.md and docs/evaluating.md ------------------------------------------------------------------
-
-
-def test_the_roadmap_marks_0_4_done_by_rule_and_puts_the_model_next():
-    text = DOCS["roadmap.md"]
-    row = next(line for line in text.splitlines() if line.startswith("| **0.4**"))
-    assert "✓" in row and "by rule" in row
-    assert "LangExtract" in text and "second opinion" in text
-    assert "| 0.5 |" in text or "| **0.5**" in text
-    assert "0.4.1" in text or "next release" in text.lower()
 
 
 def test_evaluating_md_describes_the_chunking_evaluation():

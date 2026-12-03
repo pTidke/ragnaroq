@@ -209,18 +209,19 @@ Run `ragnaroq index` on the same folder. The index is upgraded in place (the man
 
 - **Reading.** No file is read again and no OCR runs. The chunks are not cut again either: the reading and chunking keys are those of 0.4.0.
 - **Chunks.** Every chunk gains the two keys `issuer` and `parties` and is stamped `0.4.1`, so the first run lists every chunk in `chunks_changed` of `changes.json`, once. Without `--semantic` both keys hold `[""]`. A chunk's id, `text` and `embedding_text` are unchanged.
+- **Metadata.** The folder's `metadata.json` is stamped `0.4.1`. Each document's own `metadata.json`, and its entry in the folder's `documents`, keeps the stamp `0.4.0` until its file is read or cut into chunks again, even when the stage adds its names.
 - **Your vector database.** Apply that `changes.json` as usual. Every chunk's payload is updated, and no new embeddings are needed: budget for a metadata update of the whole folder, not for embedding it. A store that cannot hold list values needs the filters of the two new keys planned before the load (see [docs/vector-databases.md](docs/vector-databases.md)).
 - **Names.** Add `--semantic` to that run or a later one ([Names](#names-issuer-and-parties)). The model then reads each document's places once; from then on a run lists only the chunks whose `issuer` or `parties` change.
 - **Settings.** A 0.4.0 `ragnaroq.toml` loads as before. It may now also hold `[names]`, `[confirm]` and `[reject]`.
 
 ### Upgrading from 0.3
 
-Run `ragnaroq index` on the same folder. The index is upgraded in place (the manifest becomes `0.4.0`); nothing needs deleting first.
+Run `ragnaroq index` on the same folder. The index is upgraded in place (the manifest becomes `0.4.1`); nothing needs deleting first.
 
 - **Reading.** PDF, xlsx and csv files are not read again, so no OCR runs for them; their chunks are made again from the stored `document.json`. Word, PowerPoint, HTML, Markdown, JSON and XML files are read once more, because their readers now record heading levels. A picture in one of those files that has no alt text or caption is read by OCR again, when OCR engines are installed, so that run takes longer; nothing else costs time.
-- **Chunks.** Every chunk changes: the format is `0.4.0` (12 new metadata keys), and the new strategies cut documents in other places, so most ids change too. The first run's `changes.json` lists nearly every chunk of the folder in `chunks_added`, `chunks_changed` or `chunks_removed`.
+- **Chunks.** Every chunk changes: the format is `0.4.1` (14 new metadata keys, `issuer` and `parties` among them), and the new strategies cut documents in other places, so most ids change too. The first run's `changes.json` lists nearly every chunk of the folder in `chunks_added`, `chunks_changed` or `chunks_removed`.
 - **Your vector database.** Apply that `changes.json` as [docs/vector-databases.md](docs/vector-databases.md#keeping-a-database-in-step) says (upsert what was added and changed, delete what was removed), and expect to embed the whole folder again: budget for the embedding of every chunk, not for the few that a normal run changes. A store that cannot hold list values needs the filters of the new list keys planned before the load (see that guide).
-- **Settings.** `--chunk-chars` must be a whole number from 200 to 4,000, as `max_chars` is: a 0.3 command that passed a value outside that range now stops with a message. A `ragnaroq.toml` is new in 0.4; one that holds anything but a `[chunking]` table is refused.
+- **Settings.** `--chunk-chars` must be a whole number from 200 to 4,000, as `max_chars` is: a 0.3 command that passed a value outside that range now stops with a message. A `ragnaroq.toml` is new in 0.4; one that holds any table other than `[chunking]`, `[names]`, `[confirm]` and `[reject]` is refused.
 
 ### Files you did not choose
 
