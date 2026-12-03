@@ -1,5 +1,5 @@
-"""Release 0.4.1: the version, and the documents that describe the release, checked against the code and
-the stored reports they quote. The changelog keeps the 0.4.0 entry, and its tests stay below."""
+"""Release 0.4.2: the version, and the documents that describe the release, checked against the code and
+the stored reports they quote. The changelog keeps the 0.4.1 and 0.4.0 entries, and their tests stay below."""
 
 import json
 import math
@@ -20,7 +20,8 @@ from ragnaroq.nameeval import load_labels
 from ragnaroq.semantic import namer, names, overrides, places, rules
 from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
+NAMES_RELEASE = "0.4.1"  # the release of the names stage, whose changelog entry is kept as history
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
@@ -54,20 +55,21 @@ def section(text: str, title: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_4_1_everywhere_it_is_pinned():
+def test_the_version_is_0_4_2_everywhere_it_is_pinned():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == VERSION
     assert ragnaroq.__version__ == VERSION
     # the formats: document.json, the chunks (stamped with SCHEMA_VERSION), the metadata and the manifest
     assert SCHEMA_VERSION == METADATA_VERSION == MANIFEST_VERSION == VERSION
-    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", VERSION)  # a 0.4.0 index is upgraded, not read again
+    # a 0.4.1 or 0.4.0 index is upgraded, not read again
+    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
 
 
 def test_a_0_4_0_document_still_loads_and_is_restamped():
     field = Document.model_fields["schema_version"]
-    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", VERSION)
+    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
     assert field.description == (
-        f'The contract version. A stored "0.1.0" to "0.4.0" document loads, and is restamped "{VERSION}".'
+        f'The contract version. A stored "0.1.0" to "{NAMES_RELEASE}" document loads, and is restamped "{VERSION}".'
     )
     stored = json.loads(
         (ROOT / "tests" / "fixtures" / "index_0_4" / "state" / "files")
@@ -111,13 +113,109 @@ def test_the_schema_files_are_in_step_with_the_models(capsys, flags, name):
     assert json.loads(stored)["properties"]["schema_version"]["default"] == VERSION
 
 
+# --- the changelog and the README: the 0.4.2 entry ----------------------------------------------------------
+
+# What 0.4.1 cut from the documents of the reference sets that are not held out (tests/test_chunking_v2.py).
+CHUNKS_0_4_1 = json.loads((ROOT / "tests" / "golden" / "chunks-0.4.1.json").read_text(encoding="utf8"))
+
+
+def test_the_changelog_of_0_4_2_says_what_was_fixed_and_what_moved():
+    fixed = " ".join(section(entry(VERSION), "Fixed").split())
+    for phrase in (
+        "No two chunks of a document share an id",
+        "A definition chunk now stops before the sentence in which the paragraph's next definition begins",
+        "Definitions that begin in one sentence are one chunk, or one set of pieces",
+        "`cuad-sponsorship-11.pdf`",
+    ):
+        assert phrase in fixed, phrase
+    changed = " ".join(section(entry(VERSION), "Changed").split())
+    for phrase in (
+        f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`",
+        f"Format versions are `{VERSION}`",
+        f"a 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{VERSION}`",
+        "every file is in `changed`",
+        "the old one is in `chunks_removed` and the new one in `chunks_added`",
+        "Every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
+        '"Upgrading from 0.4.1"',
+        "no longer keeps one chunk for each id",
+    ):
+        assert phrase in changed, phrase
+
+
+def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_generated_report():
+    measured = " ".join(section(entry(VERSION), "Measured").split())
+    documents = len(CHUNKS_0_4_1["documents"])
+    assert f"{documents} documents" in measured
+    assert f"{documents - 1} give the same chunks byte for byte" in measured
+    assert "`tests/golden/chunks-0.4.1.json`" in measured and "`tests/test_chunking_v2.py`" in measured
+    top1, top3, top10, mrr, _, chunks = numbers_of(GENERATED)["0.4"]
+    for phrase in (
+        f"{top1} in the top 1, {top3} in the top 3, {top10} in the top 10, MRR {mrr}, {chunks} chunks",
+        "The held-out public set was not scored again",
+    ):
+        assert phrase in measured, phrase
+
+
+def test_the_changelog_known_limits_of_0_4_2_are_all_there():
+    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    for phrase in (
+        "A definition's text in `metadata.json` still runs on",
+        "A definition chunk stops only at the next definition the finder finds",
+        "Definitions that begin in one sentence share every piece",
+        f"every other limit of the {NAMES_RELEASE} entry below still holds",
+    ):
+        assert phrase in limits, phrase
+
+
+def test_the_readme_says_how_to_upgrade_from_0_4_1():
+    assert (
+        README.index("### Upgrading from 0.4.1")
+        < README.index("### Upgrading from 0.4.0")
+        < README.index("### Upgrading from 0.3")
+    )
+    block = " ".join(README.split("### Upgrading from 0.4.1")[1].split("\n### ")[0].split())
+    for phrase in (
+        f"the manifest becomes `{VERSION}`",
+        "No file is read again, no OCR runs and the names model is not asked again",
+        "every file is in `changed`",
+        f"Every chunk is stamped `{VERSION}` and listed once",
+        "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
+        "Every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
+        f"Of the {len(CHUNKS_0_4_1['documents'])} documents",
+        f"the manifest stays `{NAMES_RELEASE}` until a run ends",
+        "only the new definition chunks need embedding",
+        "picks none here",
+    ):
+        assert phrase in block, phrase
+    assert "(../README.md#upgrading-from-041)" in DOCS["vector-databases.md"]
+
+
+def test_no_document_says_two_chunks_can_share_an_id_any_more():
+    assert "Two chunks can share an id" not in README
+    guide = DOCS["vector-databases.md"]
+    assert '{chunk["id"]: chunk for chunk in chunks}.values()' not in guide
+    assert "No two chunks of a file share an id" in guide
+    assert 'relabelled = changes["chunks_changed"]' in guide  # the payload-only line of the upgrade
+    assert "Two chunks can share an id" in entry(NAMES_RELEASE)  # the 0.4.1 entry is kept as history
+
+
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_4_1_and_keeps_0_4_0():
+def test_the_changelog_opens_with_0_4_2_and_keeps_0_4_1_and_0_4_0():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:2] == [f"{VERSION} — 3 December 2026", "0.4.0 — 29 November 2026"]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Added", "Changed", "Measured", "Known limits"]
+    assert headings[:3] == [
+        f"{VERSION} — 3 December 2026",
+        f"{NAMES_RELEASE} — 3 December 2026",
+        "0.4.0 — 29 November 2026",
+    ]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Fixed", "Changed", "Measured", "Known limits"]
+    assert re.findall(r"^### (.*)$", entry(NAMES_RELEASE), re.M) == [
+        "Added",
+        "Changed",
+        "Measured",
+        "Known limits",
+    ]
 
 
 _WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
@@ -134,7 +232,7 @@ def _listed(words: list[str]) -> str:
 
 
 def test_the_changelog_added_names_every_new_thing_of_0_4_1():
-    added = " ".join(section(entry(VERSION), "Added").split())
+    added = " ".join(section(entry(NAMES_RELEASE), "Added").split())
     pin = namer.CANDIDATES[namer.DEFAULT]
     for word in (
         *map(_code, NAME_KEYS),
@@ -167,11 +265,11 @@ def test_the_changelog_added_names_every_new_thing_of_0_4_1():
 
 
 def test_the_changelog_changed_of_0_4_1_says_what_moved():
-    changed = " ".join(section(entry(VERSION), "Changed").split())
+    changed = " ".join(section(entry(NAMES_RELEASE), "Changed").split())
     tables = [_code(f"[{table}]") for table in overrides.TABLES]
     for phrase in (
-        f"Format versions are `{VERSION}`",
-        f"restamped `{VERSION}`",
+        f"Format versions are `{NAMES_RELEASE}`",
+        f"restamped `{NAMES_RELEASE}`",
         f"Chunks have {len(METADATA_KEYS)} metadata keys",
         "two more than in 0.4.0",
         "`chunks_changed`",
@@ -232,7 +330,7 @@ def _bullets(text: str) -> list[str]:
 def test_the_changelog_measured_copies_every_number_of_the_names_reports(name):
     report = names_report(name)
     cited = f"`references/results/{report['file']}`"
-    held = [bullet for bullet in _bullets(section(entry(VERSION), "Measured")) if cited in bullet]
+    held = [bullet for bullet in _bullets(section(entry(NAMES_RELEASE), "Measured")) if cited in bullet]
     assert len(held) == 1, cited
     bullet = held[0]
     for role in ("issuer", "parties"):
@@ -259,12 +357,12 @@ def test_every_report_was_made_with_the_pinned_model(name):
     repo, revision, dtype, recipe = names_report(name)["model"]
     assert (repo, dtype, recipe) == (pin.repo, pin.dtype, namer.RECIPE)
     assert pin.revision.startswith(revision)
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     assert f"`{repo}` at revision `{revision}`, {dtype}, recipe `{recipe}`" in measured
 
 
 def test_the_changelog_states_the_gate_and_how_set_b_came_to_be_scored():
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     a, b = names_report("heldout-a"), names_report("heldout-b")
     assert (a["gate"], b["gate"]) == ("fails", "passes")
     for phrase in (
@@ -281,7 +379,7 @@ def test_the_changelog_states_the_gate_and_how_set_b_came_to_be_scored():
 
 
 def test_the_changelog_known_limits_of_0_4_1_are_all_there():
-    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    limits = " ".join(section(entry(NAMES_RELEASE), "Known limits").split())
     tuning = names_report("tuning")["seconds"]
     for phrase in (
         "Names given only outside the places are missed",
@@ -470,7 +568,7 @@ def test_the_model_choice_is_written_from_the_bakeoff_report():
         for path in RESULTS.glob("2026-11-30-names-bakeoff*.md")
     )
     assert len(memories) == 6
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     assert (
         f"Qwen3-1.7B covered more (issuer {chosen['issuer']} against {other['issuer']}, parties "
         f"{chosen['parties']} against {other['parties']})" in measured
@@ -486,7 +584,7 @@ def test_the_model_choice_is_written_from_the_bakeoff_report():
         f"The per-document limit of {default:g} seconds is three times its 95th percentile there "
         f"({chosen['p95']} seconds), rounded up" in measured
     )
-    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    limits = " ".join(section(entry(NAMES_RELEASE), "Known limits").split())
     assert (
         f"On {cpus} CPUs, {ram} GiB of RAM and no GPU it peaked at {chosen['memory']} of resident memory"
         in (limits)
@@ -592,7 +690,7 @@ def test_the_development_set_and_set_a_numbers_are_copied_from_the_names_record(
     dev = development()
     kinds = dev["kinds"]
     fitting, cuad, matched, random, irs, _, _ = dev["fitting"]
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     total = sum(kinds.values())
     assert (
         f"{total:,} real documents from outside every reference set ({kinds['cuad']} CUAD contracts, "
@@ -621,7 +719,7 @@ def test_the_development_set_and_set_a_numbers_are_copied_from_the_names_record(
         f"The whole development set, after the guard: parties {_dev(*whole['parties'])}, "
         f"issuer {issuer.format(*whole['issuer'])}." in measured
     )
-    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    limits = " ".join(section(entry(NAMES_RELEASE), "Known limits").split())
     assert (
         f"{cuad} real CUAD contracts, {matched + random} Federal Register notices and {irs} irs.gov documents"
         in limits
@@ -650,21 +748,23 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
     for phrase in (
         f"the manifest becomes `{VERSION}`",
         "No file is read again and no OCR runs",
-        "The chunks are not cut again",
-        f"stamped `{VERSION}`",
-        "lists every chunk in `chunks_changed` of `changes.json`, once",
-        "A chunk's id, `text` and `embedding_text` are unchanged",
-        "no new embeddings are needed",
-        "keeps the stamp `0.4.0` until its file is read or cut into chunks again",
+        "Every file is cut again from its stored `document.json`",
+        f"stamped `{VERSION}`, so the first run lists every chunk of the folder once",
+        "every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
+        "the manifest stays `0.4.0` until a run ends",
+        "Every document's `metadata.json`, its entry in the folder's `documents` and the folder's "
+        f"`metadata.json` are stamped `{VERSION}`",
+        "only the new definition chunks need embedding",
         '`[""]`',
         "`--semantic`",
         _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),
     ):
         assert phrase in flat, phrase
+    assert "keeps the stamp `0.4.0`" not in flat and "The chunks are not cut again" not in flat
     assert "(../README.md#upgrading-from-040)" in DOCS["vector-databases.md"]
 
 
-def test_the_readme_upgrade_from_0_3_lands_on_0_4_1():
+def test_the_readme_upgrade_from_0_3_lands_on_0_4_2():
     block = " ".join(README.split("### Upgrading from 0.3")[1].split("\n### ")[0].split())
     golden = sorted((ROOT / "tests" / "golden" / "baseline-0.3").glob("*.jsonl"))[0]
     keys_0_3 = json.loads(golden.read_text(encoding="utf8").splitlines()[0])["metadata"]
@@ -679,10 +779,10 @@ def test_the_readme_upgrade_from_0_3_lands_on_0_4_1():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_is_about_0_4_1():
+def test_the_readme_is_about_0_4_2():
     assert f"Version {VERSION}:" in README
     assert f"versioned `{VERSION}`" in README
-    assert "versioned `0.4.0`" not in README
+    assert "versioned `0.4.0`" not in README and f"versioned `{NAMES_RELEASE}`" not in README
     assert "## Names: issuer and parties" in README and "### Measuring the names" in README
     assert "(#names-issuer-and-parties)" in README
 

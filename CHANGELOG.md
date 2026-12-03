@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.2 — 3 December 2026
+
+No two chunks of a document share an id. A long definition cut in pieces could give a piece that was exactly the next definition's chunk, under the same id; it no longer can. The chunking rules are version 2, so an index cuts every file once more from its stored `document.json`. Nothing is read again, no OCR runs, the names model is not asked again, and only definition chunks change.
+
+### Fixed
+
+- **No two chunks of a document share an id** (a known limit of 0.4.0 and 0.4.1). The definition finder ends a definition at the end of its sentence as it reads one, and a full stop before a clause number (`developed. 2.4 “Newegg Marks” means`) is no end to it, so in a paragraph of numbered definitions each one ran on to the paragraph's end. A long one was cut into pieces, and its last piece could be the next definition's chunk exactly: the same lines and so the same id, with only `terms` and `part_of` differing. A definition chunk now stops before the sentence in which the paragraph's next definition begins, as the chunker reads sentences. Definitions that begin in one sentence are one chunk, or one set of pieces, from that sentence to the furthest of their ends, and each piece lists all their terms; before, two terms defined in one sentence made one chunk only when the finder ended both in one place, and otherwise could also share an id. In `cuad-sponsorship-11.pdf` of the names tuning set, "Intellectual Property Rights" is now 2.3 alone, not 2.3 to 2.5, "Newegg Marks" is 2.4 alone, and "Commercial Rights" ends before 2.3.
+
+### Changed
+
+- **`CHUNKING_VERSION` is `2`.** It is part of every file's chunking key, so the first run of 0.4.2 on an index cuts every file again from its stored `document.json`. `metadata.json` and the plan are made again with it; their values do not change, as the finder does not.
+- **Format versions are `0.4.2`:** the `document.json` schema, the chunk format, the metadata format and the manifest. None of them gains anything; a 0.1 to 0.4.1 `document.json` still loads and is restamped `0.4.2`. A 0.4.1 or 0.4.0 index is upgraded in place. README has an "Upgrading from 0.4.1" section.
+- **The upgrade's `changes.json` lists every chunk once, and every file is in `changed`.** A definition chunk whose cut changed has a new id: the old one is in `chunks_removed` and the new one in `chunks_added`. Every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`, stamped `0.4.2` (a definition that is now one piece also has `part_of` `""`). A store sets the payload of `chunks_changed` and keeps its vectors, embeds `chunks_added` and deletes `chunks_removed`. The payload-only filter of the 0.4.1 guide (a chunk whose file is not in `changed`) picks none on this upgrade; `docs/vector-databases.md` says what to use instead.
+- **`docs/vector-databases.md` no longer keeps one chunk for each id** before loading. On a 0.4.1 index that line is still needed.
+- **After the upgrade every document's `metadata.json` is stamped `0.4.2`,** since every file is cut again; the 0.4.1 limit that an upgraded document kept the stamp `0.4.0` ends here.
+
+### Measured
+
+- **What moved.** Every document of the reference sets but the held-out ones (the demo folder, the generated chunking set, the gates fixtures and the names tuning set, 71 documents) was cut by 0.4.1 and by 0.4.2, with the default settings and no OCR. 70 give the same chunks byte for byte. One, `cuad-sponsorship-11.pdf` of the names tuning set, changes: 0.4.1 made 59 chunks under 58 ids, and 0.4.2 makes 57 under 57. Six definition chunks under five ids go and four come; "Intellectual Property Rights" keeps its id, `text` and `embedding_text`, and its `part_of` goes from `1/2` to `""`. `tests/golden/chunks-0.4.1.json` records what 0.4.1 cut from these documents, and `tests/test_chunking_v2.py` holds 0.4.2 to it.
+- **The upgrade.** A folder of four files (`cuad-sponsorship-11.pdf` and `cuad-ip-11.pdf` of the names tuning set, `contract.docx` and `essay.md` of the generated set) indexed by 0.4.1 and then by 0.4.2 lists 4 files in `changed`, 4 chunks in `chunks_added` and 5 in `chunks_removed`, all definition chunks, and 176 in `chunks_changed`. All 176 keep their `text` and `embedding_text`; their metadata differs in `schema_version`, and one in `part_of`.
+- **Retrieval.** The generated chunking set scores as before (`references/results/2026-11-27-chunking-generated.md`): for the 0.4 chunker 44 (72%) in the top 1, 57 (93%) in the top 3, 60 (98%) in the top 10, MRR 0.830, 86 chunks, and `evaluate --chunking` writes the same `chunking.md` and `chunking.json` byte for byte. The held-out public set was not scored again.
+
+### Known limits
+
+- **A definition's text in `metadata.json` still runs on.** The finder is unchanged, so a definition's `text`, in a document's entry and in the folder's `glossary`, still runs to where the finder ends its sentence, which may hold the next definitions: in `cuad-sponsorship-11.pdf`, "Intellectual Property Rights" holds 2.4 and 2.5 there. Only its chunk stops before the next definition.
+- **A definition chunk stops only at the next definition the finder finds.** "Commercial Rights" (2.1) of `cuad-sponsorship-11.pdf` holds 2.2, whose `“Including,” “Includes” and similar words means` the finder does not read as a definition.
+- **Definitions that begin in one sentence share every piece,** each piece listing all their terms, even a piece that holds the run-on of one of them alone.
+- From 0.4.1: every other limit of the 0.4.1 entry below still holds.
+
 ## 0.4.1 — 3 December 2026
 
 Issuer and parties, read by a local model and backed by rules. An optional stage reads the few places where a document names who issued it and who its parties are, with a small pinned model on a CPU. Rules check every name the model gives. Only names that a rule backs, on accepted lines, reach two new filter keys on every chunk. Nothing is read again: a 0.4.0 index is upgraded in place, and no chunk needs a new embedding. Reading, chunking and the PDF numbers are unchanged.

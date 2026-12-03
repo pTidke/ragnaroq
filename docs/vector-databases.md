@@ -6,7 +6,7 @@
 {"id": "6f1c…", "text": "…", "embedding_text": "…", "metadata": {…}, "anchors": […]}
 ```
 
-- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids, so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids. In rare cases two chunks of one file share an id: a long definition cut in pieces whose last piece holds exactly the next definition's sentence. The two hold the same `text` and `embedding_text`, so the snippets below keep one chunk for each id.
+- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids, so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids. No two chunks of a file share an id.
 - `embedding_text` is what to embed. `text` is what to show. `text` is the file's own text, raw: escape it before you render it as Markdown or HTML.
 - `metadata` is flat: every value is a string, integer, float or boolean, or, for six keys (`dates`, `periods`, `references`, `terms`, `issuer`, `parties`), a non-empty list of strings. There are no nulls, no nesting, and every chunk has the same keys. It loads into stores that reject nested or null metadata. In 0.3 every value was a scalar; the lists are new in 0.4 (`issuer` and `parties` in 0.4.1), so a store can filter on them.
 - `anchors` is the full list of places the chunk came from. `metadata["anchors_json"]` holds the same list as a string. It is cut to 20,000 bytes if needed, by dropping whole anchors from the end, so it is always valid JSON; a cut chunk carries the rule `chunk.anchors-truncated` in `metadata["rules"]`.
@@ -44,7 +44,9 @@ A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has 
 
 **Upgrading from 0.3.** The first run on a 0.3 folder changes nearly every chunk (format, keys and cuts), so `changes.json` lists almost all of them and the store needs the whole folder embedded again; the README's [Upgrading from 0.3](../README.md#upgrading-from-03) says what else changes.
 
-**Upgrading from 0.4.0.** The first run on a 0.4.0 folder reads no file again and cuts no chunk again. Every chunk gains the keys `issuer` and `parties` and the format `0.4.1`, so `changes.json` lists every chunk once in `chunks_changed`. Its id, `text` and `embedding_text` are unchanged, so update the payload and embed nothing again ([Payload-only updates](#payload-only-updates)); the README's [Upgrading from 0.4.0](../README.md#upgrading-from-040) says what else changes.
+**Upgrading from 0.4.1.** The first run on a 0.4.1 folder reads no file again but cuts every file again, as the chunking rules are version 2, so every file is in `changed` and `changes.json` lists every chunk once. A definition chunk whose cut changed has a new id, in `chunks_removed` and `chunks_added`. Every other chunk is in `chunks_changed`, stamped `0.4.2`, with its id, `text` and `embedding_text` unchanged: update its payload and embed nothing again ([Payload-only updates](#payload-only-updates) has the line for this upgrade). The README's [Upgrading from 0.4.1](../README.md#upgrading-from-041) says what else changes. A 0.4.1 `chunks.jsonl` could hold two chunks with one id; after the upgrade no id is repeated.
+
+**Upgrading from 0.4.0.** The same, and every chunk also gains the keys `issuer` and `parties`; the README's [Upgrading from 0.4.0](../README.md#upgrading-from-040) says what else changes.
 
 ### Filtering on the lists
 
@@ -94,7 +96,6 @@ from pathlib import Path
 
 index = Path(".ragnaroq")
 chunks = [json.loads(line) for line in (index / "chunks.jsonl").read_text().splitlines()]
-chunks = list({chunk["id"]: chunk for chunk in chunks}.values())  # one chunk for each id
 changes = json.loads((index / "changes.json").read_text())
 removed = changes["chunks_removed"]  # ids that are no longer in chunks.jsonl
 vectors = embed([chunk["embedding_text"] for chunk in chunks])
@@ -175,12 +176,18 @@ Weaviate, LanceDB and Milvus take the same fields: use `id` as the object id, `e
 
 ## Payload-only updates
 
-A chunk in `chunks_changed` whose file is not in `changed` was only relabelled: its `issuer` or `parties` changed, and its `text` and `embedding_text` did not. Set its payload and keep its vector. On the upgrade from 0.4.0 that is every chunk; after an edit of `[names]`, `[confirm]` or `[reject]`, or with the names stage turned on or off, it is every chunk those changes list. Embed and upsert the rest of `chunks_added` and `chunks_changed` as above.
+A chunk in `chunks_changed` whose file is not in `changed` was only relabelled: its `issuer` or `parties` changed, and its `text` and `embedding_text` did not. Set its payload and keep its vector. After an edit of `[names]`, `[confirm]` or `[reject]`, or with the names stage turned on or off, it is every chunk those changes list. Embed and upsert the rest of `chunks_added` and `chunks_changed` as above.
 
 ```python
 by_id = {chunk["id"]: chunk for chunk in chunks}
 changed_files = set(changes["changed"])
 relabelled = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_id"] not in changed_files]
+```
+
+On the upgrade to 0.4.2, from 0.4.1 or 0.4.0, every file is cut again and so is in `changed`, and that line picks no chunk. On that upgrade every chunk in `chunks_changed` keeps its `text` and `embedding_text` (only definition chunks change their cut, and they get new ids), so take them all, then embed and upsert `chunks_added` and delete `chunks_removed`:
+
+```python
+relabelled = changes["chunks_changed"]  # the first run of 0.4.2 on a 0.4.1 or 0.4.0 folder only
 ```
 
 Qdrant replaces each point's payload:

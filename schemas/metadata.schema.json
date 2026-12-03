@@ -583,7 +583,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "default": "0.4.1",
+      "default": "0.4.2",
       "title": "Schema Version",
       "type": "string"
     },

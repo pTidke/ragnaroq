@@ -19,8 +19,8 @@ from unittest import mock
 import pytest
 
 from ragnaroq import Config, folder
+from ragnaroq.chunking import additions, strategies
 from ragnaroq.chunking import pieces as pieces_module
-from ragnaroq.chunking import strategies
 from ragnaroq.chunking.pieces import LONG_SENTENCE, Piece, document_parent, text_piece
 from ragnaroq.chunking.sentences import sentences
 from ragnaroq.export import chunks as chunks_module
@@ -398,6 +398,17 @@ def index_copy(source: Path, target: Path, seed: int | None = None) -> Path:
     return target
 
 
+# --- gate 7: no two chunks of a document share an id -----------------------------------------------------
+
+
+def shared_ids(chunks: list[dict]) -> list[str]:
+    """Each id that more than one chunk of the document carries, with the start of their texts."""
+    by_id: dict[str, list[dict]] = {}
+    for chunk in chunks:
+        by_id.setdefault(chunk["id"], []).append(chunk)
+    return [f"{i}: {[c['text'][:40] for c in same]}" for i, same in by_id.items() if len(same) > 1]
+
+
 # =======================================================================================================
 # The gates on every document
 # =======================================================================================================
@@ -474,6 +485,11 @@ def test_no_question_is_apart_from_its_answer(corpus):
 def test_every_metadata_value_is_grounded(corpus):
     for s in corpus:
         assert grounded_values(s.document, s.meta) == [], s.label
+
+
+def test_no_two_chunks_of_a_document_share_an_id(corpus):
+    for s in corpus:
+        assert shared_ids(s.chunks) == [], s.label
         assert grounded_chunks(s) == [], s.label
 
 
@@ -730,6 +746,33 @@ def test_the_two_runs_gate_rejects_a_changed_file(tmp_path):
         assert differing_files(first, second) == [name]
         path.write_bytes(original)
     assert differing_files(first, second) == []
+
+
+# Numbered definitions in one paragraph, as in references/names/tuning/real/cuad-sponsorship-11.pdf: the
+# finder runs each definition on to the paragraph's end, since "Schedule 1. 2.3" is no sentence end to it.
+RUN_ON_DEFINITIONS = (
+    "# Agreement\n\nThe following terms have these meanings: 2.1 “Rights” means "
+    + "; ".join(
+        f"({i}) the rights of class {i} in any work, mark or design held anywhere" for i in range(1, 9)
+    )
+    + ". 2.2 “Marks” means the marks set out in Schedule 1. 2.3 “Logos” means the logos in Schedule 2.\n"
+)
+
+
+def test_the_id_gate_rejects_two_chunks_with_one_id(tmp_path, monkeypatch):
+    chunks = [{"id": "a", "text": "one"}, {"id": "b", "text": "two"}]
+    assert shared_ids(chunks) == []
+    assert shared_ids([*chunks, {"id": "a", "text": "three"}]) == ["a: ['one', 'three']"]
+    # on real chunker output: without the stop before the next definition's sentence, "Rights" runs on to
+    # the end and is cut in two, and its second piece (2.3) is exactly "Logos", as in CHUNKING_VERSION 1
+    config = Config(chunk_chars=700)
+    document = read_text(tmp_path, "r.md", RUN_ON_DEFINITIONS)
+    assert shared_ids(make_subject("r.md", document, "r.md", config=config).chunks) == []
+    monkeypatch.setattr(additions, "pairwise", lambda spans: iter(()))
+    [problem] = shared_ids(make_subject("r.md", document, "r.md", config=config).chunks)
+    assert problem.endswith(
+        "['2.3 “Logos” means the logos in Schedule ', '2.3 “Logos” means the logos in Schedule ']"
+    )
 
 
 # =======================================================================================================
