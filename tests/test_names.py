@@ -3356,7 +3356,18 @@ def test_an_execution_cue_at_a_line_start_or_a_seal_mark_at_its_end_lets_a_contr
 @pytest.mark.parametrize(
     "line",
     [
-        "by: Jane Roe",  # a signature cue starts with a capital
+        "by: Jane Roe",  # a signature cue starts with a capital: a PDF line wrapped mid-sentence is prose
+        "name: Office of the Regional Counsel",
+        "its: President",
+        "per: Jane Roe",
+        "signature: ____",
+        "signed by the Regional Administrator on 1 May 2026.",
+        "signed for Acme Ltd",
+        "authorized signatory: Jane Roe",
+        "legal representative: Jane Roe",
+        "Prepared By: Office of the Regional Counsel",  # a cue after other words of the line
+        "Acme Ltd By: Jane Roe",
+        "Comments were Signed by the Clerk.",
         "Bye: Jane Roe",
         "Byline: Jane Roe",
         "Name Jane Roe",
@@ -3386,6 +3397,26 @@ def test_an_execution_cue_at_a_line_start_or_a_seal_mark_at_its_end_lets_a_contr
 def test_a_line_that_only_looks_like_an_execution_block_lets_no_contract_make_parties(line):  # R33 rule 1 a
     names = named(f"{PREAMBLE}\n\n{line}", Reply((), ("Acme Ltd", "Beta Corp")))
     assert names.parties == [] and proposed(names) == ["Acme Ltd", "Beta Corp"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Prepared By: Office of the Regional Counsel",
+        "signed by the Regional Administrator on 1 May 2026.",
+        "name: Office of the Regional Counsel",
+    ],
+)
+def test_a_notice_about_an_agreement_with_a_cue_inside_a_line_or_in_lower_case_makes_no_parties(line):
+    # R33 rule 1 a: the sentence is a formation sentence ("This ... Agreement between"), so only the missing
+    # execution block keeps the notice from making parties
+    text = (
+        "Notice of Proposed Settlement\n\nThis Settlement Agreement between Riverton County and Lakeside Water "
+        f"District resolves the claims described below.\n\nComments are due by 1 June 2026.\n\n{line}"
+    )
+    parties = ("Riverton County", "Lakeside Water District")
+    names = named(text, Reply((), parties))
+    assert names.parties == [] and proposed(names) == list(parties)
 
 
 def test_an_excluded_execution_line_lets_no_contract_make_parties():  # R33 rule 1 a
@@ -3452,6 +3483,28 @@ def test_a_letterhead_or_signature_issuer_ends_in_a_legal_suffix_or_an_organisat
 
 
 @pytest.mark.parametrize(
+    "word",
+    """administration agency association authority bank board bureau centre center college commission committee
+    council department division federation foundation fund group hospital institute institution ministry office
+    organisation organization partnership service services society trust union university""".split(),
+)
+def test_each_organisation_word_ends_an_issuer_backed_by_its_line(word):  # R33 rule 2
+    # the list is written out: a word dropped from ORGANISATION_WORDS must fail here, not only in the constants test
+    name = f"Pennine {word.title()}"
+    assert issuers_of(f"{name}\n\nNotice 2026-3\n\nThis notice gives the rates.", name) == [
+        (name, "issuer.letterhead")
+    ]
+    assert issuers_of(f"{BODY}\n\nSincerely\n\n{name}", name) == [(name, "issuer.signature")]
+
+
+def test_the_last_word_of_an_organisation_is_compared_without_its_punctuation():  # R33 rule 2
+    name = "KESTREL CREDIT UNION."
+    assert issuers_of(f"{name}\n\nNotice to members\n\nThe annual meeting is on 4 May 2026.", name) == [
+        (name, "issuer.letterhead")
+    ]
+
+
+@pytest.mark.parametrize(
     "name", ["2026 Mileage Allowance Rates", "ACME HOLDINGS", "Jane Smith", "Department of the Treasury"]
 )
 def test_a_letterhead_or_signature_issuer_that_looks_like_no_organisation_is_a_proposal(name):  # R33 rule 2
@@ -3508,6 +3561,8 @@ def test_a_contract_title_closes_the_issuer_gate():  # R33 rule 3
         "On behalf of Pennine Water Authority.",
         "For and on behalf of Pennine Water Authority.",
         "For, & on behalf of Pennine Water Authority.",
+        "For and, on behalf of Pennine Water Authority.",  # a comma after "and" too
+        "Signed for, and, on behalf of Pennine Water Authority.",
         "Signed on behalf of the Pennine Water Authority.",
         "Signed for and on behalf of Pennine Water Authority",
         "The rates change. Issued by the Pennine Water Authority.",  # its own sentence
@@ -3593,6 +3648,21 @@ def test_of_after_the_first_document_word_keeps_the_title():  # R33 rule 6
     assert is_formation("Right to Use and Supply Agreement between Acme Ltd and Beta Corp.")
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Supply to the Crown Agreement",
+        "Right to Use Agreement",
+        "Supply and Services Agreement",
+        "Supply for Schools Agreement",
+    ],
+)
+def test_a_formation_title_may_hold_each_lower_case_link_but_of(title):  # R33 rule 6
+    sentence = f"{title} between Acme Ltd and Beta Corp."
+    assert is_formation(sentence)
+    assert parties_of(sentence + EXECUTED, "Acme Ltd", "Beta Corp") == BOTH
+
+
 # R33 rule 7: a cover block backs party.between
 
 COVER = [
@@ -3620,6 +3690,19 @@ COVER_PARTIES = ("Acme Holdings Limited", "Beta Foods plc")
             "It is agreed.",
         ],
         ["SERVICE AGREEMENT", "between", "Acme Holdings Limited", "And:", "Beta Foods plc", "It is agreed."],
+        # "BETWEEN:" alone backs the first name: no "and" line follows it
+        [
+            "SERVICE AGREEMENT",
+            "BETWEEN:",
+            "Acme Holdings Limited",
+            "of 1 High Street, London",
+            "AND:",
+            "Beta Foods plc",
+            "It is agreed.",
+        ],
+        # an "and" line in any case, a colon allowed, is all that backs the first name
+        ["SERVICE AGREEMENT", "Acme Holdings Limited", "AND", "Beta Foods plc", "It is agreed."],
+        ["SERVICE AGREEMENT", "Acme Holdings Limited", "AND:", "Beta Foods plc", "It is agreed."],
     ],
 )
 def test_a_name_on_the_line_after_a_link_line_or_before_an_and_line_is_a_party(lines):  # R33 rule 7
@@ -3628,10 +3711,11 @@ def test_a_name_on_the_line_after_a_link_line_or_before_an_and_line_is_a_party(l
 
 
 def test_a_cover_block_name_is_the_whole_line_and_holds_no_capitalised_stop():  # R33 rule 7
-    trust = "THE TRUST ADVISORS TO THE SELLER"
-    lines = [*COVER[:2], trust, *COVER[3:]]
-    names = named("\n\n".join(lines) + EXECUTED, Reply((), (trust, "Beta Foods plc")))
-    assert party_pairs(names) == [("Beta Foods plc", "party.between")] and proposed(names) == [trust]
+    # a stop word is compared without a comma on it
+    for trust in ("THE TRUST ADVISORS TO THE SELLER", "THE TRUST ADVISORS TO, THE SELLER"):
+        lines = [*COVER[:2], trust, *COVER[3:]]
+        names = named("\n\n".join(lines) + EXECUTED, Reply((), (trust, "Beta Foods plc")))
+        assert party_pairs(names) == [("Beta Foods plc", "party.between")] and proposed(names) == [trust]
     lines = [*COVER[:2], "Acme Holdings Limited, a company", *COVER[3:]]
     names = named("\n\n".join(lines) + EXECUTED, Reply((), COVER_PARTIES))
     assert party_pairs(names) == [("Beta Foods plc", "party.between")]
@@ -3643,6 +3727,27 @@ def test_a_cover_block_name_is_the_whole_line_and_holds_no_capitalised_stop():  
     [
         # a link line is one word: a line that only starts with a link word links nothing
         (["SERVICE AGREEMENT", "And copied to", "Acme Registrars Limited", "It is agreed as follows."], ()),
+        (
+            [
+                "SERVICE AGREEMENT",
+                "BETWEEN:",
+                "Beta Foods plc",
+                "AND WHEREAS",
+                "Acme Registrars Limited",
+                "It is agreed.",
+            ],
+            ("Beta Foods plc",),
+        ),
+        # ... and so is an "and" line: a line that only starts with "and" is none
+        (
+            [
+                "SERVICE AGREEMENT",
+                "Acme Registrars Limited",
+                "and its Affiliates listed in Schedule 1",
+                "It is agreed as follows.",
+            ],
+            (),
+        ),
         # the line after a name must be an "and" line: "BETWEEN" there opens the list of the parties
         (
             [
@@ -3664,6 +3769,15 @@ def test_a_cover_block_needs_a_one_word_link_line_before_the_name_or_an_and_line
     names = named("\n\n".join(lines) + EXECUTED, Reply((), ("Acme Registrars Limited", *parties)))
     assert party_pairs(names) == [(name, "party.between") for name in parties]
     assert proposed(names) == ["Acme Registrars Limited"]
+
+
+def test_a_lower_case_stop_word_keeps_a_cover_block_or_labelled_name():  # R33 rules 7 and 8
+    # only a capitalised stop word ("TO", "ON", "BY") runs two phrases together
+    name = "Made to Measure Ltd"
+    lines = ["SERVICE AGREEMENT", "BETWEEN", name, "AND", "Beta Foods plc", "It is agreed."]
+    assert parties_of("\n\n".join(lines) + EXECUTED, name) == [(name, "party.between")]
+    lines = ["Cooperation Agreement", f"Party A: {name}", "Party B: Beta Foods plc"]
+    assert parties_of("\n\n".join(lines) + EXECUTED, name) == [(name, "party.between")]
 
 
 def test_a_cover_block_backs_only_in_a_document_that_makes_parties():  # R33 rules 1 and 7
@@ -3720,6 +3834,26 @@ def test_a_party_label_backs_a_name_only_at_the_start_of_an_opening_line(lines):
     assert proposed(names) == ["Zhang Wei"]
 
 
+@pytest.mark.parametrize(
+    "line, name",
+    [
+        # all the text before the name is the label: a name after a second label on the line is none
+        ("Party A: Shanghai Alpha Technology Co., Ltd. Contact: Zhang Wei", "Zhang Wei"),
+        # the label is one letter or digit
+        ("Party Address: Gamma Tower Ltd", "Gamma Tower Ltd"),
+        ("Party One: Gamma Tower Ltd", "Gamma Tower Ltd"),
+        # ... and a colon: a sentence that starts "Party B" is no label
+        ("Party B Gamma Logistics Ltd shall carry the goods.", "Gamma Logistics Ltd"),
+    ],
+)
+def test_a_party_label_is_one_letter_or_digit_and_a_colon_and_all_the_text_before_the_name(line, name):
+    # R33 rule 8
+    lines = ["Cooperation Agreement", "Party B: Beijing Beta Trading Co., Ltd.", line]
+    names = named("\n\n".join(lines) + EXECUTED, Reply((), ("Beijing Beta Trading Co., Ltd.", name)))
+    assert party_pairs(names) == [("Beijing Beta Trading Co., Ltd.", "party.between")]
+    assert proposed(names) == [name]
+
+
 def test_a_labelled_name_is_whole_and_holds_no_capitalised_stop():  # R33 rule 8
     lines = ["Cooperation Agreement", "Party A: ACME TO BETA LTD", "Party B: Acme Ltd Shanghai Branch Office"]
     names = named("\n\n".join(lines) + EXECUTED, Reply((), ("ACME TO BETA LTD", "Acme Ltd")))
@@ -3739,6 +3873,8 @@ def test_a_labelled_name_is_whole_and_holds_no_capitalised_stop():  # R33 rule 8
         ),
         ("This licence is granted by Acme Ltd hereinafter called the Licensor.", ("Acme Ltd",)),
         ("This licence is granted by the Acme Ltd, hereinafter the Licensor.", ("Acme Ltd",)),
+        # "by" in any case
+        ("THIS LICENCE IS GRANTED BY Acme Ltd hereinafter called the Licensor.", ("Acme Ltd",)),
         # a descriptor may end at "hereinafter"
         (
             "This licence is granted by Acme Ltd, a company registered in England, hereinafter the Licensor.",
@@ -3763,11 +3899,54 @@ def test_a_name_at_an_entry_edge_followed_by_its_own_role_definition_is_a_party(
         'Acme Ltd, the company ("Licensor") agrees.',  # no "a" or "an"
         'The goods of Acme Ltd, a company ("Licensor") are sold.',  # no entry edge
         'Acme Ltd, a company (formerly Acme plc) ("Licensor") agrees.',  # a bracket that holds no role term
+        # "hereinafter" is a whole word, alone and in a bracket
+        "This licence is granted by Acme Ltd hereinafterwards called the Licensor.",
+        "Acme Ltd, a company (hereinafterwards Licensor) agrees.",
     ],
 )
 def test_a_descriptor_definition_needs_its_whole_shape(line):  # R33 rule 9
     names = named(f"LICENSE AGREEMENT\n\n{line}{EXECUTED}", Reply((), ("Acme Ltd",)))
     assert names.parties == [] and proposed(names) == ["Acme Ltd"]
+
+
+@pytest.mark.parametrize(
+    "bracket",
+    [
+        '("Licensor")',
+        "(“Licensor”)",  # a curly double quote, as many CUAD PDFs write a definition
+        "('Licensor')",
+        "(‘Licensor’)",
+        '(the "Licensor")',
+        '(The "Licensor")',  # any case
+        '(THE "Licensor")',
+        '( "Licensor")',  # a space after the bracket
+        '(hereinafter "Licensor")',
+        '(HEREINAFTER "Licensor")',
+        "(hereinafter referred to as the Licensor)",
+    ],
+)
+def test_a_role_bracket_holds_a_quote_in_any_spelling_or_hereinafter_in_any_case(bracket):  # R33 rule 9
+    text = f"LICENSE AGREEMENT\n\nAcme Ltd, a company {bracket} agrees.{EXECUTED}"
+    assert parties_of(text, "Acme Ltd") == [("Acme Ltd", "party.definition")]
+
+
+# a descriptor of a UK company, cut to the length a case needs (no ";" and no sentence end in it)
+REGISTERED = (
+    "a company incorporated and registered in England and Wales with company number 01234567 whose registered "
+    "office is at Unit 4, Riverside Business Park, Long Lane, Kingston upon Thames, Surrey, KT1 2AB, United "
+    "Kingdom, and its successors and permitted assigns "
+) * 2
+
+
+@pytest.mark.parametrize("size, backed", [(240, True), (250, True), (251, False)])
+def test_a_descriptor_is_at_most_250_characters_and_its_role_bracket_still_fits_after_it(size, backed):
+    # R33 rule 9: the descriptor is everything between ", " and the bracket; the text after the name is read 40
+    # characters past the longest descriptor, so the bracket and its quote still fit after a 250-character one
+    descriptor = REGISTERED[: size - 1] + " "
+    assert len(descriptor) == size and ";" not in descriptor and "." not in descriptor
+    text = f'LICENSE AGREEMENT\n\nAcme Ltd, {descriptor}(the "Licensor") agrees.{EXECUTED}'
+    names = named(text, Reply((), ("Acme Ltd",)))
+    assert party_pairs(names) == ([("Acme Ltd", "party.definition")] if backed else [])
 
 
 # R33 rule 10: side-by-side signature blocks back party.signature
@@ -3822,6 +4001,31 @@ def test_a_party_is_grounded_on_the_texts_spelling_in_any_case_or_quote_mark(): 
     names = named(text, Reply((), ("ACME LTD", "O'Neil Co")))
     assert party_pairs(names) == [("Acme Ltd", "party.between"), ("O’Neil Co", "party.between")]
     assert names.flags == []
+
+
+@pytest.mark.parametrize(
+    "spelling, reply",
+    [
+        ("O’Neil Co", "O'Neil Co"),
+        ("O‘Neil Co", "O'Neil Co"),
+        ("OʼNeil Co", "O'Neil Co"),
+        ("O`Neil Co", "O'Neil Co"),
+        ("O'Neil Co", "O’Neil Co"),
+        ("Acme “Blue” Ltd", 'Acme "Blue" Ltd'),
+        ("Acme ”Blue” Ltd", 'Acme "Blue" Ltd'),
+        ('Acme "Blue" Ltd', "Acme “Blue” Ltd"),
+    ],
+)
+def test_each_way_of_writing_a_quote_mark_or_apostrophe_grounds_a_party(spelling, reply):  # R33 rule 11
+    text = f"This Agreement is made between {spelling} and Beta Corp." + EXECUTED
+    assert parties_of(text, reply) == [(spelling, "party.between")]
+
+
+def test_a_proposal_cites_the_replys_own_spelling_when_the_text_has_it():  # R33 rule 11
+    # no execution block, so no rule backs the name; the text writes it in capitals first
+    names = named(f"ACME LTD\n\n{PREAMBLE}", Reply((), ("Acme Ltd",)))
+    assert names.parties == []
+    assert [(p.text, p.line_ids) for p in names.proposed] == [("Acme Ltd", ["l1"])]
 
 
 def test_a_spelling_found_in_any_case_counts_only_when_it_is_a_name():  # R33 rule 11
@@ -4010,6 +4214,8 @@ def test_a_representative_cue_reaches_back_only_to_the_last_list_joint():  # R33
         'This Agreement is made between Acme Ltd and Beta Inc, a wholly owned subsidiary of Gamma plc ("Gamma").',
         'This Agreement is made between Acme Ltd and Beta Inc. The sole shareholder of Gamma plc ("Gamma") agrees.',
         'This Agreement is made between Acme Ltd and Beta Inc. The Licensee of Gamma plc ("Gamma") agrees.',
+        # the relation word is compared without the bracket before it
+        'This Agreement is made between Acme Ltd and Beta Inc (Subsidiary of Gamma plc ("Gamma")).',
     ],
 )
 def test_a_company_defined_after_a_relation_word_and_of_is_no_party(sentence):  # R33 rule 13
@@ -4031,9 +4237,10 @@ RECITAL = (
 )
 
 
-def test_a_role_definition_in_a_recital_backs_no_party():  # R33 rule 14
+@pytest.mark.parametrize("word", ["WHEREAS", "Whereas", "whereas"])
+def test_a_role_definition_in_a_recital_backs_no_party(word):  # R33 rule 14: "whereas" in any case
     parties = ("Gamma Holdings Inc.", "Federal Deposit Insurance Corporation")
-    names = named(RECITAL + EXECUTED, Reply((), parties))
+    names = named(RECITAL.replace("WHEREAS", word) + EXECUTED, Reply((), parties))
     assert names.parties == [] and proposed(names) == list(parties)
     # the same definition outside a recital backs it
     text = RECITAL.replace("WHEREAS, the", "Under it the").replace("WHEREAS, ", "") + EXECUTED
@@ -4060,7 +4267,15 @@ def test_a_reply_name_holding_a_word_of_no_letter_or_digit_is_no_value_and_no_pr
     assert party_pairs(names) == [("Acme Media, LLC", "party.between")] and names.proposed == []
 
 
-@pytest.mark.parametrize("name", ["Procter & Gamble Ltd", "Alumni - Northern Chapter Inc", "Acme – Beta Ltd"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Procter & Gamble Ltd",
+        "Alumni - Northern Chapter Inc",
+        "Acme – Beta Ltd",
+        "Alumni — Northern Chapter Inc",
+    ],
+)
 def test_a_joining_mark_keeps_a_name(name):  # R33 rule 15
     text = f"This Agreement is made between {name} and Beta Corp." + EXECUTED
     assert parties_of(text, name) == [(name, "party.between")]
@@ -4439,10 +4654,85 @@ def test_a_signed_notice_under_a_title_shaped_heading_backs_a_defined_party_is_a
 
 
 def test_a_one_line_treasury_and_irs_letterhead_is_backed_whole_is_a_known_limit():  # R33 rule 2
-    # the line ends in "Service", an organisation word
+    # the line ends in "Service", an organisation word; the real model gave the merged line as the issuer of an
+    # invented irs.gov notice whose header sets both bodies on one line (none of 76 dev-fit irs.gov documents does)
     name = "Department of the Treasury Internal Revenue Service"
     text = f"{name}\n\nNotice 2026-8\n\nThis notice provides guidance."
     assert issuer_pairs(named(probe_document(text), Reply((name,), ()))) == [(name, "issuer.letterhead")]
+    text = (
+        f"{name}\n\nPart III - Administrative, Procedural, and Miscellaneous\n\n2027 Standard Mileage Rates\n\n"
+        "Notice 2026-61\n\nSECTION 1. PURPOSE\n\nThis notice provides the 2027 optional standard mileage rates."
+    )
+    assert issuer_pairs(named(probe_document(text), Reply((name,), ()))) == [(name, "issuer.letterhead")]
+    # the other order, as a private letter ruling writes it, ends in "Treasury", which is no organisation word
+    name = "Internal Revenue Service Department of the Treasury"
+    names = named(
+        probe_document(f"{name}\n\nPLR-112233-25\n\nThis letter responds to your request."),
+        Reply((name,), ()),
+    )
+    assert names.issuers == [] and proposed(names) == [name]
+
+
+def test_an_executed_guaranty_made_by_its_guarantor_backs_its_letterhead_as_the_issuer_is_a_known_limit():
+    # R33 rules 1 and 3: "GUARANTY" is no contract word and "made ... by X ... in favor of Y" is no formation
+    # sentence, so the executed guaranty has no naming signal: it makes no parties and its letterhead stays open.
+    # The real model gave exactly this reply on an invented CUAD-style guaranty (none of 111 dev-fit CUAD
+    # contracts has the shape)
+    text = (
+        "GAMMA INDUSTRIAL HOLDINGS, INC.\n\nGUARANTY\n\n"
+        'THIS GUARANTY (this "Guaranty") is made as of September 30, 2019 by GAMMA INDUSTRIAL HOLDINGS, INC., a '
+        'Delaware corporation ("Guarantor"), in favor of DELTA COMMERCIAL BANK, N.A., a national banking '
+        'association ("Lender").\n\nWHEREAS, Lender has agreed to make loans to Gamma Fabrication LLC, a wholly '
+        'owned subsidiary of Guarantor ("Borrower"), pursuant to the Loan Agreement dated as of the date hereof '
+        "between Borrower and Lender; and\n\nNOW, THEREFORE, Guarantor hereby agrees as follows:\n\n1. Guaranty. "
+        "Guarantor unconditionally guarantees to Lender the punctual payment when due of all Obligations of "
+        "Borrower under the Loan Agreement.\n\nIN WITNESS WHEREOF, Guarantor has executed this Guaranty as of the "
+        "date first written above.\n\nGAMMA INDUSTRIAL HOLDINGS, INC.\n\nBy: /s/ Paul Kowalski\n\nAccepted and "
+        "agreed:\n\nDELTA COMMERCIAL BANK, N.A.\n\nBy: /s/ Joan Fischer"
+    )
+    names = named(
+        probe_document(text), Reply(("GAMMA INDUSTRIAL HOLDINGS, INC.",), ("DELTA COMMERCIAL BANK, N.A.",))
+    )
+    assert issuer_pairs(names) == [("GAMMA INDUSTRIAL HOLDINGS, INC.", "issuer.letterhead")]
+    assert names.parties == [] and proposed(names) == ["DELTA COMMERCIAL BANK, N.A."]
+
+
+@pytest.mark.parametrize(
+    "sentence, name",
+    [
+        # rule 13 needs "of" directly before the name: "of the" lets the related company through
+        (
+            'This Agreement is made between Acme Ltd ("Supplier") and Beta Inc, a subsidiary of the Delta Ltd '
+            '("Delta").',
+            "Delta Ltd",
+        ),
+        (
+            "This Agreement is made between Acme Ltd and Beta Inc, a wholly owned subsidiary of the Gamma Group plc "
+            '("Gamma").',
+            "Gamma Group plc",
+        ),
+        (
+            "This Agreement is made between Acme Ltd and Beta Inc. Beta Inc is an affiliate of the Gamma Holdings Inc. "
+            '("Gamma").',
+            "Gamma Holdings Inc.",
+        ),
+        # ... and no rule refuses another tie to a party ahead of a role definition
+        (
+            'This Agreement is made between Acme Ltd and Beta Inc, whose parent company is Gamma plc ("Gamma").',
+            "Gamma plc",
+        ),
+        (
+            "This Agreement is made between Acme Ltd and Beta Inc, and is guaranteed by Gamma plc, a company registered "
+            'in England (the "Guarantor").',
+            "Gamma plc",
+        ),
+    ],
+)
+def test_a_company_tied_to_a_party_but_not_right_after_its_relation_word_and_of_is_a_party_is_a_known_limit(
+    sentence, name
+):  # R33 rules 9 and 13: invented documents only; no dev-fit contract gave such a value
+    names = named(sentence + EXECUTED, Reply((), (name,)))
+    assert party_pairs(names) == [(name, "party.definition")]
 
 
 def test_a_model_closing_agreement_inside_guidance_makes_the_commissioner_a_party_is_a_known_limit():  # R33 rule 1

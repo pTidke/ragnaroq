@@ -730,3 +730,19 @@ def test_a_model_that_will_not_load_fails_the_document_like_a_failing_read(monke
     assert cached is None and reader.calls == [] and budget.spent == 60.0
     assert [f.rule for f in names.flags] == ["names.failed"]
     assert message in names.flags[0].message
+
+
+def test_a_model_that_will_not_load_does_not_replace_a_cached_timeout():  # R33 f
+    # a timed-out document asked again under a longer limit keeps its timeout, and says so, when the model then
+    # fails to load, as it does when the read itself fails
+    document = doc()
+    timed_out = Cached("k1", "fake fake 1", input_sha(document), None, "timeout", 5.0, 5.1)
+    reader = FakeNamer(GOOD)
+
+    def broken():
+        raise EngineUnavailable("The names model could not be loaded.")
+
+    reader.prepare = broken
+    names, cached = run(document, reader, cached=timed_out, settings=NamesSettings(seconds=30))
+    assert cached == timed_out and reader.calls == []
+    assert [f.rule for f in names.flags] == ["names.timeout", "names.failed"]
