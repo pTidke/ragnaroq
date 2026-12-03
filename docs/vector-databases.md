@@ -214,8 +214,9 @@ for i in relabelled:
 pgvector updates the row:
 
 ```python
-for i in relabelled:
-    db.execute("UPDATE chunks SET metadata = %s WHERE id = %s", (json.dumps(by_id[i]["metadata"]), i))
+with psycopg.connect("dbname=chunks") as db:
+    for i in relabelled:
+        db.execute("UPDATE chunks SET metadata = %s WHERE id = %s", (json.dumps(by_id[i]["metadata"]), i))
 ```
 
 The Qdrant and Chroma lines were run on an index upgraded from 0.4.0 (Chroma 1.5.9, Qdrant's in-memory client): the payloads gained the two keys and every vector stayed. The Pinecone and pgvector lines were not run against a live service.
