@@ -181,6 +181,20 @@ def test_a_spent_budget_skips_and_says_so():
     assert "budget" in flag.message.lower() and "1" in flag.message
 
 
+def test_a_cached_timeout_under_a_longer_limit_with_a_spent_budget_keeps_the_entry_and_says_both():
+    document = doc()
+    timed_out = Cached("k1", "fake fake 1", input_sha(document), None, "timeout", 5.0, 5.1)
+    reader = FakeNamer(GOOD)
+    names, kept = run(
+        document, reader, cached=timed_out, settings=NamesSettings(seconds=10), budget=Budget(0)
+    )
+    assert reader.calls == []  # the longer limit would ask again, but the budget is spent
+    assert kept is timed_out  # the timeout stays cached, so a later run with budget asks again
+    assert [f.rule for f in names.flags] == ["names.timeout", "names.budget"]
+    assert names.flags[0].message == "The model took longer than 5 seconds; no names were taken."
+    assert names.parties == [] and names.issuers == []
+
+
 def test_a_spent_budget_still_uses_a_cached_reply():
     document = doc()
     _, cached = run(document, FakeNamer(GOOD))
