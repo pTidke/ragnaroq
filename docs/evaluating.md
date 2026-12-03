@@ -206,6 +206,8 @@ The exit code is `1` when any value on a chunk is wrong, or when a labelled file
 - **The tuning set:** 20 generated documents about invented organisations and 28 real ones (CUAD contracts, irs.gov documents and Federal Register notices). The cues, the prompt, the examples and the model were chosen on it.
 - **Held-out sets A and B:** public contracts from CUAD, irs.gov documents and Federal Register notices, none of them in the tuning set, labelled and committed before any rule existed. Set A is scored once, with the code frozen. Set B is kept unread for the one case where A fails the gate. The causes are then fixed without tuning on set A's text, the code is frozen again, and B is scored once.
 
+The tuning set holds Word, HTML and Markdown files as well as PDFs, so install `ragnaroq[semantic,formats]` before you score it: without the `formats` extra those files fail, and a labelled file that is not read makes the run exit `1`.
+
 The gate: zero wrong values on chunks, for issuer and parties alike, and coverage of at least half the labelled parties, on a held-out set scored once with the frozen code. Issuer coverage is reported, with no floor, because most issuers are named only where the rules do not look, such as the Federal Register's `AGENCY:` field or the subject of "the IRS published". The gate was set on 30 November 2026.
 
 Each count is right / wrong / labelled, with the coverage. Seconds are the median, the 95th percentile and the maximum for each document the model was asked, on the build machine (4 CPUs, 15.7 GiB of RAM, no GPU); the one-time load of the model is not counted.

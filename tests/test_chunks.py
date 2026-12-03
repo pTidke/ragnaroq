@@ -1,6 +1,7 @@
 import json
 import uuid
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from conftest import BAD_DATE, BODY
@@ -850,3 +851,23 @@ def test_relabel_accepts_a_last_line_without_a_newline():
     chunk = relabel_chunks()[0]
     text, changed = relabel_jsonl(to_jsonl([chunk]).rstrip("\n"), ["A"], [])
     assert changed == [chunk["id"]] and text.endswith("\n") and text.count("\n") == 1
+
+
+def test_two_chunks_share_an_id_only_when_they_hold_the_same_text():
+    # A known limit since 0.4.0, written in the README and the changelog: a long definition cut in pieces whose
+    # last piece holds exactly the next definition's sentence gets that definition's id. The two chunks hold the
+    # same text to show and to embed, so a store that keeps one chunk for each id loses nothing to search.
+    path = Path(__file__).parents[1] / "references" / "names" / "tuning" / "real" / "cuad-sponsorship-11.pdf"
+    by_id: dict[str, list[dict]] = {}
+    for chunk in to_chunks(convert(path, config=Config(), engines=[]), Config()):
+        by_id.setdefault(chunk["id"], []).append(chunk)
+    shared = [same for same in by_id.values() if len(same) > 1]
+    assert len(shared) == 1 and len(shared[0]) == 2
+    first, second = shared[0]
+    assert (first["text"], first["embedding_text"]) == (second["text"], second["embedding_text"])
+    assert first["text"].startswith("2.4 “Newegg Marks” means")
+    assert {first["metadata"]["part_of"], second["metadata"]["part_of"]} == {"2/2", ""}
+    assert {tuple(c["metadata"]["terms"]) for c in shared[0]} == {
+        ("Intellectual Property Rights",),
+        ("Newegg Marks",),
+    }

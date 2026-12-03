@@ -6,7 +6,7 @@
 {"id": "6f1c…", "text": "…", "embedding_text": "…", "metadata": {…}, "anchors": […]}
 ```
 
-- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids, so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids.
+- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids, so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids. In rare cases two chunks of one file share an id: a long definition cut in pieces whose last piece holds exactly the next definition's sentence. The two hold the same `text` and `embedding_text`, so the snippets below keep one chunk for each id.
 - `embedding_text` is what to embed. `text` is what to show. `text` is the file's own text, raw: escape it before you render it as Markdown or HTML.
 - `metadata` is flat: every value is a string, integer, float or boolean, or, for six keys (`dates`, `periods`, `references`, `terms`, `issuer`, `parties`), a non-empty list of strings. There are no nulls, no nesting, and every chunk has the same keys. It loads into stores that reject nested or null metadata. In 0.3 every value was a scalar; the lists are new in 0.4 (`issuer` and `parties` in 0.4.1), so a store can filter on them.
 - `anchors` is the full list of places the chunk came from. `metadata["anchors_json"]` holds the same list as a string. It is cut to 20,000 bytes if needed, by dropping whole anchors from the end, so it is always valid JSON; a cut chunk carries the rule `chunk.anchors-truncated` in `metadata["rules"]`.
@@ -44,7 +44,7 @@ A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has 
 
 **Upgrading from 0.3.** The first run on a 0.3 folder changes nearly every chunk (format, keys and cuts), so `changes.json` lists almost all of them and the store needs the whole folder embedded again; the README's [Upgrading from 0.3](../README.md#upgrading-from-03) says what else changes.
 
-**Upgrading from 0.4.0.** The first run on a 0.4.0 folder reads no file again and cuts no chunk again. Every chunk gains the keys `issuer` and `parties` and the format `0.4.1`, so `changes.json` lists every chunk once in `chunks_changed`. Its id, `text` and `embedding_text` are unchanged, so update the payload and embed nothing again; the README's [Upgrading from 0.4.0](../README.md#upgrading-from-040) says what else changes.
+**Upgrading from 0.4.0.** The first run on a 0.4.0 folder reads no file again and cuts no chunk again. Every chunk gains the keys `issuer` and `parties` and the format `0.4.1`, so `changes.json` lists every chunk once in `chunks_changed`. Its id, `text` and `embedding_text` are unchanged, so update the payload and embed nothing again ([Payload-only updates](#payload-only-updates)); the README's [Upgrading from 0.4.0](../README.md#upgrading-from-040) says what else changes.
 
 ### Filtering on the lists
 
@@ -79,7 +79,7 @@ A second `ragnaroq index` writes `changes.json`, which says what differs from th
 }
 ```
 
-- **Upsert** `chunks_added` and `chunks_changed`. A changed chunk keeps its id because its path, its file's content and its lines are the same; the file was read again (other settings, another reader version), or only re-chunked (the file is not read again; its chunks are made again from the stored `document.json` because of another `--chunk-chars`, an override in `ragnaroq.toml` or a new chunking rule), and the chunk's text, status, rules or other metadata may differ. A chunk is also in `chunks_changed`, though its file did not change, when only its `issuer` or `parties` changed: a new file renamed a group, `[names]`, `[confirm]` or `[reject]` was edited, or the names stage was turned on or off. Its `text` and `embedding_text` are then the same, so its embedding can stay. A chunk whose lines or cut changed has a new id: its old id is in `chunks_removed` and the new one in `chunks_added`. A file whose content changed gets new ids: its old ones are in `chunks_removed` and its new ones in `chunks_added`.
+- **Upsert** `chunks_added` and `chunks_changed`. A changed chunk keeps its id because its path, its file's content and its lines are the same; the file was read again (other settings, another reader version), or only re-chunked (the file is not read again; its chunks are made again from the stored `document.json` because of another `--chunk-chars`, an override in `ragnaroq.toml` or a new chunking rule), and the chunk's text, status, rules or other metadata may differ. A chunk is also in `chunks_changed`, though its file did not change, when only its `issuer` or `parties` changed: a new file renamed a group, `[names]`, `[confirm]` or `[reject]` was edited, or the names stage was turned on or off. Its `text` and `embedding_text` are then the same, so its embedding can stay ([Payload-only updates](#payload-only-updates)). A chunk whose lines or cut changed has a new id: its old id is in `chunks_removed` and the new one in `chunks_added`. A file whose content changed gets new ids: its old ones are in `chunks_removed` and its new ones in `chunks_added`.
 - **Delete** `chunks_removed`.
 - **On `reset`, drop every chunk whose id is not in `chunks.jsonl`.** `reset` is `true` when there was no usable last run to compare with (the first run, or a manifest that is missing or cannot be read), so `changes.json` cannot list what to delete.
 - Every chunk also carries `file_id`, so a store can delete a file's chunks by filter.
@@ -94,6 +94,7 @@ from pathlib import Path
 
 index = Path(".ragnaroq")
 chunks = [json.loads(line) for line in (index / "chunks.jsonl").read_text().splitlines()]
+chunks = list({chunk["id"]: chunk for chunk in chunks}.values())  # one chunk for each id
 changes = json.loads((index / "changes.json").read_text())
 removed = changes["chunks_removed"]  # ids that are no longer in chunks.jsonl
 vectors = embed([chunk["embedding_text"] for chunk in chunks])
@@ -108,7 +109,8 @@ from qdrant_client.models import Distance, PointStruct, PointIdsList, VectorPara
 client = QdrantClient(":memory:")  # or QdrantClient(url=...)
 if not client.collection_exists("chunks"):
     client.create_collection("chunks", vectors_config=VectorParams(size=len(vectors[0]), distance=Distance.COSINE))
-client.delete("chunks", points_selector=PointIdsList(points=removed))
+if removed:
+    client.delete("chunks", points_selector=PointIdsList(points=removed))
 client.upsert("chunks", [
     PointStruct(id=c["id"], vector=v, payload={"text": c["text"], **c["metadata"]})
     for c, v in zip(chunks, vectors)
@@ -159,7 +161,8 @@ with psycopg.connect("dbname=chunks") as db:
         "CREATE TABLE IF NOT EXISTS chunks (id uuid PRIMARY KEY, text text, embedding vector(%s), metadata jsonb)"
         % len(vectors[0])
     )
-    db.execute("DELETE FROM chunks WHERE id = ANY(%s::uuid[])", (removed,))
+    if removed:
+        db.execute("DELETE FROM chunks WHERE id = ANY(%s::uuid[])", (removed,))
     for c, v in zip(chunks, vectors):
         db.execute(
             "INSERT INTO chunks VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO UPDATE "
@@ -169,3 +172,50 @@ with psycopg.connect("dbname=chunks") as db:
 ```
 
 Weaviate, LanceDB and Milvus take the same fields: use `id` as the object id, `embedding_text` for the vector and `metadata` as properties.
+
+## Payload-only updates
+
+A chunk in `chunks_changed` whose file is not in `changed` was only relabelled: its `issuer` or `parties` changed, and its `text` and `embedding_text` did not. Set its payload and keep its vector. On the upgrade from 0.4.0 that is every chunk; after an edit of `[names]`, `[confirm]` or `[reject]`, or with the names stage turned on or off, it is every chunk those changes list. Embed and upsert the rest of `chunks_added` and `chunks_changed` as above.
+
+```python
+by_id = {chunk["id"]: chunk for chunk in chunks}
+changed_files = set(changes["changed"])
+relabelled = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_id"] not in changed_files]
+```
+
+Qdrant replaces each point's payload:
+
+```python
+from qdrant_client.models import OverwritePayloadOperation, SetPayload
+
+if relabelled:
+    client.batch_update_points("chunks", [
+        OverwritePayloadOperation(overwrite_payload=SetPayload(
+            payload={"text": by_id[i]["text"], **by_id[i]["metadata"]}, points=[i]
+        ))
+        for i in relabelled
+    ])
+```
+
+Chroma updates the metadata and leaves the embedding:
+
+```python
+if relabelled:
+    collection.update(ids=relabelled, metadatas=[by_id[i]["metadata"] for i in relabelled])
+```
+
+Pinecone sets the metadata of one record at a time:
+
+```python
+for i in relabelled:
+    index.update(id=i, set_metadata={"text": by_id[i]["text"], **by_id[i]["metadata"]})
+```
+
+pgvector updates the row:
+
+```python
+for i in relabelled:
+    db.execute("UPDATE chunks SET metadata = %s WHERE id = %s", (json.dumps(by_id[i]["metadata"]), i))
+```
+
+The Qdrant and Chroma lines were run on an index upgraded from 0.4.0 (Chroma 1.5.9, Qdrant's in-memory client): the payloads gained the two keys and every vector stayed. The Pinecone and pgvector lines were not run against a live service.

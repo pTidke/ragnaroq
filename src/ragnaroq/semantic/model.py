@@ -39,9 +39,16 @@ Backer = Literal[
 ]
 
 
+_NAME_VALUE = (
+    'Always "" for a name: `text` is the name as written, and the name of its group, the value its chunks '
+    "carry, is in the folder's `names`."
+)
+
+
 class Name(Grounded):
     """An issuer or a party, quoted from the lines it stands in, and the rule that backed its role."""
 
+    value: str | dict = Field(default="", description=_NAME_VALUE)
     backed_by: Backer = Field(
         description="The rule that backed the role: issuer.letterhead, issuer.issued-by, issuer.signature, "
         "party.between, party.definition, party.signature, or ragnaroq.toml."
@@ -52,6 +59,7 @@ class Name(Grounded):
 class Proposal(Grounded):
     """A name no rule backed, or one from a line that is not accepted. It never reaches a chunk."""
 
+    value: str | dict = Field(default="", description=_NAME_VALUE)
     role: Role = Field(description="The role the model gave it.")
     reason: str = Field(description="Why no rule backed it, in plain words.")
     model: str = Field(default="", description="The model that found the name.")

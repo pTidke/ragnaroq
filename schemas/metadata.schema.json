@@ -287,7 +287,7 @@
             }
           ],
           "default": "",
-          "description": "The normalised form, or \"\" when it cannot be normalised without guessing.",
+          "description": "Always \"\" for a name: `text` is the name as written, and the name of its group, the value its chunks carry, is in the folder's `names`.",
           "title": "Value"
         },
         "text": {
@@ -392,7 +392,7 @@
             }
           ],
           "default": "",
-          "description": "The normalised form, or \"\" when it cannot be normalised without guessing.",
+          "description": "Always \"\" for a name: `text` is the name as written, and the name of its group, the value its chunks carry, is in the folder's `names`.",
           "title": "Value"
         },
         "text": {
