@@ -1162,13 +1162,15 @@ def _stage_off_note(chosen: Settings, notes: list[str]) -> None:
 
 
 def _unapplied_notes(chosen: Settings, named: set[str], notes: list[str]) -> None:
-    """A `[confirm]` or `[reject]` for a path that is not an ok or review file of this run."""
+    """A `[confirm]` or `[reject]` for a path that is not an ok or review file of this run. A key
+    holding `*`, `?` or `[` is still the one path it spells, so its note says a key is not a pattern."""
     for table in ("confirm", "reject"):
         for path in getattr(chosen, table):
             if path not in named:
+                hint = " (a key is an exact path, not a pattern)" if any(c in path for c in "*?[") else ""
                 notes.append(
                     f"ragnaroq.toml line {chosen.line_of(table, path)}: {path} is not a file of the folder "
-                    f"that was read; its [{table}] is not applied."
+                    f"that was read; its [{table}] is not applied{hint}."
                 )
 
 

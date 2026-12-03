@@ -269,13 +269,11 @@ def _names(data: dict, text: str) -> dict[str, tuple[str, ...]]:
 
 
 def _roles(data: dict, text: str, table: str) -> dict[str, RoleValues]:
+    """`[confirm]` or `[reject]`. Each key is the literal path it is, looked up exactly: `*`, `?` and
+    `[` are characters of a file's name (`contracts/Supply [signed].pdf`), never a pattern."""
     found = {}
     for path, value in _table(data, text, table).items():
         try:
-            if re.search(r"[*?\[]", path):
-                raise ValueError(
-                    f"{json.dumps(path, ensure_ascii=False)} is a pattern; [{table}] takes exact paths"
-                )
             found[path] = _role_values(value)
         except ValueError as error:
             raise _entry_error(text, table, path, error, str(error).startswith("unknown key")) from error

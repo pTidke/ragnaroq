@@ -237,15 +237,6 @@ def test_any_other_table_is_still_an_error_naming_its_line():
         ("[names]\nA = 3\n", "line 2: expected a list of names"),
         ('[names]\nA = ["x", 4]\n', "line 2: expected a list of names"),
         (
-            '[confirm]\n"a/*.pdf" = { issuer = ["X"] }\n',
-            r'line 2: "a/\*.pdf" is a pattern; \[confirm\] takes exact paths',
-        ),
-        (
-            '[reject]\n"a?.pdf" = { issuer = ["X"] }\n',
-            r"line 2: .* is a pattern; \[reject\] takes exact paths",
-        ),
-        ('[reject]\n"a[1].pdf" = { issuer = ["X"] }\n', "line 2: .* is a pattern"),
-        (
             '[confirm]\n"a.pdf" = { issuers = ["X"] }\n',
             "line 2: unknown key 'issuers'; the keys are issuer, parties",
         ),
@@ -261,6 +252,21 @@ def test_any_other_table_is_still_an_error_naming_its_line():
 def test_a_wrong_name_table_entry_names_its_line(text, message):
     with pytest.raises(OverrideError, match=f"^{message}"):
         load_settings(text)
+
+
+@pytest.mark.parametrize("table", ["confirm", "reject"])
+@pytest.mark.parametrize(
+    "path", ["a/*.pdf", "a?.pdf", "a[1].pdf", "contracts/Supply [signed].pdf", "scans/[!x]*?.pdf"]
+)
+def test_a_key_holding_a_pattern_character_is_the_literal_path_it_is(table, path):
+    # keys are looked up exactly, so '*', '?' and '[' are only characters of a file's name
+    text = f'[{table}]\n"other.pdf" = {{ parties = ["Y"] }}\n"{path}" = {{ issuer = ["X"] }}\n'
+    settings = load_settings(text)
+    assert getattr(settings, table) == {
+        "other.pdf": RoleValues(parties=("Y",)),
+        path: RoleValues(issuer=("X",)),
+    }
+    assert settings.line_of(table, path) == 3
 
 
 def test_a_name_listed_under_itself_is_not_a_conflict():

@@ -464,9 +464,13 @@ def test_the_confirm_line_always_loads():
         "Acme Ltdé\U0001f600",
         "Acme\tLtd\n",
     ]
-    docs = [doc('x/"odd"\\\x7f.md', proposed=[("issuer", t) for t in odd] + [("party", t) for t in odd])]
+    # a path is written as it is: '[', '?' and '*' are characters of a file's name, not a pattern
+    paths = ['x/"odd"\\\x7f.md', "contracts/Supply [signed].pdf", "scans/page?.pdf", "drafts/*final*.docx"]
+    proposed = [("issuer", t) for t in odd] + [("party", t) for t in odd]
+    docs = [doc(path, proposed=proposed) for path in paths]
     entries = group(docs, {}).proposals
-    assert len(entries) == 2 * len(odd)
+    assert len(entries) == 2 * len(odd) * len(paths)
+    assert {entry.path for entry in entries} == set(paths)
     for entry in entries:
         loaded = load_settings(f"[confirm]\n{entry.confirm}\n").confirm
         assert list(loaded) == [entry.path]
