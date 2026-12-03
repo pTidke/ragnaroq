@@ -364,6 +364,77 @@ def test_the_seconds_are_the_read_times_of_the_documents_the_model_was_asked(sma
     assert shown["p95"] <= shown["maximum"]
 
 
+def keep_state(monkeypatch) -> dict[str, dict]:
+    """Spy on the private copy's index: for each file, its stored `names.json` and `metadata.json`, read
+    before the copy is removed."""
+    from ragnaroq import nameeval
+    from ragnaroq.semantic.stage import Cached
+
+    stored: dict[str, dict] = {}
+    real = nameeval.folder.index
+
+    def spy(target, config, **kwargs):
+        report = real(target, config, **kwargs)
+        for entry in report.manifest.files:
+            where = Path(target) / nameeval.folder.STATE / "files" / entry.file_id
+            stored[entry.path] = {
+                "cached": Cached.from_json((where / "names.json").read_bytes()),
+                "metadata": json.loads((where / "metadata.json").read_text(encoding="utf8")),
+            }
+        return report
+
+    monkeypatch.setattr(nameeval.folder, "index", spy)
+    return stored
+
+
+def test_a_document_the_model_timed_out_on_keeps_its_seconds(small, monkeypatch, tmp_path):
+    from ragnaroq.semantic.stage import ReaderTimeout
+
+    root, labels = small
+    stored = keep_state(monkeypatch)
+
+    def answer(text):
+        if "Central Board of Direct Taxes" in text:
+            raise ReaderTimeout("too slow")  # the reader's timeout, which the stage handles
+        return say(text)
+
+    namer = FakeNamer(answer)
+    report = run_names(root, labels, Config(), namer)
+    assert len(namer.calls) == 3
+    timed_out = stored["notice.md"]["cached"]
+    assert timed_out.failure == "timeout" and timed_out.reply is None
+    assert [f["rule"] for f in stored["notice.md"]["metadata"]["flags"]] == ["names.timeout"]
+    # one entry for each document asked, the timed-out one too, in path order
+    assert report.seconds == [stored[path]["cached"].seconds for path in sorted(stored)]
+    assert len(report.seconds) == 3 and timed_out.seconds in report.seconds
+    files = write_names(report, tmp_path / "out")
+    assert "Seconds per document asked (3)" in files["markdown"].read_text(encoding="utf8")
+    assert len(json.loads(files["json"].read_text(encoding="utf8"))["seconds"]) == 3
+
+
+def test_unquoted_counts_names_not_documents_and_reads_the_message_the_stage_wrote(small, monkeypatch):
+    from ragnaroq import nameeval
+
+    root, labels = small
+    stored = keep_state(monkeypatch)
+
+    def answer(text):
+        if "Beta Corp" in text:  # the contract: two names that are not in its text
+            return reply(parties=["Acme Ltd", "Beta Corp", "Ghost Inc", "Phantom Ltd"])
+        return say(text)
+
+    report = run_names(root, labels, Config(), FakeNamer(answer))
+    assert report.unquoted == 2  # two names, in one document
+    assert report.wrong == []
+    (message,) = [
+        f["message"] for f in stored["contract.md"]["metadata"]["flags"] if f["rule"] == "names.unquoted"
+    ]
+    found = nameeval._UNQUOTED.match(message)
+    assert found is not None and found.group(1) == "2", message
+    others = [f for path in ("notice.md", "plain.md") for f in stored[path]["metadata"]["flags"]]
+    assert not any(f["rule"] == "names.unquoted" for f in others)
+
+
 def test_seconds_summary_of_a_known_list():
     report = NamesReport(RoleScore(), RoleScore(), 0, [float(n) for n in range(1, 21)], "m", [], [], {})
     assert report.seconds_summary() == {"median": 10.5, "p95": 19.0, "maximum": 20.0}
