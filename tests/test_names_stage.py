@@ -702,15 +702,31 @@ def test_the_model_is_loaded_only_for_a_document_that_asks_it(monkeypatch):  # R
     assert reader.loads == 0 and reader.calls == [] and clock[0] == 0.0
 
 
-def test_a_model_that_will_not_load_fails_the_document_like_a_failing_read():  # R33 f
+@pytest.mark.parametrize(
+    "error, message",
+    [
+        (
+            EngineUnavailable("The names model could not be loaded."),
+            "EngineUnavailable: The names model could not",
+        ),
+        (ReaderTimeout("the load took too long"), "ReaderTimeout: the load took too long"),
+    ],
+    ids=["unavailable", "timeout"],
+)
+def test_a_model_that_will_not_load_fails_the_document_like_a_failing_read(monkeypatch, error, message):
+    # R33 f: whatever the load raises, the document is flagged and not cached (a load that runs out of time is
+    # no timeout of the document's read), and the seconds the attempt took are spent, as a failing read's are
+    clock = [0.0]
+    monkeypatch.setattr(stage.time, "monotonic", lambda: clock[0])
     reader = FakeNamer(GOOD)
 
     def broken():
-        raise EngineUnavailable("The names model could not be loaded.")
+        clock[0] += 60.0
+        raise error
 
     reader.prepare = broken
     budget = Budget(None)
     names, cached = run(doc(), reader, budget=budget)
-    assert cached is None and reader.calls == []
+    assert cached is None and reader.calls == [] and budget.spent == 60.0
     assert [f.rule for f in names.flags] == ["names.failed"]
-    assert "EngineUnavailable: The names model could not be loaded." in names.flags[0].message
+    assert message in names.flags[0].message

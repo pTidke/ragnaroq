@@ -247,6 +247,12 @@ def _timeout_flag(limit: float) -> Flag:
     return _flag("names.timeout", f"The model took longer than {limit:g} seconds; no names were taken.")
 
 
+def _failed(error: Exception) -> Flag:
+    return _flag(
+        "names.failed", _clean(f"The model failed and no names were taken ({type(error).__name__}: {error}).")
+    )
+
+
 def run_stage(
     document: Document,
     reader: NameReader,
@@ -303,14 +309,19 @@ def run_stage(
         return build(None, [*earlier, _flag("names.budget", message)]), kept
 
     prepare = getattr(reader, "prepare", None)
+    if callable(prepare):
+        # the one-time model load is no part of a document's recorded seconds: the reader is prepared, only for a
+        # document that asks it, before the clock starts (R33 f). A model that will not load, whatever it raises
+        # (a load that runs out of time is no timeout of this document's read), fails the document as a failing
+        # read does: flagged, not cached, and the seconds the attempt took are spent from the budget
+        start = time.monotonic()
+        try:
+            prepare()
+        except Exception as error:
+            budget.spend(time.monotonic() - start)
+            return build(None, [*earlier, _failed(error)]), kept
     start = time.monotonic()
     try:
-        if callable(prepare):
-            # the one-time model load is no part of a document's seconds or of the budget it spends: the
-            # reader is prepared, only for a document that asks it, before the clock starts (R33 f); a model
-            # that will not load fails the document as a failing read does
-            prepare()
-            start = time.monotonic()
         raw = reader.read(found, settings.seconds)
         if not isinstance(raw, str):
             raise TypeError(f"the reader's reply was {type(raw).__name__}, not str")
@@ -321,8 +332,7 @@ def run_stage(
         return build(None, [_timeout_flag(settings.seconds)]), entry
     except Exception as error:  # a broken reader must not stop the run; it is asked again next time
         budget.spend(time.monotonic() - start)
-        message = _clean(f"The model failed and no names were taken ({type(error).__name__}: {error}).")
-        return build(None, [*earlier, _flag("names.failed", message)]), kept
+        return build(None, [*earlier, _failed(error)]), kept
     elapsed = float(time.monotonic() - start)
     budget.spend(elapsed)
     raw = _clean(raw)
