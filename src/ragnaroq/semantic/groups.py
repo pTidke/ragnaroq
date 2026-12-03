@@ -17,7 +17,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from .folder import NameGroup, NameUse, ProposalEntry
+from .folder import ConfirmEntry, NameGroup, NameUse, ProposalEntry
 from .model import DocumentMetadata, Role
 
 LEGAL_SUFFIXES: dict[str, str] = {
@@ -122,6 +122,7 @@ def _name_of_variants(variants: Mapping[str, int]) -> str:
 class Groups:
     groups: list[NameGroup]
     proposals: list[ProposalEntry]
+    confirm: list[ConfirmEntry] = field(default_factory=list)
     _by_key: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
     def name_of(self, text: str) -> str:
@@ -151,6 +152,17 @@ def _toml_string(text: str) -> str:
 def _confirm_line(path: str, role: Role, text: str) -> str:
     field_name = "issuer" if role == "issuer" else "parties"
     return f"{_toml_string(path)} = {{ {field_name} = [{_toml_string(text)}] }}"
+
+
+def _confirm_entry(path: str, issuers: Sequence[str], parties: Sequence[str]) -> str:
+    """One file's whole `[confirm]` entry, so a file with several proposals is pasted once: TOML refuses
+    the same path twice. For one name it is that name's `_confirm_line`."""
+    lists = [
+        f"{field_name} = [{', '.join(_toml_string(text) for text in texts)}]"
+        for field_name, texts in (("issuer", issuers), ("parties", parties))
+        if texts
+    ]
+    return f"{_toml_string(path)} = {{ {', '.join(lists)} }}"
 
 
 def group(documents: Sequence[DocumentMetadata], aliases: Mapping[str, Sequence[str]]) -> Groups:
@@ -234,4 +246,15 @@ def group(documents: Sequence[DocumentMetadata], aliases: Mapping[str, Sequence[
                 confirm=_confirm_line(path, role, text),
             )
         )
-    return Groups(groups=groups, proposals=entries, _by_key=by_key)
+
+    # Each file's proposals as one entry, each name once. `proposed` is sorted, so the files come in path
+    # order and each role's names in sorted order.
+    by_file: dict[str, tuple[dict[str, None], dict[str, None]]] = {}
+    for path, role, text, _, _ in proposed:
+        issuers, parties = by_file.setdefault(path, ({}, {}))
+        (issuers if role == "issuer" else parties)[text] = None
+    confirm = [
+        ConfirmEntry(path=path, confirm=_confirm_entry(path, list(issuers), list(parties)))
+        for path, (issuers, parties) in by_file.items()
+    ]
+    return Groups(groups=groups, proposals=entries, confirm=confirm, _by_key=by_key)

@@ -332,6 +332,100 @@ def test_an_exact_duplicate_keeps_its_message():
         load_settings('[names]\n"A" = ["X"]\n"B" = ["X"]\n')
 
 
+def repeated(line: int, path: str, first: int, table: str = "confirm") -> str:
+    """The message for a path that `[table]` holds twice."""
+    message = (
+        f"line {line}: {path} is already in [{table}], at line {first}; a file takes one entry, with all its "
+        f"names, as {path} = {{ issuer = [...], parties = [...] }}"
+    )
+    if table == "confirm":
+        message += ' (the folder\'s .ragnaroq/metadata.json gives that entry for each file, under "confirm")'
+    return message
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        # two proposal lines of one file pasted together: the same role, or an issuer and a party
+        (
+            '[confirm]\n"a.docx" = { parties = ["X"] }\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(3, '"a.docx"', 2),
+        ),
+        (
+            '[confirm]\n"a.docx" = { issuer = ["X"] }\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(3, '"a.docx"', 2),
+        ),
+        # [reject] too, with other lines between; it has no folder entry to point to
+        (
+            '[reject]\n"a.docx" = { parties = ["X"] }\n\n# again\n"b.md" = { parties = ["Z"] }\n'
+            '"a.docx" = { parties = ["Y"] }\n',
+            repeated(6, '"a.docx"', 2, "reject"),
+        ),
+        # the key written in two ways is still one path
+        (
+            "[confirm]\n'a.docx' = { parties = ['X'] }\n\"a.docx\" = { parties = ['Y'] }\n",
+            repeated(3, '"a.docx"', 2),
+        ),
+        # a value over several lines: the repeat is named at its key's line, not where TOML stopped
+        (
+            '[confirm]\n"a.docx" = { parties = ["X"] }\n"a.docx" = { parties = [\n  "Y",\n] }\n',
+            repeated(3, '"a.docx"', 2),
+        ),
+        # a [confirm."path"] table and an entry, in either order
+        (
+            '[confirm."a.docx"]\nparties = ["X"]\n\n[confirm]\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(5, '"a.docx"', 1),
+        ),
+        (
+            '[confirm]\n"a.docx" = { parties = ["X"] }\n\n[confirm."a.docx"]\nparties = ["Y"]\n',
+            repeated(4, '"a.docx"', 2),
+        ),
+        # dotted keys may build one entry over two lines; an entry after them repeats the path
+        ('[confirm]\n"a.docx".parties = ["X"]\n"a.docx" = { issuer = ["Y"] }\n', repeated(3, '"a.docx"', 2)),
+        (
+            '[confirm]\n"a.docx".parties = ["X"]\n"a.docx".issuer = ["Y"]\n'
+            '"b.md" = { parties = ["X"] }\n"b.md" = { parties = ["Y"] }\n',
+            repeated(5, '"b.md"', 4),
+        ),
+        # the same path in [reject] is no repeat of it in [confirm]
+        (
+            '[chunking]\n"*.md" = "single"\n[reject]\n"a.docx" = { parties = ["X"] }\n[confirm]\n'
+            '"a.docx" = { parties = ["X"] }\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(7, '"a.docx"', 6),
+        ),
+        # the path is shown quoted, as it would be written
+        (
+            '[confirm]\n"x/\\"odd\\" [1].md" = { parties = ["X"] }\n"x/\\"odd\\" [1].md" = { parties = ["Y"] }\n',
+            repeated(3, '"x/\\"odd\\" [1].md"', 2),
+        ),
+    ],
+)
+def test_a_path_repeated_in_confirm_or_reject_names_both_lines_and_says_to_merge(text, message):
+    with pytest.raises(OverrideError) as caught:
+        load_settings(text)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[names]\n"A" = ["B"]\n"A" = ["C"]\n',  # another table keeps the TOML message
+        '[confirm]\n"a" = { parties = ["X"] }\n[confirm]\n"b" = { parties = ["X"] }\n',  # a table, not a path
+        '[confirm]\n"a" = { parties = ["X"], parties = ["Y"] }\n',  # a role twice inside one entry
+        '[confirm]\n"a".parties = ["X"]\n"a".issuer = ["Y" \n',  # a syntax error after a legal dotted pair
+    ],
+)
+def test_an_error_that_repeats_no_path_keeps_the_toml_message(text):
+    with pytest.raises(OverrideError) as caught:
+        load_settings(text)
+    assert re.match(r"line \d+: ", str(caught.value)) and "already in" not in str(caught.value)
+
+
+def test_dotted_keys_that_build_one_entry_over_two_lines_still_load():
+    loaded = load_settings('[confirm]\n"a.docx".parties = ["X"]\n"a.docx".issuer = ["Y"]\n').confirm
+    assert loaded == {"a.docx": RoleValues(issuer=("Y",), parties=("X",))}
+
+
 @pytest.mark.parametrize(
     ("text", "line", "hint"),
     [

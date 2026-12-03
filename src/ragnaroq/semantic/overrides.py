@@ -300,6 +300,62 @@ def _roles(data: dict, text: str, table: str) -> dict[str, RoleValues]:
     return found
 
 
+# tomllib's words for a key set twice: an entry, a dotted key or a `[table."key"]` header
+_SET_TWICE = re.compile(r"Cannot (?:overwrite a value|mutate immutable namespace|declare .* twice)")
+_PER_FILE = ("confirm", "reject")
+
+
+def _key_text(written: str) -> str | None:
+    """A key as TOML reads it, from the way it is written (in either quotes, or bare)."""
+    try:
+        (found,) = tomllib.loads(f"{written} = 0")
+    except (tomllib.TOMLDecodeError, ValueError):
+        return None
+    return found
+
+
+def _repeated_path(text: str, line: int) -> tuple[str, str, int, int] | None:
+    """When TOML stopped at `line` on a key set twice, the `[confirm]` or `[reject]` path it repeats: the
+    table, the path, the line of its first entry and the line of the entry TOML stopped in. That entry is
+    the last key or header at or before `line`, so a value over several lines is named at its key. Lines
+    are read as `_line_index` reads them. None when that key is new to its table, or in another table."""
+    seen: dict[tuple[str, str], int] = {}
+    last = None
+    inside = None
+    for number, current in enumerate(text.splitlines()[:line], 1):
+        sub = _SUB.match(current)
+        if sub:
+            table, written = sub.group(1), sub.group(2)
+            inside = None  # the lines below a [table."key"] header are that entry's own keys
+        elif current.lstrip().startswith("["):
+            header = _HEADER.match(current)
+            inside = header.group(1) if header else None
+            last = None
+            continue
+        elif inside is not None and (entry := _ENTRY.match(current)):
+            table, written = inside, entry.group(1)
+        else:
+            continue
+        path = _key_text(written)
+        if table not in _PER_FILE or path is None:
+            last = None
+            continue
+        first = seen.setdefault((table, path), number)
+        last = (table, path, first, number) if first != number else None
+    return last
+
+
+def _repeat_message(table: str, path: str, first: int, line: int) -> str:
+    shown = json.dumps(path, ensure_ascii=False)
+    message = (
+        f"line {line}: {shown} is already in [{table}], at line {first}; a file takes one entry, with all "
+        f"its names, as {shown} = {{ issuer = [...], parties = [...] }}"
+    )
+    if table == "confirm":
+        message += ' (the folder\'s .ragnaroq/metadata.json gives that entry for each file, under "confirm")'
+    return message
+
+
 def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
     try:
         data = tomllib.loads(text)
@@ -307,6 +363,9 @@ def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
         found = re.search(r"\(at line (\d+), column \d+\)", str(error))
         # tomllib says "at end of document" with no line; the error is then on the last line with text
         line = int(found.group(1)) if found else len(text.rstrip().splitlines()) or 1
+        repeat = _repeated_path(text, line) if _SET_TWICE.search(str(error)) else None
+        if repeat is not None:
+            raise OverrideError(_repeat_message(*repeat)) from error
         message = f"line {line}: {error}"
         lines = text.splitlines()
         shown = lines[line - 1] if 0 < line <= len(lines) else ""

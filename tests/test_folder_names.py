@@ -336,6 +336,52 @@ def test_a_file_with_a_bracket_in_its_name_is_confirmed_by_the_line_its_proposal
     assert issuers_on(root, "unbacked.md") == {("",)}  # the same text in another file is not confirmed
 
 
+# an unsigned contract makes no parties, so both parties the model gives are proposals
+DRAFT = "Services Agreement\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n"
+
+
+def PARTIES(text):
+    return reply(parties=[n for n in ("Acme Ltd", "Beta Corp") if n in text])
+
+
+def test_the_merged_entry_of_a_file_with_two_proposals_confirms_both_names(root):
+    small(root, **{"draft.md": DRAFT})
+    run(root, namer=FakeNamer(PARTIES))
+    found = master(root)
+    proposals = [(p["role"], p["text"]) for p in found["proposals"] if p["path"] == "draft.md"]
+    assert proposals == [("party", "Acme Ltd"), ("party", "Beta Corp")]
+    assert parties_on(root, "draft.md") == {("",)}
+    (entry,) = [e for e in found["confirm"] if e["path"] == "draft.md"]
+    assert entry["confirm"] == '"draft.md" = { parties = ["Acme Ltd", "Beta Corp"] }'
+    # the folder's entry for the file is pasted as it is
+    (root / "ragnaroq.toml").write_text(f"[confirm]\n{entry['confirm']}\n", encoding="utf8")
+    report = run(root, namer=FakeNamer(PARTIES))
+    assert report.notes == []
+    meta = metadata_of(root, "draft.md")
+    assert [(n.text, n.backed_by) for n in meta.parties] == [
+        ("Acme Ltd", "ragnaroq.toml"),
+        ("Beta Corp", "ragnaroq.toml"),
+    ]
+    assert meta.proposed == []
+    assert parties_on(root, "draft.md") == {("Acme Ltd", "Beta Corp")}
+    assert all(e["path"] != "draft.md" for e in master(root)["confirm"])  # nothing is left to confirm
+
+
+def test_pasting_two_proposal_lines_of_one_file_stops_the_run_naming_both_lines(root):
+    small(root, **{"draft.md": DRAFT})
+    run(root, namer=FakeNamer(PARTIES))
+    lines = [p["confirm"] for p in master(root)["proposals"] if p["path"] == "draft.md"]
+    assert len(lines) == 2
+    (root / "ragnaroq.toml").write_text("[confirm]\n" + "\n".join(lines) + "\n", encoding="utf8")
+    with pytest.raises(folder.FolderError) as caught:
+        run(root, namer=FakeNamer(PARTIES))
+    assert str(caught.value) == (
+        'ragnaroq.toml: line 3: "draft.md" is already in [confirm], at line 2; a file takes one entry, '
+        'with all its names, as "draft.md" = { issuer = [...], parties = [...] } (the folder\'s '
+        '.ragnaroq/metadata.json gives that entry for each file, under "confirm")'
+    )
+
+
 def test_a_key_that_looks_like_a_pattern_and_matches_no_file_says_a_key_is_an_exact_path(root):
     (root / "ragnaroq.toml").write_text(
         '[confirm]\n"*.md" = { issuer = ["Acme Ltd"] }\n"gone.md" = { parties = ["Acme Ltd"] }\n\n'
