@@ -40,9 +40,10 @@ Backer = Literal[
 
 
 _NAME_VALUE = (
-    'Always "" for a name: `text` is the name as written, and the name of its group, the value its chunks '
-    "carry, is in the folder's `names`."
+    '"" in a document\'s own metadata.json, where `text` is the name as written. In the `documents` of the '
+    "folder's .ragnaroq/metadata.json, the name of its group, the value its chunks carry."
 )
+_PROPOSAL_VALUE = 'Always "" for a proposal: `text` is the name as written, and a proposal never reaches a chunk.'
 
 
 class Name(Grounded):
@@ -59,7 +60,7 @@ class Name(Grounded):
 class Proposal(Grounded):
     """A name no rule backed, or one from a line that is not accepted. It never reaches a chunk."""
 
-    value: str | dict = Field(default="", description=_NAME_VALUE)
+    value: str | dict = Field(default="", description=_PROPOSAL_VALUE)
     role: Role = Field(description="The role the model gave it.")
     reason: str = Field(description="Why no rule backed it, in plain words.")
     model: str = Field(default="", description="The model that found the name.")

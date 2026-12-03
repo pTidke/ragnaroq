@@ -287,7 +287,7 @@
             }
           ],
           "default": "",
-          "description": "Always \"\" for a name: `text` is the name as written, and the name of its group, the value its chunks carry, is in the folder's `names`.",
+          "description": "\"\" in a document's own metadata.json, where `text` is the name as written. In the `documents` of the folder's .ragnaroq/metadata.json, the name of its group, the value its chunks carry.",
           "title": "Value"
         },
         "text": {
@@ -392,7 +392,7 @@
             }
           ],
           "default": "",
-          "description": "Always \"\" for a name: `text` is the name as written, and the name of its group, the value its chunks carry, is in the folder's `names`.",
+          "description": "Always \"\" for a proposal: `text` is the name as written, and a proposal never reaches a chunk.",
           "title": "Value"
         },
         "text": {
