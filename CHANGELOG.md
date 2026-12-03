@@ -77,7 +77,7 @@ Each count below is right / wrong / labelled, with the coverage. Seconds are for
 
 ### Known limits
 
-The rules prefer losing a right name to letting a wrong one through. `references/names/README.md`, "Known limits", has each limit with its examples and, where it was measured, its rate. "The fitting half" is the fitting half of the development set above: 111 real CUAD contracts, 600 Federal Register notices and 76 irs.gov documents. A name the model gives that the text holds, in a name's shape, but that no rule backs stays a proposal in `metadata.json`. Other lost names leave no proposal, such as a name the model does not give, or gives in a spelling the text does not hold or in a shape the rules drop. `[confirm]` can give any of them when it stands on an accepted line in a place the stage read.
+The rules prefer losing a right name to letting a wrong one through. `references/names/README.md`, "Known limits", has each limit with its examples and, where it was measured, its rate. "The fitting half" is the fitting half of the development set above: 111 real CUAD contracts, 600 Federal Register notices and 76 irs.gov documents. A name the model gives that the text holds, in a name's shape, but that no rule backs or that stands on a flagged or blocked line, stays a proposal in `metadata.json`. Other lost names leave no proposal, such as a name the model does not give, or gives in a spelling the text does not hold or in a shape the rules drop. `[confirm]` can give any of them when it stands on an accepted line in a place the stage read.
 
 Names that are missed:
 
