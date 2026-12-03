@@ -29,7 +29,7 @@ Two disjoint sets of documents, labelled before any rule for finding issuers or 
 
 Each set holds CUAD contracts of 16 (A) and 16 (B) agreement types, 19 in all, irs.gov notices, announcements and revenue procedures, and Federal Register notices of many agencies.
 
-Use is restricted. Nothing in Tasks 2-15 of the 0.4.1 plan may open, print, score or tune on either set. The only code that reads them before the final score is `tests/test_names_refs.py`, which checks the files and the labels and never runs the stage. Set A is scored once, in Task 16. Set B is scored only if set A fails. Task 2 builds its tuning set only from sources listed as `unused` in `chosen.txt`.
+Use is restricted. Nothing in Tasks 2-15 of the 0.4.1 plan may open, print, score or tune on either set. The only code that reads them before the final score is `tests/test_names_refs.py`, which checks the files and the labels and never runs the stage. It keeps running in the default test suite after the scores, as an integrity check on the committed files and labels. Set A is scored once, in Task 16. Set B is scored only if set A fails. Task 2 builds its tuning set only from sources listed as `unused` in `chosen.txt`.
 
 `chosen.txt` lists every source considered, with the set it went to or `unused`. `fetch_heldout.py` records how each file was fetched and split.
 
@@ -1037,11 +1037,11 @@ What the rules leave after tuning rounds 1 to 6, in plain words, for the CHANGEL
 - the values that the replays of rounds 5 and 6 leave open;
 - the costs of round 6's rules, and the changes it measured and did not adopt.
 
-The rules froze after round 6, so its skeptics' findings are recorded here, not tuned. Each limit either loses a right name or lets a wrong one through. Most are uncommon shapes. Where a rate was measured on real documents, it is given. "The fitting half" is the fitting half of round 6's development set: 111 real CUAD contracts, 600 Federal Register notices and 76 irs.gov documents. A lost name stays a proposal in `metadata.json`. `[confirm]` can give it when it stands on an accepted line.
+The rules froze after round 6, so its skeptics' findings are recorded here, not tuned. Each limit either loses a right name or lets a wrong one through. Most are uncommon shapes. Where a rate was measured on real documents, it is given. "The fitting half" is the fitting half of round 6's development set: 111 real CUAD contracts, 600 Federal Register notices and 76 irs.gov documents. A name the model gives that the text holds, in a name's shape, but that no rule backs stays a proposal in `metadata.json`. Other lost names leave no proposal, such as a name the model does not give, or gives in a spelling the text does not hold or in a shape the rules drop. `[confirm]` can give any of them when it stands on an accepted line in a place the stage read.
 
 Names that are missed (coverage):
 
-- **An unsigned contract makes no parties.** A document makes parties only when it shows an execution block: a line that starts with "By:", "Name:", "/s/", "IN WITNESS WHEREOF" or "Accepted and agreed", or that ends in "(Seal)". A draft, a form or an exhibit filed unsigned makes none, so none of its parties is backed. Every real contract of the fitting half and of the tuning set is signed.
+- **An unsigned contract makes no parties.** A document makes parties only when it shows an execution block: a line that starts with a cue such as "By:", "Name:", "/s/", "IN WITNESS WHEREOF" or "Accepted and agreed", or that ends in a mark such as "(Seal)" (the README gives the whole set). A draft, a form or an exhibit filed unsigned makes none, so none of its parties is backed. Every real contract of the fitting half and of the tuning set is signed.
 - **A signed contract that nothing names.** It also needs a formation sentence or a contract title on a line of its opening ("SUPPLY AGREEMENT", "Exhibit 10.65"). Without either, it makes no parties. Examples:
   - an untitled preamble that says "made by X and Y", "entered into by X, Y and Z" or "made by X in favor of Y";
   - an untitled preamble that says "among" and not "between". Such a sentence forms the contract only when it falls in an issued-by place, which takes only sentences with an issuing cue such as "on behalf of". Most preambles have none.
@@ -1104,6 +1104,7 @@ Names that are missed (coverage):
   - **A lower-case first word.** A name whose first word is all lower case is dropped ("bebe stores, inc."). A lower-case word that holds a capital or a digit counts ("eBay Inc.", "i3 Verticals").
   - **A standalone mark.** A name with a standalone mark other than "&" or a dash is dropped ("Smith + Jones LLP", "Acme Ltd / Beta Inc.").
   - **Role words.** A name made only of role words is dropped.
+  - **A cue at the start.** A name whose first word is a cue, in any case ("From", "To", "By", "Name", "Title", "Signed"), or that starts with an issuing cue ("Issued by", "Published by", "Prepared by", "On behalf of", "For and on behalf of") is dropped by `_CUE_START` before the text is searched: no value, no proposal and no count in `names.unquoted`. Real names of this shape are lost: "From You Flowers, LLC", "Title Resources Guaranty Company", "To Go Brands Inc.". `[confirm]` can still give such a name when it stands on an accepted line in a place the stage read, since a confirmed value is quoted but its shape is not tested.
 - **An issuer quoted in another letter case or quote mark than the text.** A party is found in the text's own spelling, but an issuer is not: the reply "ASHWORTH DISTRICT COUNCIL" for the text's "Ashworth District Council" is dropped.
 - **A letterhead line that goes on in lower-case prose** ("Acme Ltd, registered in England") **or ends in a link word** ("of", "and", "the", "&").
 - **A definition with a long or odd descriptor.** A party named before its role definition is backed through a descriptor ('Beta Corp, a Delaware corporation ("Beta")') only in these cases:
@@ -1165,6 +1166,10 @@ Confirming, rejecting and loading (found by the release review; the rules are fr
 - **`[reject]` matches a value only as the document writes it.** It compares the text after runs of whitespace are collapsed, case included. The group name a chunk carries can be spelt otherwise: another document's longer variant, a `[names]` key, a legal suffix written out, or another letter case. A value that matches nothing is ignored with no note, while `[confirm]` notes every value it does not apply. Matching by the grouping key, and a note for a value that matches nothing, wait for a later release.
 - **A name's `value` in a document's own `metadata.json` is always `""`.** Names are grounded with no normalised form; the name of a value's group, the value its chunks carry, is in the folder's `names`, and is the name's `value` in the folder's `documents`.
 - **Two chunks can share an id** (chunking, as in 0.4.0, not the names rules). In `real/cuad-sponsorship-11.pdf` the definition of "Intellectual Property Rights" is cut in two pieces, and its second piece holds exactly the next definition's sentence ('2.4 "Newegg Marks" means ...'). It gets the id of the "Newegg Marks" definition chunk; the two hold the same text. The vector-database snippets keep one chunk for each id.
+
+The model and the run:
+
+- **A document whose places hold no passage that fits the model's input is still sent.** `run_stage` skips the model only when `places` finds no place; it does not look at `model_input`. When no passage fits the 4,000 characters, the model is asked with an empty input, nothing it gives can be grounded, and the call takes its seconds. Every opening and signature line is at most 1,000 characters, so this takes every line over 1,000 characters (no opening and no signature) and every issued-by, between or definition passage over about 4,000.
 
 ## Sources
 
