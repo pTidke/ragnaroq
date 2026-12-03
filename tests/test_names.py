@@ -4205,7 +4205,8 @@ def test_a_representative_cue_reaches_back_only_to_the_last_list_joint():  # R33
     assert proposed(names) == ["John Smith", "Anna Weber"]
 
 
-# R33 rule 13: a company defined by its tie to a party is no party
+# R33 rule 13, widened by R34: a name directly after "of", or "of" and one article, is tied to another body and
+# is no party
 
 
 @pytest.mark.parametrize(
@@ -4214,7 +4215,7 @@ def test_a_representative_cue_reaches_back_only_to_the_last_list_joint():  # R33
         'This Agreement is made between Acme Ltd and Beta Inc, a wholly owned subsidiary of Gamma plc ("Gamma").',
         'This Agreement is made between Acme Ltd and Beta Inc. The sole shareholder of Gamma plc ("Gamma") agrees.',
         'This Agreement is made between Acme Ltd and Beta Inc. The Licensee of Gamma plc ("Gamma") agrees.',
-        # the relation word is compared without the bracket before it
+        # a bracket before the word before "of"
         'This Agreement is made between Acme Ltd and Beta Inc (Subsidiary of Gamma plc ("Gamma")).',
     ],
 )
@@ -4223,9 +4224,128 @@ def test_a_company_defined_after_a_relation_word_and_of_is_no_party(sentence):  
     assert names.parties == [] and proposed(names) == ["Gamma plc"]
 
 
-def test_a_company_defined_after_another_word_and_of_is_still_a_party():  # R33 rule 13
-    text = 'This Agreement is made between Acme Ltd and Beta Inc. The goods of Gamma plc ("Gamma") are sold.'
-    assert parties_of(text + EXECUTED, "Gamma plc") == [("Gamma plc", "party.definition")]
+@pytest.mark.parametrize(
+    "sentence, name",
+    [
+        # a person's descriptor that names a group: the definition's name scan stops at "member of the" and
+        # takes the group
+        (
+            'This Agreement is made between Acme Ltd ("Acme") and Mr. Paul Grant, in his individual capacity and as '
+            'a member of the Kestrel Group (the "Kestrel Designee").',
+            "Kestrel Group",
+        ),
+        (
+            "This Agreement is made between Acme Ltd and Beta Inc, a wholly owned subsidiary of the Gamma Holdings "
+            'plc ("Gamma").',
+            "Gamma Holdings plc",
+        ),
+        (
+            'This Agreement is made between Beta Inc and Delta Ltd, a shareholder of the Acme Ltd ("Acme").',
+            "Acme Ltd",
+        ),
+        # the three ties the corrective round of R33 left open as a known limit
+        (
+            'This Agreement is made between Acme Ltd ("Supplier") and Beta Inc, a subsidiary of the Delta Ltd '
+            '("Delta").',
+            "Delta Ltd",
+        ),
+        (
+            "This Agreement is made between Acme Ltd and Beta Inc, a wholly owned subsidiary of the Gamma Group plc "
+            '("Gamma").',
+            "Gamma Group plc",
+        ),
+        (
+            "This Agreement is made between Acme Ltd and Beta Inc. Beta Inc is an affiliate of the Gamma Holdings Inc. "
+            '("Gamma").',
+            "Gamma Holdings Inc.",
+        ),
+        # a word before "of" that is no relation word
+        (
+            'This Agreement is made between Acme Ltd and Beta Inc. The goods of Gamma plc ("Gamma") are sold.',
+            "Gamma plc",
+        ),
+        (
+            'This Agreement is made between Acme Ltd and Beta Inc. The goods of the Gamma plc ("Gamma") are sold.',
+            "Gamma plc",
+        ),
+        # "of a" and "of an"
+        (
+            'This Agreement is made between Acme Ltd and Beta Inc, a branch of a Delta Bank plc ("Delta").',
+            "Delta Bank plc",
+        ),
+        (
+            'This Agreement is made between Acme Ltd and Beta Inc, a unit of an Omega Group plc ("Omega").',
+            "Omega Group plc",
+        ),
+    ],
+)
+def test_a_role_definition_directly_after_of_or_of_and_an_article_backs_no_party(sentence, name):  # R34
+    names = named(sentence + EXECUTED, Reply((), (name,)))
+    assert names.parties == [] and proposed(names) == [name]
+
+
+@pytest.mark.parametrize("article", ["", "the ", "The ", "THE ", "a ", "A ", "an ", "An ", "AN "])
+@pytest.mark.parametrize("of", ["of", "Of", "OF"])
+def test_the_tie_reads_of_and_its_article_in_any_case(of, article):  # R34
+    from ragnaroq.semantic.names import _related
+
+    # the definition's name scan takes a capitalised "Of", "The" or "A" into the name, so only this test reaches
+    # these spellings
+    text = f"the goods {of} {article}Gamma plc"
+    assert _related(text, text.index("Gamma"))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the goods thereof Gamma plc",  # "of" as a whole word
+        "the goods offered Gamma plc",
+        "the goods of the the Gamma plc",  # one article only
+        "the goods of its Gamma plc",  # an article, not another word
+        "the goods sold to the Gamma plc",  # an article after another word
+        "the Gamma plc",  # an article alone
+        "of Delta and Gamma plc",  # "of" before other words ahead of the name
+        "Gamma plc",
+    ],
+)
+def test_a_name_not_directly_after_of_and_one_article_is_no_tie(text):  # R34
+    from ragnaroq.semantic.names import _related
+
+    assert not _related(text, text.index("Gamma"))
+
+
+@pytest.mark.parametrize(
+    "text, name",
+    [
+        # "of" inside the defined name
+        (
+            'LICENSE AGREEMENT\n\nBank of America, N.A. (the "Bank") lends the fee to Acme Ltd.',
+            "Bank of America, N.A.",
+        ),
+        (
+            'LICENSE AGREEMENT\n\nThe fee is lent to Acme Ltd by the Government of Canada (the "Government").',
+            "Government of Canada",
+        ),
+        # one article, after another word than "of"
+        ('LICENSE AGREEMENT\n\nAcme Ltd sells the goods to the Beta Trust (the "Trust").', "Beta Trust"),
+        # one article alone before the name
+        ('LICENSE AGREEMENT\n\nthe Beta Trust (the "Trust") buys the goods from Acme Ltd.', "Beta Trust"),
+        # a definition after "between", in a sentence that forms nothing
+        (
+            'LICENSE AGREEMENT\n\nThe fee is shared between Acme Ltd ("Supplier") and Beta Inc ("Buyer").',
+            "Acme Ltd",
+        ),
+    ],
+)
+def test_a_role_definition_not_directly_after_of_still_backs_a_party(text, name):  # R34
+    assert parties_of(text + EXECUTED, name) == [(name, "party.definition")]
+
+
+def test_a_descriptor_definition_after_of_backs_no_party():  # R33 rule 9 and R34
+    # rule 9's entry edge refuses a name after "of" on its own; the tie refuses it too
+    text = 'This Agreement is made between Acme Ltd and Beta Inc, a unit of Gamma plc, a Delaware corporation ("Gamma").'
+    names = named(text + EXECUTED, Reply((), ("Gamma plc",)))
+    assert names.parties == [] and proposed(names) == ["Gamma plc"]
 
 
 # R33 rule 14: a recital defines no party
@@ -4700,23 +4820,8 @@ def test_an_executed_guaranty_made_by_its_guarantor_backs_its_letterhead_as_the_
 @pytest.mark.parametrize(
     "sentence, name",
     [
-        # rule 13 needs "of" directly before the name: "of the" lets the related company through
-        (
-            'This Agreement is made between Acme Ltd ("Supplier") and Beta Inc, a subsidiary of the Delta Ltd '
-            '("Delta").',
-            "Delta Ltd",
-        ),
-        (
-            "This Agreement is made between Acme Ltd and Beta Inc, a wholly owned subsidiary of the Gamma Group plc "
-            '("Gamma").',
-            "Gamma Group plc",
-        ),
-        (
-            "This Agreement is made between Acme Ltd and Beta Inc. Beta Inc is an affiliate of the Gamma Holdings Inc. "
-            '("Gamma").',
-            "Gamma Holdings Inc.",
-        ),
-        # ... and no rule refuses another tie to a party ahead of a role definition
+        # the tie needs "of", or "of" and one article, directly before the name (R34 closes "of the"); no rule
+        # refuses a tie to a party in other words ahead of a role definition
         (
             'This Agreement is made between Acme Ltd and Beta Inc, whose parent company is Gamma plc ("Gamma").',
             "Gamma plc",
@@ -4728,11 +4833,27 @@ def test_an_executed_guaranty_made_by_its_guarantor_backs_its_letterhead_as_the_
         ),
     ],
 )
-def test_a_company_tied_to_a_party_but_not_right_after_its_relation_word_and_of_is_a_party_is_a_known_limit(
+def test_a_company_tied_to_a_party_in_other_words_than_of_is_a_party_is_a_known_limit(
     sentence, name
-):  # R33 rules 9 and 13: invented documents only; no dev-fit contract gave such a value
+):  # R33 rules 9 and 13, R34: invented documents only; no dev-fit contract gave such a value
     names = named(sentence + EXECUTED, Reply((), (name,)))
     assert party_pairs(names) == [(name, "party.definition")]
+
+
+@pytest.mark.parametrize(
+    "sentence, name",
+    [
+        ('This Guaranty is given by Gamma plc in favour of Delta Bank plc (the "Lender").', "Delta Bank plc"),
+        (
+            'Acme Ltd signs this Agreement on behalf of the Government of Canada (the "Government").',
+            "Government of Canada",
+        ),
+    ],
+)
+def test_a_party_defined_directly_after_of_stays_a_proposal_is_a_known_limit(sentence, name):  # R34
+    # the cost of the tie: no reply name of dev-fit or the tuning set is lost this way
+    names = named(f"LICENSE AGREEMENT\n\n{sentence}{EXECUTED}", Reply((), (name,)))
+    assert names.parties == [] and proposed(names) == [name]
 
 
 def test_a_model_closing_agreement_inside_guidance_makes_the_commissioner_a_party_is_a_known_limit():  # R33 rule 1

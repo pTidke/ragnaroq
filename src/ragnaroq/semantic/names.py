@@ -459,14 +459,16 @@ def _representative(text: str, start: int, end: int) -> bool:
 
 
 def _related(text: str, start: int) -> bool:
-    """The occurrence follows a relation word and "of" ('a wholly owned subsidiary of Acme plc ("Acme")', 'the
-    owner of Acme'): a company defined by its tie to a party, not a party. A relation word is a listed role
-    word (`_listed`) or one that ends in "holder" (R33 rule 13)."""
+    """The occurrence directly follows the word "of", or "of" and one article of `_ARTICLES`, in any case ('a
+    wholly owned subsidiary of Acme plc ("Acme")', 'a shareholder of the Acme Ltd ("Acme")', 'Mr. X, in his
+    individual capacity and as a member of the Y Group (the "Y Designee")'): a body named by its tie to a party or
+    a person, not a party (R33 rule 13, widened by R34). The word before "of" does not matter, so rule 13's list
+    of relation words is gone: every name it refused is refused here. A name that holds "of" ("Bank of America,
+    N.A.") starts before it and is not refused."""
     words = text[max(0, start - 200) : start].split()
-    if len(words) < 2 or words[-1].lower() != "of":
-        return False
-    word = _bare_word(words[-2]).casefold()
-    return _listed(word) or word.endswith("holder")
+    if words and words[-1].casefold() in _ARTICLES:
+        words.pop()
+    return bool(words) and words[-1].casefold() == "of"
 
 
 def _recital(text: str) -> bool:
@@ -874,8 +876,8 @@ class _Context:
             and not _held_stop(text[s:e])
         ):
             found.append("party.between")  # "Party A: X" (R33 rule 8)
-        # a role definition in a recital, or after a relation word, defines a company tied to the parties, not
-        # a party (R33 rules 13 and 14)
+        # a role definition in a recital, or directly after "of" (one article allowed), defines a body tied to the
+        # parties, not a party (R33 rules 13 and 14, R34)
         if not _recital(text) and not _related(text, s):
             if (s, e) in info.ranges:
                 found.append("party.definition")
