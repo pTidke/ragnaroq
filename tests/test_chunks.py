@@ -802,20 +802,30 @@ def test_relabel_keeps_every_line_in_order_and_serialises_as_to_jsonl():
 
 def test_relabel_rejects_a_line_that_is_not_a_chunk_naming_its_number():
     good = lines_of(to_jsonl(relabel_chunks()[:2]))
+    # a chunk whose metadata lacks a key relabelling does not fill: only issuer and parties are filled
+    lacking = json.loads(good[0])
+    for name in ("issuer", "parties", "terms"):
+        del lacking["metadata"][name]
+    not_a_chunk = "line 2: not a chunk object (it needs an id and a metadata object)"
     bad_lines = {
-        "not json": "{oops",
-        "a list": "[1, 2]",
-        "a string": '"x"',
-        "no metadata": json.dumps({"id": "a"}),
-        "metadata is not an object": json.dumps({"id": "a", "metadata": []}),
-        "no id": json.dumps({"metadata": {}}),
-        "blank": "",
+        "not json": ("{oops", "line 2: not JSON ("),
+        "a list": ("[1, 2]", not_a_chunk),
+        "a string": ('"x"', not_a_chunk),
+        "no metadata": (json.dumps({"id": "a"}), not_a_chunk),
+        "metadata is not an object": (json.dumps({"id": "a", "metadata": []}), not_a_chunk),
+        "no id": (json.dumps({"metadata": {}}), not_a_chunk),
+        "blank": ("", "line 2: not JSON ("),
+        "no terms key": (json.dumps(lacking), "line 2: the chunk lacks the metadata keys ['terms']"),
     }
-    for label, line in bad_lines.items():
+    for label, (line, message) in bad_lines.items():
         text = "\n".join([good[0], line, good[1]]) + "\n"
-        with pytest.raises(ValueError, match=r"line 2\b"):
+        with pytest.raises(ValueError) as caught:
             relabel_jsonl(text, ["A"], ["B"])
-        assert label
+        shown = str(caught.value)
+        if message.endswith("("):  # the JSON parser's own words follow
+            assert shown.startswith(message), (label, shown)
+        else:
+            assert shown == message, (label, shown)
 
 
 def test_relabel_is_linear_and_deterministic():
