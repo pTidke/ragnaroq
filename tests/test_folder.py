@@ -1818,7 +1818,13 @@ def test_upgrading_a_0_4_0_index_reads_its_pdf_again_and_carries_every_other_fil
     calls = count_reads(monkeypatch)
     report = run(root)
     assert calls.paths == ["circular.pdf"]
-    assert entries(report)["circular.pdf"].settings == folder._hash(settings, "pdf")
+    pdf = entries(report)["circular.pdf"]
+    assert pdf.settings == folder._hash(settings, "pdf")
+    # No ruled box of this PDF changes its mind, so its lines and chunk ids are the same: changed, not new.
+    stored = {item["path"]: item["chunk_ids"] for item in manifest["files"]}
+    assert pdf.chunk_ids == stored["circular.pdf"]
+    assert set(pdf.chunk_ids) <= set(report.changes.chunks_changed)
+    assert not set(pdf.chunk_ids) & set(report.changes.chunks_added)
     calls.paths.clear()
     run(root)
     assert calls.paths == []
