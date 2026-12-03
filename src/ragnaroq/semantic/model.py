@@ -43,7 +43,9 @@ _NAME_VALUE = (
     '"" in a document\'s own metadata.json, where `text` is the name as written. In the `documents` of the '
     "folder's .ragnaroq/metadata.json, the name of its group, the value its chunks carry."
 )
-_PROPOSAL_VALUE = 'Always "" for a proposal: `text` is the name as written, and a proposal never reaches a chunk.'
+_PROPOSAL_VALUE = (
+    'Always "" for a proposal: `text` is the name as written, and a proposal never reaches a chunk.'
+)
 
 
 class Name(Grounded):
