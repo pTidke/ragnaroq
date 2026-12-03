@@ -122,40 +122,143 @@ The model's input is at most 4,000 characters for a document: the places in docu
 ### 3. Grounding: exact quotes only
 
 - **Finding the name:** each name the model returns must occur verbatim, case-sensitive with whitespace collapsed, in the text of a place it read. Every occurrence in those places is found.
+  - **A party in the text's own spelling.** A party, not an issuer, is also found in every spelling of the text that differs from the reply's only in letter case, or in how a quote mark or apostrophe is written (' ‘ ’ ʼ ` are one mark, and " “ ” are another). Such a spelling counts only when it is itself a name: name-shaped, not a role term and not a dropped name.
+  - **Order.** The reply's own spelling is tried first, for the signatory test and for backing. Another spelling backs only when no occurrence of the reply's own spelling is backed.
+  - **The value** is the text's spelling, entered once per spelling.
+  - **An issuer is not folded.** Folding it backed a wrong letterhead.
 - **Grounding it:** each occurrence is grounded with `locate` and `_grounded`, as 0.4's values are. It gets `text` as written, `line_ids`, `cite`, and `status` as the lowest of its lines.
 - **Dropped names:**
   - A name that occurs in no place is dropped, and the informational flag `names.unquoted` counts the drops.
   - A name shorter than 2 characters, made only of digits, or longer than 200 characters is dropped.
   - A name the model gives as a role term ("the Contractor") is replaced by the name its bracketed definition gives in that document. If there is no such definition, it is dropped.
+  - A name that holds a word with no letter or digit, other than "&", "-", "–" or "—", is dropped and is no proposal either ("Acme Ltd / Beta Inc.", "Section 2 --- Prices", "[●]").
+  - A lower-case word that holds a capital or a digit ("eBay", "i3", "iPAYMENT") is a name word. It is not dropped from the front of a name or a role term, and it can start or end a name.
 - **Line status:** only a value from accepted lines can reach a chunk. A value from a flagged line stays a proposal, with the reason "line flagged", because an OCR misreading of a name would be a wrong filter value.
 
 ### 4. Backing the role
 
 The model says which role each name has. A rule must then back that same role at one of the name's occurrences. The rule's name is recorded in `backed_by`.
 
-**Two contract tests** (set on 2026-11-30, in tuning rounds 4 and 5):
-- **A formation sentence** is a `between` sentence that forms the document. After an optional enumerator ("1.", "(a)") and opening quotes, it either starts with "This" in any case, or starts with a title: every word up to and including its first document word starts with a capital letter or a digit or is one of the links of, to, and, for, the, "&", and its first word is not "The", "A" or "An". A title also needs, after the enumerator: no whitespace token before the sentence's last "between" that ends in a colon once closing quotation marks are stripped from it (a field label: "Description:", "Filing:", "Synopsis:", "PURPOSE(S):", "Agreement No.:", "SUPPLEMENTARY INFORMATION:"); no whitespace token before its first document word's token that ends in a comma or a semicolon (a clause break: "WHEREAS, the Loan Agreement between", "On July 1, 2020, the Agreement between"); and a first word, in any case, that is none of these function and part-reference words: about, above, according, after, against, along, also, although, among, and, around, as, at, because, before, besides, between, beyond, but, by, concerning, despite, during, except, following, for, from, further, however, if, in, including, into, like, moreover, nor, notwithstanding, of, on, once, or, per, pursuant, regarding, since, so, subject, than, then, though, through, throughout, to, toward, towards, under, unless, until, upon, via, when, where, whereas, whether, while, with, within, without, yet, chapter, article, section, subsection, part, subpart, paragraph, subparagraph, clause, item. The "This" form needs none of these three. Either way, that first document word stands before the sentence's last "between" and is a contract word. A document word is one of the words the names rules drop as a document's title or type (agreement, memorandum, notice, letter, procedure and the others), a final "s" allowed. The contract words among them are agreement, contract, licence, license, lease, deed, amendment, addendum, schedule, exhibit, annex, appendix, terms, conditions and statement; "memorandum" counts only in "memorandum of understanding" or "memorandum of agreement", and "letter" only in "letter agreement".
-  - These form the document: "This Agreement is made between ...", "THIS SOFTWARE DEVELOPMENT AGREEMENT ... by and between ...", "Supply Agreement dated ... between ...".
-  - These do not, because they describe an agreement between others: "This revenue procedure provides the form of closing agreement entered into between ...", "The proposed Consent Decree, entered into between ...", "This memorandum summarises the Supply Agreement dated ... between ...", "Description: Sec. 205(d) Rate Filing: Interconnection Agreement between ...", "Synopsis: The Amendment revises the arrangement between ...", "Under the Settlement Agreement between ...", "Pursuant to the Regulatory Services Agreement between ...", "WHEREAS, the Loan Agreement between ...", "Chapter 4 of the Agreement between ...". Neither does "Reference is hereby made to that certain ... Agreement ... between ...", nor a title with a field label or a clause break before its "between" ("SUPPLY AGREEMENT No.: 42 between ...", "ACME, INC. SUPPLY AGREEMENT between ..."), the cost of the test.
-- **The party test:** a document makes parties only when one of its `between` or `issued-by` places holds a formation sentence. A bracketed role definition alone does not make parties: a notice defines short names (`Acme Advisers LLC (the "Adviser")`).
-- **The issuer gate:** a document passes it only when it has no `between` place, no bracketed role definition and no formation sentence. A document that fails it is treated as a contract for the issuer rules.
+**The contract tests.** They were set on 2026-11-30, in tuning rounds 4 and 5. Round 6 changed them on 2026-12-03 on a development set of real documents.
+
+- **A formation sentence** is a sentence that forms the document.
+  - **Its list word.** It holds "between". A sentence with no "between" can hold "among" or "amongst" instead, and its last such word then plays the part of "between" below. A `between` place takes only sentences with "between", so only an `issued-by` place can hold a formation sentence with "among".
+  - **Its start.** After an optional enumerator ("1.", "(a)") and opening quotes, it either starts with "This" in any case, or starts with a title.
+  - **A title.** Every word up to and including its first document word starts with a capital letter or a digit, or is one of the links to, and, for, the and "&". Its first word is not "The", "A" or "An". The links leave out "of": a title with "of" before its first document word names an act on another document ("Approval of the ... Compact Amendment Between ...", "Notice of Filing of ...", "Heads of Terms between ...").
+  - **What a title also needs,** after the enumerator:
+    - no whitespace token before the sentence's last "between" that ends in a colon once closing quotation marks are stripped from it. Such a token is a field label: "Description:", "Filing:", "Synopsis:", "PURPOSE(S):", "Agreement No.:", "SUPPLEMENTARY INFORMATION:".
+    - no whitespace token before its first document word's token that ends in a comma or a semicolon. That is a clause break: "WHEREAS, the Loan Agreement between", "On July 1, 2020, the Agreement between".
+    - a first word, in any case, that is none of these function and part-reference words: about, above, according, after, against, along, also, although, among, and, around, as, at, because, before, besides, between, beyond, but, by, concerning, despite, during, except, following, for, from, further, however, if, in, including, into, like, moreover, nor, notwithstanding, of, on, once, or, per, pursuant, regarding, since, so, subject, than, then, though, through, throughout, to, toward, towards, under, unless, until, upon, via, when, where, whereas, whether, while, with, within, without, yet, chapter, article, section, subsection, part, subpart, paragraph, subparagraph, clause, item.
+
+    The "This" form needs none of these three.
+  - **The document word.** Either way, the sentence's first document word stands before its last "between" (or "among" or "amongst") and is a contract word.
+    - A document word is one of the words the names rules drop as a document's title or type (agreement, memorandum, notice, letter, procedure and the others), a final "s" allowed.
+    - The contract words among them are agreement, contract, licence, license, lease, deed, amendment, addendum, schedule, exhibit, annex, appendix, terms, conditions and statement. "memorandum" counts only in "memorandum of understanding" or "memorandum of agreement", and "letter" only in "letter agreement".
+  - **These form the document:** "This Agreement is made between ...", "THIS SOFTWARE DEVELOPMENT AGREEMENT ... by and between ...", "Supply Agreement dated ... between ...", "This Agreement is entered into by and among ...".
+  - **These do not,** because they describe an agreement between others:
+    - "This revenue procedure provides the form of closing agreement entered into between ...";
+    - "The proposed Consent Decree, entered into between ...";
+    - "This memorandum summarises the Supply Agreement dated ... between ...";
+    - "Description: Sec. 205(d) Rate Filing: Interconnection Agreement between ...";
+    - "Synopsis: The Amendment revises the arrangement between ...";
+    - "Under the Settlement Agreement between ...", "Pursuant to the Regulatory Services Agreement between ...", "WHEREAS, the Loan Agreement between ...", "Chapter 4 of the Agreement between ...";
+    - "Reference is hereby made to that certain ... Agreement ... between ...".
+  - **The cost of the test.** A title with a field label or a clause break before its "between" forms nothing either ("SUPPLY AGREEMENT No.: 42 between ...", "ACME, INC. SUPPLY AGREEMENT between ...").
+- **A contract title** is a line of the `opening` place that holds a contract's title or exhibit legend: "AGENCY AGREEMENT", "Exhibit 10.65", "Contract of Employment".
+  - Every word of the line starts with a capital letter or a digit, or is one of of, to, and, for and the.
+  - Its first or its last word is a contract word, a final "s" allowed.
+
+  A notice's title ("Notice of Road Closure", "Boat Licences for the Coming Season") is none.
+- **An execution block** is a line that is not excluded and, stripped of whitespace at its ends, has one of these:
+  - **At its start, a signature cue written with a capital:**
+    - "By", "Name", "Its", "Per" or "Signature", in title or upper case, then a colon, a space allowed before it ("By:", "NAME :");
+    - "By /s/" or "BY /s/", "/s/", or "\s\";
+    - "Signed" or "SIGNED", then "by" or "for" in lower or upper case as a whole word;
+    - "Authorized", "Authorised" or "Legal", in title or upper case, then "Signatory" or "Representative" in title, lower or upper case, then a colon.
+  - **At its start, in any case:**
+    - a testimonium ("in witness whereof", "in witness thereof", "in witness hereof");
+    - an acceptance: "accepted", "agreed", "acknowledged" or "confirmed", an optional "to", "and" or "&", then one of the four as a whole word ("Accepted and agreed", "Agreed to and accepted"), or "accepted as of".
+  - **At its end, in any case:** "(seal)", "(signature)", "(corporate seal)" or "(common seal)".
+- **The party test.** A document makes parties only when its parties executed it. It needs both of these:
+  - an execution block;
+  - a naming signal: a formation sentence in a `between` or `issued-by` place, or a contract title on a line of the `opening` place.
+
+  A bracketed role definition alone does not make parties: a notice defines short names (`Acme Advisers LLC (the "Adviser")`). A party label ("Party A:") is no naming signal either. Some documents make no parties at all:
+  - An unsigned contract makes no parties.
+  - A notice or guidance document makes none unless it shows an execution block. No Federal Register notice and no irs.gov document of the development set's fitting half has one.
+
+  A signed notice that holds a formation sentence or a contract title does make parties. This is a known limit.
+- **The issuer gate.** A document passes it only when it has no `between` place, no bracketed role definition, no formation sentence and no contract title. A document that fails it is treated as a contract for the issuer rules.
+
+**Organisation shape.** A name that `issuer.letterhead` or `issuer.signature` backs by its line alone must look like an organisation's. Its last word must be a legal suffix, or one of these words, case-folded and without punctuation at its ends: administration, agency, association, authority, bank, board, bureau, centre, center, college, commission, committee, council, department, division, federation, foundation, fund, group, hospital, institute, institution, ministry, office, organisation, organization, partnership, service, services, society, trust, union, university. A document's title ("2025 Standard Mileage Rates"), a section heading ("Part III") or a person's line is none. The list is English only.
 
 **Issuer:**
-- `issuer.letterhead`: in `opening`, on a line that holds the name and at most an address or contact part, not a sentence. No cue of another role ("under", "to", "Dear", "Attention", "for") may stand before it on that line. It backs nothing in a document that makes parties (the party test): a contract normally has no issuer. In a document that fails the issuer gate, it does not back a name the reply also gives as a party, or a role definition's name.
-- `issuer.issued-by`: straight after an issuing cue in its sentence, in a document that passes the issuer gate.
-- `issuer.signature`: in `signature`, in a document that passes the issuer gate: no `between` place, no bracketed role definition and no formation sentence (not a contract). It must stand on a line of its own, or after "For" or "On behalf of".
+- `issuer.letterhead`:
+  - **Where.** In `opening`, on a line that holds the name and at most an address or contact part, not a sentence. No cue of another role ("under", "to", "Dear", "Attention", "for") may stand before it on that line. The name has the organisation shape.
+  - **When it is closed.** It backs nothing in a document that has a formation sentence in a `between` or `issued-by` place or a contract title on an opening line: a contract normally has no issuer.
+  - **A party is not its contract's issuer.** In a document that fails the issuer gate, it does not back a name the reply also gives as a party, or a role definition's name. The names are compared whitespace-collapsed, in any letter case, with every quote mark and apostrophe written one way.
+- `issuer.issued-by`: the name follows an issuing cue that starts its sentence, in a document that passes the issuer gate.
+  - **The cue.** The whole text before the name in its sentence is whitespace-collapsed and case-folded, and one last "the" is removed. It must then be "issued by", "published by", "prepared by", "by order of" or "on behalf of", also "for and on behalf of" or "for, & on behalf of", with an optional "signed " before it.
+  - "Issued by the Pennine Water Authority under its powers." and "Signed for and on behalf of Alder Brook Foundation" back the name.
+  - "This notice is issued by X" and "... guidance issued by the Department of the Treasury ..." do not.
+- `issuer.signature`: in `signature`, in a document that passes the issuer gate: no `between` place, no bracketed role definition, no formation sentence and no contract title (not a contract). It must stand on a line of its own, or after "For" or "On behalf of", and it has the organisation shape.
 
-**Party:**
-- `party.between`: inside the span of a formation sentence that a `between` or `issued-by` place holds, as one of the things it joins.
-- `party.definition`: the name of a bracketed role definition, in a document that makes parties (the party test).
-- `party.signature`: in `signature`, in a document that makes parties (the party test). It must follow "For and on behalf of" or "By:", or stand on its own line above "By:" or "Name:".
+**Party.** Each rule backs only in a document that makes parties (the party test), and never at an occurrence the representative guard below refuses.
+- `party.between` backs in three ways.
+  - **A formation sentence.** The name is inside the span of a formation sentence that a `between` or `issued-by` place holds, as one of the things it joins. A span starts after "between", "among" or "amongst".
+  - **A cover block.** A line of the `opening` place backs a name when all of these hold:
+    - the name is the whole line;
+    - the line directly follows a link line, or directly precedes an "and" line. A link line is one word, "between", "and", "among" or "amongst" in any case, a colon allowed ("BETWEEN", "AND:");
+    - the name holds no capitalised stop word ("TO", "ON", "BY").
+  - **A party label.** A whole name backs when all of these hold:
+    - the text before it on its line of the `opening` place is only "Party", one letter or digit and a colon, in any case, with a space allowed on either side of the letter or digit and a full-width colon allowed ("Party A:", "PARTY B :", "Party 1：");
+    - the name holds no capitalised stop word.
+- `party.definition` backs in two ways.
+  - **The name of a bracketed role definition**, as its exact range.
+  - **A descriptor definition.** A whole name backs when it stands at an entry edge and its own role definition follows it.
+    - **An entry edge** is one of these:
+      - a list edge: after "between", "and", "among" or "amongst", one "the" skipped; after a word that ends in ",", ";" or ":"; or after an enumerator;
+      - after "by";
+      - after nothing but punctuation in its passage.
+    - **Its own role definition** is one of these:
+      - a bracket that holds a quoted term or "hereinafter", directly or after ", " ('(the "Licensor")', '(hereinafter referred to as ...)');
+      - the word "hereinafter";
+      - a descriptor that ends at such a bracket or at "hereinafter". It starts with "a" or "an", is at most 250 characters, and holds no bracket, ";" or sentence end (", a Delaware corporation", "a company registered in England").
+
+  Either way, two kinds of name are refused:
+  - **A recital's name.** A recital defines the companies, places and bodies a contract refers to, not its parties. No name in a passage whose first word is "whereas", in any case, is backed this way.
+  - **A company defined by its tie to a party.** A name directly after a relation word and "of" is not backed this way. A relation word is a listed role word or a word that ends in "holder": 'a wholly owned subsidiary of Gamma Holdings plc ("Gamma")'.
+- `party.signature`: in `signature`. The signatory test runs first.
+  - **A signature cue.** It follows "For and on behalf of" or "By:", or stands on its own line above "By:" or "Name:".
+  - **Two blocks side by side.** It stands on a line above two signature blocks side by side: the next line holds two cues, or the cues are staggered. The line must be exactly two of the reply's party names, or one of them twice. The names are compared as the reply writes them, cleaned and whitespace-collapsed.
+
+**The representative guard.** A person who acts for a party is no party. No party rule backs an occurrence in either of these cases:
+- **A cue before it.** The text before it in its passage is whitespace-collapsed, case-folded and taken back to the last "between", "among", "amongst", "and" or ";", however far that is. That text holds "represented by", "in the person of", "acting through", "through its", "by its", "legal representative", or "authorised" or "authorized representative" ("Acme Ltd, represented by its director, John Smith").
+- **A cue right after it.** It is directly followed by one of these:
+  - ", acting on behalf of", also with "for and" or "for, &" before "on behalf of", or without "acting";
+  - ", acting for";
+  - ", " then an optional "its", "the", "a" or "an", up to two words, a title, and "of" or "for" ("Mr. R. Kumar, Managing Director of Kumar Textiles Ltd").
+
+  The title is director, president, chairman, chairwoman, chairperson, secretary, treasurer, CEO, CFO, COO or "chief ... officer", in any case.
 
 **What happens to the result:**
 - A backed value goes into `issuers` or `parties` of the document's entry.
 - An unbacked value goes into `proposed`, with its role and a plain reason, for example `no rule backs issuer: the name follows "under the authority of"`.
-- No rule backs an issuer in a document that makes parties (`issuer.letterhead` backs nothing there, and the issuer gate closes `issuer.issued-by` and `issuer.signature`), and no rule backs a party in one that does not. So one name holds both roles in one document only when `ragnaroq.toml` confirms the second, and a contract that makes parties has an issuer only through `[confirm]`, even one of its parties that issued it on its own letterhead. A contract that makes no parties can have one without it. When the only sentence that would form it is one the title test refuses (a "Re:" subject line, or a "WHEREAS, the ... Agreement between ..." recital in a contract whose preamble has no "between"), `issuer.letterhead` backs a name alone on a line of its opening, such as the sender's or a guarantor's letterhead, when the reply gives it as the issuer. There it refuses a name the reply also gives as a party, or a role definition's name, only when the two texts are equal, case included, once whitespace runs are collapsed: "NORTHWIND PHARMACEUTICALS, INC." on the letterhead is not refused by the party "Northwind Pharmaceuticals, Inc.". And when that refused sentence sits only in an issued-by place, in a document with no between place and no role definition, the issuer gate opens too, so `issuer.issued-by` and `issuer.signature` can back an issuer there (seen only in an invented layout). These are known limits (`references/names/README.md`, "Known limits"). A name is never moved from the role the model gave it to the other.
+- **One role for each document.** No rule backs an issuer in a document that makes parties, and no rule backs a party in one that does not.
+  - In a document that makes parties, `issuer.letterhead` backs nothing, since such a document has a formation sentence or a contract title, and the issuer gate closes `issuer.issued-by` and `issuer.signature`.
+  - So one name holds both roles in one document only when `ragnaroq.toml` confirms the second.
+  - A contract that makes parties, or that has a contract title or a formation sentence, has an issuer only through `[confirm]`, even one of its parties that issued it on its own letterhead.
+- **A contract that names no parties** can have an issuer without `[confirm]`. Such a contract has neither a formation sentence nor a contract title, for example:
+  - a letter whose only sentence that names both sides is a "Re:" subject line the title test refuses;
+  - a signed guaranty "made by X in favor of Y" under the heading "GUARANTY".
 
-**People:** a person can be a party when the document makes them one, for example an employee in an employment contract or a taxpayer in an agreement. A person who signs for an organisation ("By: Jane Roe, Director") is not a party; the organisation is. Values come only from the user's own files and stay in their folder.
+  There `issuer.letterhead` backs a name with the organisation shape alone on a line of its opening, such as the sender's or a guarantor's letterhead, when the reply gives it as the issuer.
+  - **Where the gate is closed.** If the document fails the issuer gate (a between place or a role definition), the letterhead rule refuses a name the reply also gives as a party, or a role definition's name, in any letter case and quote mark. So "NORTHWIND PHARMACEUTICALS, INC." on the letterhead is refused by the party "Northwind Pharmaceuticals, Inc.".
+  - **Where the gate opens.** A refused sentence may sit only in an issued-by place, in a document with no between place, no role definition and no contract title. Then the issuer gate opens too, so `issuer.issued-by` and `issuer.signature` can back an issuer there (seen only in an invented layout).
+- **Known limits.** These cases, and a signed notice or guidance document that holds or reprints an agreement, are known limits (`references/names/README.md`, "Known limits").
+- A name is never moved from the role the model gave it to the other.
+
+**People:** a person can be a party when the document makes them one, for example an employee in an employment contract or a taxpayer in an agreement. A person who signs for an organisation ("By: Jane Roe, Director") is not a party; the organisation is. Nor is a person who acts for a party in its party clause (the representative guard). Values come only from the user's own files and stay in their folder.
 
 The cue lists start as above. The builder may extend them on the tuning half, never on the held-out half.
 
@@ -255,7 +358,7 @@ Because grouping is folder-wide, a new file can change a group's name. At the en
 - coverage of at least half the labelled parties.
 - Issuer coverage is reported, with no floor. The owner set this on 2026-11-30, after the tuning set showed that most issuers are named only where these rules do not look: the Federal Register's AGENCY field, or the subject of a sentence such as "the IRS published". Even a perfect reply could reach about a third of the tuning set's issuers.
 
-**If set A fails the gate,** 0.4.1 is held. The cause is fixed on the tuning set only. The code is frozen again and scored once on set B, and the release ships only if set B passes. Set A's result and the change are recorded either way. If set B also fails, the owner decides.
+**If set A fails the gate,** 0.4.1 is held. The cause is fixed on the tuning set only. Set A did fail, and the owner then widened this: the cause is fixed on the tuning set and on the fitting half of a development set of real documents from outside every reference set. Its checking half is scored once after the freeze (`references/names/README.md`, "Round 6"). The code is frozen again and scored once on set B, and the release ships only if set B passes. Set A's result and the change are recorded either way. If set B also fails, the owner decides.
 
 ### 10. Release
 

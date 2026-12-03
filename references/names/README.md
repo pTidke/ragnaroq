@@ -45,11 +45,11 @@ The cause, found by reading the pinned model's replies on a private copy of set 
 - **Smaller causes (9 missed).** The model's quote differs from the text in an apostrophe or a space ("N.A." against "N. A,"), so the occurrence it finds is outside the between span (2); a line the validators flagged cannot back (2); the model gave both sides as issuers in a contract laid out as a table, or a role word ("Buyer") instead of a name (4); a name the labels spell with its "dba" trade name is dropped by the trade-marker rule (1).
 - **Issuers.** No Federal Register notice of the set was asked (11 have no place, their agency standing only in the `AGENCY:` field), or the model gave none; on the irs.gov documents the model gave the prompt's example issuer, which the text does not hold, so it was dropped. Issuer coverage has no floor.
 
-The next step (the owner's decision, plan Task 16 Step 3): fix these causes on a larger development set of real documents from outside every reference set, freeze again, and score set B once.
+The next step (the owner's decision, plan Task 16 Step 3): fix these causes on a larger development set of real documents from outside every reference set, freeze again, and score set B once. Round 6, under Tuning below, is that fix.
 
 ## Tuning set
 
-`tuning/` is the set the names stage is tuned on: cues, the prompt, the examples and the model are chosen against it and against nothing else. It is disjoint from `heldout-a/` and `heldout-b/` (a test compares SHA-256 and source ids), and `tuning.labels.jsonl` labels it in the format of the Labels section above, with paths relative to `tuning/` (`generated/notice-water.docx`, `real/fr-2026-22890.html`).
+`tuning/` is the set the names stage is tuned on: cues, the prompt, the examples and the model are chosen against it and, from round 6, against the fitting half of a development set of real documents (Round 6 below), and against nothing else. It is disjoint from `heldout-a/` and `heldout-b/` (a test compares SHA-256 and source ids), and `tuning.labels.jsonl` labels it in the format of the Labels section above, with paths relative to `tuning/` (`generated/notice-water.docx`, `real/fr-2026-22890.html`).
 
 - `tuning/generated/` holds 20 invented documents (6 Word, 5 PDF, 5 Markdown, 4 HTML) about invented organisations, written to carry one case each that the real documents carry rarely. They are made by `python references/names/make_generated.py`, byte for byte (fixed zip entry dates, reportlab `invariant=1`), and a test makes them again and compares. Their labels were written by hand from the text as `ragnaroq convert --ocr none --trust-native` reads it. The "&" is avoided in names because the Word reader writes it as `\&`.
 - `tuning/real/` holds 12 CUAD contracts, 8 irs.gov documents and 8 Federal Register notices (govinfo single-notice HTML), none of them in a held-out set. Their sources are in the Sources table below under the set `tuning`; the generated files are not in it. They were fetched by `fetch_tuning.py`, which takes only sources `chosen.txt` marks `unused` and marks them `tuning`.
@@ -77,7 +77,7 @@ Judgement calls in the real labels: a sub-agency alone is the issuer unless the 
 
 ## Tuning
 
-The cue lists, the prompt and the model are tuned on `tuning/` and its labels only; nothing here reads a held-out set. Each round records what was wrong, what changed and why, and what each change did to these measures:
+The cue lists, the prompt and the model are tuned on `tuning/` and its labels, and from round 6 also on the fitting half of a development set of real documents (Round 6 below); nothing here reads a held-out set. Each round records what was wrong, what changed and why, and what each change did to these measures:
 
 - **oracle**: the labels given as the model's reply (every spelling of every labelled entity, in its own role). It shows the coverage the rules allow a reader that is always right, and any wrong value the rules would back from right names.
 - **greedy**: every capitalised phrase of each line of each passage the model reads (capitalised words joined by spaces and by of, the, for, and, de, du, la, von, van, &), with its parts split at " and ", given in both roles: a reader that over-reaches. Its wrong values are the ones the rules let through.
@@ -703,82 +703,420 @@ In the skeptics' replay, 17 wrong values stay open. None is newly opened. Each w
 
 Both candidates have zero wrong values for issuer and for parties, and both are within 6 GiB (4.50 GiB and 4.98 GiB). Parties coverage: qwen3-1.7b's 57.8% passes the floor of 0.5, and qwen3-0.6b's 46.7% does not. Issuer coverage, reported with no floor, is 30.4% and 21.7%. So qwen3-1.7b is the one candidate that passes the gate, and by the winner rule (R26 a) the winner is **qwen3-1.7b**: median 4.89 seconds, p95 10.33 seconds and maximum 15.64 seconds per document, peak resident memory 4.50 GiB. Under R29 (e) the rules now freeze.
 
+### Round 6 (ruling R33)
+
+#### Why
+
+Held-out set A, scored once at the rules of round 5, failed the gate (see "Set A" above). Its diagnosis found that the model was not the main limit: it named most of the missed parties right, and no rule backed them. The owner decided to fix the causes on a larger development set of real documents from outside every reference set, freeze the rules again, and then score held-out set B once. Set A is spent. Its diagnosis gave causes, and no rule was tuned on its text.
+
+#### The development set
+
+The development set has 1,202 real documents. None of them is in a held-out set or the tuning set: the build compared each file with the Sources table, `chosen.txt` and the tuning files, by SHA-256 and by CUAD path, Federal Register document number or irs.gov URL, and a match would have stopped it.
+
+| Kind | Documents | Source | How they were chosen |
+| --- | --- | --- | --- |
+| `cuad` | 160 | CUAD v1 full-contract PDFs of at most 300 KB, at the revision given under Sources | They come from the 400 real CUAD contracts that round 5's coverage skeptic read. First, every contract whose first three pages, read by hand, show a shape that held-out set A's diagnosis named: 156 contracts, with a byte-identical duplicate kept once. The shapes are parties in a list or cover block (99), a "by and among" preamble (27), a trade-name marker (25), a letter agreement (13), a representative in the party clause (12) and a preamble glued after other text (1); a contract can have several. Then 4 more, each drawn at random with a fixed seed from an agreement type that had none or was furthest below its share of the 400. There are 25 agreement types in all. |
+| `fr-matched` | 721 | govinfo's per-document HTML | Every Federal Register notice of 2024 and 2025 that the Federal Register API's full-text search finds for "agreement between", "agreements between", "memorandum of understanding between", "contract between", "lease between", "by and between", "amendment between", "settlement agreement between" or "compact between", apart from those `chosen.txt` gives to a set. These are the notices most likely to name the two sides of an agreement. |
+| `fr-random` | 200 | govinfo's per-document HTML | Notices of 2024 and 2025 drawn at random with a fixed seed from the API's list of every notice of the period, at most 4 for each agency, none of them phrase-matched or in `chosen.txt` or the Sources table. |
+| `irs` | 121 | `https://www.irs.gov/pub/irs-drop/` | The irs.gov notices, announcements and revenue procedures of 2024 and 2025 (`n-`, `a-` and `rp-` files), apart from those `chosen.txt` lists. |
+
+Stray NUL bytes were removed from the govinfo pages when they were saved, as for the reference sets.
+
+The labels follow the rules of the Labels section above:
+
+- **Who labelled.** The labellers only labelled. None of them designed, tested or tuned a rule.
+- **Contracts.** Two labellers each labelled every contract without seeing the other's labels. Every difference was settled by reading the text. CUAD's "Parties" annotation was a check, not the label. A contract has no issuer.
+- **Notices and irs.gov documents.** None has parties. Their issuers follow the issuer rule above: a notice's agency is the one its `AGENCY:` line names, and the department or Treasury is a second issuer only where the text says it issues the document too.
+- **One spelling for two entities.** The spelling "Baidu" names two different entities in two contracts, so it is listed under neither.
+
+**The split.** It was fixed before any rule was designed. A document is in the checking half when the first byte of the SHA-256 of its file name (UTF-8, as the set's list writes it) is divisible by 3. Every other document is in the fitting half.
+
+- **Fitting half:** 787 documents (cuad 111, fr-matched 468, fr-random 132, irs 76). They hold 346 labelled parties, all in contracts, and 755 labelled issuers, all in notices.
+- **Checking half:** 415 documents. Rules were designed, tested and tuned only on the fitting half, the tuning set and invented documents. Nobody who changed a rule read a document, a label or a result of the checking half. It is scored once, after the freeze, by a run that changes no rule.
+
+The development set's documents, their list and their labels are kept outside this repository. The sources above are enough to fetch the documents again.
+
+**How it is measured.** The chosen model read every document of the development set once, at the rules of round 5, and its replies are kept. The rules do not change what the model reads. A measure replays the kept replies through the rules of a checkout: places, grounding, backing, grouping and the chunk lists. It then scores the chunk values exactly as `evaluate --names` does. The model is asked again only for a document whose model input changes. Round 6 changes no place, passage, prompt or model input, so every measure below is an exact replay: 0 documents changed. The tuning set is measured the same way, from the kept replies of its frozen run.
+
+#### What the start showed
+
+These are the rules of round 5 on the fitting half:
+
+- **Parties:** 45 right, 27 wrong, 346 labelled (13.0%).
+- **Issuer:** 1 right, 18 wrong, 755 labelled.
+- **Proposals:** the model named 147 of the missed parties right, and no rule backed them, so they stayed proposals.
+
+The wrong values:
+
+- **Parties (27).**
+  - 25 are on Federal Register notices whose title, or a sentence about an agreement between others, passed the party test. 16 are gaming-compact notices titled "Approval of ... Compact Amendment Between X and Y", 4 are "This ... agreement between X and Y" sentences, 3 are meeting-agenda items about a contract, 1 is a rule-filing title and 1 a proposed-settlement title.
+  - 1 is a role word on a notice.
+  - 1 joins two contract parties with "/" ("Bosch International, LLC / XLI Technologies, Inc.").
+- **Issuers (18).**
+  - 8 are contract letterheads, backed because the contract failed the party test.
+  - 8 are irs.gov document titles backed as letterheads.
+  - 1 comes from an issued-by sentence about another document (guidance "issued by the Department of the Treasury").
+  - 1 is "The Department of the Treasury", whose leading "The" no label spells.
+
+The missed parties (301):
+
+- **The party test** was the first cause of 133. It failed for the whole document in 60 of the 111 contracts, and those 60 hold 239 of the misses, whatever their first cause. The shapes are parties in a list or cover block ("BETWEEN: (1) ... (2) ...", "Party A:"), "by and among", letter agreements, and preambles split across passages or glued after other text.
+- **The other first causes (168):** the model gave a role word or nothing (109), a quote differs from the text, mostly in letter case (20), the model gave the party only as an issuer (15), a flagged line (6), a trade-name marker (5), and smaller causes (13).
+
+#### The changes
+
+Each change is a general shape of documents, stated in plain words. None names an agency, a publisher, a field label or a data set. The changes only alter how a reply is backed: no place, passage, prompt or model input changes. The rules are numbered as ruling R33 numbers them.
+
+**The party test** (rule 1). It replaces round 4's test, under which a formation sentence alone made parties.
+
+- **(1) A document makes parties only when its parties executed it.** It needs both (a) and (b).
+  - **(a) An execution block.** A line that is not excluded, stripped of whitespace at its ends, matches one of these:
+    - **A signature cue written with a capital at its start:**
+      - "By", "Name", "Its", "Per" or "Signature", in title or upper case, then a colon, a space allowed before it ("By:", "NAME :");
+      - "By /s/" or "BY /s/", "/s/" and "\s\";
+      - "Signed" or "SIGNED", then "by" or "for" in lower or upper case as a whole word;
+      - "Authorized", "Authorised" or "Legal", in title or upper case, then "Signatory" or "Representative", then a colon.
+    - **A testimonium at its start, in any case:** "in witness whereof", "in witness thereof" or "in witness hereof".
+    - **An acceptance at its start, in any case:** "accepted", "agreed", "acknowledged" or "confirmed", an optional "to", then "and" or "&", then one of the four as a whole word ("Accepted and agreed", "Agreed to and accepted"). "Accepted as of" also counts.
+    - **A mark at its end:** "(seal)", "(signature)", "(corporate seal)" or "(common seal)", in any case.
+  - **(b) A naming signal.** Either:
+    - a formation sentence in a between or issued-by place; or
+    - a contract title on a line of the opening. Every word of the line starts with a capital letter or a digit or is one of of, to, and, for, the, and its first or its last word is a contract word: "AGENCY AGREEMENT", "Exhibit 10.65", "Contract of Employment".
+
+  Why:
+  - (a) closes the notices. No Federal Register notice of the fitting half (600) and no irs.gov document of it (76) has an execution line, while every contract of the fitting half and of the tuning set has one.
+  - (b) admits the 36 contracts of the fitting half whose preamble forms nothing: "by and among", cover blocks, letters, and a preamble read only as a definition.
+  - An executed amendment titled as a contract ("AMENDMENT NO. 2 TO LICENSE AGREEMENT") now makes parties, which round 4's test did not.
+
+**The issuer side.**
+
+- **(2) A name backed by its line alone looks like an organisation.** issuer.letterhead and issuer.signature back a name only when its last word is a legal suffix, or one of these words, case-folded and without punctuation at its ends: administration, agency, association, authority, bank, board, bureau, centre, center, college, commission, committee, council, department, division, federation, foundation, fund, group, hospital, institute, institution, ministry, office, organisation, organization, partnership, service, services, society, trust, union, university. Why: 8 irs.gov document titles and "The Department of the Treasury" were backed as letterheads.
+- **(3) A contract title closes the letterhead and the issuer gate.**
+  - issuer.letterhead backs only in a document with neither a formation sentence in a between or issued-by place nor a contract title on an opening line.
+  - issuer.issued-by and issuer.signature back only in a document with no between place, no role definition, no formation sentence and no contract title.
+
+  Why: the 8 contract letterheads, and the letterhead of a titled contract that is not signed.
+- **(4) An issuing cue backs only at its sentence's start.** The whole text before the name in its sentence is whitespace-collapsed and case-folded, with one last "the" removed. It must then be "issued by", "published by", "prepared by", "by order of" or "on behalf of" (also "for and on behalf of" and "for, & on behalf of"), with an optional "signed " before it.
+  - These back: "Issued by the Pennine Water Authority under its powers.", "Signed for and on behalf of Alder Brook Foundation".
+  - These do not: "... guidance issued by the Department of the Treasury ...", "This notice is issued by X".
+
+  Why: 1 wrong issuer on the fitting half. The mid-sentence shape stands in 15 of its documents.
+
+**The formation sentence.**
+
+- **(5) "among" and "amongst" open a list like "between".**
+  - A sentence with no "between" can be a formation sentence through its last "among" or "amongst". Only an issued-by place can hold one, because the between place takes between sentences only.
+  - A between span also starts after "among" and "amongst".
+  - Both words are list edges for rules 7 and 9.
+- **(6) A formation title holds no "of" before its first document word.** Such a title names an act on another document. "Approval of the ... Compact Amendment Between ...", "Notice of Filing of ...", "Heads of Terms between ..." and "Sale of the Business Agreement between ..." form nothing. Why: 18 wrong parties in 9 notices of the fitting half, which rule 1 (a) also closes. It is the only rule that closes a signed notice with such a title.
+
+**Party backers.** Each backs only in a document that makes parties, and only after rule 12.
+
+- **(7) A cover block.** An opening line backs party.between for a name when all of these hold:
+  - the name is the whole line;
+  - the line directly follows a link line, or directly precedes an "and" line. A link line is one word, "between", "and", "among" or "amongst" in any case, a colon allowed ("BETWEEN", "AND:");
+  - the name holds no capitalised stop word ("TO", "ON", "BY").
+- **(8) A party label.** A name backs party.between when all of these hold:
+  - the text before it on its opening line is only "Party", one letter or digit and a colon, in any case, with a space allowed on either side of the letter or digit and a full-width colon allowed too ("Party A:", "PARTY B :", "Party 1：");
+  - the name is whole;
+  - the name holds no capitalised stop word.
+
+  The label is no naming signal: it adds no way to pass rule 1.
+- **(9) A descriptor definition.** Besides a definition's exact range, a whole name backs party.definition when (a) and (b) both hold:
+  - **(a) It stands at an entry edge.** That is a list edge (after "between", "and", "among" or "amongst", one "the" skipped; after a word ending in ",", ";" or ":"; or after an enumerator), after "by", or after nothing but punctuation in its passage.
+  - **(b) Its own role definition follows it.** That is one of:
+    - a bracket that holds a quoted term or "hereinafter", directly or after ", " ('(the "Licensor")', '(hereinafter referred to as ...)');
+    - the word "hereinafter";
+    - a descriptor that ends at such a bracket or at "hereinafter". It starts with "a " or "an ", is at most 250 characters, and holds no bracket, ";" or sentence end (", a Delaware corporation", "a company registered in England").
+- **(10) Two signature blocks side by side.** Some lines stand above two blocks side by side: the next line holds two cues, or the cues are staggered. Such a line backs party.signature for a name when the line is exactly that name and, before or after it, one of the reply's party names (or the same name again). Names are compared as the reply writes them, cleaned and whitespace-collapsed. The signatory test runs first.
+- **(11) A party is grounded on the text's own spelling.** This applies to the party role only.
+  - **Search.** A name is also searched in every spelling that differs from the reply's only in letter case, or in how a quote mark or apostrophe is written (' ‘ ’ ʼ ` are one mark, and " “ ” are another). Such a spelling counts only when it is itself a name: name-shaped, not a role term and not a dropped name.
+  - **Order.** The reply's own spelling is tried first, for the signatory test and for backing. Another spelling backs only when no occurrence of the reply's own spelling is backed.
+  - **The value.** It is the text's spelling, entered once per spelling.
+  - **The letterhead check.** The check that a party of a contract is not its issuer by its letterhead also compares names in any case and quote mark.
+  - **The issuer role is not folded.** Folding it backed a wrong letterhead.
+
+**Guards.** They only remove backing.
+
+- **(12) A person who acts for a party is no party.** No party rule backs an occurrence in either of these cases:
+  - **A cue before it.** The text before it, taken back to the last "between", "among", "amongst", "and" or ";", holds "represented by", "in the person of", "acting through", "through its", "by its", "legal representative", or "authorised" or "authorized representative".
+  - **A cue right after it.** It is directly followed by one of:
+    - ", acting on behalf of", also with "for and" before "on behalf of" or without "acting";
+    - ", acting for";
+    - ", " and an optional "its", "the", "a" or "an", up to two words, a title and "of" or "for" ("Mr. R. Kumar, Managing Director of Kumar Textiles Ltd"). The title is director, president, chairman, chairwoman, chairperson, secretary, treasurer, CEO, CFO, COO or "chief ... officer".
+
+  Why: held-out set A's 2 wrong values. The cue-before shape stands 35 times in 23 contracts of the fitting half.
+- **(13) A company defined by its tie to a party is no party.** A role definition does not back a name that directly follows a relation word and "of". A relation word is a listed role word or a word ending in "holder": 'a wholly owned subsidiary of Gamma Holdings plc ("Gamma")'.
+- **(14) A recital defines no party.** A role definition does not back a name in a passage whose first word is "whereas", in any case. Recital definitions in 13 contracts of the fitting half define places, regulators and parent companies, not parties.
+
+**Names.**
+
+- **(15) A name that holds a bare punctuation word is no name.** A reply name with a word that has no letter or digit, other than "&", "-", "–" or "—", is no value and no proposal. Examples: "Bosch International, LLC / XLI Technologies, Inc.", "Section 2 --- Prices", "[●]". Why: 1 wrong party on the fitting half.
+- **(16) A lower-case word that holds a capital or a digit is a name word** ("i3", "iPAYMENT", "eBay"). It is not dropped from the front of a reply name or a role term, and it can start or end a name.
+
+**Engineering.**
+
+- **The model load.** A document's recorded seconds no longer include the one-time model load: the stage loads the model before it starts a document's clock, and only for a document it will ask. A model that will not load fails that document as a failing read does: the document is flagged `names.failed`, nothing is cached, and the time it took is spent from the budget.
+- **The time limit** stays at 31 seconds. The 4 documents of the development set that timed out in its run finished in 7 to 10 seconds when asked again alone, so the timeouts came from machine load, not from their length.
+
+**Not adopted.**
+
+- **Lines flagged only as table members.** 33 parties of the fitting half that the model named right stand on lines the reader flagged `table.member`: native text it took for a table, mostly one-column page-border boxes around ordinary prose.
+  - **What was measured.** An exception counting such a line as accepted for the names rules was measured in three widths:
+    - an occurrence in a sentence place (between, issued-by or definition): 150 right, 0 wrong (43.4%);
+    - any place but the signature: 169 right (48.8%);
+    - any place: 171 right (49.4%).
+
+    The tuning set did not change, and neither set had a wrong value.
+  - **Invented documents.** On 15 invented native-PDF documents with tables, every width backed 8 wrong values, where the rules without it back none: two-column pages read as one table row ("... made between Acme Ltd and | Gamma Freight Ltd will collect ..."), role definitions of non-parties in tables ('Smith & Co LLP (the "Supplier's Solicitors")'), and a signed notice and model-agreement guidance laid out as tables.
+  - **Verdict.** The bar was at least three parties gained and no wrong value on the fitting half, the tuning set and every invented document. No width met it, so a flagged line still never backs a value. The same 8 wrong values occur when the same text stands in body lines (Known limits).
+- **The reply's issuer tried as a party.** It would feed a contract's letterhead and underwriter guesses into every party rule. The model gave 14 parties of the fitting half only as issuers.
+- **Cutting a name at a trade-name marker.** The labels may spell the trade-name form.
+
+**Tests.**
+
+- **Test first.** Each rule was written test first in `tests/test_names.py` (the sections "Ruling R33" and "R33: invented documents of every kind", now 75 tests and 339 cases). The new tests first failed on the rules of round 5: 111 cases, at least one for every rule.
+- **One-line changes.** Each rule was then switched off by a one-line change, and each change fails at least one test. Later reviews added tests for every part of each rule's statement. Of 61 targeted one-line changes, 60 fail a behaviour test. The last one cannot be told apart by any text: a bare "(hereinafter" already matches every '(hereinafter "X"' bracket.
+- **Invented documents.** The 31 invented documents of all three kinds that the rules were judged on are tests. So is a one-line govinfo notice that reprints "This Agreement is made and entered into by and between ..." and makes no parties.
+- **Updated test documents.** Test contracts that should make parties gained an execution line, and the test vehicle "This notice is issued by X" became "Issued by X".
+- **The model load** has its own tests in `tests/test_names_stage.py`.
+
+**The cache.** The rules digest is pinned again, with 17 new constants: `b8276d24788b7825c5c5e50d45c3210be93af540f9c5c3ddbd332b44a3109b36`. `NAMES_VERSION` stays "1", for two reasons:
+
+- `names.json` caches only the model's raw reply, and round 6 changes nothing the model reads. Every cached reply is still what the model would answer, and the rules back it again on every run.
+- No released version has names yet.
+
+#### Measured effect
+
+The fitting half, at the rules of round 5 and of round 6 (right / wrong / labelled, with coverage):
+
+| Kind | Documents | Parties, round 5 | Parties, round 6 | Issuer, round 5 | Issuer, round 6 |
+| --- | --- | --- | --- | --- | --- |
+| cuad | 111 | 45 / 1 / 346 (13.0%) | 138 / 0 / 346 (39.9%) | 0 / 8 / 0 | 0 / 0 / 0 |
+| fr-matched | 468 | 0 / 26 / 0 | 0 / 0 / 0 | 0 / 0 / 513 | 0 / 0 / 513 |
+| fr-random | 132 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 145 | 0 / 0 / 145 |
+| irs | 76 | 0 / 0 / 0 | 0 / 0 / 0 | 1 / 10 / 97 (1.0%) | 1 / 0 / 97 (1.0%) |
+| all | 787 | 45 / 27 / 346 (13.0%) | **138 / 0 / 346 (39.9%)** | 1 / 18 / 755 (0.1%) | **1 / 0 / 755 (0.1%)** |
+
+- **Parties.** Round 6 covers 93 more contract parties in 51 contracts and loses none.
+- **Party proposals,** right / wrong: 148 / 259 before, 69 / 288 after. The parties now backed have left the proposals, and the wrong parties now refused have joined them.
+- **Issuer proposals:** 28 / 332 before, 28 / 350 after.
+
+The tuning set (48 documents):
+
+| Kind | Documents | Parties, round 5 | Parties, round 6 | Issuer, both rounds |
+| --- | --- | --- | --- | --- |
+| generated | 20 | 17 / 0 / 18 (94.4%) | 17 / 0 / 18 (94.4%) | 7 / 0 / 8 (87.5%) |
+| real CUAD | 12 | 9 / 0 / 27 (33.3%) | 13 / 0 / 27 (48.1%) | none labelled |
+| real Federal Register | 8 | none labelled | none labelled | 0 / 0 / 8 |
+| real irs.gov | 8 | none labelled | none labelled | 0 / 0 / 7 |
+| all | 48 | 26 / 0 / 45 (57.8%) | **30 / 0 / 45 (66.7%)** | **7 / 0 / 23 (30.4%)** |
+
+The 4 parties gained are Xplore Technologies Corporation of America (`real/cuad-distributor-11.pdf`), Fox Mobile Entertainment, Inc. and Glu Mobile Inc. (`real/cuad-license-agreements-11.pdf`), and Inde Living Holdings, Inc. (`real/cuad-reseller-11.pdf`). None is lost.
+
+**What each rule gives.** Each rule was taken out alone from the combined prototype, with everything else kept. The prototype's code is the built code, apart from three later narrowings that change neither set. "Invented" counts wrong values on the 31 invented documents (36 hand-written replies), which give 6 with every rule in place.
+
+| Rule taken out | Fitting-half parties right | Wrong values added there | Tuning parties right | Invented wrong values |
+| --- | --- | --- | --- | --- |
+| 1 (a) execution block | 138 | 8 parties | 30 | 6 |
+| 1 (b) contract title | 70 (−68) | 0 | 28 | 5 |
+| 2 organisation shape | 138 | 9 issuers | 30 | 8 |
+| 3 a title closes the letterhead | 138 | 0 | 30 | 7 |
+| 4 issuing cue at the start | 138 | 1 issuer | 30 | 7 |
+| 5 among | 132 (−6) | 0 | 30 | 6 |
+| 6 no "of" in a formation title | 138 | 0 | 30 | 8 |
+| 7 cover block | 126 (−12) | 0 | 30 | 6 |
+| 8 party label | 135 (−3) | 0 | 30 | 6 |
+| 9 descriptor definition | 115 (−23) | 0 | 29 | 6 |
+| 10 side by side | 135 (−3) | 0 | 29 | 6 |
+| 11 the text's spelling | 130 (−8) | 0 | 30 | 6 |
+| 12 representatives | 138 | 0 | 30 | 10 |
+| 13 a company tied to a party | 138 | 0 | 30 | 7 |
+| 14 recitals | 138 | 0 | 30 | 8 |
+| 15 bare punctuation word | 138 | 1 party | 30 | 7 |
+| 16 mixed word | 138 | 0 | 30 | 7 |
+
+Every rule either gains at least three parties or closes a wrong value, measured or invented. Rules 3, 6, 12, 13, 14 and 16 change neither set. They stay because each is the only rule that closes an invented wrong value of a shape a reviewer named as a risk on unseen documents. Taken out together, those six leave both sets unchanged, and the invented documents give 17 wrong values instead of 6.
+
+**Where the 208 missed parties of the fitting half stand:**
+
+| Why | Parties |
+| --- | --- |
+| the reply does not give the name in either role | 115 |
+| the reply gives it only in a form the rules drop or cannot find in the text (4 of them joined to a trade name by "dba" or "d/b/a") | 7 |
+| the reply gives it, but its line is flagged, so it stays a proposal | 33 |
+| the reply gives it, and no rule backs the occurrence (13 at a passage start, 19 after other words) | 32 |
+| the reply gives it only as the issuer | 14 |
+| the model timed out (2 documents) | 4 |
+| the reply gives it, but it signs for a party | 2 |
+| the reply names it only by its role term | 1 |
+
+With the model's replies as they are, and with the 7 dropped forms counted as lost, parties coverage on the fitting half can reach at most (346 − 122 − 4) / 346 = 63.6%. Without the flagged lines it can reach 54.0%. The 32 with no backing rule are mostly names at the head of letter, address or signature-heading lines, and between sentences the formation test refuses or that the reader split. Backing them would need looser rules at passage starts, which the precision review rejected.
+
+The 754 missed issuers of the fitting half:
+
+- 716 are not in the reply in a form the rules can use: 484 on phrase-matched notices, 144 on random notices and 88 on irs.gov documents.
+- 28 are in the reply with no rule backing them.
+- 10 are given only as parties.
+
+#### Wrong values after round 6
+
+On the fitting half and on the tuning set there are none, for either role and in every kind.
+
+On the 31 invented documents, 6 wrong values remain. Each is pinned by a test whose name ends in `_is_a_known_limit` and is listed in Known limits below:
+
+- **1 value.** "Wang Lei, General Manager of Delta Trading Co., Ltd." is backed as a party: rule 12's titles hold no "General Manager".
+- **2 values.** A notice signed "By: Clerk of the Board" holds 'This Settlement Agreement between Riverton County (the "County") and Lakeside Water District (the "District") resolves the dispute.' Both sides are backed.
+- **1 value.** A signed notice under the heading "Tribal-State Gaming Compact Amendment" backs 'the State of Examplia (the "Compact")' through its definition.
+- **1 value.** "Department of the Treasury Internal Revenue Service", on one line, is backed whole as the issuer.
+- **1 value.** A revenue procedure that prints a model closing agreement over a blank "By:" line backs "Commissioner of Internal Revenue" as a party.
+
+Skeptics then asked the chosen model about invented documents of the held-out kinds. Its values there were 47 right and 2 wrong. Both wrong values are in shapes that no document of the fitting half has, and the rules of round 5 got them wrong too:
+
+- a signed guaranty's letterhead backed as its issuer;
+- the one-line "Department of the Treasury Internal Revenue Service" header.
+
+The corrective round added tests only and recorded both as known limits. Its tests pin today's behaviour.
+
+#### Known costs
+
+Each is a known limit below.
+
+- **An unsigned contract makes no parties.** Every real contract of the fitting half and of the tuning set is signed.
+- **An issuing cue after other words of its sentence backs no issuer** ("This notice is issued by X"). On the fitting half that shape backed nothing right.
+- **A letterhead or signature issuer** whose last word is not a legal suffix or one of the listed English organisation words stays a proposal ("ACME HOLDINGS", "HM Revenue & Customs", "Department of the Treasury"). The tuning set's issuer coverage is unchanged.
+- **A formation title with "of" before its document word forms nothing** ("Heads of Terms between ..."). The contract still makes parties through a contract title line, if it has one.
+
+#### Verdict
+
+The rules have zero wrong values for both roles on the fitting half and on the tuning set.
+
+- **Fitting half:** parties coverage is 39.9%, below the aim of 0.5. 122 of the 208 missed parties are not in the model's reply in a form the rules can use, and most of the others would need rules the precision review rejected.
+- **Tuning set:** parties coverage rose from 57.8% to 66.7%, and issuer coverage is unchanged at 30.4%.
+
+The rules freeze after this round. The development set's checking half and then held-out set B are each scored once.
+
 ### Known limits
 
-What the rules leave after tuning rounds 1 to 5, in plain words, for the CHANGELOG's "Known limits". The list covers every finding of the skeptics of rounds 2 to 5 that was not fixed, and the values round 5's replay leaves open. The rules froze after round 5, so the findings of round 5's own skeptics are recorded here, not tuned. Each limit either loses a right name or lets a wrong one through. Most are uncommon shapes; where a rate was measured on real documents, it is given. A lost name stays a proposal in `metadata.json`, so `[confirm]` can still give it.
+What the rules leave after tuning rounds 1 to 6, in plain words, for the CHANGELOG's "Known limits". The list covers:
+
+- every finding of the skeptics of rounds 2 to 6 that was not fixed;
+- the values that the replays of rounds 5 and 6 leave open;
+- the costs of round 6's rules, and the changes it measured and did not adopt.
+
+The rules froze after round 6, so its skeptics' findings are recorded here, not tuned. Each limit either loses a right name or lets a wrong one through. Most are uncommon shapes. Where a rate was measured on real documents, it is given. "The fitting half" is the fitting half of round 6's development set: 111 real CUAD contracts, 600 Federal Register notices and 76 irs.gov documents. A lost name stays a proposal in `metadata.json`, so `[confirm]` can still give it.
 
 Names that are missed (coverage):
 
-- **A contract whose preamble does not say "between".** Examples: "by and among" with three or more parties, "made ... by X and Y", "made by X in favor of Y" or "for the benefit of Y", and the UK "PARTIES (1) ... (2) ...". Such a contract makes parties only when another sentence near its start forms it. A recital about another agreement ("WHEREAS, the Loan Agreement between ...") never does. "This Agreement constitutes the entire agreement between the parties" can, but not always. Among the conditions:
+- **An unsigned contract makes no parties.** A document makes parties only when it shows an execution block: a line that starts with "By:", "Name:", "/s/", "IN WITNESS WHEREOF" or "Accepted and agreed", or that ends in "(Seal)". A draft, a form or an exhibit filed unsigned makes none, so none of its parties is backed. Every real contract of the fitting half and of the tuning set is signed.
+- **A signed contract that nothing names.** It also needs a formation sentence or a contract title on a line of its opening ("SUPPLY AGREEMENT", "Exhibit 10.65"). Without either, it makes no parties. Examples:
+  - an untitled preamble that says "made by X and Y", "entered into by X, Y and Z" or "made by X in favor of Y";
+  - an untitled preamble that says "among" and not "between". Such a sentence forms the contract only when it falls in an issued-by place, which takes only sentences with an issuing cue such as "on behalf of". Most preambles have none.
+  - the UK form "PARTIES (1) ... (2) ..." under no title line;
+  - a signed guaranty, whose title "GUARANTY" is no contract word.
+
+  Round 6's title rule admits 36 contracts of the fitting half whose preamble forms nothing. A contract with no title line can still be formed by "This Agreement constitutes the entire agreement between the parties", but not always. That sentence counts only under these conditions:
   - it must fall on the first three pages or in the first fifth of the text, so short contracts are rescued and long ones are not;
   - only the first three between sentences are read, so earlier ones (recitals, say) can crowd it out;
-  - no heading the title test refuses may be glued before it in the same sentence: one that ends in a colon ("ENTIRE AGREEMENT: This Agreement supersedes ... between the parties ..."), holds a comma ("Miscellaneous, Entire Agreement This Agreement ...") or starts with a part-reference word ("Section 12.1 Entire Agreement This Agreement ...", "ARTICLE XII ENTIRE AGREEMENT This Agreement ..."). 2 of the "entire agreement" sentences in 400 real CUAD contracts have the colon shape, and one of those contracts makes no parties because of it; the other shapes did not occur there.
+  - no heading the title test refuses may be glued before it in the same sentence. Refused headings end in a colon ("ENTIRE AGREEMENT: This Agreement supersedes ... between the parties ..."), hold a comma ("Miscellaneous, Entire Agreement This Agreement ...") or start with a part-reference word ("Section 12.1 Entire Agreement This Agreement ...").
+- **Names in a preamble that forms nothing.** A contract that makes parties through its title line alone has no between span. Its preamble's names are then backed only in these ways:
+  - by their own role definitions ('Acme Ltd ("Acme")', 'Beta Corp, a Delaware corporation ("Beta")');
+  - by a cover block, a party label or a signature block.
 
-  Without such a sentence, no definition, signature or between rule backs its parties.
+  So "This Agreement is made by and among Acme Ltd, Beta Corp and Gamma plc" backs none of them, and a party with no definition of its own (Gamma plc beside two defined ones) stays a proposal. The same holds for the UK "PARTIES (1) ... (2) ..." form, a "made ... by X and Y" preamble and a between sentence the formation test refuses.
 - **A preamble that is not a sentence of its own.** It may be glued in one sentence after something else:
   - a lower-case legend or an EDGAR header ("Execution version - confidential JOINT VENTURE AGREEMENT THIS JOINT VENTURE AGREEMENT ...");
   - a subtitle line that names the parties with a comma ("Between American Diabetes Association and Freeze Tag, Inc. This Agreement ... by and between ...");
   - a cover legend that ends in a colon ("... CORP.:").
 
-  Or it may be split in two ("This Consulting Agreement ... is dated as of March 3, 2014. It is made between ...").
+  Or it may be split in two ("This Consulting Agreement ... is dated as of March 3, 2014. It is made between ..."), or cut across passages at a line end. A title line then still makes parties, but the names in the glued or split sentence are backed only in the ways of the limit above.
 - **Sentences that name the parties without forming the document.** Examples: "Reference is hereby made to that certain ... Agreement ... between ...", and "The clauses made regarding services and products between the Customer and EIT.".
-- **A title preamble the title test refuses.** It refuses a title that starts with an article ("The Supply Agreement between ...") or with a function or part-reference word ("Section 2 Supply Agreement between ..."). It also refuses:
+- **A title preamble the title test refuses.** Its names are backed only in the ways of the limit above. The test refuses:
+  - a title that starts with an article ("The Supply Agreement between ...") or with a function or part-reference word ("Section 2 Supply Agreement between ...");
+  - a title with "of" before its document word, since such a title names an act on another document: "Heads of Terms between ...", "Sale of the Business Agreement between ...";
   - a field label anywhere before "between": "SUPPLY AGREEMENT No.: 42 between ...", "LICENSE AGREEMENT Dated: May 1, 2020 between ...", "EXECUTION COPY Effective Date: ... AGREEMENT made as of ... between ...";
   - a comma or semicolon before its document word, including one in a legend glued before the title: "ACME, INC. SUPPLY AGREEMENT between ...";
   - a lower-case word up to its document word: "Supply terms between ...".
-- **What those refusals cost on real contracts.** The field-label, comma and first-word refusals were added in the last tuning round. On 400 real CUAD contracts (none of them in these reference sets) they removed 7 of 339 formation sentences, and 3 contracts make no parties because of them:
+- **What the field-label, comma and first-word refusals cost** at the rules of round 5, on 400 real CUAD contracts outside the reference sets. They removed 7 of 339 formation sentences, and 3 contracts made no parties because of them:
   - the sponsorship agreement with the glued subtitle above;
   - an amendment whose only formation sentence was a numbered clause with a colon heading ("(a) FOX ASSIGNMENT OF AGREEMENT: Pursuant to ... by and between ...");
   - a distributor agreement whose only one was its "ENTIRE AGREEMENT:" sentence.
 
-  qwen3-1.7b lost 2 right parties on them (American Diabetes Association; Fox Mobile Entertainment, Inc.).
-- **A letter whose only sentence that names both sides is its "Re:" line.** "Re: Letter Agreement between ..." and "Re: Amendment No. 1 to Supply Agreement between ..." form nothing, because "Re:" is a field label. Such a letter agreement or letter amendment makes no parties, and its letterhead can then be backed as its issuer (see the first wrong-value limit below). None of 400 real CUAD contracts has a "Re:" line that holds "between". A countersigned side letter ("Re: Side Letter to the Supply Agreement dated ... between ...") formed nothing before the field-label rule too: its first document word, "Letter", is a contract word only when "agreement" follows it.
+  The chosen model lost 2 right parties on them (American Diabetes Association; Fox Mobile Entertainment, Inc.). Round 6 was not measured on those 400. Fox Mobile Entertainment, Inc. is in the tuning set and is now backed.
+- **A letter whose only sentence that names both sides is its "Re:" line.** "Re: Letter Agreement between ..." and "Re: Amendment No. 1 to Supply Agreement between ..." form nothing, because "Re:" is a field label. Such a letter makes parties only when a line of its opening holds a contract title ("LETTER AGREEMENT"). Without one, its letterhead can be backed as its issuer (the first wrong-value limit below). None of 400 real CUAD contracts has a "Re:" line that holds "between". A countersigned side letter ("Re: Side Letter to the Supply Agreement dated ... between ...") forms nothing either: its first document word, "Letter", is a contract word only when "agreement" follows it.
 - **A name wrapped at a line break just before a dotted legal suffix** ("HMM Co.,\nLtd."). It ends the between span early, so the between rule misses the name. Federal Register text and PDFs wrap often.
-- **A right name above two signature blocks.** No signature rule backs the line above two blocks side by side, or above a staggered pair of "By:" or "Name:" lines. That includes a limited partnership that signs through its general partner ("RIVERSIDE ENERGY PARTNERS LIMITED PARTNERSHIP" above "By: Riverside GP LLC, its general partner" and "By: /s/ ...").
-- **An issuer in a document that has a between sentence, a bracketed role definition or a formation sentence.** No issuing cue ("issued by", "on behalf of") and no signature line backs it there. "This notice is issued by Ashworth District Council" is lost because the notice also says "The car park will be closed between 6 January and 28 February 2027". A contract that makes parties has an issuer only through `[confirm]`, even one its party issued on its own letterhead. A contract that makes no parties is different: its letterhead name can be backed as its issuer (the first wrong-value limit below).
-- **Issuers named only where no rule reads.** These are a Federal Register notice's `AGENCY:` field and the subject of a sentence ("the IRS published"). Issuer coverage is reported with no floor.
-- **Real names of shapes the rules drop.** These are a name that starts or ends with a document word (agreement, notice, report and the others), one that holds a trade-name marker or phrase ("Formerly Yours Bakery", "Known As Productions"), one that starts in lower case ("eBay Inc."), and one made only of role words.
+- **Names at the head of a letter, address or signature-heading line, or after other words.** On the fitting half, 32 right names in the reply have no backing rule: 13 at the start of a passage and 19 after other words. Most stand at the head of such lines or in between sentences that the formation test refuses or that the reader split. Backing them would need looser rules at passage starts, which round 6's precision review rejected.
+- **A right name above two signature blocks side by side.** Such a line is backed only when it is exactly two of the reply's party names, or one of them twice, each as the reply writes it. So the line is not backed when it holds one name alone or anything more, when the reply spells the other name in another case, or when the left name runs on into the right one. In "ACME LTD BETA CORP" only "BETA CORP" is backed, while "ACME LTD eBay Inc." backs both. A limited partnership that signs through its general partner is not backed either: "RIVERSIDE ENERGY PARTNERS LIMITED PARTNERSHIP" above "By: Riverside GP LLC, its general partner" and "By: /s/ ...".
+- **A name on a line the reader flagged.** No flagged line backs a value. Native text that the reader takes for a table (`table.member`), mostly one-column page-border boxes around ordinary prose, holds 33 right party names of the fitting half. An exception for such lines was measured and not adopted (round 6, "Not adopted"): it gained up to 33 parties there and backed 8 wrong values on invented documents with tables.
+- **A party the model gives only as the issuer.** The reply's issuer is not tried as a party, because that would also feed a contract's letterhead and underwriter guesses into every party rule. The model did this for 14 parties of the fitting half.
+- **An issuer in a document that has a between sentence, a role definition, a formation sentence or a contract title.** No issuing cue and no signature line backs it there. "Issued by Ashworth District Council." is lost when the notice also says "The car park will be closed between 6 January and 28 February 2027". A contract that makes parties, or that carries a contract title, has an issuer only through `[confirm]`, even one its party issued on its own letterhead.
+- **An issuing cue after other words of its sentence.** "Issued by X", "Published by X", "Prepared by X", "By order of X" and "On behalf of X" back only at the start of their sentence ("Signed for and on behalf of X" counts too). So "This notice is issued by Ashworth District Council." and "... guidance issued by the Department of the Treasury ..." back nothing. On the fitting half, the shape stands in 15 documents and backed no right issuer.
+- **Issuers named only where no rule reads.** These are a Federal Register notice's `AGENCY:` field and the subject of a sentence ("the IRS published"). On the fitting half the model's reply holds no usable issuer for 716 of the 754 missed. Issuer coverage is reported with no floor.
+- **A letterhead or signature issuer whose name does not end like an organisation's.** A name backed by its line alone must end in a legal suffix or in one of a fixed list of English organisation words (authority, council, department, service, union and the others of round 6's rule 2). These stay proposals:
+  - "ACME HOLDINGS" and "HM Revenue & Customs";
+  - "Department of the Treasury" and "DEPARTMENT OF ENERGY";
+  - "Credit Suisse AG, Cayman Islands Branch" and "Deutsche Bank Trust Company Americas";
+  - "Kessler Maschinenbau GmbH & Co. KG", and any name in another language whose last word is no listed suffix.
+
+  The tuning set's issuer coverage did not change.
+- **Real names of shapes the rules drop.**
+  - **Document words.** A name that starts or ends with a document word (agreement, notice, report and the others) is dropped.
+  - **Trade names.** A name that holds a trade-name marker or phrase is dropped whole, not cut at the marker: "Acme Ltd d/b/a Acme Foods", "Formerly Yours Bakery", "Known As Productions". On the fitting half, 4 right parties are lost because the model joined a trade name with "dba" or "d/b/a".
+  - **A lower-case first word.** A name whose first word is all lower case is dropped ("bebe stores, inc."). A lower-case word that holds a capital or a digit counts ("eBay Inc.", "i3 Verticals").
+  - **A standalone mark.** A name with a standalone mark other than "&" or a dash is dropped ("Smith + Jones LLP", "Acme Ltd / Beta Inc.").
+  - **Role words.** A name made only of role words is dropped.
+- **An issuer quoted in another letter case or quote mark than the text.** A party is found in the text's own spelling, but an issuer is not: the reply "ASHWORTH DISTRICT COUNCIL" for the text's "Ashworth District Council" is dropped.
 - **A letterhead line that goes on in lower-case prose** ("Acme Ltd, registered in England") **or ends in a link word** ("of", "and", "the", "&").
+- **A definition with a long or odd descriptor.** A party named before its role definition is backed through a descriptor ('Beta Corp, a Delaware corporation ("Beta")') only in these cases:
+  - the descriptor starts with "a" or "an";
+  - it is at most 250 characters;
+  - it holds no bracket, semicolon or sentence end.
 
-Wrong values that can still reach chunks (precision). Most are uncommon shapes; the measured rates are given:
+  "Beta Corp, organized under the laws of Delaware (the "Buyer")" and "Beta Corp, a Delaware corporation (formerly Beta Inc.) (the "Buyer")" are not backed this way.
+- **Cover blocks and party labels in other layouts.** A cover block's name must be the whole line, directly after a link line ("BETWEEN", "AND:") or directly before an "and" line. A name with its address or description on the same line is not backed this way. A party label is "Party", one letter or digit and a colon. "Party One:", "First Party:" and "Party A -" are not labels.
 
-- **A letterhead name as the issuer of a contract that makes no parties.** A contract makes parties only through a sentence that forms it. Its only formation-like sentence may be one the rules refuse: a "Re:" subject line ("Re: Letter Agreement between ..."), or a recital about another agreement ("WHEREAS, the Loan Agreement between ...") in a contract whose preamble has no "between" (a guaranty "made by X in favor of Y", a bank's consent made for a borrower's benefit). Such a contract makes no parties, so a company name alone on a line of its opening (the sender's, the guarantor's or the bank's letterhead) is backed as its issuer when the reply gives it as one.
-  - The check that keeps a party from being its own contract's issuer refuses the name only when the reply also gives exactly the same text as a party, case included (runs of whitespace aside), or the name is a role definition's. A capitalised letterhead spelling is not caught: "NORTHWIND PHARMACEUTICALS, INC." against the party "Northwind Pharmaceuticals, Inc.".
-  - With qwen3-1.7b, 4 invented letter agreements and letter amendments and 2 invented forms (a bank's consent, a guaranty), all laid out as CUAD's EDGAR PDFs, each put the letterhead company on every chunk as its issuer.
-  - None of 400 real CUAD contracts outside these reference sets has the shape. A Federal Register notice from govinfo has no opening place, so it cannot arise there.
-  - The same path backed the front-page line "Blackwell Science Ltd", a party of an escrow agreement in the UK "Between: (1) ... (2) ... (3) ..." form, as that agreement's issuer, with the first tuning round's prompt only.
-  - The path is open in any document that makes no parties, not only contracts. An issuer-only greedy reader backed headings ("GUARANTY", "CONSENT AND JOINDER", "SECTION 1. PURPOSE", "Part III") this way in 4 recorded documents, 2 of them irs.gov ones, though no real model gave such a value; none of 121 real irs.gov notices, announcements and revenue procedures holds a formation sentence.
-  - A signed contract makes no parties either when nothing names its parties: no formation sentence and no contract title on an opening line. A signed guaranty is one: "GUARANTY" is no contract word, and "THIS GUARANTY ... is made ... by X, a Delaware corporation ("Guarantor"), in favor of Y" names its sides with "by" and "in favor of", not "between" or "among". With the chosen model, an invented CUAD-style guaranty with the guarantor's name on its first line put the guarantor on every chunk as its issuer, and its lender, a party, was lost. None of the 111 real CUAD contracts of the development set's fitting half has a guaranty, consent, side letter or commitment letter title near its start, or a guaranty made by one side in favor of the other.
-- **A notice title or heading that reads as an agreement's title.** The sentence splitter ends a sentence at a semicolon, and a heading runs on into the sentence after it. So the part of a Federal Register notice title after a semicolon, or a heading glued to the next sentence, reads as a sentence that starts with a title, and the sides it names, given as parties, are backed:
-  - "Indian Gaming; Approval of Tribal-State Class III Gaming Compact Amendment Between the Tulalip Tribes of Washington and the State of Washington";
-  - "[...; FRL-12407-01-R1] Proposed Cost Recovery Settlement Agreement Between the United States of America and Raytheon Company ...";
-  - "Contract Between Sponsor and Household Member;".
+Wrong values that can still reach chunks (precision):
 
-  On 666 real 2024-2025 notices that hold "agreement between", "contract between", "amendment between" or a like phrase (of 44,786 notices in the period), qwen3-1.7b put 28 wrong parties on 17 notices this way:
-  - 18 on 9 of the Bureau of Indian Affairs' 13 tribal-state gaming compact amendment notices: both sides on every one whose title starts "Approval of";
-  - 2 on two EPA cost-recovery settlement notices;
-  - 2 on a Millennium Challenge Corporation compact amendment;
-  - 4 on 3 Unified Carrier Registration board meeting agendas;
-  - 1 on a USCIS form notice;
-  - 1 on an OCC rule filing, whose heading "... Statement of the Terms of Substance of the Proposed Rule Change" runs on into "This Amendment No. 2 to the proposed rule change ...".
+- **A letterhead name as the issuer of a document that names no parties.** A document with neither a formation sentence nor a contract title on an opening line makes no parties, even when signed. A company name alone on a line of its opening, such as the sender's, the guarantor's or the bank's letterhead, is then backed as its issuer when the reply gives it as one and it ends like an organisation's name. Examples are a "Re:" letter agreement or letter amendment with no title line, a bank's consent made for a borrower's benefit, and a signed guaranty "made by X in favor of Y".
+  - In a document with a between place or a role definition, a check keeps a party from being its own contract's issuer. It refuses the name when the reply also gives it as a party, in any letter case or quote mark ("NORTHWIND PHARMACEUTICALS, INC." against the party "Northwind Pharmaceuticals, Inc."), or when the name is a role definition's. When the reply gives the company only as the issuer, or the document has neither, the name is backed.
+  - With the chosen model, at the rules of round 5, 4 invented letter agreements and letter amendments and 2 invented forms (a bank's consent, a guaranty) each put the letterhead company on every chunk as the issuer. All were laid out as CUAD's EDGAR PDFs. At round 6, an invented CUAD-style signed guaranty with the guarantor's name on its first line still put the guarantor on every chunk as its issuer, and its lender, a party, was lost.
+  - None of the 111 real CUAD contracts of the fitting half has a guaranty, consent, side letter or commitment letter title near its start, or a guaranty made by one side in favor of the other. None of 400 real CUAD contracts has a "Re:" line that holds "between".
+  - The path is open in any document that makes no parties, not only contracts. A heading given as the issuer is backed only when it ends like an organisation's name ("Taxpayer Services"). "GUARANTY", "Part III", "CONSENT AND JOINDER" and "SECTION 1. PURPOSE" are no longer backed.
+- **A signed notice or guidance document that holds or reprints an agreement.** Round 6 closed these shapes in every document with no execution line, which takes in every Federal Register notice and irs.gov document of the fitting half: its phrase-matched notices went from 26 wrong parties to none. The closed shapes are a notice title after a semicolon, a numbered or glued heading, "This ... agreement between X and Y", a reprinted memorandum and a model agreement with a sample name ("This Agreement is made between the Internal Revenue Service and Silver Mesa Casino LLC."). They come back in a notice or guidance document that does show an execution line, when the document also has a formation sentence or a contract title. The reply's parties are then backed. Examples, all from invented documents:
+  - a notice signed "By: Clerk of the Board" that holds 'This Settlement Agreement between Riverton County (the "County") and Lakeside Water District (the "District") resolves the dispute.' backs both;
+  - "This new Agreement, between SBA and VA, ..." above a "Signature:" line backs both;
+  - a signed notice under the heading "Tribal-State Gaming Compact Amendment" backs 'the State of Examplia (the "Compact")' through its definition;
+  - a revenue procedure that prints a model closing agreement over a blank "By:" line backs "Commissioner of Internal Revenue";
+  - guidance that prints a model agreement with blank "Signature:" and "Name:" lines backs its sample names ("ABC Manufacturing Inc.", "XYZ Payroll Services LLC");
+  - a notice signed "By: /s/ Jane Roe, Secretary" that quotes "This Agreement is made between Acme Shipping Ltd and Beta Lines Inc. for two years." backs Acme Shipping Ltd.
 
-  With the "This" limit below, that makes 33 wrong parties on 20 notices: 20 of the period's 44,786, about 1 in 2,240. That is rare overall, but it is the rule for the compact-amendment series.
-- **A title sentence at a sentence start that describes another agreement:** "Settlement Agreement between the United States and Lone Star Cement Company resolves ...". In contracts the same shape is a definition of another agreement ("“Agency Agreement” means that certain ... by and between SINA Corporation and China Online Housing ..."); about 16 of 400 real CUAD contracts hold one, and on 14 of them qwen3-1.7b named only each contract's own parties, so no wrong value.
-- **A numbered in-body heading:** "III. Proposed Agreement Between the Nuclear Regulatory Commission and the State of Connecticut ...". Its numeral ends the sentence before it, so the heading reads as a title.
-- **A heading glued before a prepositional opener:** "Purpose Pursuant to the Regulatory Services Agreement between ...". The first word is the heading, not "Pursuant".
-- **A notice that reprints an agreement or a memorandum of understanding.** Its heading or its "This Memorandum of Understanding ... between ..." forms the reprinted document, and agencies the reply gives as parties are backed.
-- **A notice sentence that starts with "This" and describes an agreement between others:** "This proposed Settlement Agreement between ...", "This new Agreement, between SBA and VA, ...", "This public workshop will be convened and supported by a cooperative agreement between FDA and the Duke-Margolis Institute for Health Policy ...", "This 1968 agreement between Madeline Island Museum, Inc. and the State Historical Society of Wisconsin ...". On the 666 real notices above, qwen3-1.7b put 5 wrong parties on 3 notices this way.
-- **A model agreement printed with a sample name:** "This Agreement is made between the Internal Revenue Service and Silver Mesa Casino LLC.".
-- **A first line that sets two bodies side by side and ends in an organisation word:** an irs.gov notice whose header reads "Department of the Treasury Internal Revenue Service" on one line has the whole line backed as one issuer (the chosen model gave it on an invented notice). None of the 76 real irs.gov documents of the development set's fitting half opens this way. A private letter ruling's "Internal Revenue Service Department of the Treasury" ends in "Treasury", which is no organisation word, so its line is not backed.
-- **A company tied to a party, but not named right after its relation word and "of".** A role definition does not back a company named directly after a relation word and "of" ('a wholly owned subsidiary of Gamma plc ("Gamma")'). With "the" between them ('a subsidiary of the Delta Ltd ("Delta")', 'an affiliate of the Gamma Holdings Inc. ("Gamma")'), or with another tie ('whose parent company is Gamma plc ("Gamma")'; 'guaranteed by Gamma plc, a company registered in England (the "Guarantor")'), the company is backed as a party when the reply gives it as one. Only invented documents show the wrong value: one of the 111 real CUAD contracts of the development set's fitting half names a company this way ("a member of the Federal Home Loan Bank of Cincinnati ("FHLB-Cincinnati")"), and the model did not give it.
-- **For qwen3-0.6b only (not the winner)**, in notices, memos and letters laid out one paragraph per line, a letterhead line that is not the issuer: a department above its sub-agency ("DEPARTMENT OF ENERGY" above "Federal Energy Regulatory Commission"), a department and its company in one "From:" field ("Group Legal, Halden Group plc"), and a letter's addressee ("Cascade Labs LLC"). A govinfo notice has no opening place, so its department line cannot arise this way.
+  A title with "of" before its document word ("Approval of the Tribal-State Class III Gaming Compact Amendment Between ...") forms nothing even in a signed notice. None of the fitting half's 600 Federal Register notices and 76 irs.gov documents has an execution line.
+- **A definition in a contract that describes another agreement:** "“Agency Agreement” means that certain ... by and between SINA Corporation and China Online Housing ...". About 16 of 400 real CUAD contracts hold one. At the rules of round 5, the chosen model named only each contract's own parties on 14 of them, so no wrong value.
+- **A person who signs for a party, with a title that is not listed.** A person directly followed by ", " and a listed title and "of" or "for" is no party ("Mr. R. Kumar, Managing Director of Kumar Textiles Ltd"). The listed titles are director, president, chairman, chairwoman, chairperson, secretary, treasurer, CEO, CFO, COO and "chief ... officer". So is a person after "represented by", "by its" or a like cue. Other shapes are backed as parties when the reply gives the person as one:
+  - "Wang Lei, General Manager of Delta Trading Co., Ltd." and "Jane Roe, Managing Member of Delta LLC";
+  - "partner of", "in his capacity as", "representing" and "John Smith (Director)".
+
+  No contract of the fitting half shows any of them in three documents.
+- **A role definition of a company that is not a party.** A role definition backs a company the reply gives as a party, unless one of two things holds. It may follow a relation word and "of" directly ('a wholly owned subsidiary of Gamma plc ("Gamma")'). Or it may stand in a recital, a passage that starts with "Whereas". Otherwise it is backed, for example:
+  - an insurer, an agent, a payroll provider or a firm of solicitors defined in the contract: 'Delta Insurance plc (the "Insurer")', 'Smith & Co LLP (the "Supplier's Solicitors")', 'Delta Payroll Ltd (the "Payroll Provider")';
+  - a guarantor outside the party clause: 'guaranteed by Gamma plc, a company registered in England (the "Guarantor")';
+  - a company tied to a party in other words: 'a subsidiary of the Delta Ltd ("Delta")', 'an affiliate of the Gamma Holdings Inc. ("Gamma")', 'whose parent company is Gamma plc ("Gamma")'.
+
+  Only invented documents show these wrong values. One of the 111 real CUAD contracts of the fitting half names a company after "a member of the" ("Federal Home Loan Bank of Cincinnati"), and the model did not give it.
+- **Two columns read as one line.** When a page's two columns are read side by side, a between span runs on into the next column. "... made between Acme Ltd and Gamma Freight Ltd will collect ..." backs Gamma Freight Ltd, the first words of the other column, when the reply gives it ("Delta Shipping Ltd" in the same way).
+- **A first line that sets two bodies side by side and ends in an organisation word.** An irs.gov notice whose header reads "Department of the Treasury Internal Revenue Service" on one line has the whole line backed as one issuer. The chosen model gave it on an invented notice. None of the 76 irs.gov documents of the fitting half opens this way. A private letter ruling's "Internal Revenue Service Department of the Treasury" ends in "Treasury", which is no organisation word, so its line is not backed.
+- **For the smaller candidate model only (not chosen).** In notices, memos and letters laid out one paragraph per line, that model gave letterhead lines that are not the issuer. Two of them are still backed when given:
+  - a department and its company in one "From:" field ("Group Legal, Halden Group plc");
+  - a letter's addressee ("Cascade Labs LLC").
+
+  A department line above its sub-agency ("DEPARTMENT OF ENERGY" above "Federal Energy Regulatory Commission") no longer is, because it does not end like an organisation's name. A govinfo notice has no opening place, so its department line cannot arise this way.
 - **From before tuning, unchanged.** These are backed when the reply gives them:
   - a reply that runs two names together with clean edges ("Acme Ltd and Beta Corp"), backed whole;
   - a name mentioned inside a between span that is not one of the things it joins;
   - place words of an address inside a between span ("England" in "between Acme Ltd, of London, England, and Beta Corp");
   - the rest of a name that starts with a capitalised "The" ("Hartford" of "The Hartford", "Hartford Insurance" of "The Hartford Insurance");
-  - a letterhead or signature name that wraps onto a second line, backed as its first line alone;
-  - a heading line given as an issuer whose first and last words are not document words;
+  - a letterhead or signature name that wraps onto a second line, backed as its first line alone, now only when that line ends like an organisation's name;
+  - a heading line given as an issuer that ends in an organisation word or a legal suffix ("Taxpayer Services");
   - a role definition's name as the scan cut or glued it, when the reply repeats the same text. One case: a definition at a sentence start whose first word is capitalised but is no sentence opener (such as "This", "Each" or "Pursuant") takes that word into its name. "Agreed Gamma Ltd (the "Agent")" backs the reply "Agreed Gamma Ltd", a wrong value, and not "Gamma Ltd", a lost name.
 
 ## Sources
