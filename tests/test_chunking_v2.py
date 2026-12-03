@@ -1,4 +1,5 @@
-"""CHUNKING_VERSION 2 (0.4.2) against the chunks of 0.4.1, on the reference sets.
+"""The chunks of today's code (CHUNKING_VERSION 2 of 0.4.2, then 3 of 0.4.3) against those of 0.4.1, on the
+reference sets.
 
 The upgrade from 0.4.1 cuts every file again from its stored `document.json`, so `changes.json` lists every
 chunk once. Its note to a vector database is that a chunk that keeps its id keeps its `text` and
@@ -33,7 +34,16 @@ SETS = {
     "names-tuning": ROOT / "references" / "names" / "tuning",
 }
 GOLDEN = ROOT / "tests" / "golden" / "chunks-0.4.1.json"
-CHANGED = "names-tuning/real/cuad-sponsorship-11.pdf"  # the one document whose definition chunks moved
+CHANGED = "names-tuning/real/cuad-sponsorship-11.pdf"  # the one document whose definition chunks 0.4.2 moved
+# Definition chunk ids gone and come since 0.4.1. 0.4.2 removed six of CHANGED's chunks under five ids and
+# made four ("Intellectual Property Rights" kept its id and text, now whole). 0.4.3 ends a definition before
+# the next clause number: in CHANGED it moves "Venue" too and cuts "Commercial Rights" once more, and it
+# moves definitions of two more documents (tests/test_chunking_v3.py).
+MOVED = {
+    "names-tuning/real/cuad-ip-11.pdf": (1, 1),
+    "names-tuning/real/cuad-reseller-11.pdf": (7, 7),
+    CHANGED: (6, 5),
+}
 
 
 def _digest(*parts: str) -> str:
@@ -99,9 +109,7 @@ def test_a_definition_chunk_that_keeps_its_id_keeps_its_text_and_embedding_text(
         assert len({i for i, _ in now["definitions"]}) == len(now["definitions"]), label  # one chunk each
         if old.keys() != new.keys():
             moved[label] = (len(old.keys() - new.keys()), len(new.keys() - old.keys()))
-    # 0.4.1 gave cuad-sponsorship-11 six definition chunks under five ids that 0.4.2 does not make, and
-    # 0.4.2 makes four new ones; "Intellectual Property Rights" keeps its id and text, now whole
-    assert moved == {CHANGED: (5, 4)}
+    assert moved == MOVED
 
 
 def test_0_4_1_gave_one_document_two_chunks_with_one_id():

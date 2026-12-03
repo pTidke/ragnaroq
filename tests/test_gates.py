@@ -755,7 +755,7 @@ RUN_ON_DEFINITIONS = (
     + "; ".join(
         f"({i}) the rights of class {i} in any work, mark or design held anywhere" for i in range(1, 9)
     )
-    + ". 2.2 “Marks” means the marks set out in Schedule 1. 2.3 “Logos” means the logos in Schedule 2.\n"
+    + "; 2.2 “Marks” means the marks set out in Schedule 1; 2.3 “Logos” means the logos in Schedule 2.\n"
 )
 
 
@@ -763,8 +763,9 @@ def test_the_id_gate_rejects_two_chunks_with_one_id(tmp_path, monkeypatch):
     chunks = [{"id": "a", "text": "one"}, {"id": "b", "text": "two"}]
     assert shared_ids(chunks) == []
     assert shared_ids([*chunks, {"id": "a", "text": "three"}]) == ["a: ['one', 'three']"]
-    # on real chunker output: without the stop before the next definition's sentence, "Rights" runs on to
-    # the end and is cut in two, and its second piece (2.3) is exactly "Logos", as in CHUNKING_VERSION 1
+    # on real chunker output: the finder runs a definition on over a semicolon (a full stop before "2.2" would
+    # end it, since 0.4.3), so without the stop before the next definition's sentence "Rights" runs on to the
+    # end and is cut in two, and its second piece (2.3) is exactly "Logos", as in CHUNKING_VERSION 1
     config = Config(chunk_chars=700)
     document = read_text(tmp_path, "r.md", RUN_ON_DEFINITIONS)
     assert shared_ids(make_subject("r.md", document, "r.md", config=config).chunks) == []

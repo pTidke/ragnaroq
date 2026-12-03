@@ -1376,8 +1376,8 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
     report = run(root, namer=namer)
     assert reads.paths == []
     assert changes(root)["chunks_changed"] == sorted(old_ids)
-    # CHUNKING_VERSION 2 (0.4.2): every file is cut again from its stored document.json, so every file is
-    # changed; the fixture holds no definition, so every chunk keeps its id
+    # CHUNKING_VERSION 3 (0.4.3; 2 in 0.4.2): every file is cut again from its stored document.json, so every
+    # file is changed; the fixture holds no definition, so every chunk keeps its id
     assert sorted(changes(root)["changed"]) == sorted(item["file_id"] for item in manifest["files"])
     assert changes(root)["added"] == changes(root)["removed"] == []
     assert changes(root)["chunks_added"] == changes(root)["chunks_removed"] == []
@@ -1392,7 +1392,7 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
     else:
         assert (FULL,) in {tuple(c["metadata"]["issuer"]) for c in found}
     assert report.manifest.files
-    # every chunk, in the folder's file and in each file's own, is stamped 0.4.2 with the same text to embed
+    # every chunk, in the folder's file and in each file's own, is stamped 0.4.3 with the same text to embed
     assert {c["id"]: (c["text"], c["embedding_text"]) for c in found} == embedded
     own_chunks = [
         json.loads(line)
@@ -1401,18 +1401,18 @@ def test_upgrading_a_0_4_0_index_lists_every_chunk_and_reads_nothing(stage, tmp_
         for line in (root / STATE / "files" / item["file_id"] / "chunks.jsonl").read_text().splitlines()
     ]
     assert len(own_chunks) == len(found)
-    assert {c["metadata"]["schema_version"] for c in [*found, *own_chunks]} == {"0.4.2"}
+    assert {c["metadata"]["schema_version"] for c in [*found, *own_chunks]} == {"0.4.3"}
     stored = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
-    assert stored["schema_version"] == stored["ragnaroq"] == report.manifest.schema_version == "0.4.2"
+    assert stored["schema_version"] == stored["ragnaroq"] == report.manifest.schema_version == "0.4.3"
     master = json.loads((root / STATE / "metadata.json").read_text(encoding="utf8"))
-    assert master["schema_version"] == "0.4.2"
+    assert master["schema_version"] == "0.4.3"
     # each document's own metadata.json, and its entry in the folder's, is made again with its chunks
-    assert {entry["schema_version"] for entry in master["documents"]} == {"0.4.2"}
+    assert {entry["schema_version"] for entry in master["documents"]} == {"0.4.3"}
     own_metadata = [
         json.loads((root / STATE / "files" / item["file_id"] / "metadata.json").read_text(encoding="utf8"))
         for item in manifest["files"]
     ]
-    assert {metadata["schema_version"] for metadata in own_metadata} == {"0.4.2"}
+    assert {metadata["schema_version"] for metadata in own_metadata} == {"0.4.3"}
     run(root, namer=FakeNamer(CBDT) if stage == "on" else None)
     assert changes(root)["chunks_changed"] == changes(root)["changed"] == [] and reads.paths == []
 
@@ -1457,7 +1457,7 @@ def test_an_interrupted_upgrade_from_0_4_0_lists_every_chunk_on_the_next_run(
         for own in (root / STATE / "files").glob("*/chunks.jsonl")
         for line in own.read_text(encoding="utf8").splitlines()
     ]
-    assert "0.4.2" in stamped  # some chunks were cut again and stamped before the stop
+    assert "0.4.3" in stamped  # some chunks were cut again and stamped before the stop
     manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
     assert manifest["schema_version"] == "0.4.0"
     reads = count_reads(monkeypatch)
@@ -1468,8 +1468,8 @@ def test_an_interrupted_upgrade_from_0_4_0_lists_every_chunk_on_the_next_run(
     assert len(changes(root)["changed"]) == 4  # every file, the one cut before the stop too
     found = chunks_of(root)
     assert {c["id"]: (c["text"], c["embedding_text"]) for c in found} == embedded
-    assert {c["metadata"]["schema_version"] for c in found} == {"0.4.2"}
-    run(root, namer=namer)  # the manifest is 0.4.2 now: nothing more to list
+    assert {c["metadata"]["schema_version"] for c in found} == {"0.4.3"}
+    run(root, namer=namer)  # the manifest is 0.4.3 now: nothing more to list
     assert changes(root)["chunks_changed"] == changes(root)["changed"] == [] and reads.paths == []
 
 

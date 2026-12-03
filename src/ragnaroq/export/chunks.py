@@ -1,4 +1,4 @@
-"""Chunks for a vector index, one JSON object per line (chunk format 0.4.2).
+"""Chunks for a vector index, one JSON object per line (chunk format 0.4.3).
 
 Every chunk has the same shape, so any vector database can load it as it stands: a UUID `id`, the
 `text` to show, the `embedding_text` to embed, and a `metadata` object that is flat (strings,

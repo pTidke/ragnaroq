@@ -1,5 +1,5 @@
-"""Release 0.4.2: the version, and the documents that describe the release, checked against the code and
-the stored reports they quote. The changelog keeps the 0.4.1 and 0.4.0 entries, and their tests stay below."""
+"""Release 0.4.3: the version, and the documents that describe the release, checked against the code and
+the stored reports they quote. The changelog keeps the 0.4.2, 0.4.1 and 0.4.0 entries, and their tests stay below."""
 
 import json
 import math
@@ -9,6 +9,8 @@ import typing
 from pathlib import Path
 
 import pytest
+import test_chunking_v2
+import test_chunking_v3
 
 import ragnaroq
 from ragnaroq.cli import main
@@ -20,7 +22,8 @@ from ragnaroq.nameeval import load_labels
 from ragnaroq.semantic import namer, names, overrides, places, rules
 from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
 
-VERSION = "0.4.2"
+VERSION = "0.4.3"
+CHUNK_IDS_RELEASE = "0.4.2"  # the release that gave every chunk of a document its own id, kept as history
 NAMES_RELEASE = "0.4.1"  # the release of the names stage, whose changelog entry is kept as history
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
@@ -55,21 +58,30 @@ def section(text: str, title: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_4_2_everywhere_it_is_pinned():
+def test_the_version_is_0_4_3_everywhere_it_is_pinned():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == VERSION
     assert ragnaroq.__version__ == VERSION
     # the formats: document.json, the chunks (stamped with SCHEMA_VERSION), the metadata and the manifest
     assert SCHEMA_VERSION == METADATA_VERSION == MANIFEST_VERSION == VERSION
-    # a 0.4.1 or 0.4.0 index is upgraded, not read again
-    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
+    # a 0.4.2, 0.4.1 or 0.4.0 index is upgraded, not read again
+    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, CHUNK_IDS_RELEASE, VERSION)
 
 
 def test_a_0_4_0_document_still_loads_and_is_restamped():
     field = Document.model_fields["schema_version"]
-    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
+    assert typing.get_args(field.annotation) == (
+        "0.1.0",
+        "0.2.0",
+        "0.3.0",
+        "0.4.0",
+        NAMES_RELEASE,
+        CHUNK_IDS_RELEASE,
+        VERSION,
+    )
     assert field.description == (
-        f'The contract version. A stored "0.1.0" to "{NAMES_RELEASE}" document loads, and is restamped "{VERSION}".'
+        f'The contract version. A stored "0.1.0" to "{CHUNK_IDS_RELEASE}" document loads, and is restamped '
+        f'"{VERSION}".'
     )
     stored = json.loads(
         (ROOT / "tests" / "fixtures" / "index_0_4" / "state" / "files")
@@ -113,14 +125,146 @@ def test_the_schema_files_are_in_step_with_the_models(capsys, flags, name):
     assert json.loads(stored)["properties"]["schema_version"]["default"] == VERSION
 
 
-# --- the changelog and the README: the 0.4.2 entry ----------------------------------------------------------
+# --- the changelog and the README: the 0.4.3 entry ----------------------------------------------------------
+
+# What 0.4.2 cut and described from the documents of the reference sets that are not held out, and what 0.4.3
+# moved (tests/test_chunking_v3.py); what moved since 0.4.1 (tests/test_chunking_v2.py), as ids removed and added.
+CHUNKS_0_4_2 = json.loads((ROOT / "tests" / "golden" / "chunks-0.4.2.json").read_text(encoding="utf8"))
+SINCE_0_4_2 = tuple(map(sum, zip(*test_chunking_v3.MOVED.values(), strict=True)))
+SINCE_0_4_1 = tuple(map(sum, zip(*test_chunking_v2.MOVED.values(), strict=True)))
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_the_changelog_of_0_4_3_says_what_was_fixed_and_what_moved():
+    fixed = flat(section(entry(VERSION), "Fixed"))
+    for phrase in (
+        "A definition's text stops at the end of its sentence** (a known limit of 0.4.2)",
+        "a clause number (`developed. 2.4`, `homes. 1.2.`)",
+        "unless the stop follows an abbreviation or an initial",
+        "A semicolon still does not end a definition",
+        "the `line_ids` of its entry in the folder's `glossary`",
+        '"Commercial Rights" (2.1) of `cuad-sponsorship-11.pdf` no longer holds 2.2** (a known limit of 0.4.2)',
+        "is still not read as a definition, by choice",
+        "Finding definitions is linear in a paragraph's length",
+    ):
+        assert phrase in fixed, phrase
+    changed = flat(section(entry(VERSION), "Changed"))
+    for phrase in (
+        f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`",
+        f"Format versions are `{VERSION}`",
+        f"a 0.1 to {CHUNK_IDS_RELEASE} `document.json` still loads and is restamped `{VERSION}`",
+        "every file is in `changed`",
+        "the old one is in `chunks_removed` and the new one in `chunks_added`",
+        "Every other chunk keeps its id, `text`, `embedding_text` and `terms` and is in `chunks_changed`",
+        '"Upgrading from 0.4.2"',
+        "`chunking/marks.py`",
+    ):
+        assert phrase in changed, phrase
+    assert rules.CHUNKING_VERSION == "3"
+
+
+def test_the_changelog_measured_of_0_4_3_copies_the_golden_and_the_generated_report():
+    measured = flat(section(entry(VERSION), "Measured"))
+    documents = CHUNKS_0_4_2["documents"]
+    moved, rewritten = test_chunking_v3.MOVED, test_chunking_v3.REWRITTEN
+    assert f"{len(documents)} documents" in measured
+    assert f"{len(documents) - len(moved)} give the same metadata and the same chunks" in measured
+    assert (
+        f"{_WORDS[len(moved)].capitalize()} of the names tuning set change in their definitions alone"
+        in measured
+    )
+    assert "`tests/golden/chunks-0.4.2.json`" in measured and "`tests/test_chunking_v3.py`" in measured
+
+    def counts(name: str) -> tuple[int, int, int]:
+        label = f"{test_chunking_v3.TUNING}/{name}"
+        return rewritten[label], len(documents[label]["metadata"]["definitions"]), moved[label][1]
+
+    shorter, of, new = counts("cuad-sponsorship-11.pdf")
+    assert (
+        f"In `cuad-sponsorship-11.pdf` {shorter} of {of} definitions are shorter, and {new} definition chunks"
+        in measured
+    )
+    shorter, of, new = counts("cuad-reseller-11.pdf")
+    assert f"In `cuad-reseller-11.pdf` {shorter} of {of} definitions lose the number" in measured
+    assert f"and so do their {new} chunks, which get new ids" in measured
+    shorter, of, new = counts("cuad-ip-11.pdf")
+    assert f"{shorter} definition of {of} and {new} chunk" in measured
+    # the upgraded folder holds all three documents that moved, so it lists what moved in them and no more
+    upgrade = measured[measured.index("**The upgrade.**") : measured.index("**Retrieval.**")]
+    assert all(f"`{label.rsplit('/', 1)[1]}`" in upgrade for label in moved)
+    removed, added = SINCE_0_4_2
+    assert (
+        f"{added} chunks in `chunks_added` and {removed} in `chunks_removed`, all definition chunks"
+        in upgrade
+    )
+    assert f"In `metadata.json`, {sum(rewritten.values())} definitions have a shorter `text`" in upgrade
+    assert "No file is read again: each `document.json` differs only in its `schema_version`" in upgrade
+    top1, top3, top10, mrr, _, chunks = numbers_of(GENERATED)["0.4"]
+    for phrase in (
+        f"{top1} in the top 1, {top3} in the top 3, {top10} in the top 10, MRR {mrr}, {chunks} chunks",
+        f"the same `chunking.md` and `chunking.json` as {CHUNK_IDS_RELEASE}, byte for byte",
+        "The held-out public set was not scored again",
+    ):
+        assert phrase in measured, phrase
+
+
+def test_the_changelog_known_limits_of_0_4_3_are_all_there():
+    limits = flat(section(entry(VERSION), "Known limits"))
+    for phrase in (
+        "A definition still runs on where the finder reads no sentence end",
+        "A full stop after an abbreviation before a capital still ends a definition",
+        "A plain `Term means …` after a clause number inside a paragraph is not found",
+        f"From {CHUNK_IDS_RELEASE}: definitions that begin in one sentence share every piece",
+        f"every other limit of the {NAMES_RELEASE} entry below still holds",
+    ):
+        assert phrase in limits, phrase
+    # the two limits of 0.4.2 that this release closes are not carried over
+    assert "still runs on. The finder is unchanged" not in limits
+    assert "holds 2.2" not in limits
+
+
+def test_the_readme_says_how_to_upgrade_from_0_4_2():
+    assert README.index("### Upgrading from 0.4.2") < README.index("### Upgrading from 0.4.1")
+    block = flat(README.split("### Upgrading from 0.4.2")[1].split("\n### ")[0])
+    for phrase in (
+        f"the manifest becomes `{VERSION}`",
+        "No file is read again, no OCR runs and the names model is not asked again",
+        f"The chunking rules are version {rules.CHUNKING_VERSION}",
+        "every file is in `changed`",
+        "the `line_ids` of its entry in the folder's `glossary`, hold its own sentence",
+        f"Every chunk is stamped `{VERSION}` and listed once",
+        "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
+        "Every other chunk keeps its id, `text`, `embedding_text` and `terms` and is in `chunks_changed`",
+        f"Of the {len(CHUNKS_0_4_2['documents'])} documents of the reference sets that are not held out, "
+        f"{_WORDS[len(test_chunking_v3.MOVED)]} have such definitions, with {SINCE_0_4_2[0]} ids removed and "
+        f"{SINCE_0_4_2[1]} added",
+        f"the manifest stays `{CHUNK_IDS_RELEASE}` until a run ends",
+        "only the new definition chunks need embedding",
+        "picks none here",
+    ):
+        assert phrase in block, phrase
+    assert "(../README.md#upgrading-from-042)" in DOCS["vector-databases.md"]
+    assert "the first run of 0.4.3 on a 0.4.2, 0.4.1 or 0.4.0 folder only" in DOCS["vector-databases.md"]
+
+
+def test_the_docs_say_where_a_definition_ends():
+    for text in (README, DOCS["chunking.md"]):
+        flat_text = flat(text)
+        assert "a semicolon does not" in flat_text
+        assert "`developed. 2.4`" in flat_text
+
+
+# --- the changelog and the README: the 0.4.2 entry, kept as history ---------------------------------------
 
 # What 0.4.1 cut from the documents of the reference sets that are not held out (tests/test_chunking_v2.py).
 CHUNKS_0_4_1 = json.loads((ROOT / "tests" / "golden" / "chunks-0.4.1.json").read_text(encoding="utf8"))
 
 
 def test_the_changelog_of_0_4_2_says_what_was_fixed_and_what_moved():
-    fixed = " ".join(section(entry(VERSION), "Fixed").split())
+    fixed = " ".join(section(entry(CHUNK_IDS_RELEASE), "Fixed").split())
     for phrase in (
         "No two chunks of a document share an id",
         "A definition chunk now stops before the sentence in which the paragraph's next definition begins",
@@ -128,11 +272,11 @@ def test_the_changelog_of_0_4_2_says_what_was_fixed_and_what_moved():
         "`cuad-sponsorship-11.pdf`",
     ):
         assert phrase in fixed, phrase
-    changed = " ".join(section(entry(VERSION), "Changed").split())
+    changed = " ".join(section(entry(CHUNK_IDS_RELEASE), "Changed").split())
     for phrase in (
-        f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`",
-        f"Format versions are `{VERSION}`",
-        f"a 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{VERSION}`",
+        "`CHUNKING_VERSION` is `2`",
+        f"Format versions are `{CHUNK_IDS_RELEASE}`",
+        f"a 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{CHUNK_IDS_RELEASE}`",
         "every file is in `changed`",
         "the old one is in `chunks_removed` and the new one in `chunks_added`",
         "Every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
@@ -143,7 +287,7 @@ def test_the_changelog_of_0_4_2_says_what_was_fixed_and_what_moved():
 
 
 def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_generated_report():
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(CHUNK_IDS_RELEASE), "Measured").split())
     documents = len(CHUNKS_0_4_1["documents"])
     assert f"{documents} documents" in measured
     assert f"{documents - 1} give the same chunks byte for byte" in measured
@@ -157,7 +301,7 @@ def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_generated_rep
 
 
 def test_the_changelog_known_limits_of_0_4_2_are_all_there():
-    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    limits = " ".join(section(entry(CHUNK_IDS_RELEASE), "Known limits").split())
     for phrase in (
         "A definition's text in `metadata.json` still runs on",
         "A definition chunk stops only at the next definition the finder finds",
@@ -169,7 +313,8 @@ def test_the_changelog_known_limits_of_0_4_2_are_all_there():
 
 def test_the_readme_says_how_to_upgrade_from_0_4_1():
     assert (
-        README.index("### Upgrading from 0.4.1")
+        README.index("### Upgrading from 0.4.2")
+        < README.index("### Upgrading from 0.4.1")
         < README.index("### Upgrading from 0.4.0")
         < README.index("### Upgrading from 0.3")
     )
@@ -182,6 +327,7 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
         "Every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
         f"Of the {len(CHUNKS_0_4_1['documents'])} documents",
+        f"three have such definitions, with {SINCE_0_4_1[0]} ids removed and {SINCE_0_4_1[1]} added",
         f"the manifest stays `{NAMES_RELEASE}` until a run ends",
         "only the new definition chunks need embedding",
         "picks none here",
@@ -202,14 +348,21 @@ def test_no_document_says_two_chunks_can_share_an_id_any_more():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_4_2_and_keeps_0_4_1_and_0_4_0():
+def test_the_changelog_opens_with_0_4_3_and_keeps_0_4_2_0_4_1_and_0_4_0():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:3] == [
+    assert headings[:4] == [
         f"{VERSION} — 3 December 2026",
+        f"{CHUNK_IDS_RELEASE} — 3 December 2026",
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Fixed", "Changed", "Measured", "Known limits"]
+    for version in (VERSION, CHUNK_IDS_RELEASE):
+        assert re.findall(r"^### (.*)$", entry(version), re.M) == [
+            "Fixed",
+            "Changed",
+            "Measured",
+            "Known limits",
+        ]
     assert re.findall(r"^### (.*)$", entry(NAMES_RELEASE), re.M) == [
         "Added",
         "Changed",
@@ -764,7 +917,7 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
     assert "(../README.md#upgrading-from-040)" in DOCS["vector-databases.md"]
 
 
-def test_the_readme_upgrade_from_0_3_lands_on_0_4_2():
+def test_the_readme_upgrade_from_0_3_lands_on_0_4_3():
     block = " ".join(README.split("### Upgrading from 0.3")[1].split("\n### ")[0].split())
     golden = sorted((ROOT / "tests" / "golden" / "baseline-0.3").glob("*.jsonl"))[0]
     keys_0_3 = json.loads(golden.read_text(encoding="utf8").splitlines()[0])["metadata"]
@@ -779,10 +932,11 @@ def test_the_readme_upgrade_from_0_3_lands_on_0_4_2():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_is_about_0_4_2():
+def test_the_readme_is_about_0_4_3():
     assert f"Version {VERSION}:" in README
     assert f"versioned `{VERSION}`" in README
     assert "versioned `0.4.0`" not in README and f"versioned `{NAMES_RELEASE}`" not in README
+    assert f"versioned `{CHUNK_IDS_RELEASE}`" not in README
     assert "## Names: issuer and parties" in README and "### Measuring the names" in README
     assert "(#names-issuer-and-parties)" in README
 

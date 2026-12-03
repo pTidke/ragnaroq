@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..model import Flag, Status
 
-METADATA_VERSION = "0.4.2"
+METADATA_VERSION = "0.4.3"
 
 
 class Model(BaseModel):
