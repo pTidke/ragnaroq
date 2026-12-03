@@ -4306,6 +4306,10 @@ def test_the_tie_reads_of_and_its_article_in_any_case(of, article):  # R34
         "the Gamma plc",  # an article alone
         "of Delta and Gamma plc",  # "of" before other words ahead of the name
         "Gamma plc",
+        # the words are compared with any punctuation attached: "of:", "of," and "(a)" are not "of" or "a"
+        "the goods of: Gamma plc",
+        "the goods of, Gamma plc",
+        "the goods of (a) Gamma plc",
     ],
 )
 def test_a_name_not_directly_after_of_and_one_article_is_no_tie(text):  # R34
@@ -4339,6 +4343,23 @@ def test_a_name_not_directly_after_of_and_one_article_is_no_tie(text):  # R34
 )
 def test_a_role_definition_not_directly_after_of_still_backs_a_party(text, name):  # R34
     assert parties_of(text + EXECUTED, name) == [(name, "party.definition")]
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        # a colon or a comma on "of": the name does not directly follow the word "of"
+        'This licence is granted for the benefit of: Gamma plc (the "Licensee").',
+        'This licence is held in trust for, and on behalf of, Gamma plc (the "Licensee").',
+        # an enumerator "(a)" is not the article "a"
+        'This licence is granted for the benefit of (a) Gamma plc (the "Licensee") and (b) Delta Ltd.',
+    ],
+)
+def test_a_role_definition_after_of_or_an_article_with_punctuation_attached_still_backs_a_party(
+    sentence,
+):  # R34
+    text = f"LICENSE AGREEMENT\n\n{sentence}{EXECUTED}"
+    assert parties_of(text, "Gamma plc") == [("Gamma plc", "party.definition")]
 
 
 def test_a_descriptor_definition_after_of_backs_no_party():  # R33 rule 9 and R34
@@ -4843,15 +4864,71 @@ def test_a_company_tied_to_a_party_in_other_words_than_of_is_a_party_is_a_known_
 @pytest.mark.parametrize(
     "sentence, name",
     [
+        # shapes of real contracts: a party spelt once more, in another spelling, after "upon request of" (one
+        # dev-fit contract); the issuer of the shares an agreement sells (one tuning contract); a trust that a
+        # servicer acts for (one dev-fit contract, whose series number "2006-6" stops the definition's name scan,
+        # so its definition backs the trust under neither the frozen rules nor the tie)
+        (
+            'Acme Inc. will, upon request of Gamma Incentive Services, LLC ("Gamma"), pay Gamma the amount due.',
+            "Gamma Incentive Services, LLC",
+        ),
+        (
+            'This Agreement concerns the sale of common shares (the "Securities") of Gamma Pharmaceuticals Inc. (the '
+            '"Corporation").',
+            "Gamma Pharmaceuticals Inc.",
+        ),
+        (
+            "Delta Bank, N.A., not individually, but solely as Master Servicer on behalf of Gamma Mortgage Securities "
+            'Trust ("Counterparty"), confirms these terms.',
+            "Gamma Mortgage Securities Trust",
+        ),
+        # invented shapes: a lender after "in favour of", a principal after "on behalf of" or "for the account of"
         ('This Guaranty is given by Gamma plc in favour of Delta Bank plc (the "Lender").', "Delta Bank plc"),
         (
             'Acme Ltd signs this Agreement on behalf of the Government of Canada (the "Government").',
             "Government of Canada",
         ),
+        (
+            'Omega Series Trust signs this Agreement on behalf of the Acme Growth Fund (the "Fund").',
+            "Acme Growth Fund",
+        ),
+        (
+            'Beta Capital LLC, as agent for and on behalf of Beta Opportunity Fund LP (the "Seller"), sells the goods.',
+            "Beta Opportunity Fund LP",
+        ),
+        (
+            'The Board of Regents ("Board") signs on behalf of The University of Examplia Cancer Center ("UECC").',
+            "The University of Examplia Cancer Center",
+        ),
+        (
+            'Delta Securities LLC buys the goods for the account of Gamma Partners LP (the "Client").',
+            "Gamma Partners LP",
+        ),
+        # ... after "a division of", "owner trustee of the", "executrix of the" or "each of"
+        (
+            'Charles Webb & Company, a division of Gamma Securities Inc. (the "Agent"), sells the shares.',
+            "Gamma Securities Inc.",
+        ),
+        (
+            "Omega Trust Company, not in its individual capacity but solely as owner trustee of the Gamma Auto Owner "
+            'Trust (the "Issuer"), signs this Agreement.',
+            "Gamma Auto Owner Trust",
+        ),
+        (
+            'Jane Smith, as executrix of the Estate of John Smith (the "Seller"), sells the goods.',
+            "Estate of John Smith",
+        ),
+        (
+            'This Agreement is entered into by and among each of Acme Inc. ("Acme"), Beta LLC ("Beta") and Gamma plc '
+            '("Gamma").',
+            "Acme Inc.",
+        ),
     ],
 )
 def test_a_party_defined_directly_after_of_stays_a_proposal_is_a_known_limit(sentence, name):  # R34
-    # the cost of the tie: no reply name of dev-fit or the tuning set is lost this way
+    # the cost of the tie: each name is backed by its definition under the frozen rules. No name the model gave
+    # on dev-fit or the tuning set is lost this way; the first two shapes would lose a labelled party there if
+    # the model gave it in its definition's spelling
     names = named(f"LICENSE AGREEMENT\n\n{sentence}{EXECUTED}", Reply((), (name,)))
     assert names.parties == [] and proposed(names) == [name]
 
