@@ -68,9 +68,10 @@ def _versions() -> dict[str, str]:
 
 READER_VERSIONS: dict[str, str] = _versions()
 
-# What each reader writes, as a number raised when a release changes it (0.4: heading levels).
+# What each reader writes, as a number raised when a release changes it (0.4: heading levels; pdf 2: a
+# ruled box with no text side by side in columns, or with running text one cell a row, is not a table).
 READING_VERSIONS: dict[str, str] = {
-    "pdf": "1",
+    "pdf": "2",
     "xlsx": "1",
     "csv": "1",
     "docx": "2",
