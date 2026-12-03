@@ -55,6 +55,16 @@ LETTERHEAD_LINKS = frozenset("of the for and at in on".split())
 # the lower-case words the rest of a letterhead line may hold: links and contact words (R27 d; "&", also
 # allowed, has no letter)
 LETTERHEAD_WORDS = LETTERHEAD_LINKS | frozenset("tel fax email phone mobile web www".split())
+# a name backed as an issuer by its line alone (a letterhead or signature line) ends in a legal suffix or in
+# one of these head words, as an organisation's name does ("Kestrel Credit Union", "Pennine Borough
+# Council"); a document's title ("2025 Standard Mileage Rates"), a section heading or a person's line does
+# not (R33 rule 2)
+ORGANISATION_WORDS = frozenset(
+    """administration agency association authority bank board bureau centre center college commission
+    committee council department division federation foundation fund group hospital institute institution
+    ministry office organisation organization partnership service services society trust union
+    university""".split()
+)
 _NEXT_WORD = re.compile(r"\s*(\S+)")
 _ENUMERATOR = re.compile(r"\((?:\d+|[A-Za-z]|[ivxlcdmIVXLCDM]+)\)|(?:\d+|[A-Za-z])\.")
 ROLE_WORDS = frozenset(
@@ -89,6 +99,10 @@ CONTRACT_WORDS = frozenset(
 )
 # the lower-case words a title may hold before its document word (R28 a ii; "&", also allowed, has no letter)
 TITLE_LINKS = frozenset("of to and for the".split())
+# ... but a formation sentence's title holds no "of" before its first document word: such a title names an act
+# on another document ("Approval of the Water Supply Amendment Between", "Notice of Filing of ...") (R33 rule
+# 6)
+FORMATION_LINKS = TITLE_LINKS - {"of"}
 # a title's first word is none of these function and part-reference words: "Under the Settlement Agreement
 # between", "WHEREAS the Loan Agreement between" and "Chapter 4 of the Agreement between" refer to an
 # agreement between others, they do not form the document (R29 a iii)
@@ -132,6 +146,65 @@ _SPAN_END = re.compile(r";|,\s*(?:which|who|whose|that)(?![^\W_])|\swhereas(?![^
 _ACRONYM = re.compile(r"[A-Z]{2,8}")
 _ONE_WORD = re.compile(r"(?:the|The) (\S+)")
 _PARTY_WORDS = re.compile(r"(?:the|The) \S+ (?:Party|Parties)")
+# an issuing cue that starts its sentence, after at most "Signed" (the text before the name, whitespace-
+# collapsed and case-folded, a last "the" removed): "Issued by X", "Signed for and on behalf of X" (R33 rule
+# 4)
+_ISSUING_START = re.compile(
+    r"(?:signed )?(?:(?:for,? (?:and|&),? )?on behalf of|issued by|published by|prepared by|by order of)"
+)
+# an execution block (R33 rule 1 a): a line that starts with a signature cue written with a capital ("By:",
+# "By /s/", "/s/", "\s\", "Name:", "Its:", "Per:", "Signature:", "Signed by", "Signed for", "Authorized
+# Signatory:", "Legal Representative:"), a testimonium ("IN WITNESS WHEREOF") or an acceptance ("Accepted and
+# agreed", "Agreed and accepted", "Acknowledged and agreed", "Accepted as of") in any case; or a line that ends
+# in a seal or signature mark (`_MARKS`, case-folded)
+_EXECUTION = re.compile(
+    r"(?:B[Yy]|N(?:ame|AME)|I(?:ts|TS)|P(?:er|ER)|S(?:ignature|IGNATURE))\s*:|B[Yy]\s+/s/|/s/|\\s\\"
+    r"|(?:Signed|SIGNED)\s+(?:by|BY|for|FOR)(?![^\W_])"
+    r"|(?:Authori[sz]ed|AUTHORI[SZ]ED|Legal|LEGAL)\s+"
+    r"(?:[Ss]ignatory|SIGNATORY|[Rr]epresentative|REPRESENTATIVE)\s*:"
+    r"|(?i:in\s+witness\s+(?:where|there|here)of)"
+    r"|(?i:(?:accepted|agreed|acknowledged|confirmed)(?:\s+to)?\s+(?:and|&)\s+(?:agreed|accepted|acknowledged"
+    r"|confirmed)(?![^\W_])|accepted\s+as\s+of)"
+)
+_MARKS = ("(seal)", "(signature)", "(corporate seal)", "(common seal)")
+# the words that open a list of the parties in a sentence, besides "between" ("by and among X, Y and Z") (R33
+# rule 5)
+LIST_WORDS = ("among", "amongst")
+# a line of a cover block that only links the parties' lines ("BETWEEN", "and", "AND:") (R33 rule 7)
+LIST_LINKS = frozenset({"between", "and", *LIST_WORDS})
+# a party label that starts an opening line ("Party A:", "PARTY B :") (R33 rule 8)
+_PARTY_LABEL = re.compile(r"\s*party\s?[a-z0-9]\s?[:：]\s*", re.IGNORECASE)
+# where a role definition may open after a name (R33 rule 9): a bracket that holds a quoted term or
+# "hereinafter" ...
+_ROLE_BRACKET = re.compile(
+    r"\(\s*(?:the\s+|hereinafter\s+)?[\"“‘']|\(\s*hereinafter(?![^\W_])", re.IGNORECASE
+)
+# ... or the word "hereinafter" itself
+_HEREINAFTER = re.compile(r",?\s*hereinafter(?![^\W_])", re.IGNORECASE)
+DESCRIPTOR_CHARS = 250  # a descriptor between a name and its role definition is at most this long
+# a person who acts for a party (R33 rule 12): a cue before the name, back to the last list joint ...
+_REP_BEFORE = re.compile(
+    r"(?<![^\W_])(?:represented by|in the person of|acting through|through its|by its|legal representative"
+    r"|authori[sz]ed representative)(?![^\W_])"
+)
+_JOINT = re.compile(r"(?<![^\W_])(?:between|among|amongst|and)(?![^\W_])|;")
+# ... or a person's title and "of", or "on behalf of", just after it ("Mr. X, Managing Director of Y")
+_REP_AFTER = re.compile(
+    r"\s*,\s*(?:(?:acting\s+)?(?:for,?\s+(?:and|&),?\s+)?on\s+behalf\s+of|acting\s+for"
+    r"|(?:its\s+|the\s+|a\s+|an\s+)?(?:[\w-]+\s+){0,2}?(?:director|president|chairman|chairwoman|chairperson"
+    r"|secretary|treasurer|ceo|cfo|coo|chief\s+\w+\s+officer)\s+(?:of|for))(?![^\W_])",
+    re.IGNORECASE,
+)
+# the words of no letter or digit a name may hold: "Procter & Gamble", "Alumni - Northern California Chapter"
+# (R33 rule 15)
+_JOINING_MARKS = frozenset({"&", "-", "–", "—"})
+# the ways of writing a quote mark or an apostrophe that a party's quote may swap for one another (R33 rule 11)
+_APOSTROPHES = "'‘’ʼ`"
+_DOUBLE_QUOTES = '"“”'
+_FOLD_MARKS = {c: "[" + re.escape(_APOSTROPHES) + "]" for c in _APOSTROPHES} | {
+    c: "[" + re.escape(_DOUBLE_QUOTES) + "]" for c in _DOUBLE_QUOTES
+}
+_FOLD_TABLE = str.maketrans({c: "'" for c in _APOSTROPHES} | {c: '"' for c in _DOUBLE_QUOTES})
 
 
 @dataclass(frozen=True)
@@ -271,14 +344,30 @@ def _ends_with(head: str, cue: str) -> bool:
 
 def _issued_by(text: str, start: int) -> bool:
     """An issuing cue, an optional "the ", then the occurrence. "On behalf of" in any spelling ("for and on
-    behalf of", "for, & on behalf of") ends in the cue. The caller asks only in a document that is not a
-    contract (R26 c iv)."""
+    behalf of", "for, & on behalf of") ends in the cue. The cue starts the sentence, after at most "Signed"
+    (`_ISSUING_START`: "Issued by X under ...", "Signed for and on behalf of X"): a cue after other words is
+    about something else the sentence names ("guidance issued by the X", "The shares are issued by the X"),
+    not about this document (R33 rule 4). The caller asks only in a document that is not a contract (R26 c
+    iv)."""
     if start == 0 or not text[start - 1].isspace():
         return False
     head = _before(text, start)
     if _ends_with(head, "the"):
         head = head[:-3].rstrip()
-    return any(_ends_with(head, cue) for cue in ISSUING_CUES)
+    if not any(_ends_with(head, cue) for cue in ISSUING_CUES):
+        return False
+    prefix = _collapse(text[:start]).casefold()
+    if _ends_with(prefix, "the"):
+        prefix = prefix[:-3].rstrip()
+    return _ISSUING_START.fullmatch(prefix) is not None
+
+
+def _organisation(name: str) -> bool:
+    """The name's last word is a legal suffix (`places._suffix`) or, case-folded and without the characters
+    that are not letters or digits at either end (`_bare_word`), a head word of `ORGANISATION_WORDS` (R33
+    rule 2)."""
+    tokens = name.split()
+    return bool(tokens) and (_suffix(tokens[-1]) or _bare_word(tokens[-1]).casefold() in ORGANISATION_WORDS)
 
 
 def _runs_on(text: str, end: int) -> bool:
@@ -309,15 +398,85 @@ def _runs_on(text: str, end: int) -> bool:
 
 
 def _left_edge(text: str, start: int) -> bool:
-    """The word before the occurrence (one "the" in any case skipped) is "between" or "and", ends in ",", ";"
-    or ":", or is an enumerator ("(1)", "(a)", "1.", "a.")."""
+    """The word before the occurrence (one "the" in any case skipped) is "between", "and" or a word of
+    `LIST_WORDS` (R33 rule 5), ends in ",", ";" or ":", or is an enumerator ("(1)", "(a)", "1.", "a.")."""
     words = text[max(0, start - 200) : start].split()
     if words and words[-1].lower() == "the":
         words.pop()
     if not words:
         return False
     word = words[-1]
-    return word.lower() in ("between", "and") or word[-1] in ",;:" or _ENUMERATOR.fullmatch(word) is not None
+    if word.lower() in ("between", "and", *LIST_WORDS) or word[-1] in ",;:":
+        return True
+    return _ENUMERATOR.fullmatch(word) is not None
+
+
+def _entry_edge(text: str, start: int) -> bool:
+    """`_left_edge`, or the word before (one "the" skipped) is "by", or nothing but punctuation stands before
+    the occurrence in its passage: where a descriptor definition's name may stand (R33 rule 9 a)."""
+    if _left_edge(text, start) or _punctuation_only(text[:start]):
+        return True
+    words = text[max(0, start - 200) : start].split()
+    if words and words[-1].lower() == "the":
+        words.pop()
+    return bool(words) and words[-1].lower() == "by"
+
+
+def _defined_after(text: str, end: int) -> bool:
+    """The name ending at `text[end]` is followed by its own role definition: an optional descriptor (", a
+    Delaware corporation", "a company registered in England") that starts with "a" or "an" and holds no
+    bracket, ";" or sentence end and is at most `DESCRIPTOR_CHARS` long, then a role bracket ('(the
+    "Company")', '(hereinafter referred to as Party A)') or the word "hereinafter" (R33 rule 9 b)."""
+    rest = text[end : end + DESCRIPTOR_CHARS + 40]
+    if _HEREINAFTER.match(rest):
+        return True
+    at = len(rest) - len(rest.lstrip(", "))
+    if _ROLE_BRACKET.match(rest, at):
+        return True
+    if not (rest.startswith("a ", at) or rest.startswith("an ", at)):
+        return False
+    bracket = rest.find("(", at)
+    hereinafter = _HEREINAFTER.search(rest, at)
+    stop = min(x for x in (bracket, hereinafter.start() if hereinafter else -1, len(rest)) if x >= 0)
+    descriptor = rest[at:stop]
+    if stop - at > DESCRIPTOR_CHARS or ";" in descriptor or _sentence_ends(descriptor):
+        return False
+    return (hereinafter is not None and hereinafter.start() == stop) or (
+        bracket == stop and _ROLE_BRACKET.match(rest, bracket) is not None
+    )
+
+
+def _representative(text: str, start: int, end: int) -> bool:
+    """The occurrence names a person who acts for a party, not a party: the words before it, back to the last
+    "between", "among", "amongst", "and" or ";", hold a representative cue (`_REP_BEFORE`: "Acme Ltd,
+    represented by its director, John Smith", "Legal Representative: Zhang San"), or it is directly followed
+    by a person's title and "of" or "for", or by "on behalf of" (`_REP_AFTER`: "Mr. R. Kumar, Managing
+    Director of Kumar Textiles Ltd", "Peter Grant, acting on behalf of Grant Media LLC") (R33 rule 12)."""
+    head = _collapse(text[max(0, start - _WINDOW) : start]).casefold()
+    joints = [m.end() for m in _JOINT.finditer(head)]
+    if _REP_BEFORE.search(head, joints[-1] if joints else 0):
+        return True
+    return _REP_AFTER.match(text, end) is not None
+
+
+def _related(text: str, start: int) -> bool:
+    """The occurrence follows a relation word and "of" ('a wholly owned subsidiary of Acme plc ("Acme")', 'the
+    owner of Acme'): a company defined by its tie to a party, not a party. A relation word is a listed role
+    word (`_listed`) or one that ends in "holder" (R33 rule 13)."""
+    words = text[max(0, start - 200) : start].split()
+    if len(words) < 2 or words[-1].lower() != "of":
+        return False
+    word = _bare_word(words[-2]).casefold()
+    return _listed(word) or word.endswith("holder")
+
+
+def _recital(text: str) -> bool:
+    """The passage is a recital: its first word, without the characters that are not letters or digits at
+    either end, is "whereas" in any case ("WHEREAS, Gamma Holdings Inc., a Delaware corporation ("Parent"),
+    owns ..."). A recital defines the companies, places and bodies a contract refers to, not its parties (R33
+    rule 14)."""
+    words = text.split(None, 1)
+    return bool(words) and _bare_word(words[0]).casefold() == "whereas"
 
 
 def _whole_line(text: str, start: int, end: int) -> bool:
@@ -368,21 +527,27 @@ def _contract_word(words: list[str], k: int) -> bool:
 
 
 def _formation(text: str) -> bool:
-    """A formation sentence (R28 a, superseding R27 c; R29 a): a between sentence (`places._between`)
-    that, after an optional enumerator ("1.", "(a)"), either starts with "This" in any case, or starts with a
-    title: every word up to and including the first document word starts with a capital letter or a digit or
-    is a link of `TITLE_LINKS`, and the first word is no article ("The", "A", "An" in any case) and none of
-    `FUNCTION_WORDS` (case-folded); no whitespace token before the last "between" token ends in ":" once
-    closing quotes are stripped (a field label: "Description:", "PURPOSE(S):"); and no whitespace token before
-    the first document word's token ends in "," or ";" (a clause break: "WHEREAS, the", "On July 1, 2020,
-    the"). Either way the first document word (R25 b, a final "s" allowed) stands before the sentence's last
-    "between" and is a contract word (`_contract_word`). A word is a whitespace token without the characters
-    that are not letters or digits at either end (`_bare_word`, so an opening quote is no part of it); an
-    empty one is skipped. Linear."""
+    """A formation sentence (R28 a, superseding R27 c; R29 a): a between sentence (`places._between`), or
+    failing that one that holds a word of `LIST_WORDS` ("by and among"; "between" below then means that word,
+    R33 rule 5), that, after an optional enumerator ("1.", "(a)"), either starts with "This" in any case,
+    or starts with a title: every word up to and including the first document word starts with a capital
+    letter or a digit or is a link of `FORMATION_LINKS` (no "of", R33 rule 6), and the first word is no
+    article ("The", "A", "An" in any case) and none of `FUNCTION_WORDS` (case-folded); no whitespace token
+    before the last "between" token ends in ":" once closing quotes are stripped (a field label:
+    "Description:", "PURPOSE(S):"); and no whitespace token before the first document word's token ends in ","
+    or ";" (a clause break: "WHEREAS, the", "On July 1, 2020, the"). Either way the first document word (R25
+    b, a final "s" allowed) stands before the sentence's last "between" and is a contract word
+    (`_contract_word`). A word is a whitespace token without the characters that are not letters or digits at
+    either end (`_bare_word`, so an opening quote is no part of it); an empty one is skipped. Linear."""
     tokens = text.split()
-    if not _between(" ".join(tokens).lower()):
+    low = " ".join(tokens).lower()
+    if _between(low):
+        anchors: tuple[str, ...] = ("between",)
+    elif any(_find_word(low, word) >= 0 for word in LIST_WORDS):
+        anchors = LIST_WORDS
+    else:
         return False
-    last = max(k for k, token in enumerate(tokens) if _find_word(token.lower(), "between") >= 0)
+    last = max(k for k, token in enumerate(tokens) if any(_find_word(token.lower(), a) >= 0 for a in anchors))
     skip = 1 if tokens and _ENUMERATOR.fullmatch(tokens[0]) else 0
     words = [(k, word) for k in range(skip, len(tokens)) if (word := _bare_word(tokens[k]))]
     folded = [word.casefold() for _, word in words]
@@ -399,7 +564,52 @@ def _formation(text: str) -> bool:
         return False  # a field label (R29 a i)
     if any(token.endswith((",", ";")) for token in tokens[skip : words[found][0]]):
         return False  # a clause break (R29 a ii)
-    return all(_capital(word[0]) or word in TITLE_LINKS for _, word in words[: found + 1])
+    return all(_capital(word[0]) or word in FORMATION_LINKS for _, word in words[: found + 1])
+
+
+def _contract_title(text: str) -> bool:
+    """A contract's title or exhibit legend ("AGENCY AGREEMENT", "Exhibit 10.65", "Contract of Employment"):
+    every word of the line starts with a capital letter or a digit or is a link of `TITLE_LINKS`, and its
+    first or its last word is a contract word (`_contract_word`, a final "s" allowed). A word is `_bare_word`
+    of a whitespace token; an empty one is skipped. A notice's title ("Notice of Road Closure", "Boat Licences
+    for the Coming Season") and a line of prose ("... against your bank statements.") are none (R33 rule 1
+    b)."""
+    raw = [word for token in text.split() if (word := _bare_word(token))]
+    if not raw or not all(_capital(word[0]) or word.casefold() in TITLE_LINKS for word in raw):
+        return False
+    words = [word.casefold() for word in raw]
+    return any(_document_word(words[k]) and _contract_word(words, k) for k in (0, len(words) - 1))
+
+
+def _executed(document: Document) -> bool:
+    """The document shows an execution block: one of its lines that is not excluded starts with
+    `_EXECUTION` or ends in one of `_MARKS` (R33 rule 1 a)."""
+    for line in document.lines():
+        text = line.text.strip()
+        if not line.excluded and (_EXECUTION.match(text) or text.casefold().endswith(_MARKS)):
+            return True
+    return False
+
+
+def _list_link(text: str) -> bool:
+    """A cover block's link line: one word of `LIST_LINKS` in any case, a colon allowed (R33 rule 7)."""
+    tokens = text.split()
+    return len(tokens) == 1 and _bare_word(tokens[0]).casefold() in LIST_LINKS
+
+
+def _held_stop(name: str) -> bool:
+    """The name holds a capitalised stop word of the name scan (`CAPS_STOPS`: "TO", "ON", "BY"): it runs two
+    phrases together ("THE TRUST ADVISORS TO THE SELLER TRUSTS LISTED ON SCHEDULE A") (R33 rules 7 and 8)."""
+    return any(word.strip(",.") in CAPS_STOPS for word in name.split())
+
+
+def _find_all(low: str, word: str) -> list[int]:
+    """Every place of `word` in `low` on word boundaries (a between span starts after each, R33 rule 5)."""
+    found, at = [], _find_word(low, word)
+    while at >= 0:
+        found.append(at)
+        at = _find_word(low, word, at + len(word))
+    return found
 
 
 @dataclass
@@ -412,6 +622,8 @@ class _Info:
     above: bool = False  # the line directly above a "By:" or "Name:" line in a signature
     beside: bool = False  # ... above one that holds two or more such cues, or one directly followed by a line
     # that starts with the same cue: two blocks side by side (R26 c i, R28 e)
+    listed: bool = False  # an opening line just after a cover block's link line, or just before an "and" line
+    # (R33 rule 7)
     formation: bool = False  # a formation sentence of a between or issued-by place: party.between backs only
     # inside one (R28 a, b)
     _depth: list[int] | None = None
@@ -430,20 +642,20 @@ class _Info:
         low = text.lower()
         spans: list[tuple[int, int]] = []
         last = -1
-        at = _find_word(low, "between")
-        while at >= 0:
+        starts = sorted((at, len(word)) for word in ("between", *LIST_WORDS) for at in _find_all(low, word))
+        for at, size in starts:
             if at >= last:
-                begin = at + len("between")
+                begin = at + size
                 k = bisect_left(ends, begin)
                 while k < len(ends) and depth[ends[k]]:
                     k += 1  # a stop inside brackets does not end the span
                 last = ends[k] if k < len(ends) else len(text)
                 spans.append((begin, last))
-            at = _find_word(low, "between", at + 7)
         self._depth, self._spans = depth, spans
 
     def between(self, start: int, end: int) -> bool:
-        """The occurrence lies after "between" and before the earliest stop, outside brackets."""
+        """The occurrence lies after "between" (or a word of `LIST_WORDS`, R33 rule 5) and before the earliest
+        stop, outside brackets."""
         if self._spans is None:
             self._scan()
         assert self._depth is not None and self._spans is not None
@@ -510,8 +722,18 @@ class _Context:
                             info.beside = True
                         else:
                             info.above = True
-        # the party test (R28 b): a formation sentence in a between or issued-by place makes parties, and
-        # party.between backs only inside one; a role definition alone ('X Corp. ("X")') makes none
+        for place in found:
+            if place.kind != "opening":
+                continue
+            passages = place.passages
+            for i, passage in enumerate(passages):
+                info = self.infos.get((passage.line_ids, passage.text))
+                after_link = i > 0 and _list_link(passages[i - 1].text)
+                before_and = i + 1 < len(passages) and _bare_word(passages[i + 1].text).casefold() == "and"
+                if info is not None and (after_link or before_and):
+                    info.listed = True  # a cover block: "BETWEEN" / X / "AND" / Y (R33 rule 7)
+        # formation sentences (R28 a) in a between or issued-by place: party.between backs a sentence's list
+        # only inside one; a role definition alone ('X Corp. ("X")') is none (R33 rule 1 b)
         formations = {
             (passage.line_ids, passage.text)
             for place in found
@@ -521,14 +743,28 @@ class _Context:
         }
         for key in formations & self.infos.keys():
             self.infos[key].formation = True
-        self.parties = bool(formations)
+        self.formed = bool(formations)
+        # a contract's title or exhibit legend on a line of the opening (R33 rule 1 b)
+        self.titled = any(
+            _contract_title(passage.text)
+            for place in found
+            if place.kind == "opening"
+            for passage in place.passages
+        )
+        # the party test (R33 rule 1, replacing R28 b's): a document makes parties only when its parties executed
+        # it: it shows an execution block, and a formation sentence or a contract title names them
+        self.parties = (self.formed or self.titled) and _executed(document)
         # the issuer gate (R28 b): issuer.issued-by and issuer.signature back only in a document with no between
-        # place, no role definition and no formation sentence; R18 f asks the same
+        # place, no role definition, no formation sentence and no contract title (R33 rule 3); R18 f asks the
+        # same
         self.contract = (
             any(place.kind == "between" for place in found)
             or any(place.definitions for place in found)
-            or self.parties
+            or self.formed
+            or self.titled
         )
+        # the reply's party names, whitespace-collapsed (set by name_document; R33 rule 10)
+        self.replied: set[str] = set()
         self.terms: set[str] = set()
         for info in self.infos.values():
             text = info.passage.text
@@ -558,13 +794,19 @@ class _Context:
 
     # -- occurrences
 
-    def occurrences(self, name: str) -> list[_Occurrence]:
+    def occurrences(self, name: str, fold: bool = False) -> list[_Occurrence]:
         """Every occurrence of `name` in the passages read, in document order: its tokens joined by `\\s+`,
-        case-sensitive, with no letter or digit just before or after."""
+        case-sensitive, with no letter or digit just before or after. With `fold`, also every spelling that
+        differs from it only in letter case or in how a quote mark or apostrophe is written (`_FOLD_MARKS`, R33
+        rule 11)."""
         tokens = name.split()
         if not tokens:
             return []
-        pattern = re.compile(r"(?<![^\W_])" + r"\s++".join(re.escape(t) for t in tokens) + r"(?![^\W_])")
+        if fold:
+            body = r"\s++".join("".join(_FOLD_MARKS.get(c) or re.escape(c) for c in t) for t in tokens)
+            pattern = re.compile(r"(?<![^\W_])" + body + r"(?![^\W_])", re.IGNORECASE)
+        else:
+            pattern = re.compile(r"(?<![^\W_])" + r"\s++".join(re.escape(t) for t in tokens) + r"(?![^\W_])")
         found = []
         for info in self.infos.values():
             for match in pattern.finditer(info.passage.text):
@@ -577,10 +819,23 @@ class _Context:
         return found
 
     def letterhead(self, occurrence: _Occurrence) -> bool:
-        """The occurrence is a whole name on a letterhead line of the opening (`_letterhead`)."""
+        """The occurrence is a whole name on a letterhead line of the opening (`_letterhead`), shaped as an
+        organisation's (`_organisation`, R33 rule 2)."""
         info, s, e = occurrence.info, occurrence.start, occurrence.end
         text = info.passage.text
-        return "opening" in info.kinds and not _runs_on(text, e) and _letterhead(text, s, e)
+        return (
+            "opening" in info.kinds
+            and not _runs_on(text, e)
+            and _letterhead(text, s, e)
+            and _organisation(occurrence.text)
+        )
+
+    def _two_replied(self, text: str, start: int, end: int) -> bool:
+        """The line above two side-by-side signature blocks is exactly two of the reply's party names: this
+        one and, before or after it, another (or the same) one (R33 rule 10)."""
+        before, after = _collapse(text[:start]), _collapse(text[end:])
+        other = before or after
+        return bool(other) and not (before and after) and other in self.replied
 
     def backers(self, role: Role, occurrence: _Occurrence, letterhead: bool = True) -> list[str]:
         """The rules of `role` that back this occurrence, in `BACKING` order; `letterhead` False leaves out
@@ -592,25 +847,47 @@ class _Context:
         signing = "signature" in info.kinds
         sentence = not info.kinds.isdisjoint(_SENTENCE_KINDS)  # a sentence passage, not one line of a place
         if role == "issuer":
-            # a document that makes parties has no issuer by letterhead (R28 b)
-            if letterhead and not self.parties and self.letterhead(occurrence):
+            # a document with a formation sentence or a contract title has no issuer by letterhead (R28 b, R33
+            # rule 3)
+            if letterhead and not (self.formed or self.titled) and self.letterhead(occurrence):
                 found.append("issuer.letterhead")
             if whole and sentence and not self.contract and _issued_by(text, s):
                 found.append("issuer.issued-by")
-            if whole and signing and not self.contract:
+            if whole and signing and not self.contract and _organisation(occurrence.text):
                 prefix = _collapse(text[:s]).casefold()
                 if _whole_line(text, s, e) or prefix == "for" or _BEHALF_ALONE.fullmatch(prefix):
                     found.append("issuer.signature")
-        else:  # only a document with a formation sentence makes parties (R28 b)
-            # `info.formation` marks a formation sentence that a between or issued-by place holds
-            if whole and sentence and info.formation and info.between(s, e) and _left_edge(text, s):
-                found.append("party.between")
-            if self.parties and (s, e) in info.ranges:
+            return found
+        # only a document that passes the party test makes parties (R33 rule 1), and a person who acts for a
+        # party is none (R33 rule 12)
+        if not self.parties or _representative(text, s, e):
+            return found
+        # `info.formation` marks a formation sentence that a between or issued-by place holds
+        if whole and sentence and info.formation and info.between(s, e) and _left_edge(text, s):
+            found.append("party.between")
+        if whole and info.listed and _whole_line(text, s, e) and not _held_stop(text[s:e]):
+            found.append("party.between")  # a cover block: "BETWEEN" / X / "AND" / Y (R33 rule 7)
+        elif (
+            whole
+            and "opening" in info.kinds
+            and _PARTY_LABEL.fullmatch(text[:s])
+            and not _held_stop(text[s:e])
+        ):
+            found.append("party.between")  # "Party A: X" (R33 rule 8)
+        # a role definition in a recital, or after a relation word, defines a company tied to the parties, not
+        # a party (R33 rules 13 and 14)
+        if not _recital(text) and not _related(text, s):
+            if (s, e) in info.ranges:
                 found.append("party.definition")
-            if whole and signing and self.parties and not info.beside:
-                prefix = _collapse(text[:s]).casefold().rstrip(" :")
-                if _FOR_AND_BEHALF.fullmatch(prefix) or (info.above and _whole_line(text, s, e)):
-                    found.append("party.signature")
+            elif whole and _entry_edge(text, s) and _defined_after(text, e):
+                found.append("party.definition")  # 'X, a Delaware corporation ("Licensor")' (R33 rule 9)
+        if whole and signing and not info.beside:
+            prefix = _collapse(text[:s]).casefold().rstrip(" :")
+            if _FOR_AND_BEHALF.fullmatch(prefix) or (info.above and _whole_line(text, s, e)):
+                found.append("party.signature")
+        elif whole and signing and self._two_replied(text, s, e):
+            found.append("party.signature")  # two side-by-side blocks: "X Y", both the reply's parties (R33
+            # rule 10)
         return found
 
 
@@ -685,14 +962,32 @@ def _trade_marked(name: str) -> bool:
 
 
 def _no_name(name: str) -> bool:
-    """A reply name that is no value and no proposal: a document's title or type (R25 b) or a name that holds
-    a trade-name marker (R26 c ii, R27 b)."""
-    return _document_type(name) or _trade_marked(name)
+    """A reply name that is no value and no proposal: a document's title or type (R25 b), a name that holds
+    a trade-name marker (R26 c ii, R27 b), or one that holds a word with no letter or digit other than one of
+    `_JOINING_MARKS`: such a word joins two names ("Acme, LLC / Beta, Inc."), a heading and its subject
+    ("Section 2 --- Prices") or stands for a blank ("[●]") (R33 rule 15)."""
+    return (
+        _document_type(name)
+        or _trade_marked(name)
+        or any(_punctuation_only(word) and word not in _JOINING_MARKS for word in name.split())
+    )
 
 
 def _capital(char: str) -> bool:
     """A capital: a letter that is not lower case (so a caseless script passes) or a digit."""
     return char.isdigit() or (char.isalpha() and not char.islower())
+
+
+def _mixed(word: str) -> bool:
+    """A word that starts with a lower-case letter but holds a capital or a digit after it ("iPAYMENT",
+    "eBay", "i3"): a name word, not a lower-case word of a sentence (R33 rule 16)."""
+    return bool(word) and word[0].islower() and any(c.isdigit() or c.isupper() for c in word)
+
+
+def _fold_key(text: str) -> str:
+    """`text` whitespace-collapsed and case-folded, with every quote mark and apostrophe written one way (R33
+    rule 11)."""
+    return _collapse(text).translate(_FOLD_TABLE).casefold()
 
 
 def _stop_word(bare: str) -> bool:
@@ -707,12 +1002,14 @@ def _stop_word(bare: str) -> bool:
 
 
 def _name_shaped(name: str) -> bool:
-    """Starts with a capital (`_capital`) and holds a capitalised word that is not a link, legal suffix, clean
-    stop or role word; and is none of: a name whose first word is a legal suffix, one that holds ":", one that
-    starts with an issuing or signature cue, one with a comma before a lower-case word ("Acme Ltd, a company
-    ..."), or one that ends in a link, a particle, "&" or a clean stop (R18 b)."""
+    """Starts with a capital (`_capital`) or a mixed word (`_mixed`, R33 rule 16) and holds a capitalised or
+    mixed word that is not a link, legal suffix, clean stop or role word; and is none of: a name whose first
+    word is a legal suffix, one that holds ":", one that starts with an issuing or signature cue, one with a
+    comma before a lower-case word ("Acme Ltd, a company ..."), or one that ends in a link, a particle, "&" or
+    a clean stop (R18 b). A last word that starts with a lower-case letter ends it only when it is a legal
+    suffix or a mixed word."""
     words = name.split()
-    if not words or not _capital(name[0]) or _suffix(words[0]):
+    if not words or not (_capital(name[0]) or _mixed(words[0])) or _suffix(words[0]):
         return False
     if ":" in name or _CUE_START.match(name):
         return False
@@ -721,14 +1018,14 @@ def _name_shaped(name: str) -> bool:
     last = words[-1]
     if last.lower() in LINKS or last in PARTICLES or _stop_word(last):  # "&" has no letter: a stop
         return False
-    if last[0].islower() and not _suffix(last):
+    if last[0].islower() and not _suffix(last) and not _mixed(last):
         return False  # R11(b): a word that starts with a lower-case letter is a stop ("Acme Corp delivers")
     for word in words:
         bare = word.rstrip(",")
         # the capital test is not redundant: it keeps a lower-case word ("Seller delivers") from counting
-        # as a name word
+        # as a name word; a mixed word ("iPAYMENT") counts (R33 rule 16)
         if (
-            _capital(bare[:1])
+            (_capital(bare[:1]) or _mixed(bare))
             and bare.lower() not in LINKS
             and not _suffix(bare)
             and not _stop_word(bare)
@@ -752,11 +1049,12 @@ def _clean(name: str) -> str:
 
 
 def _role_head(name: str) -> str:
-    """The cleaned name as the role-term lookup sees it: the leading lower-case words are dropped, but a last
-    "the" among them stays ("and the Contractor" gives "the Contractor", so R15 a's shapes still apply)."""
+    """The cleaned name as the role-term lookup sees it: the leading lower-case words are dropped, up to a mixed
+    word (`_mixed`, R33 rule 16), but a last "the" among them stays ("and the Contractor" gives "the
+    Contractor", so R15 a's shapes still apply)."""
     words = name.split()
     k = 0
-    while k < len(words) and words[k][0].islower():
+    while k < len(words) and words[k][0].islower() and not _mixed(words[k]):
         k += 1
     if k and words[k - 1].lower() == "the":
         k -= 1
@@ -764,10 +1062,11 @@ def _role_head(name: str) -> str:
 
 
 def _lead(name: str) -> str:
-    """Every leading word that starts with a lower-case letter is dropped."""
+    """Every leading word that starts with a lower-case letter is dropped, up to a mixed word (`_mixed`:
+    "iPAYMENT, INC." stays whole, R33 rule 16)."""
     words = name.split()
     k = 0
-    while k < len(words) and words[k][0].islower():
+    while k < len(words) and words[k][0].islower() and not _mixed(words[k]):
         k += 1
     return " ".join(words[k:])
 
@@ -817,13 +1116,15 @@ def name_document(
     the folder's `[confirm]` and `[reject]` values for this document."""
     context = _Context(document, found)
     reply = reply or Reply((), ())
+    context.replied = {_collapse(_lead(_clean(raw))) for raw in reply.parties}
     given = {_lead(_clean(name)) for name in (*reply.issuer, *reply.parties)}
-    # the names of the contract's parties: the reply's parties and the role definitions' names (R18 f)
-    contract_names: set[str] = {_collapse(d.name) for d, _ in context.definitions}
+    # the names of the contract's parties: the reply's parties and the role definitions' names (R18 f),
+    # compared in any letter case and quote-mark spelling (`_fold_key`, R33 rule 11)
+    contract_names: set[str] = {_fold_key(d.name) for d, _ in context.definitions}
     for raw in reply.parties:
         decision = context.role_term(_role_head(_clean(raw)), given)
         if decision[0] == "keep":  # a replaced role term names a definition's name, which is already in
-            contract_names.add(_collapse(_lead(_clean(raw))))
+            contract_names.add(_fold_key(_lead(_clean(raw))))
     names: dict[Role, list[Name]] = {"issuer": [], "party": []}
     proposed: list[Proposal] = []
     unquoted = 0
@@ -857,31 +1158,53 @@ def name_document(
             if name in seen:
                 continue
             seen.add(name)
-            occurrences = context.occurrences(name)
-            if not occurrences:
+            # a party's occurrences as the reply spells it, and then those of each spelling that differs from
+            # it only in letter case or quote marks and is itself a name: the value is the text's own spelling
+            # (R33 rule 11)
+            spelled = [
+                o
+                for o in context.occurrences(name, fold=role == "party")
+                if o.text.split() == name.split()
+                or (
+                    _name_shaped(_collapse(o.text))
+                    and not _role_name(o.text)
+                    and not _no_name(_collapse(o.text))
+                )
+            ]
+            if not spelled:
                 unquoted += 1
                 continue
+            occurrences = [o for o in spelled if o.text.split() == name.split()]
+            variants = [o for o in spelled if o.text.split() != name.split()]
             if role == "party":
-                signatories = [
+                signatories = [  # the reply's own spelling decides, when the text has it (R33 rule 11)
                     o
-                    for o in occurrences
+                    for o in occurrences or variants
                     if "signature" in o.info.kinds and _signatory(o.info.passage.text, o.start)
                 ]
                 if signatories:  # a signatory is never a party, whatever else would back the name (R18 e)
                     occurrence = _first(signatories)
                     propose(role, occurrence.text, occurrence.lines, "signs for a party")
                     continue
-            issuer_of_party = role == "issuer" and _collapse(name) in contract_names and context.contract
-            backed = [
-                (o, b)
-                for o in occurrences
-                for b in context.backers(role, o, letterhead=not issuer_of_party)[:1]
-            ]
+            issuer_of_party = role == "issuer" and _fold_key(name) in contract_names and context.contract
+            backed = []
+            for group in (occurrences, variants):  # the reply's own spelling first
+                backed = [
+                    (o, b)
+                    for o in group
+                    for b in context.backers(role, o, letterhead=not issuer_of_party)[:1]
+                ]
+                if backed:
+                    break
             if backed:
                 chosen = next(((o, b) for o, b in backed if o.accepted), backed[0])
                 occurrence, backer = chosen
                 status = _lowest(occurrence.lines)
-                if status == "accepted":
+                if status != "accepted":
+                    propose(role, occurrence.text, occurrence.lines, f"line {status}")
+                elif not any(
+                    n.text == occurrence.text for n in names[role]
+                ):  # once per spelling (R33 rule 11)
                     names[role].append(
                         Name(
                             backed_by=backer,
@@ -889,11 +1212,9 @@ def name_document(
                             **_ground(occurrence.text, occurrence.lines).model_dump(),
                         )
                     )
-                else:
-                    propose(role, occurrence.text, occurrence.lines, f"line {status}")
                 continue
-            signing = [o for o in occurrences if _signatory(o.info.passage.text, o.start)]
-            heads = [o for o in occurrences if issuer_of_party and context.letterhead(o)]
+            signing = [o for o in spelled if _signatory(o.info.passage.text, o.start)]
+            heads = [o for o in spelled if issuer_of_party and context.letterhead(o)]
             if heads:  # a party of the contract is not its issuer by its letterhead (R18 f)
                 occurrence = _first(heads)
                 reason = "a party of this contract"
@@ -901,7 +1222,7 @@ def name_document(
                 occurrence = _first(signing)
                 reason = "signs for a party"
             else:
-                occurrence = _first(occurrences)
+                occurrence = _first(occurrences or variants)
                 reason = f"no rule backs {role}: {_detail(occurrence)}"
             propose(role, occurrence.text, occurrence.lines, reason)
 
