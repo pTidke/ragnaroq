@@ -70,7 +70,8 @@ class NameReader(Protocol):
     def version(self) -> str: ...
 
     def read(self, places: Sequence[Place], seconds: float) -> str:
-        """The model's raw reply to the places. Raises `ReaderTimeout` when over `seconds`."""
+        """The model's raw reply to the places. Raises `ReaderTimeout` when over `seconds`. A reader may also
+        have `prepare()`, its one-time load, which the stage calls before it starts a document's clock."""
         ...
 
 
@@ -301,8 +302,15 @@ def run_stage(
         )
         return build(None, [*earlier, _flag("names.budget", message)]), kept
 
+    prepare = getattr(reader, "prepare", None)
     start = time.monotonic()
     try:
+        if callable(prepare):
+            # the one-time model load is no part of a document's seconds or of the budget it spends: the
+            # reader is prepared, only for a document that asks it, before the clock starts (R33 f); a model
+            # that will not load fails the document as a failing read does
+            prepare()
+            start = time.monotonic()
         raw = reader.read(found, settings.seconds)
         if not isinstance(raw, str):
             raise TypeError(f"the reader's reply was {type(raw).__name__}, not str")

@@ -10,6 +10,7 @@ from test_describe import md_document
 
 from ragnaroq.config import Config, NamesSettings
 from ragnaroq.model import Document
+from ragnaroq.ocr import EngineUnavailable
 from ragnaroq.semantic import stage
 from ragnaroq.semantic.names import parse_reply
 from ragnaroq.semantic.overrides import RoleValues
@@ -654,3 +655,62 @@ def test_a_cached_reply_from_another_model_is_asked_again():
 def test_names_settings_reject_a_bool(kwargs):
     with pytest.raises(ValueError):
         NamesSettings(**kwargs)
+
+
+class Preparing(FakeNamer):
+    """A reader like `LocalNamer`: `prepare` loads the model once, which takes `load` seconds on the fake
+    `clock`, and `read` prepares first (a no-op once loaded), then takes `each` seconds."""
+
+    def __init__(self, answer, clock, load, each):
+        super().__init__(answer)
+        self.clock, self.load, self.each = clock, load, each
+        self.loads = 0
+
+    def prepare(self):
+        if not self.loads:
+            self.clock[0] += self.load
+            self.loads += 1
+
+    def read(self, places, seconds):
+        self.prepare()
+        self.clock[0] += self.each
+        return super().read(places, seconds)
+
+
+def test_the_one_time_model_load_is_no_part_of_a_documents_seconds(monkeypatch):  # R33 f
+    clock = [1000.0]
+    monkeypatch.setattr(stage.time, "monotonic", lambda: clock[0])
+    reader = Preparing(GOOD, clock, load=60.0, each=2.0)
+    budget = Budget(None)
+    _, first = run(doc(), reader, budget=budget)
+    _, second = run(doc(), reader, budget=budget, key="k2")
+    # the first read is slow only because it loads the model: the stage prepares the reader before its clock
+    # starts, so neither the recorded seconds nor the budget count the load
+    assert (first.seconds, second.seconds, budget.spent) == (2.0, 2.0, 4.0)
+    assert reader.loads == 1 and clock[0] == 1064.0
+
+
+def test_the_model_is_loaded_only_for_a_document_that_asks_it(monkeypatch):  # R33 f
+    clock = [0.0]
+    monkeypatch.setattr(stage.time, "monotonic", lambda: clock[0])
+    _, cached = run(doc(), FakeNamer(GOOD))
+    reader = Preparing(GOOD, clock, load=60.0, each=2.0)
+    run(doc(), reader, cached=cached)  # a cached reply
+    run(doc(), reader, budget=Budget(0), key="k2")  # a spent budget
+    empty = Document.model_validate({**doc().model_dump(), "pages": []})
+    run(empty, reader, key="k3")  # nothing to read
+    assert reader.loads == 0 and reader.calls == [] and clock[0] == 0.0
+
+
+def test_a_model_that_will_not_load_fails_the_document_like_a_failing_read():  # R33 f
+    reader = FakeNamer(GOOD)
+
+    def broken():
+        raise EngineUnavailable("The names model could not be loaded.")
+
+    reader.prepare = broken
+    budget = Budget(None)
+    names, cached = run(doc(), reader, budget=budget)
+    assert cached is None and reader.calls == []
+    assert [f.rule for f in names.flags] == ["names.failed"]
+    assert "EngineUnavailable: The names model could not be loaded." in names.flags[0].message
