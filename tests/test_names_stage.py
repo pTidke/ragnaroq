@@ -27,7 +27,9 @@ from ragnaroq.semantic.stage import (
     run_stage,
 )
 
-TEXT = "Contract\n\nThis Agreement is made between Acme Ltd and Beta Corp."
+# the execution line: a document makes parties only when its parties executed it (R33 rule 1 a)
+EXECUTED = "\n\nIN WITNESS WHEREOF the parties have signed this Agreement."
+TEXT = "Contract\n\nThis Agreement is made between Acme Ltd and Beta Corp." + EXECUTED
 GOOD = reply(parties=["Acme Ltd", "Beta Corp"])
 SETTINGS = NamesSettings()
 
@@ -91,7 +93,7 @@ def test_a_different_key_asks_again():
 def test_a_changed_model_input_asks_again():
     document = doc()
     _, cached = run(document, FakeNamer(GOOD))
-    other = doc("Contract\n\nThis Agreement is made between Gamma Ltd and Delta Corp.")
+    other = doc("Contract\n\nThis Agreement is made between Gamma Ltd and Delta Corp." + EXECUTED)
     reader = FakeNamer(reply(parties=["Gamma Ltd"]))
     names, fresh = run(other, reader, cached=cached)  # same key, other input
     assert len(reader.calls) == 1

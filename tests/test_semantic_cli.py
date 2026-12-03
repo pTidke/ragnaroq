@@ -18,7 +18,9 @@ from ragnaroq.pipeline import name_outputs
 from ragnaroq.semantic.model import DocumentMetadata
 from ragnaroq.semantic.stage import Cached, names_key, reader_identity
 
-CONTRACT = "Services Agreement\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n"
+# the execution line: a document makes parties only when its parties executed it (R33 rule 1 a)
+EXECUTED = "\nIN WITNESS WHEREOF the parties have signed this Agreement.\n"
+CONTRACT = "Services Agreement\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n" + EXECUTED
 
 
 def both(text):

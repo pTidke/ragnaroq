@@ -20,9 +20,11 @@ from ragnaroq.nameeval import (
 )
 from ragnaroq.ocr import EngineUnavailable
 
-CONTRACT = "Services Agreement\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n"
+# the execution line: a document makes parties only when its parties executed it (R33 rule 1 a)
+EXECUTED = "\nIN WITNESS WHEREOF the parties have signed this Agreement.\n"
+CONTRACT = "Services Agreement\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n" + EXECUTED
 NOTICE = "Notice 7\n\nIssued by the Central Board of Direct Taxes.\n"
-OTHER = "Supply Agreement\n\nThis Agreement is made between Delta Ltd and Gamma Corp.\n"
+OTHER = "Supply Agreement\n\nThis Agreement is made between Delta Ltd and Gamma Corp.\n" + EXECUTED
 UNBACKED = "Services Agreement\n\nAcme Ltd will supply the goods.\n"
 PLAIN = "Just some notes about cooking.\n"
 
@@ -320,7 +322,7 @@ def test_a_group_that_stands_for_one_entity_in_two_documents_is_right_in_both(tm
         tmp_path,
         {
             "a.md": CONTRACT,
-            "b.md": "Resale Agreement\n\nThis Agreement is made between Acme Ltd and Delta Ltd.\n",
+            "b.md": "Resale Agreement\n\nThis Agreement is made between Acme Ltd and Delta Ltd.\n" + EXECUTED,
         },
         {"a.md": ([], [ACME, BETA]), "b.md": ([], [ACME, DELTA])},
     )
@@ -694,7 +696,8 @@ def test_a_value_spelled_as_another_entitys_label_is_wrong(tmp_path):
     root, labels = make(
         tmp_path,
         {
-            "c.md": "Services Agreement\n\nThis Agreement is made between Acme Ltd and Delta Ltd.\n",
+            "c.md": "Services Agreement\n\nThis Agreement is made between Acme Ltd and Delta Ltd.\n"
+            + EXECUTED,
             "ragnaroq.toml": '[names]\n"Beta Corp" = ["Acme Ltd"]\n',
         },
         {"c.md": ([], [ACME, DELTA]), "x.md": ([], [BETA])},
@@ -704,7 +707,7 @@ def test_a_value_spelled_as_another_entitys_label_is_wrong(tmp_path):
     assert report.parties.right == 1 and report.parties.wrong == 1
 
 
-HOLDINGS = "Resale Agreement\n\nThis Agreement is made between Acme Holdings Ltd and Delta Ltd.\n"
+HOLDINGS = "Resale Agreement\n\nThis Agreement is made between Acme Holdings Ltd and Delta Ltd.\n" + EXECUTED
 
 
 def _acme_and_holdings(tmp_path, group):

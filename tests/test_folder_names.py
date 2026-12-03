@@ -19,8 +19,11 @@ from ragnaroq.semantic.model import DocumentMetadata
 from ragnaroq.semantic.places import places
 from ragnaroq.semantic.stage import Cached, ReaderTimeout
 
+# the execution line: a document makes parties only when its parties executed it (R33 rule 1 a)
+EXECUTED = "\nIN WITNESS WHEREOF the parties have signed this Agreement.\n"
 FILES = {
-    "contract.md": "Services Agreement\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n",
+    "contract.md": "Services Agreement\n\nThis Agreement is made between Acme Ltd and Beta Corp.\n"
+    + EXECUTED,
     "notice.md": "Notice 7\n\nIssued by the Central Board of Direct Taxes.\n\nMore text here.\n",
     "unbacked.md": "Services Agreement\n\nAcme Ltd will supply the goods.\n",
     "plain.md": "Just some notes about cooking.\n",
