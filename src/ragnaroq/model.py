@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .anchors import Anchor, PdfAnchor
 
-SCHEMA_VERSION = "0.4.3"
+SCHEMA_VERSION = "0.4.2"
 
 Status = Literal["accepted", "flagged", "blocked"]
 
@@ -173,10 +173,10 @@ class Engine(Model):
 
 
 class Document(Model):
-    schema_version: Literal["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.4.1", "0.4.2", "0.4.3"] = Field(
+    schema_version: Literal["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.4.1", "0.4.2"] = Field(
         default=SCHEMA_VERSION,
         description=(
-            'The contract version. A stored "0.1.0" to "0.4.2" document loads, and is restamped "0.4.3".'
+            'The contract version. A stored "0.1.0" to "0.4.1" document loads, and is restamped "0.4.2".'
         ),
     )
     source: Source
@@ -190,7 +190,7 @@ class Document(Model):
     @field_validator("schema_version")
     @classmethod
     def _restamp(cls, value: str) -> str:
-        # 0.2.0 to 0.4.0 only added fields with defaults (and Line fills its PDF anchor); 0.4.1 to 0.4.3 added none.
+        # 0.2.0 to 0.4.0 only added fields with defaults (and Line fills its PDF anchor); 0.4.1 and 0.4.2 added none.
         return SCHEMA_VERSION
 
     def lines(self):

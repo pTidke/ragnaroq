@@ -865,12 +865,12 @@ def test_relabel_accepts_a_last_line_without_a_newline():
 
 
 def test_no_two_chunks_share_an_id_and_a_definition_stops_before_the_next_one():
-    # Until CHUNKING_VERSION 2 this document had two chunks with one id (a known limit of 0.4.0 and 0.4.1): its
-    # definitions 2.1 to 2.5 stand in one paragraph, and the metadata's definition text runs from each "means"
-    # to the paragraph's end, because a sentence end before a clause number ("developed. 2.4") is not read as
-    # one. "Intellectual Property Rights" ran on through 2.4 and 2.5 and was cut in two, and its second piece
-    # was exactly "Newegg Marks", which ran on through 2.5 too. A definition chunk now stops before the
-    # sentence in which the paragraph's next definition begins.
+    # Until 0.4.2 this document had two chunks with one id (a known limit of 0.4.0 and 0.4.1): its definitions
+    # 2.1 to 2.5 stand in one paragraph, and the definition finder ran each one on to the paragraph's end, as
+    # it read no sentence end before a clause number ("developed. 2.4"). "Intellectual Property Rights" ran on
+    # through 2.4 and 2.5 and was cut in two, and its second piece was exactly "Newegg Marks", which ran on
+    # through 2.5 too. The finder now ends each definition with its own sentence, and a definition chunk stops
+    # before the sentence in which the paragraph's next definition begins (CHUNKING_VERSION 2).
     path = Path(__file__).parents[1] / "references" / "names" / "tuning" / "real" / "cuad-sponsorship-11.pdf"
     chunks = to_chunks(convert(path, config=Config(), engines=[]), Config())
     assert len({chunk["id"] for chunk in chunks}) == len(chunks)

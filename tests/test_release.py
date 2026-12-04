@@ -1,5 +1,5 @@
-"""Release 0.4.3: the version, and the documents that describe the release, checked against the code and
-the stored reports they quote. The changelog keeps the 0.4.2, 0.4.1 and 0.4.0 entries, and their tests stay below."""
+"""Release 0.4.2: the version, and the documents that describe the release, checked against the code and
+the stored reports they quote. The changelog keeps the 0.4.1 and 0.4.0 entries, and their tests stay below."""
 
 import json
 import math
@@ -10,20 +10,20 @@ from pathlib import Path
 
 import pytest
 import test_chunking_v2
-import test_chunking_v3
 
 import ragnaroq
+from ragnaroq import native
 from ragnaroq.cli import main
 from ragnaroq.config import NamesSettings
 from ragnaroq.export.chunks import LIST_KEYS, METADATA_KEYS, NAME_KEYS
 from ragnaroq.folder import MANIFEST_VERSION, READABLE_MANIFESTS
 from ragnaroq.model import SCHEMA_VERSION, Document
 from ragnaroq.nameeval import load_labels
+from ragnaroq.readers import READING_VERSIONS
 from ragnaroq.semantic import namer, names, overrides, places, rules
 from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
 
-VERSION = "0.4.3"
-CHUNK_IDS_RELEASE = "0.4.2"  # the release that gave every chunk of a document its own id, kept as history
+VERSION = "0.4.2"
 NAMES_RELEASE = "0.4.1"  # the release of the names stage, whose changelog entry is kept as history
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
@@ -33,6 +33,7 @@ DOCS = {path.name: path.read_text(encoding="utf8") for path in sorted((ROOT / "d
 RESULTS = ROOT / "references" / "results"
 GENERATED = (RESULTS / "2026-11-27-chunking-generated.md").read_text(encoding="utf8")
 PUBLIC = (RESULTS / "2026-11-27-chunking-public.md").read_text(encoding="utf8")
+PDF_TABLES = (RESULTS / "2026-12-03-pdf-tables.md").read_text(encoding="utf8")
 # The three names reports the 0.4.1 documents quote: the held-out sets, each scored once, and the tuning set
 # at the rules held-out set B was scored at.
 NAMES_REPORTS = {
@@ -55,32 +56,37 @@ def section(text: str, title: str) -> str:
     return found.group(1)
 
 
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_4_3_everywhere_it_is_pinned():
+def test_the_version_is_0_4_2_everywhere_it_is_pinned():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == VERSION
     assert ragnaroq.__version__ == VERSION
     # the formats: document.json, the chunks (stamped with SCHEMA_VERSION), the metadata and the manifest
     assert SCHEMA_VERSION == METADATA_VERSION == MANIFEST_VERSION == VERSION
-    # a 0.4.2, 0.4.1 or 0.4.0 index is upgraded, not read again
-    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, CHUNK_IDS_RELEASE, VERSION)
+    # a 0.4.1 or 0.4.0 index is upgraded, not read again from scratch
+    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
+    # the two keys that decide what the upgrade does again: every file is cut again, every PDF read again
+    assert rules.CHUNKING_VERSION == "2"
+    assert READING_VERSIONS["pdf"] == "2"
+
+
+def test_no_document_or_version_names_a_release_after_0_4_2():
+    texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
+    for name, text in texts.items():
+        assert "0.4.3" not in text, name
 
 
 def test_a_0_4_0_document_still_loads_and_is_restamped():
     field = Document.model_fields["schema_version"]
-    assert typing.get_args(field.annotation) == (
-        "0.1.0",
-        "0.2.0",
-        "0.3.0",
-        "0.4.0",
-        NAMES_RELEASE,
-        CHUNK_IDS_RELEASE,
-        VERSION,
-    )
+    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
     assert field.description == (
-        f'The contract version. A stored "0.1.0" to "{CHUNK_IDS_RELEASE}" document loads, and is restamped '
+        f'The contract version. A stored "0.1.0" to "{NAMES_RELEASE}" document loads, and is restamped '
         f'"{VERSION}".'
     )
     stored = json.loads(
@@ -125,129 +131,247 @@ def test_the_schema_files_are_in_step_with_the_models(capsys, flags, name):
     assert json.loads(stored)["properties"]["schema_version"]["default"] == VERSION
 
 
-# --- the changelog and the README: the 0.4.3 entry ----------------------------------------------------------
+# --- the changelog and the README: the 0.4.2 entry ----------------------------------------------------------
 
-# What 0.4.2 cut and described from the documents of the reference sets that are not held out, and what 0.4.3
-# moved (tests/test_chunking_v3.py); what moved since 0.4.1 (tests/test_chunking_v2.py), as ids removed and added.
-CHUNKS_0_4_2 = json.loads((ROOT / "tests" / "golden" / "chunks-0.4.2.json").read_text(encoding="utf8"))
-SINCE_0_4_2 = tuple(map(sum, zip(*test_chunking_v3.MOVED.values(), strict=True)))
-SINCE_0_4_1 = tuple(map(sum, zip(*test_chunking_v2.MOVED.values(), strict=True)))
+# What 0.4.1 read, described and cut from the documents of the reference sets that are not held out, and what
+# 0.4.2 moved (tests/test_chunking_v2.py): the definition chunk ids removed and added, the definitions that are
+# shorter, and the PDFs read otherwise.
+CHUNKS_0_4_1 = json.loads((ROOT / "tests" / "golden" / "chunks-0.4.1.json").read_text(encoding="utf8"))
+MOVED, SHORTER, READ_AGAIN = test_chunking_v2.MOVED, test_chunking_v2.SHORTER, test_chunking_v2.READ_AGAIN
+SINCE_0_4_1 = tuple(map(sum, zip(*MOVED.values(), strict=True)))
+# The chunks of the one PDF read otherwise, removed and added (measured on the upgrade; its chunks are digested
+# in the golden, not counted).
+READ_OTHERWISE = (22, 14)
+_NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 12: "twelve"}
 
 
-def flat(text: str) -> str:
-    return " ".join(text.split())
-
-
-def test_the_changelog_of_0_4_3_says_what_was_fixed_and_what_moved():
+def test_the_changelog_of_0_4_2_says_what_was_fixed():
     fixed = flat(section(entry(VERSION), "Fixed"))
     for phrase in (
-        "A definition's text stops at the end of its sentence** (a known limit of 0.4.2)",
+        # unique chunk ids
+        "No two chunks of a document share an id** (a known limit of 0.4.0 and 0.4.1)",
+        "A definition chunk now stops before the sentence in which the paragraph's next definition begins",
+        "Definitions that begin in one sentence are one chunk, or one set of pieces",
+        '"Intellectual Property Rights" is now one chunk, 2.3 alone, not two pieces from 2.3 to 2.5',
+        # a definition's own sentence
+        "A definition's text stops at the end of its own sentence.",
         "a clause number (`developed. 2.4`, `homes. 1.2.`)",
         "unless the stop follows an abbreviation or an initial",
         "A semicolon still does not end a definition",
         "the `line_ids` of its entry in the folder's `glossary`",
-        '"Commercial Rights" (2.1) of `cuad-sponsorship-11.pdf` no longer holds 2.2** (a known limit of 0.4.2)',
+        '"Commercial Rights" (2.1) no longer holds 2.2',
         "is still not read as a definition, by choice",
         "Finding definitions is linear in a paragraph's length",
+        # one [confirm] entry for each file
+        "A file with two proposals is confirmed with one entry** (a known limit of 0.4.1)",
+        "The folder's `.ragnaroq/metadata.json` gains `confirm`",
+        "A path that `[confirm]` or `[reject]` holds twice now stops the run with a message that names both "
+        "lines and says to merge them",
+        "and so is `NAMES_VERSION`",
+        # PDF tables
+        "A page of prose in a PDF is no longer read as a table.",
+        "A ruled region is now a table only when it sets text in columns",
+        f"at least half of the text is in cells of {native.SENTENCE_WORDS} words or more",
+        "Kept tables are numbered without gaps",
+        "`cuad-supply-11.pdf` of the names tuning set had 95 of its 132 lines in seven one-column tables",
     ):
         assert phrase in fixed, phrase
+
+
+def test_the_changelog_of_0_4_2_says_what_changed():
     changed = flat(section(entry(VERSION), "Changed"))
     for phrase in (
-        f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`",
+        f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`.** It is part of every file's chunking key",
+        f'The PDF reading is version {READING_VERSIONS["pdf"]}** (`READING_VERSIONS["pdf"]`)',
+        "reads every PDF again, once, whether or not its ruled boxes change",
+        "that run cross-checks every text-layer PDF page again",
+        "No other format is read again",
         f"Format versions are `{VERSION}`",
-        f"a 0.1 to {CHUNK_IDS_RELEASE} `document.json` still loads and is restamped `{VERSION}`",
+        "the folder's `metadata.json` gains `confirm`",
+        f"A 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{VERSION}`",
+        f"A {NAMES_RELEASE} or 0.4.0 index is upgraded in place",
+        '"Upgrading from 0.4.1"',
         "every file is in `changed`",
         "the old one is in `chunks_removed` and the new one in `chunks_added`",
-        "Every other chunk keeps its id, `text`, `embedding_text` and `terms` and is in `chunks_changed`",
-        '"Upgrading from 0.4.2"',
+        "Every other chunk keeps its id and is in `chunks_changed`",
+        "unless its file is a PDF that the new reading reads otherwise",
+        "On the upgrade, the names model is asked again for every PDF,** when the names stage is on",
+        "A file's names key holds its reading key",
+        "no longer keeps one chunk for each id",
+        f"every document's `metadata.json` is stamped `{VERSION}`",
         "`chunking/marks.py`",
     ):
         assert phrase in changed, phrase
-    assert rules.CHUNKING_VERSION == "3"
 
 
-def test_the_changelog_measured_of_0_4_3_copies_the_golden_and_the_generated_report():
+def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_upgrade():
     measured = flat(section(entry(VERSION), "Measured"))
-    documents = CHUNKS_0_4_2["documents"]
-    moved, rewritten = test_chunking_v3.MOVED, test_chunking_v3.REWRITTEN
-    assert f"{len(documents)} documents" in measured
-    assert f"{len(documents) - len(moved)} give the same metadata and the same chunks" in measured
-    assert (
-        f"{_WORDS[len(moved)].capitalize()} of the names tuning set change in their definitions alone"
-        in measured
-    )
-    assert "`tests/golden/chunks-0.4.2.json`" in measured and "`tests/test_chunking_v3.py`" in measured
+    documents = CHUNKS_0_4_1["documents"]
+    moved = set(MOVED) | READ_AGAIN
+    assert set(SHORTER) == set(MOVED) and len(READ_AGAIN) == 1
+    assert all(label.startswith(f"{test_chunking_v2.TUNING}/") for label in moved)
+    assert f"the names tuning set, {len(documents)} documents) was read, described and cut" in measured
+    assert f"{len(documents) - len(moved)} documents give the same metadata and the same chunks" in measured
+    assert f"{_NUMBERS[len(moved)].capitalize()} of the names tuning set change" in measured
+    assert "`tests/golden/chunks-0.4.1.json`" in measured and "`tests/test_chunking_v2.py`" in measured
 
-    def counts(name: str) -> tuple[int, int, int]:
-        label = f"{test_chunking_v3.TUNING}/{name}"
-        return rewritten[label], len(documents[label]["metadata"]["definitions"]), moved[label][1]
+    def counts(name: str) -> tuple[int, int, int, int]:
+        label = f"{test_chunking_v2.TUNING}/{name}"
+        return SHORTER[label], len(documents[label]["metadata"]["definitions"]), *MOVED[label]
 
-    shorter, of, new = counts("cuad-sponsorship-11.pdf")
+    shorter, of, removed, added = counts("cuad-sponsorship-11.pdf")
+    old = [i for i, _ in documents[test_chunking_v2.SHARED]["definitions"]]
+    assert len(old) - len(set(old)) == 1  # the one id that two 0.4.1 chunks shared, and that is gone
     assert (
-        f"In `cuad-sponsorship-11.pdf` {shorter} of {of} definitions are shorter, and {new} definition chunks"
-        in measured
+        f"In `cuad-sponsorship-11.pdf` {shorter} of {of} definitions are shorter. 0.4.1 made 59 chunks under 58 "
+        f"ids, and 0.4.2 makes 57 under 57: {_NUMBERS[removed + 1]} definition chunks under {_NUMBERS[removed]} ids "
+        f"go and {_NUMBERS[added]} come" in measured
     )
-    shorter, of, new = counts("cuad-reseller-11.pdf")
-    assert f"In `cuad-reseller-11.pdf` {shorter} of {of} definitions lose the number" in measured
-    assert f"and so do their {new} chunks, which get new ids" in measured
-    shorter, of, new = counts("cuad-ip-11.pdf")
-    assert f"{shorter} definition of {of} and {new} chunk" in measured
-    # the upgraded folder holds all three documents that moved, so it lists what moved in them and no more
-    upgrade = measured[measured.index("**The upgrade.**") : measured.index("**Retrieval.**")]
+    assert 58 - removed + added == 57 and 59 - (removed + 1) + added == 57
+    shorter, of, removed, added = counts("cuad-reseller-11.pdf")
+    assert removed == added == shorter
+    assert (
+        f"In `cuad-reseller-11.pdf` {shorter} of {of} definitions lose the number of the next clause (`1.2.`), "
+        f"and so do their {added} chunks, which get new ids" in measured
+    )
+    shorter, of, removed, added = counts("cuad-ip-11.pdf")
+    assert f"{shorter} definition of {of} and {added} chunk" in measured
+    (supply,) = READ_AGAIN
+    assert not documents[supply]["definitions"]
+    assert (
+        f"`{supply.rsplit('/', 1)[1]}` is read otherwise: its seven tables are text. Every line keeps its id and "
+        f"text, and its {READ_OTHERWISE[0]} chunks (7 table chunks, 7 table summaries and 8 text chunks) are now "
+        f"{READ_OTHERWISE[1]} text chunks, all with new ids" in measured
+    )
+    # the upgraded folder holds all four documents that moved, so it lists what moved in them and no more
+    upgrade = measured[measured.index("**The upgrade.**") : measured.index("**PDF tables.**")]
     assert all(f"`{label.rsplit('/', 1)[1]}`" in upgrade for label in moved)
-    removed, added = SINCE_0_4_2
+    removed, added = SINCE_0_4_1
     assert (
-        f"{added} chunks in `chunks_added` and {removed} in `chunks_removed`, all definition chunks"
-        in upgrade
+        f"6 files in `changed`, {added + READ_OTHERWISE[1]} chunks in `chunks_added` and "
+        f"{removed + READ_OTHERWISE[0]} in `chunks_removed`" in upgrade
     )
-    assert f"In `metadata.json`, {sum(rewritten.values())} definitions have a shorter `text`" in upgrade
-    assert "No file is read again: each `document.json` differs only in its `schema_version`" in upgrade
+    assert f"In `metadata.json`, {sum(SHORTER.values())} definitions have a shorter `text`" in upgrade
+    assert f"and so do the `line_ids` of their {sum(SHORTER.values())} `glossary` entries" in upgrade
+    assert "reads the four PDFs again and neither other file" in upgrade
+    assert "Three of the PDFs read again give the same `document.json` but for its stamps" in upgrade
+    # the measurement of the names on 0.4.2 is pending; its bullet is held by a placeholder until it is made
+    assert "- **Names.**" in section(entry(VERSION), "Measured")
+
+
+def _pdf_tables_row(label: str) -> tuple[str, str]:
+    """A row of the CUAD table of the PDF tables report: before and after."""
+    row = next(line for line in PDF_TABLES.splitlines() if line.startswith(f"| {label} |"))
+    before, after = (cell.strip() for cell in row.strip("|").split("|")[1:])
+    return before, after
+
+
+def test_the_changelog_measured_of_0_4_2_copies_the_pdf_tables_report_and_the_generated_report():
+    measured = flat(section(entry(VERSION), "Measured"))
+    tables = measured[measured.index("**PDF tables.**") : measured.index("**Retrieval.**")]
+    contracts = int(re.search(r"^## CUAD contracts \((\d+)\)$", PDF_TABLES, re.M).group(1))
+    assert (
+        f"{contracts} CUAD contracts" in tables and "`references/results/2026-12-03-pdf-tables.md`" in tables
+    )
+    lines_before, lines_after = _pdf_tables_row("Non-empty lines")
+    assert lines_before == lines_after
+    before, after = _pdf_tables_row("Table lines")
+    share = before.replace(" (", f" of {lines_before} (")
+    assert f"table lines fell from {share} to {after}" in tables
+    over = [
+        cells.split(" / ")[1]
+        for cells in _pdf_tables_row("Contracts with table lines over 90% / 50% / 20% / any")
+    ]
+    assert f"contracts with more than half their lines in tables from {over[0]} to {over[1]}" in tables
+    before, after = _pdf_tables_row("Tables")
+    assert f"tables from {before} to {after}" in tables
+    before, after = _pdf_tables_row("Contracts that need review")
+    assert f"contracts that need review from {before} to {after}" in tables
+    ok, back = re.search(
+        r"(\d+) contracts went from review to ok and (\d+) from ok to review", PDF_TABLES
+    ).groups()
+    assert back == "0" and f"{ok} went from review to ok and none the other way" in tables
+    real = PDF_TABLES.split("\n## Documents with real tables\n")[1].split("\n## ")[0]
+    irs = r"\| `(?:f1040|fw4|p\d+)`"  # the five irs.gov PDFs; the other rows are CUAD contracts
+    kept = [line for line in real.splitlines() if line.startswith("| `") and not re.match(irs, line)]
+    assert f"Every table with text side by side in {_NUMBERS[len(kept)]} contracts" in tables
+    names_before = _pdf_tables_row("Names only on table lines")[0]
+    count, held = re.match(r"(\d+) \((\d+) contracts\)", names_before).groups()
+    assert f"{count} in {held} contracts stood only on table lines" in tables
+    assert _pdf_tables_row("Names only on table lines")[1] == "0 (0 contracts)" and "none do now" in tables
     top1, top3, top10, mrr, _, chunks = numbers_of(GENERATED)["0.4"]
     for phrase in (
         f"{top1} in the top 1, {top3} in the top 3, {top10} in the top 10, MRR {mrr}, {chunks} chunks",
-        f"the same `chunking.md` and `chunking.json` as {CHUNK_IDS_RELEASE}, byte for byte",
+        f"the same `chunking.md` and `chunking.json` as {NAMES_RELEASE}, byte for byte",
         "The held-out public set was not scored again",
     ):
         assert phrase in measured, phrase
 
 
-def test_the_changelog_known_limits_of_0_4_3_are_all_there():
+def test_the_changelog_known_limits_of_0_4_2_are_all_there():
     limits = flat(section(entry(VERSION), "Known limits"))
     for phrase in (
         "A definition still runs on where the finder reads no sentence end",
         "A full stop after an abbreviation before a capital still ends a definition",
         "A plain `Term means …` after a clause number inside a paragraph is not found",
-        f"From {CHUNK_IDS_RELEASE}: definitions that begin in one sentence share every piece",
-        f"every other limit of the {NAMES_RELEASE} entry below still holds",
+        "Definitions that begin in one sentence share every piece",
+        "A file's `confirm` entry holds every proposal of the file, and nothing else",
+        "What counts as a PDF table.",
+        "The upgrade reads every PDF again,** even one whose ruled boxes are read as before",
+        "it asks the model again for each PDF",
+        "An interrupted upgrade reads the PDFs again.",
+        f"every other limit of the {NAMES_RELEASE} entry below still holds, but two that this release fixes: two "
+        "chunks can no longer share an id, and a file's names are pasted under `[confirm]` as one entry",
     ):
         assert phrase in limits, phrase
-    # the two limits of 0.4.2 that this release closes are not carried over
-    assert "still runs on. The finder is unchanged" not in limits
-    assert "holds 2.2" not in limits
+    # the two limits of 0.4.1 that this release closes stay in its entry, kept as history
+    kept = flat(section(entry(NAMES_RELEASE), "Known limits"))
+    assert "Two chunks can share an id," in kept
+    assert "Each proposal's line for `[confirm]` is a whole entry for its file." in kept
 
 
-def test_the_readme_says_how_to_upgrade_from_0_4_2():
-    assert README.index("### Upgrading from 0.4.2") < README.index("### Upgrading from 0.4.1")
-    block = flat(README.split("### Upgrading from 0.4.2")[1].split("\n### ")[0])
+def test_the_readme_says_how_to_upgrade_from_0_4_1():
+    assert "### Upgrading from 0.4.2" not in README
+    assert (
+        README.index("### Upgrading from 0.4.1")
+        < README.index("### Upgrading from 0.4.0")
+        < README.index("### Upgrading from 0.3")
+    )
+    block = flat(README.split("### Upgrading from 0.4.1")[1].split("\n### ")[0])
     for phrase in (
         f"the manifest becomes `{VERSION}`",
-        "No file is read again, no OCR runs and the names model is not asked again",
+        "Every PDF is read again, once, because what counts as a PDF table changed",
+        f"the PDF reading is version {READING_VERSIONS['pdf']}",
+        "No other file is read again",
         f"The chunking rules are version {rules.CHUNKING_VERSION}",
         "every file is in `changed`",
-        "the `line_ids` of its entry in the folder's `glossary`, hold its own sentence",
+        "the names model is asked again for each PDF, once",
+        "Every other file keeps the answer in its `names.json`",
         f"Every chunk is stamped `{VERSION}` and listed once",
         "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
-        "Every other chunk keeps its id, `text`, `embedding_text` and `terms` and is in `chunks_changed`",
-        f"Of the {len(CHUNKS_0_4_2['documents'])} documents of the reference sets that are not held out, "
-        f"{_WORDS[len(test_chunking_v3.MOVED)]} have such definitions, with {SINCE_0_4_2[0]} ids removed and "
-        f"{SINCE_0_4_2[1]} added",
-        f"the manifest stays `{CHUNK_IDS_RELEASE}` until a run ends",
-        "only the new definition chunks need embedding",
+        "Every other chunk keeps its id and is in `chunks_changed`",
+        f"Of the {len(CHUNKS_0_4_1['documents'])} documents of the reference sets that are not held out, "
+        f"{_NUMBERS[len(MOVED)]} have such definitions, with {SINCE_0_4_1[0]} ids removed and {SINCE_0_4_1[1]} "
+        f"added, and {_NUMBERS[len(READ_AGAIN)]} PDF is read otherwise, with its {READ_OTHERWISE[0]} ids removed "
+        f"and {READ_OTHERWISE[1]} added",
+        f"the manifest stays `{NAMES_RELEASE}` until a run ends",
+        "the next run reads the PDFs again and lists every chunk again",
+        f"Every document's `metadata.json`, and the folder's, is made again and stamped `{VERSION}`",
+        "The folder's file gains `confirm` ([What the stage writes](#what-the-stage-writes))",
+        "unless its file is a PDF that the new reading reads otherwise",
         "picks none here",
+        "that section gives the lines to use on this upgrade instead",
+        "A path that `[confirm]` or `[reject]` holds twice still stops the run, now with a message that names "
+        "both lines",
     ):
         assert phrase in block, phrase
-    assert "(../README.md#upgrading-from-042)" in DOCS["vector-databases.md"]
-    assert "the first run of 0.4.3 on a 0.4.2, 0.4.1 or 0.4.0 folder only" in DOCS["vector-databases.md"]
+    guide = DOCS["vector-databases.md"]
+    assert "(../README.md#upgrading-from-041)" in guide
+    assert f"# the first run of {VERSION} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
+    assert (
+        'if by_id[i]["metadata"]["file_type"] != "pdf" or by_id[i]["embedding_text"] == embedded.get(i)'
+        in guide
+    )
 
 
 def test_the_docs_say_where_a_definition_ends():
@@ -257,83 +381,15 @@ def test_the_docs_say_where_a_definition_ends():
         assert "`developed. 2.4`" in flat_text
 
 
-# --- the changelog and the README: the 0.4.2 entry, kept as history ---------------------------------------
-
-# What 0.4.1 cut from the documents of the reference sets that are not held out (tests/test_chunking_v2.py).
-CHUNKS_0_4_1 = json.loads((ROOT / "tests" / "golden" / "chunks-0.4.1.json").read_text(encoding="utf8"))
-
-
-def test_the_changelog_of_0_4_2_says_what_was_fixed_and_what_moved():
-    fixed = " ".join(section(entry(CHUNK_IDS_RELEASE), "Fixed").split())
-    for phrase in (
-        "No two chunks of a document share an id",
-        "A definition chunk now stops before the sentence in which the paragraph's next definition begins",
-        "Definitions that begin in one sentence are one chunk, or one set of pieces",
-        "`cuad-sponsorship-11.pdf`",
-    ):
-        assert phrase in fixed, phrase
-    changed = " ".join(section(entry(CHUNK_IDS_RELEASE), "Changed").split())
-    for phrase in (
-        "`CHUNKING_VERSION` is `2`",
-        f"Format versions are `{CHUNK_IDS_RELEASE}`",
-        f"a 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{CHUNK_IDS_RELEASE}`",
-        "every file is in `changed`",
-        "the old one is in `chunks_removed` and the new one in `chunks_added`",
-        "Every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
-        '"Upgrading from 0.4.1"',
-        "no longer keeps one chunk for each id",
-    ):
-        assert phrase in changed, phrase
-
-
-def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_generated_report():
-    measured = " ".join(section(entry(CHUNK_IDS_RELEASE), "Measured").split())
-    documents = len(CHUNKS_0_4_1["documents"])
-    assert f"{documents} documents" in measured
-    assert f"{documents - 1} give the same chunks byte for byte" in measured
-    assert "`tests/golden/chunks-0.4.1.json`" in measured and "`tests/test_chunking_v2.py`" in measured
-    top1, top3, top10, mrr, _, chunks = numbers_of(GENERATED)["0.4"]
-    for phrase in (
-        f"{top1} in the top 1, {top3} in the top 3, {top10} in the top 10, MRR {mrr}, {chunks} chunks",
-        "The held-out public set was not scored again",
-    ):
-        assert phrase in measured, phrase
-
-
-def test_the_changelog_known_limits_of_0_4_2_are_all_there():
-    limits = " ".join(section(entry(CHUNK_IDS_RELEASE), "Known limits").split())
-    for phrase in (
-        "A definition's text in `metadata.json` still runs on",
-        "A definition chunk stops only at the next definition the finder finds",
-        "Definitions that begin in one sentence share every piece",
-        f"every other limit of the {NAMES_RELEASE} entry below still holds",
-    ):
-        assert phrase in limits, phrase
-
-
-def test_the_readme_says_how_to_upgrade_from_0_4_1():
-    assert (
-        README.index("### Upgrading from 0.4.2")
-        < README.index("### Upgrading from 0.4.1")
-        < README.index("### Upgrading from 0.4.0")
-        < README.index("### Upgrading from 0.3")
+def test_the_docs_say_what_counts_as_a_pdf_table():
+    decides = flat(README.split("\n## How it decides\n")[1].split("\n## ")[0])
+    assert "A ruled region of a PDF page is a table only when it sets text in columns" in decides
+    assert f"at least half of the text is in cells of {native.SENTENCE_WORDS} words or more" in decides
+    before, after = (cell.split(" (")[1].rstrip(")") for cell in _pdf_tables_row("Table lines"))
+    assert f"table lines fell from {before} of all lines to {after}" in decides
+    assert "A ruled box on a PDF page is a table only when it sets text in columns (0.4.2)" in flat(
+        DOCS["chunking.md"]
     )
-    block = " ".join(README.split("### Upgrading from 0.4.1")[1].split("\n### ")[0].split())
-    for phrase in (
-        f"the manifest becomes `{VERSION}`",
-        "No file is read again, no OCR runs and the names model is not asked again",
-        "every file is in `changed`",
-        f"Every chunk is stamped `{VERSION}` and listed once",
-        "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
-        "Every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
-        f"Of the {len(CHUNKS_0_4_1['documents'])} documents",
-        f"three have such definitions, with {SINCE_0_4_1[0]} ids removed and {SINCE_0_4_1[1]} added",
-        f"the manifest stays `{NAMES_RELEASE}` until a run ends",
-        "only the new definition chunks need embedding",
-        "picks none here",
-    ):
-        assert phrase in block, phrase
-    assert "(../README.md#upgrading-from-041)" in DOCS["vector-databases.md"]
 
 
 def test_no_document_says_two_chunks_can_share_an_id_any_more():
@@ -341,28 +397,20 @@ def test_no_document_says_two_chunks_can_share_an_id_any_more():
     guide = DOCS["vector-databases.md"]
     assert '{chunk["id"]: chunk for chunk in chunks}.values()' not in guide
     assert "No two chunks of a file share an id" in guide
-    assert 'relabelled = changes["chunks_changed"]' in guide  # the payload-only line of the upgrade
     assert "Two chunks can share an id" in entry(NAMES_RELEASE)  # the 0.4.1 entry is kept as history
 
 
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_4_3_and_keeps_0_4_2_0_4_1_and_0_4_0():
+def test_the_changelog_opens_with_0_4_2_and_keeps_0_4_1_and_0_4_0():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:4] == [
-        f"{VERSION} — 3 December 2026",
-        f"{CHUNK_IDS_RELEASE} — 3 December 2026",
+    assert headings[:3] == [
+        f"{VERSION} — 4 December 2026",
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    for version in (VERSION, CHUNK_IDS_RELEASE):
-        assert re.findall(r"^### (.*)$", entry(version), re.M) == [
-            "Fixed",
-            "Changed",
-            "Measured",
-            "Known limits",
-        ]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Fixed", "Changed", "Measured", "Known limits"]
     assert re.findall(r"^### (.*)$", entry(NAMES_RELEASE), re.M) == [
         "Added",
         "Changed",
@@ -900,24 +948,26 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
     flat = " ".join(block.split())
     for phrase in (
         f"the manifest becomes `{VERSION}`",
-        "No file is read again and no OCR runs",
-        "Every file is cut again from its stored `document.json`",
+        f"Every PDF is read again, once, and no other file, as in the upgrade from {NAMES_RELEASE}",
+        "Every other file is cut again from its stored `document.json`, so every file is in `changed`",
         f"stamped `{VERSION}`, so the first run lists every chunk of the folder once",
-        "every other chunk keeps its id, `text` and `embedding_text` and is in `chunks_changed`",
-        "the manifest stays `0.4.0` until a run ends",
+        "every other chunk keeps its id and is in `chunks_changed`",
+        "the next run reads the PDFs again and lists every chunk again: the manifest stays `0.4.0` until a "
+        "run ends",
         "Every document's `metadata.json`, its entry in the folder's `documents` and the folder's "
-        f"`metadata.json` are stamped `{VERSION}`",
-        "only the new definition chunks need embedding",
+        f"`metadata.json` are stamped `{VERSION}`, and change as on the upgrade from {NAMES_RELEASE}",
+        "only the new chunks need embedding",
         '`[""]`',
         "`--semantic`",
         _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),
     ):
         assert phrase in flat, phrase
     assert "keeps the stamp `0.4.0`" not in flat and "The chunks are not cut again" not in flat
+    assert "No file is read again" not in flat  # every PDF is, since the PDF reading is version 2
     assert "(../README.md#upgrading-from-040)" in DOCS["vector-databases.md"]
 
 
-def test_the_readme_upgrade_from_0_3_lands_on_0_4_3():
+def test_the_readme_upgrade_from_0_3_lands_on_0_4_2():
     block = " ".join(README.split("### Upgrading from 0.3")[1].split("\n### ")[0].split())
     golden = sorted((ROOT / "tests" / "golden" / "baseline-0.3").glob("*.jsonl"))[0]
     keys_0_3 = json.loads(golden.read_text(encoding="utf8").splitlines()[0])["metadata"]
@@ -932,11 +982,11 @@ def test_the_readme_upgrade_from_0_3_lands_on_0_4_3():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_is_about_0_4_3():
+def test_the_readme_is_about_0_4_2():
     assert f"Version {VERSION}:" in README
-    assert f"versioned `{VERSION}`" in README
+    assert f"versioned `{VERSION}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in README
     assert "versioned `0.4.0`" not in README and f"versioned `{NAMES_RELEASE}`" not in README
-    assert f"versioned `{CHUNK_IDS_RELEASE}`" not in README
+    assert f"lists every limit of {VERSION}, with its cost" in README
     assert "## Names: issuer and parties" in README and "### Measuring the names" in README
     assert "(#names-issuer-and-parties)" in README
 

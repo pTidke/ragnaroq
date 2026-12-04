@@ -83,7 +83,7 @@ def test_index_writes_the_folder_layout(demo):
         assert (folder_ / "images").is_dir()
     assert entry.file_id == file_id(entry.path)
     stored = Manifest.model_validate_json((state / "manifest.json").read_text())
-    assert stored == report.manifest and stored.schema_version == "0.4.3"
+    assert stored == report.manifest and stored.schema_version == "0.4.2"
     assert snapshot(demo) == before  # the originals are byte-identical, and nothing else is new
     assert sorted(p.name for p in demo.iterdir() if p.name != STATE) == sorted(before)
 
@@ -1418,7 +1418,7 @@ def test_a_run_writes_the_master_metadata_and_the_plan(tmp_path):
     for name in ("metadata.json", "chunking-plan.json", "chunking-plan.md", "manifest.json"):
         assert (state / name).is_file(), name
     folder_metadata = FolderMetadata.model_validate_json((state / "metadata.json").read_text(encoding="utf8"))
-    assert folder_metadata.schema_version == "0.4.3"
+    assert folder_metadata.schema_version == "0.4.2"
     found = entries(report)
     live = sorted(path for path, entry in found.items() if entry.status in ("ok", "review"))
     assert live == ["essay.md", "manual.md"]
@@ -1754,7 +1754,7 @@ def test_a_0_3_index_keeps_its_pdf_readings_while_the_pdf_reading_is_unchanged(t
     monkeypatch.setattr(folder, "convert", real_convert)
     assert calls.paths == ["memo.docx"]  # the docx is read again, once; the PDFs are not
     found = entries(report)
-    assert report.manifest.schema_version == "0.4.3"
+    assert report.manifest.schema_version == "0.4.2"
     settings = folder._settings(Config(), [], None)
     assert found["circular.pdf"].settings == folder._hash(settings, "pdf")
     assert found["memo.docx"].settings == folder._hash(settings, "docx")
@@ -1843,7 +1843,7 @@ def test_a_carried_0_3_pdf_gains_heading_levels_from_its_font_sizes(tmp_path, mo
     report = run(root)
     entry = entries(report)["circular.pdf"]
     after = json.loads((file_folder(root, entry) / "document.json").read_text(encoding="utf8"))
-    assert after["schema_version"] == "0.4.3"
+    assert after["schema_version"] == "0.4.2"
     heads = [
         (ln["font_size"], ln["level"]) for p in after["pages"] for ln in p["lines"] if ln["role"] == "heading"
     ]
@@ -2087,7 +2087,7 @@ def test_folder_metadata_makes_links_glossary_and_catalogue_from_lookups():
     ]
     assert [d.path for d in result.documents] == ["a/one.md", "b/two.md", "c/two.md"]
     assert [f.text for f in result.documents[0].files] == ["two.md"]
-    assert result.catalogue == catalogue and result.schema_version == "0.4.3"
+    assert result.catalogue == catalogue and result.schema_version == "0.4.2"
     dumped = json.loads(result.model_dump_json(by_alias=True))
     assert "from" in dumped["links"][0] and "from_" not in dumped["links"][0]
 

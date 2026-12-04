@@ -44,9 +44,7 @@ A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has 
 
 **Upgrading from 0.3.** The first run on a 0.3 folder changes nearly every chunk (format, keys and cuts), so `changes.json` lists almost all of them and the store needs the whole folder embedded again; the README's [Upgrading from 0.3](../README.md#upgrading-from-03) says what else changes.
 
-**Upgrading from 0.4.2.** The first run on a 0.4.2 folder reads no file again but cuts every file again, as the chunking rules are version 3, so every file is in `changed` and `changes.json` lists every chunk once. The chunk of a definition that ran on past its own sentence has a new id, in `chunks_removed` and `chunks_added`. Every other chunk is in `chunks_changed`, stamped `0.4.3`, with its id, `text`, `embedding_text` and `terms` unchanged: update its payload and embed nothing again ([Payload-only updates](#payload-only-updates) has the line for this upgrade). The README's [Upgrading from 0.4.2](../README.md#upgrading-from-042) says what else changes.
-
-**Upgrading from 0.4.1.** The same, as the chunking rules are version 3: every file is in `changed` and `changes.json` lists every chunk once. A definition chunk whose cut changed has a new id, in `chunks_removed` and `chunks_added`. Every other chunk is in `chunks_changed`, stamped `0.4.3`, with its id, `text` and `embedding_text` unchanged: update its payload and embed nothing again. The README's [Upgrading from 0.4.1](../README.md#upgrading-from-041) says what else changes. A 0.4.1 `chunks.jsonl` could hold two chunks with one id; after the upgrade no id is repeated.
+**Upgrading from 0.4.1.** The first run on a 0.4.1 folder reads every PDF again, as the PDF reading is version 2, and cuts every other file again, as the chunking rules are version 2, so every file is in `changed` and `changes.json` lists every chunk once. A definition chunk whose cut changed, and every chunk of a PDF whose ruled boxes are now read as text, has a new id, in `chunks_removed` and `chunks_added`. Every other chunk is in `chunks_changed`, stamped `0.4.2`, with its id unchanged, and its `text` and `embedding_text` too unless its file is a PDF that the new reading reads otherwise: update its payload and embed nothing again ([Payload-only updates](#payload-only-updates) has the lines for this upgrade). The README's [Upgrading from 0.4.1](../README.md#upgrading-from-041) says what else changes. A 0.4.1 `chunks.jsonl` could hold two chunks with one id; after the upgrade no id is repeated.
 
 **Upgrading from 0.4.0.** The same, and every chunk also gains the keys `issuer` and `parties`; the README's [Upgrading from 0.4.0](../README.md#upgrading-from-040) says what else changes.
 
@@ -186,11 +184,18 @@ changed_files = set(changes["changed"])
 relabelled = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_id"] not in changed_files]
 ```
 
-On the upgrade to 0.4.3, from 0.4.2, 0.4.1 or 0.4.0, every file is cut again and so is in `changed`, and that line picks no chunk. On that upgrade every chunk in `chunks_changed` keeps its `text` and `embedding_text` (only definition chunks change their cut, and they get new ids), so take them all, then embed and upsert `chunks_added` and delete `chunks_removed`:
+On the upgrade to 0.4.2, from 0.4.1 or 0.4.0, every file is read or cut again and so is in `changed`, and that line picks no chunk. On that upgrade a chunk in `chunks_changed` keeps its `text` and `embedding_text` (definition chunks whose cut changed get new ids), unless its file is a PDF that the new reading reads otherwise: a PDF's ruled boxes that are now read as text can change the headings or the title in its chunks' `embedding_text`. So take every chunk that is not a PDF's, and a PDF's chunk whose `embedding_text` is the one you embedded (`embedded` here: what your store holds, by id), then embed and upsert the rest of `chunks_changed` with `chunks_added`, and delete `chunks_removed`:
 
 ```python
-relabelled = changes["chunks_changed"]  # the first run of 0.4.3 on a 0.4.2, 0.4.1 or 0.4.0 folder only
+# the first run of 0.4.2 on a 0.4.1 or 0.4.0 folder only
+relabelled = [
+    i
+    for i in changes["chunks_changed"]
+    if by_id[i]["metadata"]["file_type"] != "pdf" or by_id[i]["embedding_text"] == embedded.get(i)
+]
 ```
+
+On the reference sets every chunk that kept its id kept its `embedding_text`, PDFs' included; a store that does not keep what it embedded can take `changes["chunks_changed"]` whole and accept that risk for PDFs.
 
 Qdrant replaces each point's payload:
 

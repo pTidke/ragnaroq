@@ -1,41 +1,113 @@
 {
- "made_by": "ragnaroq 0.4.1 (commit 4b88f32), default Config, no OCR",
+ "made_by": "ragnaroq 0.4.1 (commit 5cc21b4), default Config, no OCR",
  "documents": {
   "demo/deck.pptx": {
    "others": "63611bb67de1732b",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "8f1dbe16c4c8f4e8",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "e91a5a4d34b646a5",
+    "tables": "8a6a417367ee10ba"
+   }
   },
   "demo/deductions.json": {
    "others": "63af4f8d262f51f8",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "aeb6fc4b59140645",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "81cdc1660d11f53f",
+    "tables": "94a26ed1b6e2a8d8"
+   }
   },
   "demo/guide.docx": {
    "others": "1c716d1cecf99961",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "1cf09c916b6c29c7",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "e89c54d151d43e17",
+    "tables": "bdbc21dc47eb1e9a"
+   }
   },
   "demo/notice.html": {
    "others": "5c932530110e4181",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "596e8b166a79b4a1",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "9e04e118fe26b9d8",
+    "tables": "adbf7f80681c6059"
+   }
   },
   "demo/notice.xml": {
    "others": "987e4c920c199463",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "bd1ff16bfbd22eec",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "b7576f3c4ced1bde",
+    "tables": "2d2cafef20543790"
+   }
   },
   "demo/rates-nocache.xlsx": {
    "others": "40990f9d0587f3fe",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "0a0f88afea5a0cb8",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "9bf62b8aca81445c",
+    "tables": "409b5580eaf190d9"
+   }
   },
   "demo/rates.csv": {
    "others": "a0df22817a2c4038",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "189783c85113693c",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "dbc27b08ec5bbebe",
+    "tables": "62ce7999c8658268"
+   }
   },
   "demo/rates.xlsx": {
    "others": "fb8fed0095c9f64b",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "6d2e5b53f933f6df",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "3dc119bf9793952f",
+    "tables": "d898d55124d5ed2d"
+   }
   },
   "demo/readme.md": {
    "others": "23e7cfdf51df3154",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "d0012a26f917de1f",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "9cc768db4301a4d1",
+    "tables": "5ae2606f61824706"
+   }
   },
   "generated/contract.docx": {
    "others": "838ec078d6461da3",
@@ -64,143 +136,454 @@
      "97db33b9-fed2-5ea4-a7d3-7b86fbd5034a",
      "613ea3be5e588971"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "069d824e25bdc115",
+    "definitions": [
+     [
+      "Client",
+      "685d3e9aa09b50bb",
+      80
+     ],
+     [
+      "Contractor",
+      "a670cadce600bfb7",
+      87
+     ],
+     [
+      "Premises",
+      "319b3393d550a6ea",
+      111
+     ],
+     [
+      "Services",
+      "ad9a0b915abaed3e",
+      114
+     ],
+     [
+      "Fee",
+      "6d8c8edbf2d0f638",
+      62
+     ],
+     [
+      "Term",
+      "488ec832c5f7c020",
+      71
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "0826cbabcb3b3906",
+    "tables": "14a82f9c1c5928fe"
+   }
   },
   "generated/deck.pptx": {
    "others": "59d74fb7fc768d42",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "bb3a1e1409b76ee7",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "ec867ec39112be91",
+    "tables": "c4239a9b9398aa1e"
+   }
   },
   "generated/essay.md": {
    "others": "7a8d8f7ceff9c3e5",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "f395f850cc092200",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "94d749414e9aab27",
+    "tables": "20dec76863813270"
+   }
   },
   "generated/faq.docx": {
    "others": "57a8be63b3303a63",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "3ca5920491fa08eb",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "ff4482a51bb52ba4",
+    "tables": "19f87fadea496f22"
+   }
   },
   "generated/manual.html": {
    "others": "b85930deb0d20ca7",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "9739c22460cc57e2",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "694c4cdc88b64240",
+    "tables": "54f487c1018d82db"
+   }
   },
   "generated/manual.md": {
    "others": "0b58c5512bd86e4c",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "0dcb11f5091d77fb",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "694c4cdc88b64240",
+    "tables": "54f487c1018d82db"
+   }
   },
   "generated/notice.pdf": {
    "others": "98450ac3af5c5993",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "fd0fbdc3b32c8902",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "cc8c3922d732504f",
+    "tables": "8452f0106e8f68a6"
+   }
   },
   "generated/rates.xlsx": {
    "others": "64b8b6f56e6b08a1",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "fc0612869bbce1d6",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "159a58574437ded6",
+    "tables": "6db5dfd93e8163c6"
+   }
   },
   "generated/records.json": {
    "others": "33168c79a7273707",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "9c717d4810a2ecfa",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "63aa8e55c17c36c0",
+    "tables": "4b8602124cf6d258"
+   }
   },
   "generated/table.json": {
    "others": "ccf214845ed63b47",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "f953341292be945b",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "36624a37d3c8fd4d",
+    "tables": "f7441b899e760fb7"
+   }
   },
   "gates/faq.md": {
    "others": "0754c8838113a48e",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "beb185320fe00ed7",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "65558290354c3513",
+    "tables": "6066129257fbd005"
+   }
   },
   "gates/notice.docx": {
    "others": "2427b8897bc3daa0",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "73d4d72f6a3786f7",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "d8003fa7d1920c08",
+    "tables": "c32cff0f1a56374d"
+   }
   },
   "gates/notice.md": {
    "others": "961855f90153eaff",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "8ea5ec67dbb83696",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "d8003fa7d1920c08",
+    "tables": "c32cff0f1a56374d"
+   }
   },
   "gates/notice.pdf": {
    "others": "a3f0033a872e7858",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "e5764ad801fdf70c",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "80a062305a366f0c",
+    "tables": "4d35d9196a517b76"
+   }
   },
   "names-tuning/generated/circular-clinics.md": {
    "others": "b4c7acdb3d7d0e8a",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "e70d23ea252fa47f",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "4723a8db4db920f3",
+    "tables": "d99ddfd2cf4cbdcd"
+   }
   },
   "names-tuning/generated/circular-schools.html": {
    "others": "7d72aad622bfced8",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "1fd04bf03291e428",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "2ebd2b288776f86d",
+    "tables": "d99ddfd2cf4cbdcd"
+   }
   },
   "names-tuning/generated/consultancy-rao.pdf": {
    "others": "49af8607741cc3a9",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "7a381981ff9604e3",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "61a00d4b9780130d",
+    "tables": "917c073b08cacd8a"
+   }
   },
   "names-tuning/generated/employment-pryce.docx": {
    "others": "1f3818e720ebc7f7",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "03c401b64e17515e",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "d4cb7ee09a475928",
+    "tables": "dd2420e065fac645"
+   }
   },
   "names-tuning/generated/guidance-filing.md": {
    "others": "68eb7d588255ade1",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "681a1d0f728436ec",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "46b92f2f87a3c482",
+    "tables": "73abab5b146d426c"
+   }
   },
   "names-tuning/generated/leaflet-recycling.pdf": {
    "others": "d970d7f2266568b6",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "fa00b8281c6c1e32",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "d895b27de5d80cab",
+    "tables": "223020f61b585f0d"
+   }
   },
   "names-tuning/generated/letter-credit.pdf": {
    "others": "f76af9db06df2b42",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "47be64f97c5a713b",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "a60541275207cd90",
+    "tables": "aca49889a6e4098a"
+   }
   },
   "names-tuning/generated/letter-supplier.docx": {
    "others": "013376f78e30e7cc",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "5f840c8b2a0732de",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "939a58c0ec74e5b0",
+    "tables": "bcad8071a2120e39"
+   }
   },
   "names-tuning/generated/licence-brandt.md": {
    "others": "65d141c0d95752a1",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "4f33867371598c0f",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "2031185001a580bf",
+    "tables": "dd2420e065fac645"
+   }
   },
   "names-tuning/generated/licence-oyelaran.html": {
    "others": "45b625f2a1149191",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "a93dfa9c9d03a2b7",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "ec154bc674c54202",
+    "tables": "dd2420e065fac645"
+   }
   },
   "names-tuning/generated/maintenance-agreement.html": {
    "others": "19f3c05e6ae9eab6",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "d173c1aaae6583e6",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "54172e8d50fea6ec",
+    "tables": "dd2420e065fac645"
+   }
   },
   "names-tuning/generated/memo-river.docx": {
    "others": "9836e1e43ae28bd7",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "2a9ab77efae3d68d",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "7903cfec36fd0b89",
+    "tables": "d99ddfd2cf4cbdcd"
+   }
   },
   "names-tuning/generated/mou-council.docx": {
    "others": "ba4c2e2bdb1b58a1",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "f999a475c72faaa7",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "7df480c1e170df97",
+    "tables": "aef81c6bd6e9223c"
+   }
   },
   "names-tuning/generated/mou-port.md": {
    "others": "ff01004b07fb9921",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "4417468843e5c09d",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "3ae7e52603e5f6aa",
+    "tables": "dd2420e065fac645"
+   }
   },
   "names-tuning/generated/notice-opening-hours.md": {
    "others": "c32122c565a09f6a",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "cd92e95bcac9709a",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "c20f21b533f226c3",
+    "tables": "e7fd2699e965c32b"
+   }
   },
   "names-tuning/generated/notice-roadworks.pdf": {
    "others": "83d99ffb6ba157ac",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "e931e75c3e328f30",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "431e3734b682d783",
+    "tables": "c8263c24ba663dae"
+   }
   },
   "names-tuning/generated/notice-water.docx": {
    "others": "ac4671a67bc06bf7",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "51eceb3c3cfe61b0",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "395b8d4e72d10748",
+    "tables": "3b0ee23b2bee09f7"
+   }
   },
   "names-tuning/generated/services-agreement.docx": {
    "others": "96bfe9a7add3f985",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "1b9c90a024057274",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "c9a7fc9ea81492b7",
+    "tables": "aef81c6bd6e9223c"
+   }
   },
   "names-tuning/generated/supply-agreement.pdf": {
    "others": "dea99ae7bcefb4c1",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "fddb431f39cf065c",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "a0e1bd1313794769",
+    "tables": "917c073b08cacd8a"
+   }
   },
   "names-tuning/generated/template-letter.docx": {
    "others": "4728cb5777b82fee",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "c51602690f7c4077",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "146b6c201cdf3308",
+    "tables": "e7fd2699e965c32b"
+   }
   },
   "names-tuning/real/cuad-agency-agreements-11.pdf": {
    "others": "42e50544c7f7ae11",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "8c73e86fd6042f00",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "5501e0a9c0f72b27",
+    "tables": "274e0b22e9b48a13"
+   }
   },
   "names-tuning/real/cuad-co-branding-11.pdf": {
    "others": "1faebb5cdea2390d",
@@ -325,7 +708,166 @@
      "f48c6012-be9c-5e5e-8741-3c84835693e0",
      "e8a47b27c02ceb64"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "572bbfcfbf1abe9a",
+    "definitions": [
+     [
+      "Affiliate",
+      "307a051b5b192037",
+      174
+     ],
+     [
+      "control",
+      "68a4f6e4d3ad613e",
+      173
+     ],
+     [
+      "Co-Branded Career Center",
+      "8dbbd7e7a7a4389e",
+      208
+     ],
+     [
+      "Co-Branded Equipment Listings",
+      "e5e39996fd17af33",
+      192
+     ],
+     [
+      "Co-Branded Sites",
+      "a445527ac3af6268",
+      95
+     ],
+     [
+      "Co-Branded URLs",
+      "e2a9acde30781392",
+      178
+     ],
+     [
+      "Confidential Information",
+      "118f02cccb1ca2a7",
+      946
+     ],
+     [
+      "Initial Term",
+      "222ee52d84bc7037",
+      162
+     ],
+     [
+      "Intellectual Property",
+      "25d49dc04560eb57",
+      324
+     ],
+     [
+      "Intellectual Property Rights",
+      "d9f31a8ba6d98bcd",
+      83
+     ],
+     [
+      "Link",
+      "c3d4dfd802fb59eb",
+      226
+     ],
+     [
+      "Net Advertising Revenue",
+      "96c03227a9cb4154",
+      380
+     ],
+     [
+      "Packaging Online",
+      "9bdb830608ccc048",
+      102
+     ],
+     [
+      "PaperExchange Competitor",
+      "a4ba96774544cf13",
+      151
+     ],
+     [
+      "PaperExchange Deliverable",
+      "324ade58c61cdc7b",
+      120
+     ],
+     [
+      "PaperExchange Home Page",
+      "e32912830615b2c2",
+      83
+     ],
+     [
+      "PaperExchange Link",
+      "e3338d05e1997d99",
+      138
+     ],
+     [
+      "PaperExchange Mark",
+      "3c249813b8f66e27",
+      116
+     ],
+     [
+      "PaperExchange Revenue",
+      "a433e2ae97ee3b30",
+      291
+     ],
+     [
+      "PaperExchange Site",
+      "391c5086a7063630",
+      102
+     ],
+     [
+      "Site",
+      "7a8a077c9c725a18",
+      48
+     ],
+     [
+      "Storefront",
+      "e37c88784d04ce9f",
+      388
+     ],
+     [
+      "Term",
+      "2c6cfa837e1db5fe",
+      55
+     ],
+     [
+      "Transaction Fees",
+      "3da87c65459da103",
+      193
+     ],
+     [
+      "VerticalNet Deliverable",
+      "f2b1f2809d1a5c3f",
+      116
+     ],
+     [
+      "VerticalNet Link",
+      "f59a3452b207d060",
+      138
+     ],
+     [
+      "VerticalNet Mark",
+      "0698c552dce4d82f",
+      112
+     ],
+     [
+      "Equipment Listings Net Revenue",
+      "a09e45a5d4c6b415",
+      737
+     ],
+     [
+      "Qualified Lead",
+      "7e4c4bc697b1c566",
+      203
+     ],
+     [
+      "Reasonable Steps",
+      "9e9198a29005554e",
+      180
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "101d0a01dfb81644",
+    "tables": "ff6bf2b21ad68c5d"
+   }
   },
   "names-tuning/real/cuad-development-11.pdf": {
    "others": "88f56cd8d5c91895",
@@ -334,7 +876,21 @@
      "b2d14215-3f69-5da0-a4e6-15c626bd4967",
      "7acfec6eea26e9df"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "7eedd7f6d1229c89",
+    "definitions": [
+     [
+      "disparage",
+      "40791eb0ca8a97d8",
+      154
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "961b7b84421aae24",
+    "tables": "4a20e87f3b40a209"
+   }
   },
   "names-tuning/real/cuad-distributor-11.pdf": {
    "others": "8dbd5f71ab609981",
@@ -343,7 +899,21 @@
      "265af730-ea85-595c-b3d3-8e6470dbcc18",
      "0a50ec0a950b7c7e"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "d38c7b3c554ef64f",
+    "definitions": [
+     [
+      "Estimated Shipping Date",
+      "10c173c4060880ba",
+      95
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "b4dd1295bd959a3a",
+    "tables": "51391cf3ba2c1018"
+   }
   },
   "names-tuning/real/cuad-hosting-11.pdf": {
    "others": "aa5e0250cc69f80c",
@@ -372,7 +942,46 @@
      "2ebd3ea3-18aa-5093-81b5-af910df6ad5b",
      "1c3d2c300668d117"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "dfa57206b02f0142",
+    "definitions": [
+     [
+      "Full Verification Service",
+      "20c3a05115b98364",
+      127
+     ],
+     [
+      "Intellectual Property Rights",
+      "d11ab9843b01a82d",
+      111
+     ],
+     [
+      "Licence Agreement",
+      "b25aeb4ae176ac1e",
+      78
+     ],
+     [
+      "Material",
+      "18f6683e710785dc",
+      141
+     ],
+     [
+      "Package",
+      "86c82095d37ae7f0",
+      94
+     ],
+     [
+      "Standard Verification Service",
+      "65fd8448e10c8709",
+      187
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "edc3f1269faa9515",
+    "tables": "b0da760dd822f541"
+   }
   },
   "names-tuning/real/cuad-ip-11.pdf": {
    "others": "132ab85be6c6a454",
@@ -457,15 +1066,145 @@
      "45b2f339-185a-5bc0-b53d-c82a21bcf5dd",
      "d422caa92a970ca5"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "71afb36fbcb24757",
+    "definitions": [
+     [
+      "Copyrights",
+      "ddd9381f7df96404",
+      242
+     ],
+     [
+      "Domain Names",
+      "ee07f9adabde30a9",
+      161
+     ],
+     [
+      "Honeywell Content",
+      "9a9bd00bd5359fd0",
+      156
+     ],
+     [
+      "Honeywell IP",
+      "77cf8510d86b7d9d",
+      173
+     ],
+     [
+      "Honeywell Trade Secrets",
+      "4454e1659bd0b50e",
+      79
+     ],
+     [
+      "Honeywell Trademarks",
+      "9e8716fde2cb4cc2",
+      73
+     ],
+     [
+      "IPR",
+      "457e28149bf80888",
+      395
+     ],
+     [
+      "Party",
+      "b592c7bc89e93e16",
+      75
+     ],
+     [
+      "Parties",
+      "cf138b0dd6fca80b",
+      36
+     ],
+     [
+      "Patents",
+      "e13bbc56cdb17992",
+      410
+     ],
+     [
+      "R&D Projects",
+      "23707c540605510c",
+      157
+     ],
+     [
+      "Software",
+      "3a0dc7754649e20c",
+      838
+     ],
+     [
+      "SpinCo Copyrights",
+      "cafe8696f219e40c",
+      290
+     ],
+     [
+      "SpinCo Domain Names",
+      "ddd721a1d2fba795",
+      224
+     ],
+     [
+      "SpinCo IDs",
+      "822aee9162ea090d",
+      79
+     ],
+     [
+      "SpinCo IP",
+      "52976784bf5dc42f",
+      177
+     ],
+     [
+      "SpinCo Patents",
+      "038bce4f248cf36e",
+      60
+     ],
+     [
+      "SpinCo Trade Secrets",
+      "c9c5ee10fae9d189",
+      233
+     ],
+     [
+      "SpinCo Trademarks",
+      "114caa2cefb434b5",
+      66
+     ],
+     [
+      "Trade Secrets",
+      "2838c4e2835909aa",
+      718
+     ],
+     [
+      "Trademarks",
+      "95e4f47f0bf0e4b4",
+      237
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "61d30f66b02e2597",
+    "tables": "86470840eeaa4a59"
+   }
   },
   "names-tuning/real/cuad-license-agreements-11.pdf": {
    "others": "67862852a19e6567",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "3c48c92de4e6c034",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "1dafa6a67bd7cad0",
+    "tables": "ff5cbe2ad9377be8"
+   }
   },
   "names-tuning/real/cuad-maintenance-11.pdf": {
    "others": "a55ef69d579e5fab",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "3abb093ae97246b8",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "f4b4cf139e1d846f",
+    "tables": "651f7ab6262041bd"
+   }
   },
   "names-tuning/real/cuad-outsourcing-11.pdf": {
    "others": "30682179a4b0c49f",
@@ -474,7 +1213,21 @@
      "4541cd39-162b-5b7a-80b2-36cdaa284aea",
      "7922b7fc59792689"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "c161524933b6b4d9",
+    "definitions": [
+     [
+      "Confidential Information",
+      "541d249681ade3d5",
+      104
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "8a1212911b43c105",
+    "tables": "a75bbcbd45719a4b"
+   }
   },
   "names-tuning/real/cuad-reseller-11.pdf": {
    "others": "92229831267ab409",
@@ -515,7 +1268,61 @@
      "1b9b9f45-1623-5b16-bab7-2e60de0d7219",
      "8649d3b8a90c3623"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "90afa4af711e8d69",
+    "definitions": [
+     [
+      "Customer",
+      "9e96fae824591dbb",
+      198
+     ],
+     [
+      "End User",
+      "b3d4e996ae27cced",
+      208
+     ],
+     [
+      "End User Agreement",
+      "2b32556955ea03a6",
+      249
+     ],
+     [
+      "MOQ",
+      "7f07aef50492e408",
+      123
+     ],
+     [
+      "Order",
+      "d0d1185b57a7dab0",
+      89
+     ],
+     [
+      "Products",
+      "3389aa22baa087cb",
+      56
+     ],
+     [
+      "Software",
+      "f1abf966ecfb7421",
+      213
+     ],
+     [
+      "Territory",
+      "90766b6c8f6fd3e8",
+      72
+     ],
+     [
+      "Paid‐ For Products",
+      "260e9104146ca8f8",
+      201
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "04bf4781aac48b51",
+    "tables": "ee9b09c68cdd05d6"
+   }
   },
   "names-tuning/real/cuad-sponsorship-11.pdf": {
    "others": "76c6b7c6bc8699e4",
@@ -560,55 +1367,200 @@
      "5a2d506f-33c0-5a4d-8208-2536b88b8e50",
      "8ecabd18a64f86dc"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "0df308ddc0ca53c0",
+    "definitions": [
+     [
+      "Commercial Rights",
+      "94af3602472aa29d",
+      2139
+     ],
+     [
+      "Intellectual Property Rights",
+      "31c16d19e4178648",
+      1639
+     ],
+     [
+      "Newegg Marks",
+      "52e14f99990f655d",
+      623
+     ],
+     [
+      "Allied Marks",
+      "1e48c3669dd1dc3b",
+      434
+     ],
+     [
+      "Sponsorship Benefits",
+      "49fcbc0caf1664fa",
+      752
+     ],
+     [
+      "Sponsorship Rights",
+      "524ead41044751ed",
+      599
+     ],
+     [
+      "Technology E-Commerce (or E-Tail)",
+      "d892401878543514",
+      370
+     ],
+     [
+      "Venue",
+      "3493398d1990b1ad",
+      55
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "a9c0894f4cfc09c2",
+    "tables": "2c2a1cb1cf5d830f"
+   }
   },
   "names-tuning/real/cuad-supply-11.pdf": {
    "others": "bf998df17b93dd07",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "709802fb9d31c0e8",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "cf9f115108364e9d",
+    "tables": "767d2d8bf8738960"
+   }
   },
   "names-tuning/real/fr-2026-22890.html": {
    "others": "840bdbb6ab50dc54",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "6df2c424d601e632",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "66b9bac84bad12ac",
+    "tables": "69753eb399b003b1"
+   }
   },
   "names-tuning/real/fr-2026-22900.html": {
    "others": "fb198cac51534bf9",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "71437345a397eb7b",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "133d8fe0c68bc827",
+    "tables": "e1662c2f5f630a52"
+   }
   },
   "names-tuning/real/fr-2026-22972.html": {
    "others": "d02cbf517bab9d5b",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "a82e925d0b473885",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "34c787adcb305e72",
+    "tables": "e1662c2f5f630a52"
+   }
   },
   "names-tuning/real/fr-2026-23088.html": {
    "others": "c10128bf6dbe3413",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "2e50575eae5978b7",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "57c2459f875d592d",
+    "tables": "ee54811e2a0bdffc"
+   }
   },
   "names-tuning/real/fr-2026-23203.html": {
    "others": "c1ee2b10ceb881c1",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "a1f07b7901c2a674",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "35d65ea43f6d1959",
+    "tables": "132631bc3ff12fc5"
+   }
   },
   "names-tuning/real/fr-2026-23325.html": {
    "others": "5518e54ce9e60ce2",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "3ecc414342c9d29e",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "d13086cb60d6d3d9",
+    "tables": "e1662c2f5f630a52"
+   }
   },
   "names-tuning/real/fr-2026-24115.html": {
    "others": "5f9158d39f3e80e4",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "c5f40158b9a4f884",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "05cace9d4facec3e",
+    "tables": "b191a354c516a312"
+   }
   },
   "names-tuning/real/fr-2026-24163.html": {
    "others": "6f71cb1494d5b6fc",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "2ecc6705c62b2417",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "d2095a3ec54e38da",
+    "tables": "b191a354c516a312"
+   }
   },
   "names-tuning/real/irs-a-24-05.pdf": {
    "others": "5431820416dd69a5",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "02614d881358e689",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "ca4108bc10e776bd",
+    "tables": "175b6d9728d14925"
+   }
   },
   "names-tuning/real/irs-a-25-02.pdf": {
    "others": "acaef825b79fdb0d",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "f72f6577d9592caf",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "e7c6046b78efc685",
+    "tables": "7ef545a201aadd76"
+   }
   },
   "names-tuning/real/irs-n-26-01.pdf": {
    "others": "e218020d8872a74e",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "262c291908840099",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "672aab4b7eb5f286",
+    "tables": "ca0117cbb5895ca6"
+   }
   },
   "names-tuning/real/irs-rp-25-06.pdf": {
    "others": "a30f761a55836cf3",
@@ -617,23 +1569,69 @@
      "3fdc6f96-5ac3-58a2-8e24-81e8e76c4020",
      "982a806c382be531"
     ]
-   ]
+   ],
+   "metadata": {
+    "others": "fc49f9bb4a0e3fd1",
+    "definitions": [
+     [
+      "annual accounting period",
+      "4ac7109079d49d24",
+      36
+     ]
+    ]
+   },
+   "reading": {
+    "lines": "571093984f07c998",
+    "tables": "f86ba4be11377a75"
+   }
   },
   "names-tuning/real/irs-rp-25-08.pdf": {
    "others": "c4f0bbfd79153fe6",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "0fe9a14872914dda",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "564aab7a719616ce",
+    "tables": "a583a1cddb15aade"
+   }
   },
   "names-tuning/real/irs-rp-25-09.pdf": {
    "others": "60071ade48ed12fd",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "031c5be7c9c92c05",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "8208d25fff5205af",
+    "tables": "82711bdbcf0d173c"
+   }
   },
   "names-tuning/real/irs-rp-26-09.pdf": {
    "others": "e778d6fd31626210",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "d625bb80e089e210",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "760fdd46a44d725b",
+    "tables": "f250f790b3fee250"
+   }
   },
   "names-tuning/real/irs-rp-26-10.pdf": {
    "others": "face6a1955c3fa57",
-   "definitions": []
+   "definitions": [],
+   "metadata": {
+    "others": "d384d7f272250b9c",
+    "definitions": []
+   },
+   "reading": {
+    "lines": "eabf20fcdcce4445",
+    "tables": "99ad8f8a476c1ed2"
+   }
   }
  }
 }

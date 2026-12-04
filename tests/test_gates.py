@@ -764,7 +764,7 @@ def test_the_id_gate_rejects_two_chunks_with_one_id(tmp_path, monkeypatch):
     assert shared_ids(chunks) == []
     assert shared_ids([*chunks, {"id": "a", "text": "three"}]) == ["a: ['one', 'three']"]
     # on real chunker output: the finder runs a definition on over a semicolon (a full stop before "2.2" would
-    # end it, since 0.4.3), so without the stop before the next definition's sentence "Rights" runs on to the
+    # end it, since 0.4.2), so without the stop before the next definition's sentence "Rights" runs on to the
     # end and is cut in two, and its second piece (2.3) is exactly "Logos", as in CHUNKING_VERSION 1
     config = Config(chunk_chars=700)
     document = read_text(tmp_path, "r.md", RUN_ON_DEFINITIONS)

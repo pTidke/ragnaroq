@@ -2476,7 +2476,7 @@ def test_a_definition_in_a_long_sentence_is_cut_by_words_fix_round_1_r32():
 
 
 # The shape of references/names/tuning/real/cuad-sponsorship-11.pdf, written small: numbered definitions in one
-# paragraph, the first one long. Until 0.4.3 a sentence end before a clause number ("developed. 2.2") was not one
+# paragraph, the first one long. Until 0.4.2 a sentence end before a clause number ("developed. 2.2") was not one
 # to the definition finder, so each definition's text ran on to the paragraph's end.
 RIGHTS_ITEMS = (
     "(i) copyright and related rights in original works of authorship and all rights to use and exploit them",
@@ -2502,8 +2502,8 @@ SPONSORSHIP_SHAPE = (
 def test_a_long_definition_is_not_cut_into_the_next_definitions_chunk_cuad_sponsorship_shape():
     # Until CHUNKING_VERSION 2, "Rights" (2.1 to the paragraph's end, over max_chars) was cut in two, and its
     # second piece was exactly "Marks" (2.2 to the end): two chunks, one id. Each definition chunk now stops
-    # before the sentence in which the paragraph's next definition begins (0.4.2), and since 0.4.3 the
-    # finder ends each definition with its own sentence, before the next clause number.
+    # before the sentence in which the paragraph's next definition begins, and the
+    # finder ends each definition with its own sentence, before the next clause number (both 0.4.2).
     document = md(SPONSORSHIP_SHAPE)
     finder = {d.term: d.text for d in describe(document).structure.definitions}
     assert finder["Rights"].endswith("in any form now known or later developed.")

@@ -77,9 +77,8 @@ from .semantic.stage import (
     run_stage,
 )
 
-MANIFEST_VERSION = "0.4.3"
-# an older one is upgraded, not read again
-READABLE_MANIFESTS = ("0.3.0", "0.4.0", "0.4.1", "0.4.2", MANIFEST_VERSION)
+MANIFEST_VERSION = "0.4.2"
+READABLE_MANIFESTS = ("0.3.0", "0.4.0", "0.4.1", MANIFEST_VERSION)  # an older one is upgraded in place
 STATE = ".ragnaroq"
 OVERRIDES = "ragnaroq.toml"
 OVERRIDES_LIMIT = 1 << 20  # a ragnaroq.toml larger than this is not a settings file
