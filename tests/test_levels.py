@@ -111,5 +111,6 @@ def test_a_0_3_document_loads_restamped_with_levels_zero():
 
 
 def test_reading_versions_are_published():
-    assert READING_VERSIONS["pdf"] == "1" and READING_VERSIONS["docx"] == "2"
+    # pdf 2: a ruled box with no columns side by side, or holding running text one cell a row, is not a table
+    assert READING_VERSIONS["pdf"] == "2" and READING_VERSIONS["docx"] == "2"
     assert set(READING_VERSIONS) == {"pdf", "xlsx", "csv", "docx", "html", "md", "pptx", "json", "xml"}
