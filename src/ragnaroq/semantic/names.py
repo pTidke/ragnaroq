@@ -210,6 +210,10 @@ _JOINING_MARKS = frozenset({"&", "-", "–", "—"})
 # names the parties of a deal made under another document ('sold to X (the "Underwriters") pursuant to the
 # Underwriting Agreement')
 _PURSUANT = re.compile(r"\s*\([^()]*\)\s*,?\s*pursuant\s+to\s+(?:the|a|an)\s+(\S)", re.IGNORECASE)
+# where a clause ends, back from a list: a ";", or a sentence mark (a closing quote or bracket allowed) before a
+# word that starts with a capital, an opening quote or bracket first allowed ("... Inc. (the" does not end one)
+_CLAUSE_END = re.compile(r";|[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
+_HEREBY = re.compile(r"(?<![^\W_])hereby(?![^\W_])", re.IGNORECASE)
 # the ways of writing a quote mark or an apostrophe that a party's quote may swap for one another (R33 rule 11)
 _APOSTROPHES = "'‘’ʼ`"
 _DOUBLE_QUOTES = '"“”'
@@ -480,23 +484,52 @@ def _related(text: str, start: int) -> bool:
 
 
 def _earlier_deal(text: str, start: int, end: int) -> bool:
-    """The occurrence is defined as a party of a deal made under another document, not of this one: its role
-    bracket is directly followed by "pursuant to", "the", "a" or "an" and a capitalised word (`_PURSUANT`),
-    and the occurrence, alone or last of a list of names, directly follows the word "to" in any case ('the
-    Company and the Trust issued and sold to Lehman Brothers Inc. and Banc of America Securities LLC (the
-    "Underwriters") pursuant to the Underwriting Agreement'). Back from the occurrence, the list holds only
-    words that start with a capital letter or a digit, "and", "&" and the links and particles a name holds
-    ("of", "the", "de"). A preamble's list follows "between", "among" or "by", so an amendment made "pursuant
-    to" an earlier agreement between its own parties is not refused."""
+    """The occurrence is defined as one of the buyers of a deal made under another document, not as a party of
+    this one ('the Company and the Trust issued and sold to Lehman Brothers Inc. and Banc of America Securities
+    LLC (the "Underwriters") pursuant to the Underwriting Agreement'). All of these hold:
+
+    - its role bracket is directly followed by "pursuant to", "the", "a" or "an" and a word that starts with a
+      capital or a digit (`_PURSUANT`, any case);
+    - the last word of the bracket, without the characters that are not letters or digits at either end, is a
+      plural in "s" ("Underwriters", "Initial Purchasers");
+    - the occurrence is the last of a list of at least two names that directly follows the word "to": back from
+      it stand only words that start with a capital or a digit, "and" and "&", the links and particles a name
+      holds ("of", "the", "de") and the commas between them, then "to"; "to" and "and" count in any case, and
+      the list is joined by an "and" or by a comma that is not the one before a company suffix ("America,
+      Incorporated");
+    - the clause before the list's "to", back to the last ";" or the end of the last sentence, holds no "hereby": a
+      document that itself transfers to a list ('hereby assigns to X and Y (the "Assignees") pursuant to the
+      Purchase Agreement') names its own parties.
+
+    A single name after "to" is never refused, so a present-tense transfer, a statement of work, a grant or a
+    warrant made "pursuant to" an earlier agreement keeps its party, and a preamble's list follows "between",
+    "among" or "by", so an amendment made "pursuant to" an earlier agreement between its own parties is not
+    refused."""
     pursuant = _PURSUANT.match(text, end)
     if pursuant is None or not _capital(pursuant.group(1)):
         return False
-    words = text[max(0, start - _WINDOW) : start].split()
-    while words and (
-        _capital(words[-1][0]) or words[-1] in ("and", "&") or words[-1] in LINKS or words[-1] in PARTICLES
-    ):
-        words.pop()
-    return bool(words) and words[-1].casefold() == "to"
+    bracket = text.index("(", end)
+    term = text[bracket + 1 : text.index(")", bracket)].split()
+    if not term or not _bare_word(term[-1]).casefold().endswith("s"):
+        return False
+    head = text[max(0, start - _WINDOW) : start]
+    words = head.split()
+    joined, following = False, text[start:end].split()[0]
+    while words and words[-1].casefold() != "to":
+        word = words.pop()
+        if word.casefold() == "and":
+            joined = True
+        elif not (_capital(word[0]) or word == "&" or word in LINKS or word in PARTICLES):
+            return False
+        if word.endswith(","):
+            joined = joined or _bare_word(following).casefold() not in SUFFIXES
+        following = word
+    if not words or not joined:
+        return False
+    # the clause before the list: back from its "to" to the last ";" or sentence end
+    before = " ".join(words)
+    clause = _CLAUSE_END.split(before)[-1]
+    return _HEREBY.search(clause) is None
 
 
 def _recital(text: str) -> bool:

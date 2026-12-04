@@ -3277,7 +3277,8 @@ def test_the_rules_digest_follows_the_r33_constants(monkeypatch):  # R33
     new = """ORGANISATION_WORDS FORMATION_LINKS _ISSUING_START _EXECUTION _MARKS LIST_WORDS LIST_LINKS _PARTY_LABEL
     _ROLE_BRACKET _HEREINAFTER DESCRIPTOR_CHARS _REP_BEFORE _JOINT _REP_AFTER _JOINING_MARKS _FOLD_MARKS
     _FOLD_TABLE""".split()
-    assert list(_NAMES_RULES[-len(new) :]) == new
+    at = _NAMES_RULES.index(new[0])
+    assert list(_NAMES_RULES[at : at + len(new)]) == new
     first = rules_digest()
     for attribute in new:
         value = getattr(names_module, attribute)
@@ -3291,6 +3292,27 @@ def test_the_rules_digest_follows_the_r33_constants(monkeypatch):  # R33
             changed = value + 1
         else:  # a dict: _FOLD_MARKS, _FOLD_TABLE
             changed = {**value, 0: "zzz"}
+        monkeypatch.setattr(names_module, attribute, changed)
+        assert rules_digest() != first, attribute
+        monkeypatch.undo()
+    assert rules_digest() == first
+
+
+def test_the_rules_digest_follows_the_definition_guard_constants(monkeypatch):
+    import re
+
+    from ragnaroq.semantic import names as names_module
+    from ragnaroq.semantic.stage import _NAMES_RULES, rules_digest
+
+    new = ["INSTRUMENT_WORDS", "_PURSUANT", "_CLAUSE_END", "_HEREBY"]
+    assert set(new) <= set(_NAMES_RULES)
+    first = rules_digest()
+    for attribute in new:
+        value = getattr(names_module, attribute)
+        if isinstance(value, re.Pattern):
+            changed = re.compile(value.pattern + "|zzz", value.flags)
+        else:
+            changed = value | {"zzz"}
         monkeypatch.setattr(names_module, attribute, changed)
         assert rules_digest() != first, attribute
         monkeypatch.undo()
@@ -4519,14 +4541,21 @@ def test_a_definition_of_the_buyers_in_an_earlier_deal_backs_no_party():
 @pytest.mark.parametrize(
     "sentence",
     [
-        'Acme Ltd sold the shares to Gamma plc (the "Purchaser") pursuant to the Share Purchase Agreement.',
         'Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Purchasers"), pursuant to a Sale Deed.',
         'Acme Ltd sold the shares to Delta Inc, Omega LLC and Gamma plc (the "Purchasers") pursuant to an '
         "Old Deed.",
-        'Acme Ltd sold the shares to the Gamma plc (the "Purchaser") PURSUANT TO THE Purchase Agreement.',
+        'Acme Ltd sold the shares to Delta Inc, Gamma plc (the "Initial Purchasers") pursuant to the Old Deed.',
+        'Acme Ltd sold the shares to the Delta Inc and the Gamma plc (the "Purchasers") PURSUANT TO THE Purchase '
+        "Agreement.",
+        # a capitalised "to" and "and" end and join the list as the lower-case words do
+        'Acme Ltd sold the shares To Delta Inc AND Gamma plc (the "Purchasers") pursuant to the Old Deed.',
+        'Acme Ltd sold the shares TO Delta Inc And Gamma plc (the "Purchasers") pursuant to the Old Deed.',
+        # a "hereby" in an earlier sentence is not in the clause
+        'Acme Ltd hereby agrees. Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Purchasers") '
+        "pursuant to the Old Deed.",
     ],
 )
-def test_a_name_after_to_defined_before_pursuant_to_another_document_backs_no_party(sentence):
+def test_a_list_after_to_defined_before_pursuant_to_another_document_backs_no_party(sentence):
     names = named(f"LICENSE AGREEMENT\n\n{sentence}{EXECUTED}", Reply((), ("Gamma plc",)))
     assert names.parties == [] and proposed(names) == ["Gamma plc"]
 
@@ -4570,12 +4599,85 @@ def test_a_name_after_to_defined_before_pursuant_to_another_document_backs_no_pa
             "List.",
             ("Gamma plc",),
         ),
+        # a single name after "to": a document made under an earlier one names its own party so
+        (
+            'Acme Ltd sold the shares to Gamma plc (the "Purchaser") pursuant to the Share Purchase Agreement.',
+            ("Gamma plc",),
+        ),
+        (
+            'Acme Ltd (the "Assignor") hereby assigns to Gamma plc (the "Assignee") pursuant to the Asset '
+            "Purchase Agreement dated 1 March 2020 all of its rights in the Marks.",
+            ("Acme Ltd", "Gamma plc"),
+        ),
+        (
+            'This Statement of Work is issued by Acme Ltd (the "Supplier") to Gamma plc (the "Customer") '
+            "pursuant to the Master Services Agreement dated 1 January 2020 between Acme Ltd and Gamma plc.",
+            ("Acme Ltd", "Gamma plc"),
+        ),
+        (
+            'The Company hereby grants to Jane Doe (the "Optionee") pursuant to the 2015 Stock Incentive Plan '
+            "an option.",
+            ("Jane Doe",),
+        ),
+        (
+            'This Warrant is issued to Acme Capital LLC (the "Holder") pursuant to the Securities Purchase '
+            "Agreement.",
+            ("Acme Capital LLC",),
+        ),
+        (
+            'Acme Ltd hereby pledges to Beta Bank plc (the "Secured Party") pursuant to the Credit Agreement '
+            "the shares.",
+            ("Beta Bank plc",),
+        ),
+        # a list after "to" whose term is no plural: the parties of this document
+        (
+            'Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Purchaser Group") pursuant to the Old '
+            "Deed.",
+            ("Gamma plc",),
+        ),
+        # a comma before a company suffix joins no list
+        (
+            'Acme Ltd sold the shares to Gamma Group of America, Incorporated (the "Purchasers") pursuant to '
+            "the Old Deed.",
+            ("Gamma Group of America, Incorporated",),
+        ),
+        # a list after "to" made by this document ("hereby"): its own parties
+        (
+            'Acme Ltd hereby assigns to Delta Inc and Gamma plc (the "Assignees") pursuant to the Asset '
+            "Purchase Agreement all of its rights.",
+            ("Gamma plc",),
+        ),
     ],
 )
 def test_a_definition_that_is_no_earlier_deal_still_backs_its_party(sentence, parties):
     text = f"LICENSE AGREEMENT\n\n{sentence}{EXECUTED}"
     pairs = parties_of(text, *parties)
     assert [name for name, _ in pairs] == list(parties)
+
+
+def test_a_guarded_definition_leaves_the_other_backing_of_its_name():
+    # the two guards take only party.definition: a signature block still backs the same names
+    text = (
+        'LICENSE AGREEMENT\n\nAcme Ltd sold the shares to Delta Inc and Gamma plc (the "Purchasers") pursuant '
+        'to the Old Deed, and a licence stands between it and Eta Ltd (the "Head Licence").'
+        f"{EXECUTED}\n\nFor and on behalf of Gamma plc\n\nBy: ____\n\nFor and on behalf of Eta Ltd\n\nBy: ____"
+    )
+    assert parties_of(text, "Gamma plc", "Eta Ltd") == [
+        ("Gamma plc", "party.signature"),
+        ("Eta Ltd", "party.signature"),
+    ]
+
+
+def test_a_document_term_after_a_descriptor_backs_no_party():
+    # the descriptor branch of a role definition: 'X, a New York corporation ("Licensor")'
+    text = (
+        "LICENSE AGREEMENT\n\nAcme Ltd licenses the marks under an agreement between it and Gamma plc, a New "
+        'York corporation (the "Original Agreement").'
+    )
+    names = named(text + EXECUTED, Reply((), ("Gamma plc",)))
+    assert names.parties == [] and proposed(names) == ["Gamma plc"]
+    text = text.replace("Original Agreement", "Licensor")
+    assert parties_of(text + EXECUTED, "Gamma plc") == [("Gamma plc", "party.definition")]
 
 
 # R33 rule 15: a reply name that holds a bare punctuation word is no name

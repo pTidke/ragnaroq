@@ -463,12 +463,12 @@ def test_the_names_version_pins_the_rules():
     # the reader's prompt, examples, recipe or token cap): every file then asks the model again. Bump
     # BACKING_VERSION when it changes only how a kept reply is grounded and backed (a constant of `names.py`):
     # every file is then named again from its kept reply, and the model is not asked. 0.4.2 bumped
-    # BACKING_VERSION for INSTRUMENT_WORDS and `_PURSUANT`. The digest covers the reader prompt, examples and
-    # recipe (Task 12).
+    # BACKING_VERSION for INSTRUMENT_WORDS, `_PURSUANT`, `_CLAUSE_END` and `_HEREBY`. The digest covers the
+    # reader prompt, examples and recipe (Task 12).
     assert (NAMES_VERSION, BACKING_VERSION, rules_digest()) == (
         "1",
         "2",
-        "09a6bde18e4f3ed06ec97a5bed21a063665a5d4f6772be71efe3d9fac90dc0bb",
+        "57f61b83fdf7047e6ee7e40dffb5f5a89641dd8bab2df3fcceac1ddfd6392efd",
     )
 
 
@@ -498,7 +498,7 @@ def test_the_names_version_pins_the_rule_code():
     assert (NAMES_VERSION, BACKING_VERSION, rule_code_digest()) == (
         "1",
         "2",
-        "e3aa20a716a298e9f80abc58d67dc1576f2b982c941e6040cf0174a03932c560",
+        "4a9d07e115a92634f8aaba5bbd527d820835c6c6facf80786fba0d19db10e1f8",
     )
 
 
