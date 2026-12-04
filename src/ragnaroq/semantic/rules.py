@@ -37,7 +37,7 @@ STRATEGIES = (
     "records",
     "sentences",
 )
-CHUNKING_VERSION = "1"
+CHUNKING_VERSION = "3"
 
 # strategy -> (parent, keep_with_parent): fixed, and shown in the plan
 _FIXED: dict[str, tuple[str, list[str]]] = {

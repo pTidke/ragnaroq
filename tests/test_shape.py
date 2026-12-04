@@ -297,6 +297,56 @@ def test_a_definition_records_where_it_sits_in_its_paragraph():
     assert d.para.text[d.start : d.end] == '"Fee" means the sum.'
 
 
+def texts(text):
+    return [d.para.text[d.start : d.end] for d in shape_of(md(text)).definitions]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            "2.3 “Rights” means all rights now known or later developed. 2.4 “Marks” means the logos.",
+            ["“Rights” means all rights now known or later developed.", "“Marks” means the logos."],
+        ),
+        ('"Fee" means the sum. 3. "Tax" means a levy.', ['"Fee" means the sum.', '"Tax" means a levy.']),
+        ("“Venue” means the premises. 3.", ["“Venue” means the premises."]),
+        ("“Fee” means “the sum.” 2.4 “Tax” means a levy.", ["“Fee” means “the sum.”", "“Tax” means a levy."]),
+        (
+            "“Fee” means the sum (see 1.2.) 2.4 “Tax” means a levy.",
+            ["“Fee” means the sum (see 1.2.)", "“Tax” means a levy."],
+        ),
+        (
+            "“Fee” means the sum in Section 5. 6 months later it is paid.",
+            ["“Fee” means the sum in Section 5."],
+        ),
+    ],
+)
+def test_a_definition_ends_before_the_next_clause_number(text, expected):
+    assert texts(text + "\n") == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "“Fee” means the sum under Circular No. 3 of 2026.",
+        "“Fee” means Rs. 5,000 a year.",
+        "“Act” means the law in sec. 80 of the Code.",
+        "“Date” means 1 Jan. 2026 or a later day.",
+        "“Right” means the right in Art. 14 as amended.",
+        "“Seller” means Acme Inc. 700 Main Street, Springfield.",
+    ],
+)
+def test_a_point_after_an_abbreviation_does_not_end_a_definition_before_a_number(text):
+    assert texts(text + "\n") == [text]
+
+
+def test_an_interpretation_rule_for_including_is_not_a_definition():
+    # It says how to read a common word, and names no term of the document. As a term, "Including" would be
+    # listed in the `terms` of nearly every chunk, as `terms` matches whole words in any case.
+    rule = "2.2 “Including,” “Includes” and similar words means “including but not limited to.”"
+    assert terms(rule + "\n") == []
+
+
 def test_a_two_column_term_definition_table_gives_one_definition_per_row():
     table = "| Term | Definition |\n| --- | --- |\n| Assessee | A person. |\n| Year | Twelve months. |\n"
     s = shape_of(md(table))
@@ -418,6 +468,7 @@ def test_the_spreadsheet_is_mostly_table():
         ". " * 30_000 + "x means y",
         "a " * 50_000 + "means",
         "(" * 50_000,
+        '"a" means No. 1 ' * 20_000,
     ],
 )
 def test_hostile_text_is_read_in_linear_time(text):

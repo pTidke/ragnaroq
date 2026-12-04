@@ -2475,6 +2475,90 @@ def test_a_definition_in_a_long_sentence_is_cut_by_words_fix_round_1_r32():
     assert of_kind(short, "definition")[0]["text"] == "The term “stall holder” means a person with a permit."
 
 
+# The shape of references/names/tuning/real/cuad-sponsorship-11.pdf, written small: numbered definitions in one
+# paragraph, the first one long. Until 0.4.3 a sentence end before a clause number ("developed. 2.2") was not one
+# to the definition finder, so each definition's text ran on to the paragraph's end.
+RIGHTS_ITEMS = (
+    "(i) copyright and related rights in original works of authorship and all rights to use and exploit them",
+    "(ii) rights in trade marks, service marks, trade names, logos, trade dress and other commercial names",
+    "(iii) trade secret rights, including all rights in confidential information and know-how, however held",
+    "(iv) patent rights, rights in patentable inventions and processes, utility models and designs",
+    "(v) rights in databases, compilations and data collections, and in the selection and arrangement of them",
+    "(vi) moral rights, rights of attribution and integrity, and rights to object to any distortion of a work",
+    "(vii) rights in domain names, social media handles and similar identifiers registered in any country",
+    "(viii) any other intellectual property rights of every kind and nature throughout the world, whether "
+    "arising by operation of law, by contract, by licence or otherwise, in any form now known or later developed",
+)
+SPONSORSHIP_SHAPE = (
+    "# Agreement\n\nThe parties agree as follows. When used in this Agreement, the following terms have the "
+    "following meanings: 2.1 “Rights” means rights protecting or governing intellectual property, including: "
+    + "; ".join(RIGHTS_ITEMS)
+    + ". 2.2 “Marks” means the trade marks set out in Schedule 1, with any artwork, slogan and design of the"
+    " Sponsor. 2.3 “Venue Marks” means the trade marks of the Venue set out in Schedule 2, including its name"
+    " and logos.\n"
+)
+
+
+def test_a_long_definition_is_not_cut_into_the_next_definitions_chunk_cuad_sponsorship_shape():
+    # Until CHUNKING_VERSION 2, "Rights" (2.1 to the paragraph's end, over max_chars) was cut in two, and its
+    # second piece was exactly "Marks" (2.2 to the end): two chunks, one id. Each definition chunk now stops
+    # before the sentence in which the paragraph's next definition begins (0.4.2), and since 0.4.3 the
+    # finder ends each definition with its own sentence, before the next clause number.
+    document = md(SPONSORSHIP_SHAPE)
+    finder = {d.term: d.text for d in describe(document).structure.definitions}
+    assert finder["Rights"].endswith("in any form now known or later developed.")
+    assert finder["Marks"] == (
+        "“Marks” means the trade marks set out in Schedule 1, with any artwork, slogan and design of the Sponsor."
+    )
+    chunks = to_chunks(document, Config(), path="notes.md")
+    assert len({c["id"] for c in chunks}) == len(chunks)
+    definitions = {c["metadata"]["terms"][0]: c for c in of_kind(chunks, "definition")}
+    assert all(len(c["metadata"]["terms"]) == 1 for c in definitions.values())
+    assert definitions["Rights"]["text"].startswith("When used in this Agreement, the following terms")
+    assert definitions["Rights"]["text"].endswith("in any form now known or later developed.")
+    assert definitions["Marks"]["text"] == (
+        "2.2 “Marks” means the trade marks set out in Schedule 1, with any artwork, slogan and design of the"
+        " Sponsor."
+    )
+    assert definitions["Venue Marks"]["text"] == (
+        "2.3 “Venue Marks” means the trade marks of the Venue set out in Schedule 2, including its name and logos."
+    )
+    assert all(c["metadata"]["part_of"] == "" for c in definitions.values())
+    # where "Rights" alone is over max_chars, its pieces stop before 2.2 as well
+    small = to_chunks(document, Config(chunk_chars=600), path="notes.md")
+    assert len({c["id"] for c in small}) == len(small)
+    rights = [c for c in of_kind(small, "definition") if c["metadata"]["terms"] == ["Rights"]]
+    assert len(rights) > 1 and rights[-1]["text"].endswith("later developed.")
+    assert not any("“Marks” means" in c["text"] for c in rights)
+
+
+def test_definitions_that_begin_in_one_sentence_are_one_set_of_pieces():
+    # Two terms defined in one sentence make one chunk (Task 17); the same holds when the finder ends them in
+    # different places. Here it ends "Fee" at "Rs." and runs "Levy" on over the semicolon before "3.1", so
+    # "Levy" was over max_chars and cut, and its first piece was exactly "Fee": two chunks, one id. Definitions
+    # that begin in one sentence are now cut together, from that sentence to the furthest end, and each piece
+    # lists them all.
+    text = (
+        "# Rules\n\nThese rules apply to every stall in the market and to every person who holds a permit. "
+        "In these rules “Fee” means the sum of Rs. Five hundred for each week and “Levy” means the charge on "
+        "each stall; 3.1 the holder pays the levy within thirty days of each written demand from the council, "
+        "at its office. More rules follow in the next part.\n"
+    )
+    finder = {d.term: d.text for d in describe(md(text)).structure.definitions}
+    assert finder == {
+        "Fee": "“Fee” means the sum of Rs.",
+        "Levy": "“Levy” means the charge on each stall; 3.1 the holder pays the levy within thirty days of each "
+        "written demand from the council, at its office.",
+    }
+    chunks = chunks_of_md(text, "sentences", max_chars=200, min_chars=0)
+    assert len({c["id"] for c in chunks}) == len(chunks)
+    definitions = of_kind(chunks, "definition")
+    assert [c["metadata"]["terms"] for c in definitions] == [["Fee", "Levy"], ["Fee", "Levy"]]
+    assert [c["metadata"]["part_of"] for c in definitions] == ["1/2", "2/2"]
+    assert definitions[0]["text"].startswith("In these rules “Fee” means")
+    assert definitions[1]["text"].startswith("3.1 the holder pays the levy")
+
+
 def test_many_definitions_in_one_paragraph_cost_linear_time_fix_round_1():
     # Task 17 fix round 1: sentences() was run again over the paragraph for every definition.
     import time

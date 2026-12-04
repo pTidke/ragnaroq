@@ -106,7 +106,7 @@ def test_a_0_3_document_loads_restamped_with_levels_zero():
         for line in page["lines"]:
             del line["level"]
     document = Document.model_validate(old)
-    assert document.schema_version == SCHEMA_VERSION == "0.4.1"
+    assert document.schema_version == SCHEMA_VERSION == "0.4.3"
     assert {line.level for line in document.lines()} == {0}
 
 

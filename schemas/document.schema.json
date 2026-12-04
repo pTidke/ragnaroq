@@ -1199,14 +1199,16 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "default": "0.4.1",
-      "description": "The contract version. A stored \"0.1.0\" to \"0.4.0\" document loads, and is restamped \"0.4.1\".",
+      "default": "0.4.3",
+      "description": "The contract version. A stored \"0.1.0\" to \"0.4.2\" document loads, and is restamped \"0.4.3\".",
       "enum": [
         "0.1.0",
         "0.2.0",
         "0.3.0",
         "0.4.0",
-        "0.4.1"
+        "0.4.1",
+        "0.4.2",
+        "0.4.3"
       ],
       "title": "Schema Version",
       "type": "string"
