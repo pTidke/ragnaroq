@@ -515,3 +515,39 @@ def test_a_table_header_the_index_does_not_take_ends_the_current_table(table):
     s = Settings(text=text)
     assert s.line_of(table, "b.md") == _line_of(text, "b.md", table) == 1
     assert s.line_of(table, "a.md") == _line_of(text, "a.md", table) == 2
+
+
+@pytest.mark.parametrize("separator", ["\u0085", " ", " "])
+@pytest.mark.parametrize(
+    "before",
+    [
+        '"x{0}y{0}z" = 1\n',  # an earlier quoted key
+        "# a note{0}over{0}three parts\n",  # an earlier comment
+    ],
+)
+def test_a_nel_ls_or_ps_earlier_in_the_file_keeps_the_quote_hint_and_its_line(separator, before):
+    # TOML breaks lines only at a line feed: the error and its table are on the lines TOML names
+    text = before.format(separator) + '[confirm]\ndocs/a.pdf = { issuer = ["X"] }\n'
+    with pytest.raises(OverrideError, match=r'^line 3: .*must be quoted, as "circulars/c-7.pdf"'):
+        load_settings(text)
+    # a bare dotted path set twice, its shown line the one TOML stopped on
+    text = (
+        before.format(separator)
+        + '[confirm]\nother.md = { issuer = ["X"] }\nnotes.md = { parties = ["X"] }\n'
+    )
+    text += 'notes.md = { issuer = ["Y"] }\n'
+    with pytest.raises(OverrideError, match=r"^line 5: .*must be quoted"):
+        load_settings(text)
+
+
+@pytest.mark.parametrize("separator", ["\u0085", " ", " "])
+def test_a_nel_ls_or_ps_in_an_earlier_key_moves_no_line_an_entry_error_names(separator):
+    text = f'[confirm]\n"a{separator}b.md" = {{ parties = ["X"] }}\nfaq.pdf = {{ issuer = ["X"] }}\n'
+    with pytest.raises(OverrideError, match=r"^line 3: unknown key 'pdf'.*must be quoted"):
+        load_settings(text)
+    text = f'[confirm]\n"a{separator}b.md" = {{ parties = ["X"] }}\n"c.md" = {{ parties = ["X"] }}\n'
+    s = load_settings(text)
+    assert s.line_of("confirm", "c.md") == 3
+    assert s.line_of("confirm", "a\u0085b.md".replace("\u0085", separator)) == 2
+    with pytest.raises(OverrideError, match=r"^line 2: unknown table \[other\]"):
+        load_settings(f"# a{separator}b\n[other]\nx = 1\n")

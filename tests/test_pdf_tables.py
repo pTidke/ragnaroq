@@ -211,3 +211,34 @@ def test_stacked_cells_of_figures_stay_a_table(tmp_path):
 
     assert len(document.pages[0].tables) == 1
     assert {line.role for line in lines_of(document)} == {"table"}
+
+
+def test_a_table_summary_takes_its_id_from_the_tables_number_after_the_boxes_read_as_text(tmp_path):
+    """The upgrade docs: a box read as text renumbers the tables after it on its page, so a summary's id
+    (made from its table's number, not its lines) moves, and can be the id the dropped box's summary had."""
+    import uuid
+
+    from ragnaroq.config import Config
+    from ragnaroq.export.chunks import NAMESPACE, to_chunks
+
+    path = tmp_path / "fees.pdf"
+    page = canvas.Canvas(str(path), pagesize=A4)
+    page.drawString(50, 800, "Schedule of fees payable under this Agreement between the parties named below.")
+    y = grid(page, [["Note: see clause 4"], ["Fees are in USD"]], [300], 780)  # one column: text
+    y = grid(
+        page,
+        [["Service", "Fee"], ["Set-up", "$9.95"], ["Monthly", "$5.95"], ["Annual", "$59.00"]],
+        [200, 200],
+        y - 20,
+    )
+    page.drawString(50, y - 30, "The fees above are payable in advance on the first day of each month.")
+    page.save()
+    document = convert(path, engines=[])
+    assert [(table.id, table.rows, table.columns) for p in document.pages for table in p.tables] == [
+        ("p1-t1", 4, 2)
+    ]
+    chunks = to_chunks(document, Config(), include=("accepted", "flagged", "review"))
+    (summary,) = [chunk for chunk in chunks if chunk["metadata"]["kind"] == "summary"]
+    assert "columns Service, Fee" in summary["text"]
+    file_id, sha = summary["metadata"]["file_id"], document.source.sha256
+    assert summary["id"] == str(uuid.uuid5(NAMESPACE, f"{file_id}|{sha}|summary:p1-t1"))

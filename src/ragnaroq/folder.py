@@ -12,7 +12,8 @@ One file's failure never stops the run. A file that is unchanged since the last 
 with the same reading key, is not read again; when only its chunking key changed (the chunk
 size, the override that applies to it, a new chunking rule) its metadata and chunks are made again
 from the `document.json` it already has. A 0.3 index is upgraded this way: its xlsx and csv
-readings are kept (its PDFs are read again, as the PDF reading is now version 2). `ragnaroq.toml` at the folder's root may name a strategy for files.
+readings are kept (its PDFs are read again, as the PDF reading is now version 2). `ragnaroq.toml`
+at the folder's root may name a strategy for files.
 
 With a `namer` (a names reader, see semantic/stage.py) a last pass names each ok or review file from its
 stored `document.json`: it never reads the original, never runs OCR and never re-cuts chunks. The model's

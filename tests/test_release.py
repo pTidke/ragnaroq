@@ -314,6 +314,10 @@ def test_the_changelog_measured_of_0_4_2_copies_the_pdf_tables_report_and_the_ge
     share, again, (before, after) = forms["f1040"][0], forms["f1040"][1], forms["f1040"][2].split(" → ")
     assert share == again and before != after
     assert f"Form 1040 keeps its table lines ({share}) but its {before} tables become {after}" in tables
+    # the report gives the counts only: the boxes that go took no table line with them, as the share holds
+    gone = _NUMBERS.get(int(before) - int(after), str(int(before) - int(after)))
+    assert f"as {gone} boxes go that took none of its table lines with them" in tables
+    assert "one-column boxes that hold none of its lines" not in tables
     assert "Form 1040 and Form W-4 are unchanged" not in tables
     names_before = _pdf_tables_row("Names only on table lines")[0]
     count, held = re.match(r"(\d+) \((\d+) contracts\)", names_before).groups()
@@ -348,6 +352,61 @@ def test_the_changelog_known_limits_of_0_4_2_are_all_there():
     kept = flat(section(entry(NAMES_RELEASE), "Known limits"))
     assert "Two chunks can share an id," in kept
     assert "Each proposal's line for `[confirm]` is a whole entry for its file." in kept
+
+
+# a chunk of a PDF read otherwise that gets a new id: one whose lines changed, and a table summary whose table
+# moved, as a summary's id is made from its table's number (chunking/additions.py, `what_key`)
+_MOVED_SUMMARY = (
+    "in a PDF whose ruled boxes are now read as text, a chunk whose lines changed (every chunk, for a PDF read "
+    "wholly as tables) and the summary chunk of a table whose number on its page changed",
+    "as a summary's id is made from its table's number on the page (`p1-t2`) and the tables kept are numbered "
+    "without gaps",
+)
+
+
+def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
+    for text in (README, CHANGELOG, *DOCS.values(), NAMES_RECORD):
+        assert "when the lines it holds changed" not in flat(text)
+    intro = flat(entry(VERSION).split("\n### ")[0])
+    assert (
+        "Only a definition chunk whose cut changed gets a new id, and, in a PDF whose ruled boxes are now read "
+        "as text, a chunk whose lines changed and the summary of a table whose number on its page changed, "
+        "which can take the id another table's summary had." in intro
+    )
+    changed = flat(section(entry(VERSION), "Changed"))
+    for phrase in (
+        *_MOVED_SUMMARY,
+        "Such a summary can take the id that another summary of its page had, of a box now read as text or of a "
+        "table that moved too; that id is then in `chunks_changed`, with the new summary's `text` and "
+        "`embedding_text`",
+        "A store deletes `chunks_removed`, embeds `chunks_added`, and sets the payload of `chunks_changed` and "
+        "keeps its vectors, except for a chunk of such a PDF whose `embedding_text` changed, which it embeds "
+        "again",
+    ):
+        assert phrase in changed, phrase
+    from_0_4_0 = flat(README.split("### Upgrading from 0.4.0")[1].split("\n### ")[0])
+    assert (
+        "and, in a PDF whose ruled boxes are now read as text, a chunk whose lines changed and the summary chunk "
+        "of a table whose number on its page changed, has a new id, in `chunks_removed` and `chunks_added`, as "
+        "from 0.4.1, and such a summary can take the id another summary of its page had, which is then in "
+        "`chunks_changed`" in from_0_4_0
+    )
+    guide = flat(DOCS["vector-databases.md"])
+    for phrase in (
+        *_MOVED_SUMMARY,
+        "Such a summary can take the id that another summary of its page had; that id is then in "
+        "`chunks_changed`, with the new summary's `text` and `embedding_text`",
+        "embed it again only when it is such a PDF's chunk whose `embedding_text` changed",
+        "(for a table's summary chunk, its table's id, as `p1-t2`: the table's number on its page)",
+        "So has a table's summary chunk when a new reading finds another number of tables before its table on "
+        "the page",
+        "and a table's summary can take the id another table's summary had",
+    ):
+        assert phrase in guide, phrase
+    assert "(for a table's summary chunk, its table's id, as `p1-t2`)" in _row(README, "`id`")
+    # the code the docs describe: a summary's id is made from its table's id
+    source = (ROOT / "src" / "ragnaroq" / "chunking" / "additions.py").read_text(encoding="utf8")
+    assert 'what_prefix="summary:",\n                what_key=para.table.id,' in source
 
 
 def test_the_readme_says_how_to_upgrade_from_0_4_1():
@@ -390,7 +449,9 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         'when the path is written under its `[confirm]` or `[reject]` header or in a `[confirm."path"]` table; '
         "written another way, it keeps TOML's message",
         "only the new chunks, and the chunks of such a PDF whose `embedding_text` changed, need embedding",
-        "when the lines it holds changed (every chunk, for a PDF read wholly as tables)",
+        *_MOVED_SUMMARY,
+        "Such a summary can take the id that another summary of its page had; that id is then in "
+        "`chunks_changed`, with the new summary's `text` and `embedding_text`",
     ):
         assert phrase in block, phrase
     assert (
@@ -697,6 +758,34 @@ def test_each_known_limit_of_the_two_guards_is_true_of_the_code(quoted, sentence
         assert test_names.party_pairs(found) == [(name, "party.definition")]
     else:
         assert found.parties == [] and test_names.proposed(found) == [name]
+
+
+def test_every_doc_gives_the_list_walk_its_window_as_the_code_has_it():
+    window = names._WINDOW
+    row = flat(_row(README, "`party.definition`"))
+    assert (
+        f"The list is read only in the {window} characters before the name, so a longer one is not refused"
+        in row
+    )
+    record = flat(NAMES_RECORD.split("\n### 0.4.2: ")[1].split("\n## ")[0])
+    for phrase in (
+        f"The walk reads only the {window} characters before the name (`_WINDOW`), less a word their start cuts "
+        '(the "to" of "into"), so a list whose "to" stands further back is not refused;',
+        f'two lists after a "hereby" more than {window} characters back in the same clause',
+        f"review found that the clause was read only in the {window} characters before the name",
+        f'a word cut by the start of those {window} characters was read: the "to" of "into" exactly {window} '
+        "characters back",
+        f'a list whose "to" stands more than {window} characters before its last name, as the walk back reads '
+        f"only those {window} characters.",
+    ):
+        assert phrase in record, phrase
+    limits = flat(section(entry(VERSION), "Known limits"))
+    assert f"as only those {window} characters are read for the list" in limits
+    # no other count of characters stands beside the walk in these passages
+    for text in (row, record, flat(entry(VERSION))):
+        counts = {int(n) for n in re.findall(r"(\d+) characters (?:before|back|are read|was read)", text)}
+        counts |= {int(n) for n in re.findall(r"(?:only|those) (?:the )?(\d+) characters", text)}
+        assert counts == {window}, counts
 
 
 def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():

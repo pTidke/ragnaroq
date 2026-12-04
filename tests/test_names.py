@@ -21,6 +21,7 @@ from ragnaroq.semantic.model import (
     Role,
 )
 from ragnaroq.semantic.names import (
+    _WINDOW,
     BACKING,
     MAX_NAME_CHARS,
     MAX_NAMES,
@@ -4673,6 +4674,25 @@ def test_a_definition_that_is_no_earlier_deal_still_backs_its_party(sentence, pa
     text = f"LICENSE AGREEMENT\n\n{sentence}{EXECUTED}"
     pairs = parties_of(text, *parties)
     assert [name for name, _ in pairs] == list(parties)
+
+
+def test_a_word_cut_by_the_start_of_the_list_walk_is_no_to():
+    # "into" stands so that the walk's 200 characters start inside it: its "to" is no "to" before the list
+    lister = (
+        "Alpha Capital LLC, Beta Holdings LLC, Delta Ventures LP, Epsilon Fund LP, Zeta Partners LLC, Eta "
+        "Capital Inc, Iota Investments LLC, Kappa Partners LP, Lambda Equity Fund LP, Theta Partners LLC and "
+    )
+    sentence = (
+        f'The Company has entered into {lister}Gamma plc (the "Purchasers") pursuant to the Share Purchase '
+        "Agreement."
+    )
+    start = sentence.index("Gamma plc")
+    assert sentence[start - _WINDOW - 2 : start - _WINDOW + 3] == "into "
+    text = f"LICENSE AGREEMENT\n\n{sentence}{EXECUTED}"
+    assert parties_of(text, "Gamma plc") == [("Gamma plc", "party.definition")]
+    # the same list after a whole "to" in the window is still refused
+    names = named(text.replace("has entered into", "has sold the shares to"), Reply((), ("Gamma plc",)))
+    assert names.parties == [] and proposed(names) == ["Gamma plc"]
 
 
 def test_a_guarded_definition_leaves_the_other_backing_of_its_name():

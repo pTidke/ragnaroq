@@ -82,7 +82,7 @@ The same 471 contracts, read before (7007500) and after the change. The full per
   - The 3 contracts still over 20% all hold real tables: a store list on several pages, a severity matrix with a responsibilities matrix, and a schedule of reseller prices.
   - The contract with the most tables left (429) is a collaboration agreement whose plot schedules and seed register are ruled one row at a time.
 - **On five irs.gov forms and publications:**
-  - Form W-4 is unchanged. Form 1040 keeps its table lines (66.9%), but its 17 tables become 12, as five one-column boxes that hold none of its lines go.
+  - Form W-4 is unchanged. Form 1040 keeps its table lines (66.9%), but its 17 tables become 12, as five boxes go that took none of its table lines with them.
   - Publication 15 loses 3 of its 500 table lines, Publication 501 goes from 9.8% to 6.3%, and Publication 505 from 19.9% to 9.2%.
   - What goes is one-column boxes (notes, "Caution" boxes, schedules that pdfplumber had merged into one column) and two blank worksheets. See the known limits.
 - **Party names.** CUAD's "Parties" answers, with role words removed, give 1,815 names in 463 contracts. Of these, 1,549 occur on a line. Before the change, 110 of them, in 50 contracts, occurred only on table lines, so no rule could back them. After it, none do. Names on at least one table line go from 258 to 50. The owner's names development set was not available here and should be measured again.

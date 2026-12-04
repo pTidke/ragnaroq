@@ -496,11 +496,11 @@ def _earlier_deal(text: str, start: int, end: int) -> bool:
       it stand only words that start with a capital or a digit, "and" and "&", the links and particles a name
       holds ("of", "the", "de") and the commas between them, then "to"; "to" and "and" count in any case, and
       the list is joined by an "and" or by a comma that is not the one before a company suffix ("America,
-      Incorporated"). The list is read only in the `_WINDOW` (200) characters before the occurrence: a list
-      whose "to" stands further back is not refused;
+      Incorporated"). The list is read only in the `_WINDOW` (200) characters before the occurrence, less a
+      word their start cuts (the "to" of "into"): a list whose "to" stands further back is not refused;
     - the clause before the list's "to", back to the last ";" or the end of the last sentence however far back,
-      holds no "hereby": a document that itself transfers to a list ('hereby assigns to X and Y (the "Assignees") pursuant to the
-      Purchase Agreement') names its own parties.
+      holds no "hereby": a document that itself transfers to a list ('hereby assigns to X and Y (the
+      "Assignees") pursuant to the Purchase Agreement') names its own parties.
 
     A single name after "to" is never refused, so a present-tense transfer, a statement of work, a grant or a
     warrant made "pursuant to" an earlier agreement keeps its party, and a preamble's list follows "between",
@@ -515,6 +515,8 @@ def _earlier_deal(text: str, start: int, end: int) -> bool:
         return False
     base = max(0, start - _WINDOW)
     tokens = list(re.finditer(r"\S+", text[base:start]))
+    if base > 0 and not text[base - 1].isspace() and tokens and tokens[0].start() == 0:
+        tokens = tokens[1:]  # a word the window's start cuts ("in|to") is no word of the list
     words = [token.group() for token in tokens]
     joined, following = False, text[start:end].split()[0]
     while words and words[-1].casefold() != "to":
