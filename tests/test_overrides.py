@@ -517,7 +517,7 @@ def test_a_table_header_the_index_does_not_take_ends_the_current_table(table):
     assert s.line_of(table, "a.md") == _line_of(text, "a.md", table) == 2
 
 
-@pytest.mark.parametrize("separator", ["\u0085", " ", " "])
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
 @pytest.mark.parametrize(
     "before",
     [
@@ -540,7 +540,7 @@ def test_a_nel_ls_or_ps_earlier_in_the_file_keeps_the_quote_hint_and_its_line(se
         load_settings(text)
 
 
-@pytest.mark.parametrize("separator", ["\u0085", " ", " "])
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
 def test_a_nel_ls_or_ps_in_an_earlier_key_moves_no_line_an_entry_error_names(separator):
     text = f'[confirm]\n"a{separator}b.md" = {{ parties = ["X"] }}\nfaq.pdf = {{ issuer = ["X"] }}\n'
     with pytest.raises(OverrideError, match=r"^line 3: unknown key 'pdf'.*must be quoted"):

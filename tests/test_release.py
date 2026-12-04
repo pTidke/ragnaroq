@@ -1376,6 +1376,9 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
         f"`metadata.json` are stamped `{VERSION}`, and change as on the upgrade from {NAMES_RELEASE}",
         "only the new chunks, and the chunks of a PDF read otherwise whose `embedding_text` changed, need "
         "embedding",
+        "keep its vector ([Payload-only updates](docs/vector-databases.md#payload-only-updates) shows how for "
+        "each store), except for a chunk of a PDF read otherwise whose `embedding_text` changed, which you "
+        "embed again",
         '`[""]`',
         "`--semantic`",
         _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),
