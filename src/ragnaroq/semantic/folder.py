@@ -76,6 +76,15 @@ class ProposalEntry(Model):
     confirm: str = Field(description="The exact `[confirm]` line that would confirm it.")
 
 
+class ConfirmEntry(Model):
+    """One file's whole `[confirm]` entry: every name proposed for it, each once."""
+
+    path: str
+    confirm: str = Field(
+        description="The exact `[confirm]` entry that would confirm every proposal of the file."
+    )
+
+
 class FolderMetadata(Model):
     schema_version: str = METADATA_VERSION
     catalogue: list[CatalogueEntry]
@@ -84,6 +93,7 @@ class FolderMetadata(Model):
     glossary: list[GlossaryEntry]
     names: list[NameGroup] = Field(default_factory=list)
     proposals: list[ProposalEntry] = Field(default_factory=list)
+    confirm: list[ConfirmEntry] = Field(default_factory=list)
 
 
 class PlanEntry(Model):
@@ -185,8 +195,8 @@ def folder_metadata(
     candidates (by path), `catalogue` every file. A mention whose name equals another document's
     path or base name is a link, and goes in that document's `files`; a reference to a numbered
     instrument links to the documents whose title holds the same normalised reference. With `groups`
-    the file also lists the folder's `names` and `proposals`, and each issuer and party of a document
-    has as its `value` the name of its group."""
+    the file also lists the folder's `names`, `proposals` and each file's merged `confirm` entry, and
+    each issuer and party of a document has as its `value` the name of its group."""
     documents = sorted(entries, key=lambda document: document.path)
     by_path = {document.path for document in documents}
     base_paths: dict[str, list[str]] = defaultdict(list)
@@ -284,6 +294,7 @@ def folder_metadata(
         glossary=glossary,
         names=groups.groups if groups is not None else [],
         proposals=groups.proposals if groups is not None else [],
+        confirm=groups.confirm if groups is not None else [],
     )
 
 

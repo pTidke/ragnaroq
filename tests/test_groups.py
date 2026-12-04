@@ -5,7 +5,7 @@ import random
 
 from ragnaroq.semantic.groups import LEGAL_SUFFIXES, Groups, group, key
 from ragnaroq.semantic.model import Alias, DocumentMetadata, Name, Proposal
-from ragnaroq.semantic.overrides import load_settings
+from ragnaroq.semantic.overrides import RoleValues, load_settings
 
 _BASE = {
     "format": "md",
@@ -303,6 +303,38 @@ def test_a_proposal_entry_carries_the_confirm_line():
     assert entries["Beta Corp"].role == "party" and entries["Beta Corp"].path == "x/a.md"
 
 
+def test_each_file_with_a_proposal_has_one_confirm_entry_holding_all_of_them():
+    docs = [
+        doc(
+            "x/a.md",
+            proposed=[
+                ("party", "Beta Corp"),
+                ("issuer", 'Acme "Ltd"'),
+                ("party", "Acme Ltd"),
+                ("party", "Beta Corp"),
+            ],
+        ),
+        doc("x/b.md", proposed=[("party", "Gamma plc")]),
+        doc("x/c.md", parties=["Delta Ltd"]),  # no proposal, no entry
+    ]
+    got = group(docs, {})
+    # one entry per file, in path order; each name once, issuers before parties, each list sorted
+    assert [(entry.path, entry.confirm) for entry in got.confirm] == [
+        ("x/a.md", '"x/a.md" = { issuer = ["Acme \\"Ltd\\""], parties = ["Acme Ltd", "Beta Corp"] }'),
+        ("x/b.md", '"x/b.md" = { parties = ["Gamma plc"] }'),
+    ]
+    # a file with one proposal: its entry is that proposal's own line
+    (only,) = [p for p in got.proposals if p.path == "x/b.md"]
+    assert got.confirm[1].confirm == only.confirm
+    # pasted together, the entries load, one for each file, holding every proposed name
+    loaded = load_settings("[confirm]\n" + "\n".join(entry.confirm for entry in got.confirm) + "\n").confirm
+    assert loaded == {
+        "x/a.md": RoleValues(issuer=('Acme "Ltd"',), parties=("Acme Ltd", "Beta Corp")),
+        "x/b.md": RoleValues(parties=("Gamma plc",)),
+    }
+    assert group([doc("x/c.md", parties=["Delta Ltd"])], {}).confirm == []
+
+
 def test_the_group_name_is_the_longest_full_variant():
     def named(*documents, table=None):
         return group(list(documents), table or {}).groups[0].name
@@ -379,7 +411,7 @@ def test_the_result_does_not_depend_on_the_order_of_documents_or_values():
             "a.md",
             parties=["Acme Ltd", "ACME", "AL"],
             aliases=[("Acme Ltd", "AL")],
-            proposed=[("party", "Zed Inc")],
+            proposed=[("party", "Zed Inc"), ("party", "Yew plc"), ("issuer", "Zed Inc")],
         ),
         doc(
             "b.md",
@@ -411,6 +443,7 @@ def test_the_result_does_not_depend_on_the_order_of_documents_or_values():
         rng.shuffle(items)
         got = group(shuffled, {k: rng.sample(v, len(v)) for k, v in items})
         assert got.groups == want.groups and got.proposals == want.proposals
+        assert got.confirm == want.confirm
     for perm in itertools.permutations(docs[:4]):
         assert group([*perm, docs[4]], table).groups == want.groups
 
@@ -476,6 +509,14 @@ def test_the_confirm_line_always_loads():
         assert list(loaded) == [entry.path]
         values = loaded[entry.path].issuer if entry.role == "issuer" else loaded[entry.path].parties
         assert values == (entry.text.replace("\ud800", "�"),)
+    # each file's merged entry loads too, with every odd name under each role
+    merged = group(docs, {}).confirm
+    assert [entry.path for entry in merged] == sorted(paths)
+    for entry in merged:
+        loaded = load_settings(f"[confirm]\n{entry.confirm}\n").confirm
+        want = tuple(sorted(text.replace("\ud800", "�") for text in odd))
+        assert list(loaded) == [entry.path]
+        assert tuple(sorted(loaded[entry.path].issuer)) == tuple(sorted(loaded[entry.path].parties)) == want
 
 
 def test_many_proposals_with_one_key_are_named_once_per_component():

@@ -2122,8 +2122,9 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
         "glossary",
         "names",
         "proposals",
+        "confirm",
     }
-    assert data["names"] == [] and data["proposals"] == []  # nothing produces names yet
+    assert data["names"] == [] and data["proposals"] == [] and data["confirm"] == []  # no names yet
 
 
 # ---------------------------------------------------------------- fix round 1 (task 16)
