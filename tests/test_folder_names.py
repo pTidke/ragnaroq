@@ -201,6 +201,51 @@ def test_a_new_model_version_asks_again_and_reads_nothing(root, monkeypatch):
     assert third.calls == []
 
 
+def test_a_new_backing_version_names_every_file_again_from_its_kept_reply(root, monkeypatch):
+    from ragnaroq.semantic import names as names_module
+    from ragnaroq.semantic import stage
+    from ragnaroq.semantic.stage import names_key, reader_identity, result_key
+
+    # the index was made under older backing rules, which backed no party
+    real_backers = names_module._Context.backers
+
+    def older(self, role, *args, **kwargs):
+        return [] if role == "party" else real_backers(self, role, *args, **kwargs)
+
+    monkeypatch.setattr(names_module._Context, "backers", older)
+    monkeypatch.setattr(stage, "BACKING_VERSION", "older")
+    first = FakeNamer(EVERY)
+    run(root, namer=first)
+    assert texts(metadata_of(root, "contract.md").parties) == []
+    kept = {path: stored(root, path, "names.json").read_bytes() for path in FILES}
+    # a release changes the backing rules and the backing stamp, and nothing the model reads
+    monkeypatch.undo()
+    reads = count_reads(monkeypatch)
+    named, real_one = [], folder._name_one
+
+    def counting(held, entry, *args, **kwargs):
+        named.append(entry.path)
+        return real_one(held, entry, *args, **kwargs)
+
+    monkeypatch.setattr(folder, "_name_one", counting)
+    second = FakeNamer("never asked")
+    report = run(root, namer=second)
+    assert sorted(named) == sorted(FILES)  # every file is named again ...
+    assert second.calls == [] and reads.paths == []  # ... from its kept reply: no model call, no file read
+    assert {path: stored(root, path, "names.json").read_bytes() for path in FILES} == kept
+    for entry in report.manifest.files:
+        key = names_key(entry.sha256, entry.settings, reader_identity(second))
+        assert entry.names == result_key(key, None, None)
+    # the labels follow the new rules
+    assert texts(metadata_of(root, "contract.md").parties) == ["Acme Ltd", "Beta Corp"]
+    labelled = {c["metadata"]["path"]: c["metadata"]["parties"] for c in chunks_of(root)}
+    assert labelled["contract.md"] == ["Acme Ltd", "Beta Corp"]
+    # and the next run names nothing
+    named.clear()
+    run(root, namer=second)
+    assert named == [] and second.calls == []
+
+
 def test_re_chunking_keeps_the_names_cache(root, monkeypatch):
     namer = FakeNamer(EVERY)
     first = run(root, namer=namer)
