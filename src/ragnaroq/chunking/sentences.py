@@ -11,29 +11,10 @@ from dataclasses import dataclass
 
 from ragnaroq.semantic.rules import REFERENCE_OVERRUN
 
-ABBREVIATIONS = frozenset(
-    {
-        "no", "nos", "rs", "sec", "s", "art", "cl", "e.g", "i.e", "viz", "etc",
-        "mr", "mrs", "ms", "dr", "st", "vs", "ltd", "co", "inc",
-        "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
-    }
-)  # fmt: skip
-OPENERS = frozenset("([\"'“‘")
+from .marks import CLOSERS, OPENERS, is_abbreviation
+
 _ALWAYS = "।॥。！？｡؟۔"  # full stops that end a sentence with no space after them (R33: a cut sentence)
-_MARK = re.compile(rf"([.?!;]+|[{_ALWAYS}]+)([)\]\"'”’」』）]*)(\s*)")
-_TOKEN_LIMIT = 12
-
-
-def _is_abbreviation(text: str, dot: int) -> bool:
-    """True when the dot at `dot` follows an abbreviation or a single-letter initial."""
-    start = dot
-    low = max(0, dot - _TOKEN_LIMIT)
-    while start > low and not text[start - 1].isspace() and text[start - 1] not in OPENERS:
-        start -= 1
-    token = text[start:dot].lower()
-    if len(token) == 1:
-        return token.isalpha()
-    return token in ABBREVIATIONS
+_MARK = re.compile(rf"([.?!;]+|[{_ALWAYS}]+)([{re.escape(CLOSERS)}]*)(\s*)")
 
 
 def sentences(text: str, breaks: Sequence[int] = ()) -> list[tuple[int, int]]:
@@ -56,7 +37,7 @@ def sentences(text: str, breaks: Sequence[int] = ()) -> list[tuple[int, int]]:
         # a letter without case (Hindi, Arabic, Hebrew, Tamil, Thai) starts a sentence as a capital does
         if not (follower.isdigit() or follower in OPENERS or (follower.isalpha() and not follower.islower())):
             continue
-        if mark[-1] == "." and len(mark) == 1 and _is_abbreviation(text, found.start(1)):
+        if mark[-1] == "." and len(mark) == 1 and is_abbreviation(text, found.start(1)):
             continue
         starts.add(after)
     starts.update(b for b in breaks if 0 < b < size)

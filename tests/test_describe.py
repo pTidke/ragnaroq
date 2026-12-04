@@ -773,6 +773,46 @@ def test_a_table_definition_is_grounded_to_its_row():
     ]
 
 
+SPONSORSHIP = (
+    Path(__file__).parent.parent / "references" / "names" / "tuning" / "real" / "cuad-sponsorship-11.pdf"
+)
+
+
+def test_each_numbered_definition_of_the_sponsorship_contract_stops_before_the_next():
+    # Section 2 of this contract defines its terms in one paragraph: "... now known or later developed. 2.4
+    # “Newegg Marks” means ...". A sentence did not end before a digit, so each definition held the ones after
+    # it, to the paragraph's end, in metadata.json and in the lines the folder's glossary cites.
+    from ragnaroq.semantic.folder import folder_metadata
+
+    document = read_file(SPONSORSHIP.parent, SPONSORSHIP.name)
+    meta = describe_document(document)
+    definitions = meta.structure.definitions
+    assert [d.term for d in definitions] == [
+        "Commercial Rights",
+        "Intellectual Property Rights",
+        "Newegg Marks",
+        "Allied Marks",
+        "Sponsorship Benefits",
+        "Sponsorship Rights",
+        "Technology E-Commerce (or E-Tail)",
+        "Venue",
+    ]
+    for definition in definitions:
+        assert definition.text.startswith(f"“{definition.term}” means"), definition.text
+        others = [f"“{other.term}”" for other in definitions if other is not definition]
+        assert not any(other in definition.text for other in others), definition.text
+        assert "“Including,”" not in definition.text  # 2.2, after Commercial Rights
+        check_grounding(document, definition)
+    ends = {d.term: squash(d.text)[-45:] for d in definitions}
+    assert ends["Commercial Rights"] == "intellectual property rights in and to the foregoing."[-45:]
+    assert ends["Intellectual Property Rights"] == "media or technology now known or later developed."[-45:]
+    assert ends["Venue"] == "“Venue” means the premises where events wi ll occur."[-45:]
+    glossary = folder_metadata([meta], {}, []).glossary
+    assert sorted((g.term, g.line_ids, g.cite) for g in glossary) == sorted(
+        (d.term, d.line_ids, d.cite) for d in definitions
+    )
+
+
 def test_scripts_use_each_lines_own_list_over_one_denominator():
     document = md_document("Hello world.\n\nनमस्ते दुनिया\n\nabc")
     lines = document.pages[0].lines

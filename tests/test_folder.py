@@ -83,7 +83,7 @@ def test_index_writes_the_folder_layout(demo):
         assert (folder_ / "images").is_dir()
     assert entry.file_id == file_id(entry.path)
     stored = Manifest.model_validate_json((state / "manifest.json").read_text())
-    assert stored == report.manifest and stored.schema_version == "0.4.1"
+    assert stored == report.manifest and stored.schema_version == "0.4.2"
     assert snapshot(demo) == before  # the originals are byte-identical, and nothing else is new
     assert sorted(p.name for p in demo.iterdir() if p.name != STATE) == sorted(before)
 
@@ -1418,7 +1418,7 @@ def test_a_run_writes_the_master_metadata_and_the_plan(tmp_path):
     for name in ("metadata.json", "chunking-plan.json", "chunking-plan.md", "manifest.json"):
         assert (state / name).is_file(), name
     folder_metadata = FolderMetadata.model_validate_json((state / "metadata.json").read_text(encoding="utf8"))
-    assert folder_metadata.schema_version == "0.4.1"
+    assert folder_metadata.schema_version == "0.4.2"
     found = entries(report)
     live = sorted(path for path, entry in found.items() if entry.status in ("ok", "review"))
     assert live == ["essay.md", "manual.md"]
@@ -1626,10 +1626,10 @@ def test_the_chunking_key_holds_chunk_chars_the_override_and_the_version(monkeyp
     assert folder._chunking_key(Config(), None) == key(1200, None)
     assert folder._chunking_key(Config(), override) == key(1200, override)
     assert folder._chunking_key(replace(Config(), chunk_chars=300), None) == key(300, None)
-    assert len({key(1200, None), key(1200, override), key(300, None), key(1200, None, "2")}) == 4
-    monkeypatch.setattr(rules, "CHUNKING_VERSION", "2")
-    monkeypatch.setattr(folder, "CHUNKING_VERSION", "2")
-    assert folder._chunking_key(Config(), None) == key(1200, None, "2")
+    assert len({key(1200, None), key(1200, override), key(300, None), key(1200, None, "4")}) == 4
+    monkeypatch.setattr(rules, "CHUNKING_VERSION", "4")
+    monkeypatch.setattr(folder, "CHUNKING_VERSION", "4")
+    assert folder._chunking_key(Config(), None) == key(1200, None, "4")
 
 
 def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_reading_version(monkeypatch):
@@ -1639,9 +1639,11 @@ def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_re
     assert replace(config, dpi=300).folder_reading_sha256() != config.folder_reading_sha256()
     settings = folder._settings(config, [], None)
     assert "ragnaroq" not in settings and settings["reading"] == config.folder_reading_sha256()
-    assert {fmt: readers.READING_VERSIONS[fmt] for fmt in ("pdf", "xlsx", "csv")} == dict.fromkeys(
-        ("pdf", "xlsx", "csv"), "1"
-    )
+    assert {fmt: readers.READING_VERSIONS[fmt] for fmt in ("pdf", "xlsx", "csv")} == {
+        "pdf": "2",
+        "xlsx": "1",
+        "csv": "1",
+    }
     assert all(readers.READING_VERSIONS[f] == "2" for f in ("docx", "html", "md", "pptx", "json", "xml"))
     before = folder._hash(settings, "docx")
     monkeypatch.setitem(readers.READING_VERSIONS, "docx", "3")
@@ -1681,6 +1683,13 @@ def legacy_hash(config, fmt):
         del settings["pages"]
     body = json.dumps({**settings, "reader": folder._reader_name(fmt), "format": fmt}, sort_keys=True)
     return hashlib.sha256(body.encode()).hexdigest()
+
+
+def pdf_read_as_in_0_3(monkeypatch):
+    """The PDF reading as 0.3 and 0.4.0 had it (reading version 1), so that a stored 0.3 PDF is carried.
+    The tests that use it are about carrying a reading over; a release that changes a format's reading
+    reads its files again instead (see `test_upgrading_a_0_3_index_reads_its_pdfs_again`)."""
+    monkeypatch.setitem(readers.READING_VERSIONS, "pdf", "1")
 
 
 def a_0_3_folder(tmp_path):
@@ -1729,7 +1738,8 @@ def test_the_0_3_formula_is_the_one_0_3_used(tmp_path):
         assert folder._hash_0_3(settings, config, fmt) == digest == legacy_hash(config, fmt)
 
 
-def test_a_0_3_index_keeps_its_pdf_readings(tmp_path, monkeypatch):
+def test_a_0_3_index_keeps_its_pdf_readings_while_the_pdf_reading_is_unchanged(tmp_path, monkeypatch):
+    pdf_read_as_in_0_3(monkeypatch)
     root = a_0_3_folder(tmp_path)
     old = Manifest.model_validate_json((root / STATE / "manifest.json").read_text(encoding="utf8"))
     assert old.schema_version == "0.3.0" and all(e.chunking == "" for e in old.files)
@@ -1744,7 +1754,7 @@ def test_a_0_3_index_keeps_its_pdf_readings(tmp_path, monkeypatch):
     monkeypatch.setattr(folder, "convert", real_convert)
     assert calls.paths == ["memo.docx"]  # the docx is read again, once; the PDFs are not
     found = entries(report)
-    assert report.manifest.schema_version == "0.4.1"
+    assert report.manifest.schema_version == "0.4.2"
     settings = folder._settings(Config(), [], None)
     assert found["circular.pdf"].settings == folder._hash(settings, "pdf")
     assert found["memo.docx"].settings == folder._hash(settings, "docx")
@@ -1768,7 +1778,60 @@ def test_a_0_3_index_keeps_its_pdf_readings(tmp_path, monkeypatch):
     assert calls() == 0 and again.changes.changed == [] and again.manifest == report.manifest
 
 
-def test_a_carried_0_3_pdf_gains_heading_levels_from_its_font_sizes(tmp_path):
+def test_upgrading_a_0_3_index_reads_its_pdfs_again(tmp_path, monkeypatch):
+    """The PDF reading changed after 0.4.0 (reading version 2), so a 0.3 index's PDFs are read again once;
+    the docx is read again too, as in 0.4.0."""
+    root = a_0_3_folder(tmp_path)
+    calls = count_reads(monkeypatch)
+    report = run(root)
+    assert sorted(calls.paths) == ["broken.pdf", "circular.pdf", "memo.docx"]
+    found = entries(report)
+    settings = folder._settings(Config(), [], None)
+    assert found["circular.pdf"].settings == folder._hash(settings, "pdf")
+    assert found["circular.pdf"].status in ("ok", "review") and found["circular.pdf"].chunk_ids
+    assert found["broken.pdf"].status == "failed"
+    calls.paths.clear()
+    run(root)
+    assert calls.paths == []
+
+
+FIXTURE_0_4 = Path(__file__).parent / "fixtures" / "index_0_4"
+
+
+def test_upgrading_a_0_4_0_index_reads_its_pdf_again_and_carries_every_other_file(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    shutil.copytree(FIXTURE_0_4 / "source", root)
+    shutil.copytree(FIXTURE_0_4 / "state", root / STATE)
+    manifest = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
+    assert manifest["ragnaroq"] == "0.4.0"
+    settings = folder._settings(Config(), [], None)
+    with monkeypatch.context() as as_in_0_4_0:  # the keys 0.4.0 stored, for the readers installed here
+        as_in_0_4_0.setitem(readers.READING_VERSIONS, "pdf", "1")
+        for item in manifest["files"]:
+            item["settings"] = folder._hash(settings, item["format"])
+            own = root / STATE / "files" / item["file_id"] / "entry.json"
+            kept = json.loads(own.read_text(encoding="utf8"))
+            kept["settings"] = item["settings"]
+            own.write_text(json.dumps(kept), encoding="utf8")
+    (root / STATE / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
+    assert {item["format"] for item in manifest["files"]} == {"pdf", "docx", "md"}
+    calls = count_reads(monkeypatch)
+    report = run(root)
+    assert calls.paths == ["circular.pdf"]
+    pdf = entries(report)["circular.pdf"]
+    assert pdf.settings == folder._hash(settings, "pdf")
+    # No ruled box of this PDF changes its mind, so its lines and chunk ids are the same: changed, not new.
+    stored = {item["path"]: item["chunk_ids"] for item in manifest["files"]}
+    assert pdf.chunk_ids == stored["circular.pdf"]
+    assert set(pdf.chunk_ids) <= set(report.changes.chunks_changed)
+    assert not set(pdf.chunk_ids) & set(report.changes.chunks_added)
+    calls.paths.clear()
+    run(root)
+    assert calls.paths == []
+
+
+def test_a_carried_0_3_pdf_gains_heading_levels_from_its_font_sizes(tmp_path, monkeypatch):
+    pdf_read_as_in_0_3(monkeypatch)
     root = a_0_3_folder(tmp_path)
     stored = file_folder(
         root, Manifest.model_validate_json((root / STATE / "manifest.json").read_text()).files[1]
@@ -1780,7 +1843,7 @@ def test_a_carried_0_3_pdf_gains_heading_levels_from_its_font_sizes(tmp_path):
     report = run(root)
     entry = entries(report)["circular.pdf"]
     after = json.loads((file_folder(root, entry) / "document.json").read_text(encoding="utf8"))
-    assert after["schema_version"] == "0.4.1"
+    assert after["schema_version"] == "0.4.2"
     heads = [
         (ln["font_size"], ln["level"]) for p in after["pages"] for ln in p["lines"] if ln["role"] == "heading"
     ]
@@ -1792,6 +1855,7 @@ def test_a_carried_0_3_pdf_gains_heading_levels_from_its_font_sizes(tmp_path):
 
 
 def test_a_rechunk_that_fails_falls_back_to_reading_the_file_again(tmp_path, monkeypatch):
+    pdf_read_as_in_0_3(monkeypatch)
     root = a_0_3_folder(tmp_path)
     ids = {e["path"]: e["file_id"] for e in json.loads((root / STATE / "manifest.json").read_text())["files"]}
     (root / STATE / "files" / ids["circular.pdf"] / "document.json").write_text("{ not json", encoding="utf8")
@@ -2023,7 +2087,7 @@ def test_folder_metadata_makes_links_glossary_and_catalogue_from_lookups():
     ]
     assert [d.path for d in result.documents] == ["a/one.md", "b/two.md", "c/two.md"]
     assert [f.text for f in result.documents[0].files] == ["two.md"]
-    assert result.catalogue == catalogue and result.schema_version == "0.4.1"
+    assert result.catalogue == catalogue and result.schema_version == "0.4.2"
     dumped = json.loads(result.model_dump_json(by_alias=True))
     assert "from" in dumped["links"][0] and "from_" not in dumped["links"][0]
 
@@ -2122,8 +2186,9 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
         "glossary",
         "names",
         "proposals",
+        "confirm",
     }
-    assert data["names"] == [] and data["proposals"] == []  # nothing produces names yet
+    assert data["names"] == [] and data["proposals"] == [] and data["confirm"] == []  # no names yet
 
 
 # ---------------------------------------------------------------- fix round 1 (task 16)
@@ -2163,6 +2228,7 @@ def test_an_interrupted_rechunk_costs_no_reading_on_the_next_run(tmp_path, monke
 
 
 def test_an_interrupted_0_3_upgrade_reads_no_pdf_on_the_next_run(tmp_path, monkeypatch):
+    pdf_read_as_in_0_3(monkeypatch)
     root = a_0_3_folder(tmp_path)
     real = an_interrupt_after_installing(monkeypatch, {"circular.pdf"})
     with pytest.raises(KeyboardInterrupt):

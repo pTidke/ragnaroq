@@ -332,6 +332,115 @@ def test_an_exact_duplicate_keeps_its_message():
         load_settings('[names]\n"A" = ["X"]\n"B" = ["X"]\n')
 
 
+def repeated(line: int, path: str, first: int, table: str = "confirm") -> str:
+    """The message for a path that `[table]` holds twice."""
+    message = (
+        f"line {line}: {path} is already in [{table}], at line {first}; a file takes one entry, with all its "
+        f"names, as {path} = {{ issuer = [...], parties = [...] }}"
+    )
+    if table == "confirm":
+        message += ' (the folder\'s .ragnaroq/metadata.json gives that entry for each file, under "confirm")'
+    return message
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        # two proposal lines of one file pasted together: the same role, or an issuer and a party
+        (
+            '[confirm]\n"a.docx" = { parties = ["X"] }\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(3, '"a.docx"', 2),
+        ),
+        (
+            '[confirm]\n"a.docx" = { issuer = ["X"] }\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(3, '"a.docx"', 2),
+        ),
+        # [reject] too, with other lines between; it has no folder entry to point to
+        (
+            '[reject]\n"a.docx" = { parties = ["X"] }\n\n# again\n"b.md" = { parties = ["Z"] }\n'
+            '"a.docx" = { parties = ["Y"] }\n',
+            repeated(6, '"a.docx"', 2, "reject"),
+        ),
+        # the key written in two ways is still one path
+        (
+            "[confirm]\n'a.docx' = { parties = ['X'] }\n\"a.docx\" = { parties = ['Y'] }\n",
+            repeated(3, '"a.docx"', 2),
+        ),
+        # a value over several lines: the repeat is named at its key's line, not where TOML stopped
+        (
+            '[confirm]\n"a.docx" = { parties = ["X"] }\n"a.docx" = { parties = [\n  "Y",\n] }\n',
+            repeated(3, '"a.docx"', 2),
+        ),
+        # a [confirm."path"] table and an entry, in either order
+        (
+            '[confirm."a.docx"]\nparties = ["X"]\n\n[confirm]\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(5, '"a.docx"', 1),
+        ),
+        (
+            '[confirm]\n"a.docx" = { parties = ["X"] }\n\n[confirm."a.docx"]\nparties = ["Y"]\n',
+            repeated(4, '"a.docx"', 2),
+        ),
+        # dotted keys may build one entry over two lines; an entry after them repeats the path
+        ('[confirm]\n"a.docx".parties = ["X"]\n"a.docx" = { issuer = ["Y"] }\n', repeated(3, '"a.docx"', 2)),
+        (
+            '[confirm]\n"a.docx".parties = ["X"]\n"a.docx".issuer = ["Y"]\n'
+            '"b.md" = { parties = ["X"] }\n"b.md" = { parties = ["Y"] }\n',
+            repeated(5, '"b.md"', 4),
+        ),
+        # the same path in [reject] is no repeat of it in [confirm]
+        (
+            '[chunking]\n"*.md" = "single"\n[reject]\n"a.docx" = { parties = ["X"] }\n[confirm]\n'
+            '"a.docx" = { parties = ["X"] }\n"a.docx" = { parties = ["Y"] }\n',
+            repeated(7, '"a.docx"', 6),
+        ),
+        # a [confirm."path"] table and a dotted key under [confirm] after it
+        (
+            '[confirm."a.docx"]\nparties = ["X"]\n[confirm]\n"a.docx".issuer = ["Y"]\n',
+            repeated(4, '"a.docx"', 1),
+        ),
+        # an entry, then a dotted key that adds to it
+        ('[confirm]\n"a.docx" = { parties = ["X"] }\n"a.docx".issuer = ["Y"]\n', repeated(3, '"a.docx"', 2)),
+        # a bare dotted key whose second part is a role: a file named "notes"
+        ('[confirm]\nnotes.parties = ["X"]\nnotes.parties = ["Y"]\n', repeated(3, '"notes"', 2)),
+        # lines are counted as TOML counts them: a NEL, LS or PS in an earlier key is no line break
+        (
+            '[confirm]\n"a\u0085b.md" = { parties = ["X"] }\n"c\u2028d.md" = { parties = ["X"] }\n'
+            '"e.md" = { parties = ["X"] }\n"e.md" = { parties = ["Y"] }\n',
+            repeated(5, '"e.md"', 4),
+        ),
+        # the path is shown quoted, as it would be written
+        (
+            '[confirm]\n"x/\\"odd\\" [1].md" = { parties = ["X"] }\n"x/\\"odd\\" [1].md" = { parties = ["Y"] }\n',
+            repeated(3, '"x/\\"odd\\" [1].md"', 2),
+        ),
+    ],
+)
+def test_a_path_repeated_in_confirm_or_reject_names_both_lines_and_says_to_merge(text, message):
+    with pytest.raises(OverrideError) as caught:
+        load_settings(text)
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[names]\n"A" = ["B"]\n"A" = ["C"]\n',  # another table keeps the TOML message
+        '[confirm]\n"a" = { parties = ["X"] }\n[confirm]\n"b" = { parties = ["X"] }\n',  # a table, not a path
+        '[confirm]\n"a" = { parties = ["X"], parties = ["Y"] }\n',  # a role twice inside one entry
+        '[confirm]\n"a".parties = ["X"]\n"a".issuer = ["Y" \n',  # a syntax error after a legal dotted pair
+    ],
+)
+def test_an_error_that_repeats_no_path_keeps_the_toml_message(text):
+    with pytest.raises(OverrideError) as caught:
+        load_settings(text)
+    assert re.match(r"line \d+: ", str(caught.value)) and "already in" not in str(caught.value)
+
+
+def test_dotted_keys_that_build_one_entry_over_two_lines_still_load():
+    loaded = load_settings('[confirm]\n"a.docx".parties = ["X"]\n"a.docx".issuer = ["Y"]\n').confirm
+    assert loaded == {"a.docx": RoleValues(issuer=("Y",), parties=("X",))}
+
+
 @pytest.mark.parametrize(
     ("text", "line", "hint"),
     [
@@ -340,6 +449,9 @@ def test_an_exact_duplicate_keeps_its_message():
         ('[reject]\ndocs/a.pdf = { issuer = ["X"] }\n', 2, 'must be quoted, as "contracts/acme.docx"'),
         ('[confirm]\nfaq.pdf = { issuer = ["X"] }\n', 2, "must be quoted"),
         ('[chunking]\nfaq.pdf = "sentences"\n', 2, 'must be quoted, as "faq.pdf" = "sentences"'),
+        # a bare dotted path written twice is no repeat of the path "notes": the path must be quoted
+        ('[confirm]\nnotes.md = { parties = ["X"] }\nnotes.md = { issuer = ["Y"] }\n', 3, "must be quoted"),
+        ('[reject]\nnotes.md.parties = ["X"]\nnotes.md.parties = ["Y"]\n', 3, "must be quoted"),
     ],
 )
 def test_a_bare_dotted_or_slashed_key_in_any_table_gets_the_quote_hint(text, line, hint):
@@ -403,3 +515,39 @@ def test_a_table_header_the_index_does_not_take_ends_the_current_table(table):
     s = Settings(text=text)
     assert s.line_of(table, "b.md") == _line_of(text, "b.md", table) == 1
     assert s.line_of(table, "a.md") == _line_of(text, "a.md", table) == 2
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+@pytest.mark.parametrize(
+    "before",
+    [
+        '"x{0}y{0}z" = 1\n',  # an earlier quoted key
+        "# a note{0}over{0}three parts\n",  # an earlier comment
+    ],
+)
+def test_a_nel_ls_or_ps_earlier_in_the_file_keeps_the_quote_hint_and_its_line(separator, before):
+    # TOML breaks lines only at a line feed: the error and its table are on the lines TOML names
+    text = before.format(separator) + '[confirm]\ndocs/a.pdf = { issuer = ["X"] }\n'
+    with pytest.raises(OverrideError, match=r'^line 3: .*must be quoted, as "circulars/c-7.pdf"'):
+        load_settings(text)
+    # a bare dotted path set twice, its shown line the one TOML stopped on
+    text = (
+        before.format(separator)
+        + '[confirm]\nother.md = { issuer = ["X"] }\nnotes.md = { parties = ["X"] }\n'
+    )
+    text += 'notes.md = { issuer = ["Y"] }\n'
+    with pytest.raises(OverrideError, match=r"^line 5: .*must be quoted"):
+        load_settings(text)
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_a_nel_ls_or_ps_in_an_earlier_key_moves_no_line_an_entry_error_names(separator):
+    text = f'[confirm]\n"a{separator}b.md" = {{ parties = ["X"] }}\nfaq.pdf = {{ issuer = ["X"] }}\n'
+    with pytest.raises(OverrideError, match=r"^line 3: unknown key 'pdf'.*must be quoted"):
+        load_settings(text)
+    text = f'[confirm]\n"a{separator}b.md" = {{ parties = ["X"] }}\n"c.md" = {{ parties = ["X"] }}\n'
+    s = load_settings(text)
+    assert s.line_of("confirm", "c.md") == 3
+    assert s.line_of("confirm", "a\u0085b.md".replace("\u0085", separator)) == 2
+    with pytest.raises(OverrideError, match=r"^line 2: unknown table \[other\]"):
+        load_settings(f"# a{separator}b\n[other]\nx = 1\n")

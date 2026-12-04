@@ -17,6 +17,7 @@ from ragnaroq.semantic.names import parse_reply
 from ragnaroq.semantic.overrides import RoleValues
 from ragnaroq.semantic.places import model_input, places
 from ragnaroq.semantic.stage import (
+    BACKING_VERSION,
     NAMES_VERSION,
     Budget,
     Cached,
@@ -366,6 +367,16 @@ def test_the_result_key_covers_the_names_key_and_the_confirm_and_reject_values()
     assert len(base) == 64
 
 
+def test_the_backing_version_changes_the_result_key_and_not_the_names_key(monkeypatch):
+    # a change to the backing rules alone names every file again from its kept reply: the model is not asked
+    reading = Config().folder_reading_sha256()
+    names = names_key("f" * 64, reading, ["fake", "1"])
+    result = result_key(names, None, None)
+    monkeypatch.setattr(stage, "BACKING_VERSION", "another")
+    assert names_key("f" * 64, reading, ["fake", "1"]) == names
+    assert result_key(names, None, None) != result
+
+
 def test_the_labels_key_covers_the_two_lists_in_order():
     base = labels_key(["A"], ["B", "C"])
     assert labels_key(["A"], ["B", "C"]) == base and len(base) == 64
@@ -447,12 +458,17 @@ def test_an_unreadable_names_json_is_asked_again_by_the_caller():
 
 
 def test_the_names_version_pins_the_rules():
-    # A changed cue, cap or word list changes the digest and fails this test until both values are updated
-    # here. Before 0.4.1 is released the digest is updated and NAMES_VERSION stays "1"; after it, a changed
-    # rule bumps NAMES_VERSION. The digest covers the reader prompt, examples and recipe (Task 12).
-    assert (NAMES_VERSION, rules_digest()) == (
+    # A changed cue, cap or word list changes the digest and fails this test until the values are updated
+    # here. Bump NAMES_VERSION when the change can change what the model reads or answers (a place constant,
+    # the reader's prompt, examples, recipe or token cap): every file then asks the model again. Bump
+    # BACKING_VERSION when it changes only how a kept reply is grounded and backed (a constant of `names.py`):
+    # every file is then named again from its kept reply, and the model is not asked. 0.4.2 bumped
+    # BACKING_VERSION for INSTRUMENT_WORDS, `_PURSUANT`, `_CLAUSE_END` and `_HEREBY`. The digest covers the
+    # reader prompt, examples and recipe (Task 12).
+    assert (NAMES_VERSION, BACKING_VERSION, rules_digest()) == (
         "1",
-        "b8276d24788b7825c5c5e50d45c3210be93af540f9c5c3ddbd332b44a3109b36",
+        "2",
+        "57f61b83fdf7047e6ee7e40dffb5f5a89641dd8bab2df3fcceac1ddfd6392efd",
     )
 
 
@@ -472,14 +488,17 @@ def rule_code_digest() -> str:
 
 
 def test_the_names_version_pins_the_rule_code():
-    # `rules_digest` covers the constants, cue lists and prompt, not the code of the rules, and `names.json` is
-    # keyed by NAMES_VERSION alone, so a run names a file again only when NAMES_VERSION changes. This pins the
-    # code as it was when held-out set B was scored (commit 4f6ffe6): any edit to these files fails it. After
-    # 0.4.1, bump NAMES_VERSION when the edit can change a reply or what a rule backs or proposes (every file is
-    # then named again), and update the digest here either way.
-    assert (NAMES_VERSION, rule_code_digest()) == (
+    # `rules_digest` covers the constants, cue lists and prompt, not the code of the rules, and a run names a
+    # file again only when its result key changes: through NAMES_VERSION (in the names key, which keys
+    # `names.json`) or BACKING_VERSION. This pins the code of these files: any edit fails it, and the digest is
+    # updated here either way. An edit to `places.py` or `namer.py` that can change what the model reads or
+    # answers bumps NAMES_VERSION (every file asks the model again); an edit to `names.py` that can change what
+    # a rule backs or proposes from a kept reply bumps BACKING_VERSION (every file is named again from its kept
+    # reply, without the model). 0.4.2 bumped BACKING_VERSION for the two definition guards of `names.py`.
+    assert (NAMES_VERSION, BACKING_VERSION, rule_code_digest()) == (
         "1",
-        "910ebec169b4ab7a0fb436ddfc799bb0b547be7fcae74568afa6ce0e3139e5a6",
+        "2",
+        "47342ea957eda4934ae2c68d02f55b474f15e7d3dab07bc46a234c0ac59efccf",
     )
 
 
@@ -678,7 +697,7 @@ def test_the_key_encodings_are_pinned():
     )
     assert (
         result_key("n1", RoleValues(issuer=("A",)), RoleValues(parties=("B", "C")))
-        == "a1d83bdcec0f97b196b4fe92a7122c5c7f4235b3ae21b02058fc64078b3dd871"
+        == "2fd4fedde7d01b2235244a08f7ab1b616f9530d62e9bb534262f133a3a6478cf"
     )
     assert labels_key(["A"], ["B", "C"]) == "84841b44f27a3206826b3e9bb4f68c271632c3159ec095f23e1dba69910600ed"
 

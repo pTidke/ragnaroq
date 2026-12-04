@@ -47,6 +47,35 @@ def visible(page):
     return inside, len(page.chars) - len(inside.chars)
 
 
+# A cell holds running text when it has at least this many words (whitespace-separated, with a letter).
+# Measured on CUAD contracts: prose set in a grid had cells of 18 words or more; the longest cell of a
+# signature block, a form or a fragment of a chart that held one entry a row had 11.
+SENTENCE_WORDS = 12
+
+
+def _words(text: str) -> int:
+    return sum(1 for token in text.split() if any(char.isalpha() for char in token))
+
+
+def is_table(matrix: list[list[str | None]]) -> bool:
+    """Whether a ruled region pdfplumber found is a table: text set in columns.
+
+    A region of one column is a box, not a table. Contracts filed as HTML and turned into PDF (SEC EDGAR's)
+    draw the page's background as one box taller than the page and each rule as a thin box, so a page of
+    running text comes back as a one-column table. A region where no row holds text in two cells, and at
+    least half of the text is in cells of running text, is prose set in a grid. Anything else is kept: a
+    grid with text side by side, and one whose entries stand one to a row but are short (a signature
+    block, a form, a fragment of a chart), or empty (a form to fill in).
+    """
+    if max((len(row) for row in matrix), default=0) < 2:
+        return False
+    if any(sum(1 for cell in row if cell and cell.strip()) >= 2 for row in matrix):
+        return True
+    filled = [cell for row in matrix for cell in row if cell and cell.strip()]
+    running = sum(len(cell) for cell in filled if _words(cell) >= SENTENCE_WORDS)
+    return not filled or running * 2 < sum(len(cell) for cell in filled)
+
+
 def dark_fraction(image) -> float:
     thumb = image.convert("L")
     thumb.thumbnail((256, 256))
@@ -68,10 +97,10 @@ def read_page(page, number: int, config: Config) -> Page:
         return Box(x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom))
 
     tables: list[Table] = []
-    for index, found in enumerate(page.find_tables()):
+    for found in page.find_tables():
         matrix = found.extract()
         rows, columns = len(matrix), max((len(row) for row in matrix), default=0)
-        if not rows or not columns:
+        if not rows or not columns or not is_table(matrix):
             continue
         cells = []
         for r, row in enumerate(found.rows):
@@ -87,7 +116,7 @@ def read_page(page, number: int, config: Config) -> Page:
                 )
         tables.append(
             Table(
-                id=f"p{number}-t{index + 1}",
+                id=f"p{number}-t{len(tables) + 1}",
                 page=number,
                 box=box(*found.bbox),
                 rows=rows,

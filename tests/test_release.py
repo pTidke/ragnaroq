@@ -1,5 +1,5 @@
-"""Release 0.4.1: the version, and the documents that describe the release, checked against the code and
-the stored reports they quote. The changelog keeps the 0.4.0 entry, and its tests stay below."""
+"""Release 0.4.2: the version, and the documents that describe the release, checked against the code and
+the stored reports they quote. The changelog keeps the 0.4.1 and 0.4.0 entries, and their tests stay below."""
 
 import json
 import math
@@ -9,18 +9,24 @@ import typing
 from pathlib import Path
 
 import pytest
+import test_chunking_v2
+import test_names
+import test_names_stage
 
 import ragnaroq
+from ragnaroq import native
 from ragnaroq.cli import main
 from ragnaroq.config import NamesSettings
 from ragnaroq.export.chunks import LIST_KEYS, METADATA_KEYS, NAME_KEYS
 from ragnaroq.folder import MANIFEST_VERSION, READABLE_MANIFESTS
 from ragnaroq.model import SCHEMA_VERSION, Document
 from ragnaroq.nameeval import load_labels
-from ragnaroq.semantic import namer, names, overrides, places, rules
+from ragnaroq.readers import READING_VERSIONS
+from ragnaroq.semantic import namer, names, overrides, places, rules, stage
 from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
 
-VERSION = "0.4.1"
+VERSION = "0.4.2"
+NAMES_RELEASE = "0.4.1"  # the release of the names stage, whose changelog entry is kept as history
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
@@ -29,6 +35,7 @@ DOCS = {path.name: path.read_text(encoding="utf8") for path in sorted((ROOT / "d
 RESULTS = ROOT / "references" / "results"
 GENERATED = (RESULTS / "2026-11-27-chunking-generated.md").read_text(encoding="utf8")
 PUBLIC = (RESULTS / "2026-11-27-chunking-public.md").read_text(encoding="utf8")
+PDF_TABLES = (RESULTS / "2026-12-03-pdf-tables.md").read_text(encoding="utf8")
 # The three names reports the 0.4.1 documents quote: the held-out sets, each scored once, and the tuning set
 # at the rules held-out set B was scored at.
 NAMES_REPORTS = {
@@ -36,6 +43,10 @@ NAMES_REPORTS = {
     "heldout-b": "2026-12-03-names-heldout-b.md",
     "tuning": "2026-12-03-names-tuning.md",
 }
+# The tuning set at the rules of 0.4.2 (its reading of PDFs and its two definition guards), which the 0.4.2
+# entry quotes. It is kept apart from the three above, whose numbers the 0.4.1 entry quotes.
+TUNING_0_4_2 = "tuning-0.4.2"
+NAMES_REPORT_FILES = {**NAMES_REPORTS, TUNING_0_4_2: "2026-12-04-names-tuning.md"}
 
 
 def entry(version: str) -> str:
@@ -51,23 +62,38 @@ def section(text: str, title: str) -> str:
     return found.group(1)
 
 
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_4_1_everywhere_it_is_pinned():
+def test_the_version_is_0_4_2_everywhere_it_is_pinned():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == VERSION
     assert ragnaroq.__version__ == VERSION
     # the formats: document.json, the chunks (stamped with SCHEMA_VERSION), the metadata and the manifest
     assert SCHEMA_VERSION == METADATA_VERSION == MANIFEST_VERSION == VERSION
-    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", VERSION)  # a 0.4.0 index is upgraded, not read again
+    # a 0.4.1 or 0.4.0 index is upgraded, not read again from scratch
+    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
+    # the two keys that decide what the upgrade does again: every file is cut again, every PDF read again
+    assert rules.CHUNKING_VERSION == "2"
+    assert READING_VERSIONS["pdf"] == "2"
+
+
+def test_no_document_or_version_names_a_release_after_0_4_2():
+    texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
+    for name, text in texts.items():
+        assert "0.4.3" not in text, name
 
 
 def test_a_0_4_0_document_still_loads_and_is_restamped():
     field = Document.model_fields["schema_version"]
-    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", VERSION)
+    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
     assert field.description == (
-        f'The contract version. A stored "0.1.0" to "0.4.0" document loads, and is restamped "{VERSION}".'
+        f'The contract version. A stored "0.1.0" to "{NAMES_RELEASE}" document loads, and is restamped '
+        f'"{VERSION}".'
     )
     stored = json.loads(
         (ROOT / "tests" / "fixtures" / "index_0_4" / "state" / "files")
@@ -111,13 +137,704 @@ def test_the_schema_files_are_in_step_with_the_models(capsys, flags, name):
     assert json.loads(stored)["properties"]["schema_version"]["default"] == VERSION
 
 
+# --- the changelog and the README: the 0.4.2 entry ----------------------------------------------------------
+
+# What 0.4.1 read, described and cut from the documents of the reference sets that are not held out, and what
+# 0.4.2 moved (tests/test_chunking_v2.py): the definition chunk ids removed and added, the definitions that are
+# shorter, and the PDFs read otherwise.
+CHUNKS_0_4_1 = json.loads((ROOT / "tests" / "golden" / "chunks-0.4.1.json").read_text(encoding="utf8"))
+MOVED, SHORTER, READ_AGAIN = test_chunking_v2.MOVED, test_chunking_v2.SHORTER, test_chunking_v2.READ_AGAIN
+SINCE_0_4_1 = tuple(map(sum, zip(*MOVED.values(), strict=True)))
+# The chunks of the one PDF read otherwise, removed and added (measured on the upgrade; its chunks are digested
+# in the golden, not counted).
+READ_OTHERWISE = (22, 14)
+_NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 12: "twelve"}
+
+
+def test_the_changelog_of_0_4_2_says_what_was_fixed():
+    fixed = flat(section(entry(VERSION), "Fixed"))
+    for phrase in (
+        # unique chunk ids
+        "No two chunks of a document share an id** (a known limit of 0.4.0 and 0.4.1)",
+        "A definition chunk now stops before the sentence in which the paragraph's next definition begins",
+        "Definitions that begin in one sentence are one chunk, or one set of pieces",
+        '"Intellectual Property Rights" is now one chunk, 2.3 alone, not two pieces from 2.3 to 2.5',
+        # a definition's own sentence
+        "A definition's text stops at the end of its own sentence.",
+        "a clause number (`developed. 2.4`, `homes. 1.2.`)",
+        "unless the stop follows an abbreviation or an initial",
+        "A semicolon still does not end a definition",
+        "the `line_ids` of its entry in the folder's `glossary`",
+        '"Commercial Rights" (2.1) no longer holds 2.2',
+        "is still not read as a definition, by choice",
+        "Finding definitions is linear in a paragraph's length",
+        # one [confirm] entry for each file
+        "A file with two proposals is confirmed with one entry** (a known limit of 0.4.1)",
+        "The folder's `.ragnaroq/metadata.json` gains `confirm`",
+        "A path that `[confirm]` or `[reject]` holds twice now stops the run with a message that names both "
+        "lines and says to merge them",
+        'when it is written under a `[confirm]` or `[reject]` header or in a `[confirm."path"]` table',
+        "and other TOML errors, keep TOML's message",
+        "A path with a dot that is not quoted (`notes.md = ...`) and is written twice gets the hint to quote it",
+        "and so is `NAMES_VERSION`",
+        # PDF tables
+        "A page of prose in a PDF is no longer read as a table.",
+        "A ruled region is now a table only when it sets text in columns",
+        f"at least half of the text is in cells of {native.SENTENCE_WORDS} words or more",
+        "Kept tables are numbered without gaps",
+        "`cuad-supply-11.pdf` of the names tuning set had 95 of its 132 lines in seven one-column tables",
+    ):
+        assert phrase in fixed, phrase
+
+
+def test_the_changelog_of_0_4_2_says_what_changed():
+    changed = flat(section(entry(VERSION), "Changed"))
+    for phrase in (
+        f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`.** It is part of every file's chunking key",
+        f'The PDF reading is version {READING_VERSIONS["pdf"]}** (`READING_VERSIONS["pdf"]`)',
+        "reads every PDF again, once, whether or not its ruled boxes change",
+        "that run cross-checks every text-layer PDF page again",
+        "No other format is read again",
+        f"Format versions are `{VERSION}`",
+        "the folder's `metadata.json` gains `confirm`",
+        f"A 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{VERSION}`",
+        f"A {NAMES_RELEASE} or 0.4.0 index is upgraded in place",
+        '"Upgrading from 0.4.1"',
+        "every file is in `changed`",
+        "the old one is in `chunks_removed` and the new one in `chunks_added`",
+        "Every other chunk keeps its id and is in `chunks_changed`",
+        "unless its file is a PDF that the new reading reads otherwise",
+        "On the upgrade, the names model is asked again for every PDF,** when the names stage is on",
+        "A file's names key holds its reading key",
+        "no longer keeps one chunk for each id",
+        f"every document's `metadata.json` is stamped `{VERSION}`",
+        "`chunking/marks.py`",
+    ):
+        assert phrase in changed, phrase
+
+
+def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_upgrade():
+    measured = flat(section(entry(VERSION), "Measured"))
+    documents = CHUNKS_0_4_1["documents"]
+    moved = set(MOVED) | READ_AGAIN
+    assert set(SHORTER) == set(MOVED) and len(READ_AGAIN) == 1
+    assert all(label.startswith(f"{test_chunking_v2.TUNING}/") for label in moved)
+    assert f"the names tuning set, {len(documents)} documents) was read, described and cut" in measured
+    assert f"{len(documents) - len(moved)} documents give the same metadata and the same chunks" in measured
+    assert f"{_NUMBERS[len(moved)].capitalize()} of the names tuning set change" in measured
+    assert "`tests/golden/chunks-0.4.1.json`" in measured and "`tests/test_chunking_v2.py`" in measured
+
+    def counts(name: str) -> tuple[int, int, int, int]:
+        label = f"{test_chunking_v2.TUNING}/{name}"
+        return SHORTER[label], len(documents[label]["metadata"]["definitions"]), *MOVED[label]
+
+    shorter, of, removed, added = counts("cuad-sponsorship-11.pdf")
+    old = [i for i, _ in documents[test_chunking_v2.SHARED]["definitions"]]
+    assert len(old) - len(set(old)) == 1  # the one id that two 0.4.1 chunks shared, and that is gone
+    assert (
+        f"In `cuad-sponsorship-11.pdf` {shorter} of {of} definitions are shorter. 0.4.1 made 59 chunks under 58 "
+        f"ids, and 0.4.2 makes 57 under 57: {_NUMBERS[removed + 1]} definition chunks under {_NUMBERS[removed]} ids "
+        f"go and {_NUMBERS[added]} come" in measured
+    )
+    assert 58 - removed + added == 57 and 59 - (removed + 1) + added == 57
+    shorter, of, removed, added = counts("cuad-reseller-11.pdf")
+    assert removed == added == shorter
+    assert (
+        f"In `cuad-reseller-11.pdf` {shorter} of {of} definitions lose the number of the next clause (`1.2.`), "
+        f"and so do their {added} chunks, which get new ids" in measured
+    )
+    shorter, of, removed, added = counts("cuad-ip-11.pdf")
+    assert f"{shorter} definition of {of} and {added} chunk" in measured
+    (supply,) = READ_AGAIN
+    assert not documents[supply]["definitions"]
+    assert (
+        f"`{supply.rsplit('/', 1)[1]}` is read otherwise: its seven tables are text. Every line keeps its id and "
+        f"text, and its {READ_OTHERWISE[0]} chunks (7 table chunks, 7 table summaries and 8 text chunks) are now "
+        f"{READ_OTHERWISE[1]} text chunks, all with new ids" in measured
+    )
+    # the upgraded folder holds all four documents that moved, so it lists what moved in them and no more
+    upgrade = measured[measured.index("**The upgrade.**") : measured.index("**PDF tables.**")]
+    assert all(f"`{label.rsplit('/', 1)[1]}`" in upgrade for label in moved)
+    removed, added = SINCE_0_4_1
+    assert (
+        f"6 files in `changed`, {added + READ_OTHERWISE[1]} chunks in `chunks_added` and "
+        f"{removed + READ_OTHERWISE[0]} in `chunks_removed`" in upgrade
+    )
+    assert f"In `metadata.json`, {sum(SHORTER.values())} definitions have a shorter `text`" in upgrade
+    assert f"and so do the `line_ids` of their {sum(SHORTER.values())} `glossary` entries" in upgrade
+    assert "reads the four PDFs again and neither other file" in upgrade
+    assert "Three of the PDFs read again give the same `document.json` but for its stamps" in upgrade
+    # the names bullet is checked against its report and the names record below
+    assert "- **Names.**" in section(entry(VERSION), "Measured")
+
+
+def _pdf_tables_row(label: str) -> tuple[str, str]:
+    """A row of the CUAD table of the PDF tables report: before and after."""
+    row = next(line for line in PDF_TABLES.splitlines() if line.startswith(f"| {label} |"))
+    before, after = (cell.strip() for cell in row.strip("|").split("|")[1:])
+    return before, after
+
+
+def test_the_changelog_measured_of_0_4_2_copies_the_pdf_tables_report_and_the_generated_report():
+    measured = flat(section(entry(VERSION), "Measured"))
+    tables = measured[measured.index("**PDF tables.**") : measured.index("**Retrieval.**")]
+    contracts = int(re.search(r"^## CUAD contracts \((\d+)\)$", PDF_TABLES, re.M).group(1))
+    assert (
+        f"{contracts} CUAD contracts" in tables and "`references/results/2026-12-03-pdf-tables.md`" in tables
+    )
+    lines_before, lines_after = _pdf_tables_row("Non-empty lines")
+    assert lines_before == lines_after
+    before, after = _pdf_tables_row("Table lines")
+    share = before.replace(" (", f" of {lines_before} (")
+    assert f"table lines fell from {share} to {after}" in tables
+    over = [
+        cells.split(" / ")[1]
+        for cells in _pdf_tables_row("Contracts with table lines over 90% / 50% / 20% / any")
+    ]
+    assert f"contracts with more than half their lines in tables from {over[0]} to {over[1]}" in tables
+    before, after = _pdf_tables_row("Tables")
+    assert f"tables from {before} to {after}" in tables
+    before, after = _pdf_tables_row("Contracts that need review")
+    assert f"contracts that need review from {before} to {after}" in tables
+    ok, back = re.search(
+        r"(\d+) contracts went from review to ok and (\d+) from ok to review", PDF_TABLES
+    ).groups()
+    assert back == "0" and f"{ok} went from review to ok and none the other way" in tables
+    real = PDF_TABLES.split("\n## Documents with real tables\n")[1].split("\n## ")[0]
+    irs = r"\| `(?:f1040|fw4|p\d+)`"  # the five irs.gov PDFs; the other rows are CUAD contracts
+    kept = [line for line in real.splitlines() if line.startswith("| `") and not re.match(irs, line)]
+    assert f"Every table with text side by side in {_NUMBERS[len(kept)]} contracts" in tables
+    forms = {}
+    for line in PDF_TABLES.splitlines():
+        form = re.match(r"\| `(f1040|fw4)`", line)
+        if form:
+            forms.setdefault(form.group(1), [cell.strip() for cell in line.split("|")[3:6]])
+    share, again, (before, after) = forms["fw4"][0], forms["fw4"][1], forms["fw4"][2].split(" → ")
+    assert share == again and before == after and "Form W-4 is unchanged" in tables
+    share, again, (before, after) = forms["f1040"][0], forms["f1040"][1], forms["f1040"][2].split(" → ")
+    assert share == again and before != after
+    assert f"Form 1040 keeps its table lines ({share}) but its {before} tables become {after}" in tables
+    # the report gives the counts only: the boxes that go took no table line with them, as the share holds
+    gone = _NUMBERS.get(int(before) - int(after), str(int(before) - int(after)))
+    assert f"as {gone} boxes go that took none of its table lines with them" in tables
+    assert "one-column boxes that hold none of its lines" not in tables
+    assert "Form 1040 and Form W-4 are unchanged" not in tables
+    names_before = _pdf_tables_row("Names only on table lines")[0]
+    count, held = re.match(r"(\d+) \((\d+) contracts\)", names_before).groups()
+    assert f"{count} in {held} contracts stood only on table lines" in tables
+    assert _pdf_tables_row("Names only on table lines")[1] == "0 (0 contracts)" and "none do now" in tables
+    top1, top3, top10, mrr, _, chunks = numbers_of(GENERATED)["0.4"]
+    for phrase in (
+        f"{top1} in the top 1, {top3} in the top 3, {top10} in the top 10, MRR {mrr}, {chunks} chunks",
+        f"the same `chunking.md` and `chunking.json` as {NAMES_RELEASE}, byte for byte",
+        "The held-out public set was not scored again",
+    ):
+        assert phrase in measured, phrase
+
+
+def test_the_changelog_known_limits_of_0_4_2_are_all_there():
+    limits = flat(section(entry(VERSION), "Known limits"))
+    for phrase in (
+        "A definition still runs on where the finder reads no sentence end",
+        "A full stop after an abbreviation before a capital still ends a definition",
+        "A plain `Term means …` after a clause number inside a paragraph is not found",
+        "Definitions that begin in one sentence share every piece",
+        "A file's `confirm` entry holds every proposal of the file, and nothing else",
+        "What counts as a PDF table.",
+        "The upgrade reads every PDF again,** even one whose ruled boxes are read as before",
+        "it asks the model again for each PDF",
+        "An interrupted upgrade reads the PDFs again.",
+        f"every other limit of the {NAMES_RELEASE} entry below still holds, but two that this release fixes: two "
+        "chunks can no longer share an id, and a file's names are pasted under `[confirm]` as one entry",
+    ):
+        assert phrase in limits, phrase
+    # the two limits of 0.4.1 that this release closes stay in its entry, kept as history
+    kept = flat(section(entry(NAMES_RELEASE), "Known limits"))
+    assert "Two chunks can share an id," in kept
+    assert "Each proposal's line for `[confirm]` is a whole entry for its file." in kept
+
+
+# a chunk of a PDF read otherwise that gets a new id: one whose lines changed, and a table summary whose table
+# moved, as a summary's id is made from its table's number (chunking/additions.py, `what_key`)
+_MOVED_SUMMARY = (
+    "in a PDF whose ruled boxes are now read as text, a chunk whose lines changed (every chunk, for a PDF read "
+    "wholly as tables) and the summary chunk of a table whose number on its page changed",
+    "as a summary's id is made from its table's number on the page (`p1-t2`) and the tables kept are numbered "
+    "without gaps",
+)
+
+
+def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
+    for text in (README, CHANGELOG, *DOCS.values(), NAMES_RECORD):
+        assert "when the lines it holds changed" not in flat(text)
+    intro = flat(entry(VERSION).split("\n### ")[0])
+    assert (
+        "Only a definition chunk whose cut changed gets a new id, and, in a PDF whose ruled boxes are now read "
+        "as text, a chunk whose lines changed and the summary of a table whose number on its page changed, "
+        "which can take the id another table's summary had." in intro
+    )
+    changed = flat(section(entry(VERSION), "Changed"))
+    for phrase in (
+        *_MOVED_SUMMARY,
+        "Such a summary can take the id that another summary of its page had, of a box now read as text or of a "
+        "table that moved too; that id is then in `chunks_changed`, with the new summary's `text` and "
+        "`embedding_text`",
+        "A store deletes `chunks_removed`, embeds `chunks_added`, and sets the payload of `chunks_changed` and "
+        "keeps its vectors, except for a chunk of such a PDF whose `embedding_text` changed, which it embeds "
+        "again",
+    ):
+        assert phrase in changed, phrase
+    from_0_4_0 = flat(README.split("### Upgrading from 0.4.0")[1].split("\n### ")[0])
+    assert (
+        "and, in a PDF whose ruled boxes are now read as text, a chunk whose lines changed and the summary chunk "
+        "of a table whose number on its page changed, has a new id, in `chunks_removed` and `chunks_added`, as "
+        "from 0.4.1, and such a summary can take the id another summary of its page had, which is then in "
+        "`chunks_changed`" in from_0_4_0
+    )
+    guide = flat(DOCS["vector-databases.md"])
+    for phrase in (
+        *_MOVED_SUMMARY,
+        "Such a summary can take the id that another summary of its page had; that id is then in "
+        "`chunks_changed`, with the new summary's `text` and `embedding_text`",
+        "embed it again only when it is such a PDF's chunk whose `embedding_text` changed",
+        "(for a table's summary chunk, its table's id, as `p1-t2`: the table's number on its page)",
+        "So has a table's summary chunk when a new reading finds another number of tables before its table on "
+        "the page",
+        "and a table's summary can take the id another table's summary had",
+    ):
+        assert phrase in guide, phrase
+    assert "(for a table's summary chunk, its table's id, as `p1-t2`)" in _row(README, "`id`")
+    # the code the docs describe: a summary's id is made from its table's id
+    source = (ROOT / "src" / "ragnaroq" / "chunking" / "additions.py").read_text(encoding="utf8")
+    assert 'what_prefix="summary:",\n                what_key=para.table.id,' in source
+
+
+def test_the_readme_says_how_to_upgrade_from_0_4_1():
+    assert "### Upgrading from 0.4.2" not in README
+    assert (
+        README.index("### Upgrading from 0.4.1")
+        < README.index("### Upgrading from 0.4.0")
+        < README.index("### Upgrading from 0.3")
+    )
+    block = flat(README.split("### Upgrading from 0.4.1")[1].split("\n### ")[0])
+    for phrase in (
+        f"the manifest becomes `{VERSION}`",
+        "Every PDF is read again, once, because what counts as a PDF table changed",
+        f"the PDF reading is version {READING_VERSIONS['pdf']}",
+        "No other file is read again",
+        f"The chunking rules are version {rules.CHUNKING_VERSION}",
+        "every file is in `changed`",
+        "the names model is asked again for each PDF, once",
+        "Every other file keeps the answer in its `names.json`",
+        "its names are made again from that answer, with no file read, because the rules that back a name changed "
+        f"(`BACKING_VERSION` is `{stage.BACKING_VERSION}`)",
+        "becomes a proposal",
+        "the first later run with it asks for the PDFs and names every other file again from its kept answer",
+        f"Every chunk is stamped `{VERSION}` and listed once",
+        "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
+        "Every other chunk keeps its id and is in `chunks_changed`",
+        f"Of the {len(CHUNKS_0_4_1['documents'])} documents of the reference sets that are not held out, "
+        f"{_NUMBERS[len(MOVED)]} have such definitions, with {SINCE_0_4_1[0]} ids removed and {SINCE_0_4_1[1]} "
+        f"added, and {_NUMBERS[len(READ_AGAIN)]} PDF is read otherwise, with its {READ_OTHERWISE[0]} ids removed "
+        f"and {READ_OTHERWISE[1]} added",
+        f"the manifest stays `{NAMES_RELEASE}` until a run ends",
+        "the next run reads the PDFs again and lists every chunk again",
+        f"Every document's `metadata.json`, and the folder's, is made again and stamped `{VERSION}`",
+        "The folder's file gains `confirm` ([What the stage writes](#what-the-stage-writes))",
+        "unless its file is a PDF that the new reading reads otherwise",
+        "picks none here",
+        "that section gives the lines to use on this upgrade instead",
+        "A path that `[confirm]` or `[reject]` holds twice still stops the run, now with a message that names "
+        "both lines",
+        'when the path is written under its `[confirm]` or `[reject]` header or in a `[confirm."path"]` table; '
+        "written another way, it keeps TOML's message",
+        "only the new chunks, and the chunks of such a PDF whose `embedding_text` changed, need embedding",
+        *_MOVED_SUMMARY,
+        "Such a summary can take the id that another summary of its page had; that id is then in "
+        "`chunks_changed`, with the new summary's `text` and `embedding_text`",
+    ):
+        assert phrase in block, phrase
+    assert (
+        'The same path twice under the `[confirm]` or `[reject]` header, or in a `[confirm."path"]` table, stops '
+        "the run with a message that names both lines"
+    ) in flat(README)
+    writes = flat(README.split("\n### What the stage writes\n")[1].split("\n### ")[0])
+    assert "the model and the version of what the model reads (`NAMES_VERSION`)" in writes
+    assert "The rules that back a name have their own version (`BACKING_VERSION`)" in writes
+    assert "the version of the rules" not in writes
+    guide = DOCS["vector-databases.md"]
+    assert "(../README.md#upgrading-from-041)" in guide
+    assert f"# the first run of {VERSION} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
+    assert (
+        'if by_id[i]["metadata"]["file_type"] != "pdf" or by_id[i]["embedding_text"] == embedded.get(i)'
+        in guide
+    )
+
+
+def test_the_docs_say_where_a_definition_ends():
+    for text in (README, DOCS["chunking.md"]):
+        flat_text = flat(text)
+        assert "a semicolon does not" in flat_text
+        assert "`developed. 2.4`" in flat_text
+
+
+def test_the_docs_say_what_counts_as_a_pdf_table():
+    decides = flat(README.split("\n## How it decides\n")[1].split("\n## ")[0])
+    assert "A ruled region of a PDF page is a table only when it sets text in columns" in decides
+    assert f"at least half of the text is in cells of {native.SENTENCE_WORDS} words or more" in decides
+    before, after = (cell.split(" (")[1].rstrip(")") for cell in _pdf_tables_row("Table lines"))
+    assert f"table lines fell from {before} of all lines to {after}" in decides
+    assert "A ruled box on a PDF page is a table only when it sets text in columns (0.4.2)" in flat(
+        DOCS["chunking.md"]
+    )
+
+
+def test_no_document_says_two_chunks_can_share_an_id_any_more():
+    assert "Two chunks can share an id" not in README
+    guide = DOCS["vector-databases.md"]
+    assert '{chunk["id"]: chunk for chunk in chunks}.values()' not in guide
+    assert "No two chunks of a file share an id" in guide
+    assert "Two chunks can share an id" in entry(NAMES_RELEASE)  # the 0.4.1 entry is kept as history
+
+
+# --- the 0.4.2 entry: the names measured again, and the two definition guards -------------------------------
+
+
+def test_no_document_or_report_holds_a_placeholder():
+    # a number left to be measured is held by an upper-case placeholder; none may reach a release
+    texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
+    for path in (
+        ROOT / "references" / "README.md",
+        ROOT / "references" / "names" / "README.md",
+        *sorted(RESULTS.glob("*.md")),
+    ):
+        texts[str(path.relative_to(ROOT))] = path.read_text(encoding="utf8")
+    for name, text in texts.items():
+        assert "PLACEHOLDER" not in text, name
+
+
+def _names_measured() -> str:
+    """The names bullet of the 0.4.2 entry's Measured, with the bullets under it, on one line."""
+    held = [
+        bullet
+        for bullet in _bullets(section(entry(VERSION), "Measured"))
+        if bullet.startswith("- **Names.**")
+    ]
+    assert len(held) == 1
+    return held[0]
+
+
+def _cells(row: str) -> list[str]:
+    return [cell.strip() for cell in row.strip("|").split("|")][1:]
+
+
+def test_the_changelog_measured_of_0_4_2_copies_the_names_report():
+    new, old = names_report(TUNING_0_4_2), names_report("tuning")
+    bullet = _names_measured()
+    cited = f"`references/results/{new['file']}`"
+    issuer, parties, seconds = new["issuer"], new["parties"], new["seconds"]
+    assert (
+        f"The tuning set (commit {new['commit']}; {cited}): issuer {_score(issuer)}, proposals "
+        f"{issuer['proposals_right']} right and {issuer['proposals_wrong']} wrong; parties {_score(parties)}, "
+        f"proposals {parties['proposals_right']} right and {parties['proposals_wrong']} wrong; {new['dropped']} names "
+        f"dropped as not in the text; seconds, for {seconds['asked']} documents: median {seconds['median']}, 95th "
+        f"percentile {seconds['p95']}, maximum {seconds['max']}." in bullet
+    )
+    # "All as at 0.4.1 but one party proposal": the two reports agree on everything else they count
+    for role in ("issuer", "parties"):
+        for key in ("right", "wrong", "labelled", "covered", "proposals_wrong"):
+            assert new[role][key] == old[role][key], (role, key)
+    assert new["issuer"]["proposals_right"] == old["issuer"]["proposals_right"]
+    assert old["parties"]["proposals_right"] - new["parties"]["proposals_right"] == 1
+    assert (new["dropped"], seconds["asked"]) == (old["dropped"], old["seconds"]["asked"])
+    assert f"All as at {NAMES_RELEASE} but one party proposal: `cuad-supply-11.pdf`" in bullet
+    # one document's model input changed (cuad-supply-11.pdf, read as text now); the seconds of 0.4.1 beside
+    before = old["seconds"]
+    assert (
+        f"{seconds['asked'] - 1} of the {seconds['asked']} documents asked read the same input as at "
+        f"{NAMES_RELEASE}, where the median was {before['median']} seconds (95th percentile {before['p95']}, "
+        f"maximum {before['max']})" in bullet
+    )
+    assert "The held-out sets were not scored again." in bullet
+    pin = namer.CANDIDATES[namer.DEFAULT]
+    repo, revision, dtype, recipe = new["model"]
+    assert (repo, dtype, recipe) == (pin.repo, pin.dtype, namer.RECIPE) and pin.revision.startswith(revision)
+    # the README and docs/evaluating.md give the same report beside the 0.4.1 one
+    timing = f"{seconds['median']}, {seconds['p95']}, {seconds['max']} ({seconds['asked']} documents)"
+    assert _cells(_row(README, f"Tuning set, at the rules of {VERSION}")) == [
+        _score(issuer),
+        _score(parties),
+        timing,
+    ]
+    evaluating = DOCS["evaluating.md"]
+    row = next(line for line in evaluating.splitlines() if line.startswith("| ") and cited in line)
+    assert _cells(row) == [_score(issuer), _score(parties), str(new["dropped"]), timing, cited]
+    assert row.startswith(f"| The tuning set, at the rules of {VERSION} |")
+    assert (
+        f"{issuer['proposals_right']} right and {issuer['proposals_wrong']} wrong for issuer and "
+        f"{parties['proposals_right']} right and {parties['proposals_wrong']} wrong for parties at {VERSION}"
+        in flat(evaluating)
+    )
+
+
+def names_0_4_2() -> dict:
+    """The rows of the measured table in the names record's 0.4.2 section, each role as its cell."""
+    part = NAMES_RECORD.split("\n### 0.4.2: ")[1].split("\n## ")[0]
+    rows = re.findall(r"^\| ((?:Tuning|Development) set, [^|]+?) \| ([^|]+?) \| ([^|]+?) \|$", part, re.M)
+    return {label: {"issuer": issuer, "parties": parties} for label, issuer, parties in rows}
+
+
+def test_the_development_set_numbers_of_0_4_2_are_copied_from_the_names_record():
+    rows = names_0_4_2()
+    new, old = names_report(TUNING_0_4_2), names_report("tuning")
+    for label, report in ((f"Tuning set, {NAMES_RELEASE}", old), (f"Tuning set, {VERSION}", new)):
+        assert rows[label] == {"issuer": _score(report["issuer"]), "parties": _score(report["parties"])}, (
+            label
+        )
+
+    def counts(label: str) -> dict:
+        return {role: _counts(cell.split(" (")[0]) for role, cell in rows[label].items()}
+
+    before = counts(f"Development set, {NAMES_RELEASE}")
+    unguarded = counts(f"Development set, {VERSION} reading without the guards")
+    after = counts(f"Development set, {VERSION}")
+    # 0.4.1's row is the whole development set of round 6, after its guard
+    assert before == development()["halves"]["Whole development set, after the guard"]
+    for role in ("issuer", "parties"):
+        assert before[role][2] == unguarded[role][2] == after[role][2]  # the same labels
+        assert unguarded[role][0] == after[role][0]  # the guards cost no right value
+        assert before[role][1] == after[role][1] == 0  # and leave no wrong value
+    assert unguarded["issuer"][1] == 0 and unguarded["parties"][1] == 2  # the two wrong values they remove
+    for label in rows:
+        if label.startswith("Development set"):
+            right, _, labelled = counts(label)["parties"]
+            assert rows[label]["parties"].endswith(f"({100 * right / labelled:.1f}%)"), label
+    bullet = _names_measured()
+    assert (
+        f"The whole development set, {VERSION}: parties {_dev(*after['parties'])}, issuer "
+        f"{_dev(*after['issuer'])}. At {NAMES_RELEASE}: parties {_dev(*before['parties'])}, issuer "
+        f"{_dev(*before['issuer'])}." in bullet
+    )
+    right, wrong, labelled = unguarded["parties"]
+    assert (
+        f"Before the guards, the {VERSION} reading gave the whole development set parties {right} / {wrong} / "
+        f"{labelled}: the {_NUMBERS[wrong]} wrong values of the remarketing agreement under Fixed, 'Lehman "
+        "Brothers Inc.' and 'Banc of America Securities LLC'." in bullet
+    )
+    assert "The guards remove both wrong values, add none and cost no right value" in bullet
+    assert "the two together could cost at most 2 right values" in bullet
+    record = flat(NAMES_RECORD.split("\n### 0.4.2: ")[1])
+    gained = after["parties"][0] - before["parties"][0]
+    assert (
+        f"The new reading covers {gained} more parties than {NAMES_RELEASE}, and the same issuer." in record
+    )
+    assert after["issuer"][0] == before["issuer"][0]
+
+    def share(score: tuple[int, int, int]) -> str:
+        return f"{100 * score[0] / score[2]:.1f}%"
+
+    assert (
+        f"On the development set it covers {share(after['parties'])} of the labelled parties with no wrong value, "
+        f"against {share(before['parties'])} at {NAMES_RELEASE}." in flat(_names_section())
+    )
+
+
+def test_the_changelog_of_0_4_2_says_what_the_two_definition_guards_do():
+    fixed = flat(section(entry(VERSION), "Fixed"))
+    first = "**A role definition whose term names a document backs no party.**"
+    second = "**The buyers in an earlier deal back no party.**"
+    document, deal = fixed[fixed.index(first) : fixed.index(second)], fixed[fixed.index(second) :]
+    # the words of each list, as the code has them
+    contract, instruments, last = re.search(
+        r"is a contract word \(([a-z, ]+)\) or one of ([a-z, ]+?) and ([a-z]+)\.", document
+    ).groups()
+    assert set(contract.split(", ")) == names.CONTRACT_WORDS
+    assert {*instruments.split(", "), last} == names.INSTRUMENT_WORDS
+    readme = flat(_row(README, "`party.definition`"))
+    instruments, last = re.search(r"a contract word or one of ([a-z, ]+?) and ([a-z]+) \(", readme).groups()
+    assert {*instruments.split(", "), last} == names.INSTRUMENT_WORDS
+    record = flat(NAMES_RECORD.split("\n### 0.4.2: ")[1])
+    assert (
+        set(re.search(r"`CONTRACT_WORDS`: ([a-z, ]+)\)", record).group(1).split(", ")) == names.CONTRACT_WORDS
+    )
+    listed = re.search(r"one of `INSTRUMENT_WORDS` \(([a-z, ]+)\)", record).group(1)
+    assert set(listed.split(", ")) == names.INSTRUMENT_WORDS
+    for phrase in (
+        "between the Company and Lehman Brothers Inc. (the “Original Remarketing Agreement”)",
+        'A document word that only qualifies a role ("Contract Manufacturer") does not count',
+        'nor a bracket after "hereinafter"',
+        "the name becomes a proposal, as any unbacked name does",
+    ):
+        assert phrase in document, phrase
+    for phrase in (
+        "issued and sold to Lehman Brothers Inc. and Banc of America Securities LLC (the “Underwriters”) pursuant "
+        "to the Underwriting Agreement, dated December 12, 2001",
+        'the bracket is followed directly, a comma allowed, by "pursuant to", then "the", "a" or "an"',
+        'the bracket\'s term ends in a plural in "s"',
+        'the name is the last of a list of at least two names right after "to"',
+        f'with that "to" in the {names._WINDOW} characters before the name',
+        'back to the last semicolon or sentence end however far back, holds no "hereby"',
+        'holds no "hereby"',
+        'A single name after "to" is never refused',
+        "This Agreement, dated as of March 1, 2020, is made between Acme Inc. (the “Seller”) and Beta LLC (the "
+        "“Buyer”)",
+        'an amendment made "pursuant to" an earlier agreement between its own parties are not touched',
+    ):
+        assert phrase in deal, phrase
+    # the quotes are the agreement's own lines, as the tests of the guards hold them
+    assert "between the Company and Lehman Brothers Inc. (the “Original Remarketing Agreement”)" in " ".join(
+        test_names.REMARKETING
+    )
+    assert (
+        "issued and sold to Lehman Brothers Inc. and Banc of America Securities LLC (the “Underwriters”) pursuant "
+        "to the Underwriting Agreement, dated December 12, 2001" in " ".join(test_names.UNDERWRITING)
+    )
+    # the ordinary preamble keeps both its parties
+    preamble = "This Agreement, dated as of March 1, 2020, is made between Acme Inc. (the “Seller”) and Beta LLC (the “Buyer”)."
+    kept = test_names.named(
+        f"LICENSE AGREEMENT\n\n{preamble}{test_names.EXECUTED}",
+        test_names.Reply((), ("Acme Inc.", "Beta LLC")),
+    )
+    assert [name for name, _ in test_names.party_pairs(kept)] == ["Acme Inc.", "Beta LLC"]
+    changed = flat(section(entry(VERSION), "Changed"))
+    for phrase in (
+        f"The rules that back a name have a stamp of their own, `BACKING_VERSION`, now `{stage.BACKING_VERSION}`.",
+        f"which holds `NAMES_VERSION`, still `{stage.NAMES_VERSION}`",
+        "names every file again from its kept answer, with no model call and no file read",
+        "every ok or review file is named again: a PDF by asking the model, every other file from its kept answer",
+        "its names are made again from that answer under the 0.4.2 rules",
+    ):
+        assert phrase in changed, phrase
+    assert (
+        "With `--semantic`, that run asks the names model again for every PDF and names every other file again "
+        "from the answer it keeps, without the model." in flat(entry(VERSION))
+    )
+
+
+# Each example the 0.4.2 known limits give of the two guards: the passage quoted, a sentence that holds it, the
+# name the reply gives, and whether a role definition still backs it (True) or the name is only a proposal.
+_GUARD_LIMITS = [
+    ("Gamma plc (the 'Original Agreement')", "Acme Ltd licenses the marks under an agreement between it and {}.",
+     "Gamma plc", True),
+    ('(the "Original Agreement", as amended)',
+     "Acme Ltd licenses the marks under an agreement between it and Gamma plc {}.", "Gamma plc", True),
+    ('Gamma plc, hereinafter the "Original Agreement"',
+     "Acme Ltd licenses the marks under an agreement between it and {}.", "Gamma plc", True),
+    ('(the "Original Policy")', "Acme Ltd licenses the marks under an agreement between it and Gamma plc {}.",
+     "Gamma plc", True),
+    ('Gamma Health Plan (the "Plan")', "Acme Ltd provides the services to {}.", "Gamma Health Plan", False),
+    ('sold the shares to Gamma plc (the "Purchaser") pursuant to the Share Purchase Agreement', "Acme Ltd {}.",
+     "Gamma plc", True),
+    ('(the "Underwriter")', "Acme Ltd sold the shares to Delta Inc and Gamma plc {} pursuant to the Old Deed.",
+     "Gamma plc", True),
+    ("pursuant to that certain",
+     'Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Underwriters") {} Old Deed.', "Gamma plc", True),
+    ('and Gamma plc, a Delaware corporation (the "Underwriters") pursuant to the',
+     "Acme Ltd sold the shares to Delta Inc {} Old Deed.", "Gamma plc", True),
+    ('to Delta Inc, a Delaware corporation, and Gamma plc (the "Underwriters") pursuant to the',
+     "Acme Ltd sold the shares {} Old Deed.", "Gamma plc", True),
+    ('hereinafter the "Underwriters", pursuant to the', "Acme Ltd sold the shares to Delta Inc and Gamma plc, {} Old Deed.",
+     "Gamma plc", True),
+    ("under the Underwriting Agreement",
+     'Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Underwriters") {}.', "Gamma plc", True),
+    ('TO DELTA INC, A DELAWARE CORPORATION, AND GAMMA PLC (THE "UNDERWRITERS") PURSUANT TO THE',
+     "ACME LTD SOLD THE SHARES {} OLD DEED.", "GAMMA PLC", False),
+    ('This Warrant is issued to Delta Inc and Gamma plc (the "Holders") pursuant to the Purchase Agreement', "{}.",
+     "Gamma plc", False),
+    ('sold to Blue Cross and Blue Shield Association (the "Plans") pursuant to the', "Acme Ltd {} Old Deed.",
+     "Blue Cross and Blue Shield Association", False),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("quoted", "sentence", "name", "backed"), _GUARD_LIMITS, ids=[q[:40] for q, *_ in _GUARD_LIMITS]
+)
+def test_each_known_limit_of_the_two_guards_is_true_of_the_code(quoted, sentence, name, backed):
+    limits = flat(section(entry(VERSION), "Known limits"))
+    assert quoted in limits
+    text = f"LICENSE AGREEMENT\n\n{sentence.format(quoted)}{test_names.EXECUTED}"
+    found = test_names.named(text, test_names.Reply((), (name,)))
+    if backed:
+        assert test_names.party_pairs(found) == [(name, "party.definition")]
+    else:
+        assert found.parties == [] and test_names.proposed(found) == [name]
+
+
+def test_every_doc_gives_the_list_walk_its_window_as_the_code_has_it():
+    window = names._WINDOW
+    row = flat(_row(README, "`party.definition`"))
+    assert (
+        f"The list is read only in the {window} characters before the name, so a longer one is not refused"
+        in row
+    )
+    record = flat(NAMES_RECORD.split("\n### 0.4.2: ")[1].split("\n## ")[0])
+    for phrase in (
+        f"The walk reads only the {window} characters before the name (`_WINDOW`), less a word their start cuts "
+        '(the "to" of "into"), so a list whose "to" stands further back is not refused;',
+        f'two lists after a "hereby" more than {window} characters back in the same clause',
+        f"review found that the clause was read only in the {window} characters before the name",
+        f'a word cut by the start of those {window} characters was read: the "to" of "into" exactly {window} '
+        "characters back",
+        f'a list whose "to" stands more than {window} characters before its last name, as the walk back reads '
+        f"only those {window} characters.",
+    ):
+        assert phrase in record, phrase
+    limits = flat(section(entry(VERSION), "Known limits"))
+    assert f"as only those {window} characters are read for the list" in limits
+    # no other count of characters stands beside the walk in these passages
+    for text in (row, record, flat(entry(VERSION))):
+        counts = {int(n) for n in re.findall(r"(\d+) characters (?:before|back|are read|was read)", text)}
+        counts |= {int(n) for n in re.findall(r"(?:only|those) (?:the )?(\d+) characters", text)}
+        assert counts == {window}, counts
+
+
+def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
+    limits = flat(section(entry(VERSION), "Known limits"))
+    for phrase in (
+        "**A role definition that names a document is caught only in the shape above.**",
+        "**The buyers in an earlier deal are caught only as a list in that shape.**",
+        f'a list whose "to" stands more than {names._WINDOW} characters before its last name',
+        "by choice, since a document made under an earlier agreement names its own party in the same words",
+        "**A list that a document itself names in that shape loses its last name.**",
+        "**`BACKING_VERSION` is bumped by hand.**",
+        "A third is narrower: a page of prose is no longer read as a one-column PDF table",
+    ):
+        assert phrase in limits, phrase
+    # the files the code pin covers, and the modules they use that it does not, as the limit says
+    pinned = test_names_stage.RULE_CODE
+    assert f"`{pinned[0]}`, `{pinned[1]}`, `{pinned[2]}` or `{pinned[3]}`" in limits and len(pinned) == 4
+    assert (
+        "It does not cover the modules those files use: `describe.py` and `paragraphs.py`, which `names.py` and "
+        "`places.py` use to ground and back names and to find places, and `chunking/sentences.py` with "
+        "`chunking/marks.py`, which `places.py` uses to cut the sentences the model reads"
+    ) in limits
+    assert {"describe.py", "paragraphs.py", "sentences.py", "marks.py"}.isdisjoint(pinned)
+    semantic = ROOT / "src" / "ragnaroq" / "semantic"
+    for name in ("names.py", "places.py"):
+        source = (semantic / name).read_text(encoding="utf8")
+        assert "from .describe import" in source and "from .paragraphs import" in source, name
+    assert "from ..chunking.sentences import" in (semantic / "places.py").read_text(encoding="utf8")
+    sentences = (ROOT / "src" / "ragnaroq" / "chunking" / "sentences.py").read_text(encoding="utf8")
+    assert "from .marks import" in sentences
+
+
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_4_1_and_keeps_0_4_0():
+def test_the_changelog_opens_with_0_4_2_and_keeps_0_4_1_and_0_4_0():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:2] == [f"{VERSION} — 3 December 2026", "0.4.0 — 29 November 2026"]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Added", "Changed", "Measured", "Known limits"]
+    assert headings[:3] == [
+        f"{VERSION} — 4 December 2026",
+        f"{NAMES_RELEASE} — 3 December 2026",
+        "0.4.0 — 29 November 2026",
+    ]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Fixed", "Changed", "Measured", "Known limits"]
+    assert re.findall(r"^### (.*)$", entry(NAMES_RELEASE), re.M) == [
+        "Added",
+        "Changed",
+        "Measured",
+        "Known limits",
+    ]
 
 
 _WORDS = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
@@ -134,7 +851,7 @@ def _listed(words: list[str]) -> str:
 
 
 def test_the_changelog_added_names_every_new_thing_of_0_4_1():
-    added = " ".join(section(entry(VERSION), "Added").split())
+    added = " ".join(section(entry(NAMES_RELEASE), "Added").split())
     pin = namer.CANDIDATES[namer.DEFAULT]
     for word in (
         *map(_code, NAME_KEYS),
@@ -167,11 +884,11 @@ def test_the_changelog_added_names_every_new_thing_of_0_4_1():
 
 
 def test_the_changelog_changed_of_0_4_1_says_what_moved():
-    changed = " ".join(section(entry(VERSION), "Changed").split())
+    changed = " ".join(section(entry(NAMES_RELEASE), "Changed").split())
     tables = [_code(f"[{table}]") for table in overrides.TABLES]
     for phrase in (
-        f"Format versions are `{VERSION}`",
-        f"restamped `{VERSION}`",
+        f"Format versions are `{NAMES_RELEASE}`",
+        f"restamped `{NAMES_RELEASE}`",
         f"Chunks have {len(METADATA_KEYS)} metadata keys",
         "two more than in 0.4.0",
         "`chunks_changed`",
@@ -190,8 +907,8 @@ def names_share(covered: int, labelled: int) -> str:
 
 def names_report(name: str) -> dict:
     """The numbers of one stored names report, parsed from its text as `evaluate --names` writes it."""
-    text = (RESULTS / NAMES_REPORTS[name]).read_text(encoding="utf8")
-    report: dict = {"file": NAMES_REPORTS[name]}
+    text = (RESULTS / NAMES_REPORT_FILES[name]).read_text(encoding="utf8")
+    report: dict = {"file": NAMES_REPORT_FILES[name]}
     for role in ("issuer", "parties"):
         block = re.search(rf"^## {role.capitalize()}\n(.*?)(?=^## |\Z)", text, re.S | re.M).group(1)
         fields = {
@@ -232,7 +949,7 @@ def _bullets(text: str) -> list[str]:
 def test_the_changelog_measured_copies_every_number_of_the_names_reports(name):
     report = names_report(name)
     cited = f"`references/results/{report['file']}`"
-    held = [bullet for bullet in _bullets(section(entry(VERSION), "Measured")) if cited in bullet]
+    held = [bullet for bullet in _bullets(section(entry(NAMES_RELEASE), "Measured")) if cited in bullet]
     assert len(held) == 1, cited
     bullet = held[0]
     for role in ("issuer", "parties"):
@@ -259,12 +976,12 @@ def test_every_report_was_made_with_the_pinned_model(name):
     repo, revision, dtype, recipe = names_report(name)["model"]
     assert (repo, dtype, recipe) == (pin.repo, pin.dtype, namer.RECIPE)
     assert pin.revision.startswith(revision)
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     assert f"`{repo}` at revision `{revision}`, {dtype}, recipe `{recipe}`" in measured
 
 
 def test_the_changelog_states_the_gate_and_how_set_b_came_to_be_scored():
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     a, b = names_report("heldout-a"), names_report("heldout-b")
     assert (a["gate"], b["gate"]) == ("fails", "passes")
     for phrase in (
@@ -281,7 +998,7 @@ def test_the_changelog_states_the_gate_and_how_set_b_came_to_be_scored():
 
 
 def test_the_changelog_known_limits_of_0_4_1_are_all_there():
-    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    limits = " ".join(section(entry(NAMES_RELEASE), "Known limits").split())
     tuning = names_report("tuning")["seconds"]
     for phrase in (
         "Names given only outside the places are missed",
@@ -470,7 +1187,7 @@ def test_the_model_choice_is_written_from_the_bakeoff_report():
         for path in RESULTS.glob("2026-11-30-names-bakeoff*.md")
     )
     assert len(memories) == 6
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     assert (
         f"Qwen3-1.7B covered more (issuer {chosen['issuer']} against {other['issuer']}, parties "
         f"{chosen['parties']} against {other['parties']})" in measured
@@ -486,7 +1203,7 @@ def test_the_model_choice_is_written_from_the_bakeoff_report():
         f"The per-document limit of {default:g} seconds is three times its 95th percentile there "
         f"({chosen['p95']} seconds), rounded up" in measured
     )
-    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    limits = " ".join(section(entry(NAMES_RELEASE), "Known limits").split())
     assert (
         f"On {cpus} CPUs, {ram} GiB of RAM and no GPU it peaked at {chosen['memory']} of resident memory"
         in (limits)
@@ -592,7 +1309,7 @@ def test_the_development_set_and_set_a_numbers_are_copied_from_the_names_record(
     dev = development()
     kinds = dev["kinds"]
     fitting, cuad, matched, random, irs, _, _ = dev["fitting"]
-    measured = " ".join(section(entry(VERSION), "Measured").split())
+    measured = " ".join(section(entry(NAMES_RELEASE), "Measured").split())
     total = sum(kinds.values())
     assert (
         f"{total:,} real documents from outside every reference set ({kinds['cuad']} CUAD contracts, "
@@ -621,7 +1338,7 @@ def test_the_development_set_and_set_a_numbers_are_copied_from_the_names_record(
         f"The whole development set, after the guard: parties {_dev(*whole['parties'])}, "
         f"issuer {issuer.format(*whole['issuer'])}." in measured
     )
-    limits = " ".join(section(entry(VERSION), "Known limits").split())
+    limits = " ".join(section(entry(NAMES_RELEASE), "Known limits").split())
     assert (
         f"{cuad} real CUAD contracts, {matched + random} Federal Register notices and {irs} irs.gov documents"
         in limits
@@ -649,22 +1366,30 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
     flat = " ".join(block.split())
     for phrase in (
         f"the manifest becomes `{VERSION}`",
-        "No file is read again and no OCR runs",
-        "The chunks are not cut again",
-        f"stamped `{VERSION}`",
-        "lists every chunk in `chunks_changed` of `changes.json`, once",
-        "A chunk's id, `text` and `embedding_text` are unchanged",
-        "no new embeddings are needed",
-        "keeps the stamp `0.4.0` until its file is read or cut into chunks again",
+        f"Every PDF is read again, once, and no other file, as in the upgrade from {NAMES_RELEASE}",
+        "Every other file is cut again from its stored `document.json`, so every file is in `changed`",
+        f"stamped `{VERSION}`, so the first run lists every chunk of the folder once",
+        "every other chunk keeps its id and is in `chunks_changed`",
+        "the next run reads the PDFs again and lists every chunk again: the manifest stays `0.4.0` until a "
+        "run ends",
+        "Every document's `metadata.json`, its entry in the folder's `documents` and the folder's "
+        f"`metadata.json` are stamped `{VERSION}`, and change as on the upgrade from {NAMES_RELEASE}",
+        "only the new chunks, and the chunks of a PDF read otherwise whose `embedding_text` changed, need "
+        "embedding",
+        "keep its vector ([Payload-only updates](docs/vector-databases.md#payload-only-updates) shows how for "
+        "each store), except for a chunk of a PDF read otherwise whose `embedding_text` changed, which you "
+        "embed again",
         '`[""]`',
         "`--semantic`",
         _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),
     ):
         assert phrase in flat, phrase
+    assert "keeps the stamp `0.4.0`" not in flat and "The chunks are not cut again" not in flat
+    assert "No file is read again" not in flat  # every PDF is, since the PDF reading is version 2
     assert "(../README.md#upgrading-from-040)" in DOCS["vector-databases.md"]
 
 
-def test_the_readme_upgrade_from_0_3_lands_on_0_4_1():
+def test_the_readme_upgrade_from_0_3_lands_on_0_4_2():
     block = " ".join(README.split("### Upgrading from 0.3")[1].split("\n### ")[0].split())
     golden = sorted((ROOT / "tests" / "golden" / "baseline-0.3").glob("*.jsonl"))[0]
     keys_0_3 = json.loads(golden.read_text(encoding="utf8").splitlines()[0])["metadata"]
@@ -679,10 +1404,11 @@ def test_the_readme_upgrade_from_0_3_lands_on_0_4_1():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_is_about_0_4_1():
+def test_the_readme_is_about_0_4_2():
     assert f"Version {VERSION}:" in README
-    assert f"versioned `{VERSION}`" in README
-    assert "versioned `0.4.0`" not in README
+    assert f"versioned `{VERSION}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in README
+    assert "versioned `0.4.0`" not in README and f"versioned `{NAMES_RELEASE}`" not in README
+    assert f"lists every limit of {VERSION}, with its cost" in README
     assert "## Names: issuer and parties" in README and "### Measuring the names" in README
     assert "(#names-issuer-and-parties)" in README
 

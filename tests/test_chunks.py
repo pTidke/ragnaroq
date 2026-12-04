@@ -1,4 +1,5 @@
 import json
+import re
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -863,21 +864,26 @@ def test_relabel_accepts_a_last_line_without_a_newline():
     assert changed == [chunk["id"]] and text.endswith("\n") and text.count("\n") == 1
 
 
-def test_two_chunks_share_an_id_only_when_they_hold_the_same_text():
-    # A known limit since 0.4.0, written in the README and the changelog: a long definition cut in pieces whose
-    # last piece holds exactly the next definition's sentence gets that definition's id. The two chunks hold the
-    # same text to show and to embed, so a store that keeps one chunk for each id loses nothing to search.
+def test_no_two_chunks_share_an_id_and_a_definition_stops_before_the_next_one():
+    # Until 0.4.2 this document had two chunks with one id (a known limit of 0.4.0 and 0.4.1): its definitions
+    # 2.1 to 2.5 stand in one paragraph, and the definition finder ran each one on to the paragraph's end, as
+    # it read no sentence end before a clause number ("developed. 2.4"). "Intellectual Property Rights" ran on
+    # through 2.4 and 2.5 and was cut in two, and its second piece was exactly "Newegg Marks", which ran on
+    # through 2.5 too. The finder now ends each definition with its own sentence, and a definition chunk stops
+    # before the sentence in which the paragraph's next definition begins (CHUNKING_VERSION 2).
     path = Path(__file__).parents[1] / "references" / "names" / "tuning" / "real" / "cuad-sponsorship-11.pdf"
-    by_id: dict[str, list[dict]] = {}
-    for chunk in to_chunks(convert(path, config=Config(), engines=[]), Config()):
-        by_id.setdefault(chunk["id"], []).append(chunk)
-    shared = [same for same in by_id.values() if len(same) > 1]
-    assert len(shared) == 1 and len(shared[0]) == 2
-    first, second = shared[0]
-    assert (first["text"], first["embedding_text"]) == (second["text"], second["embedding_text"])
-    assert first["text"].startswith("2.4 “Newegg Marks” means")
-    assert {first["metadata"]["part_of"], second["metadata"]["part_of"]} == {"2/2", ""}
-    assert {tuple(c["metadata"]["terms"]) for c in shared[0]} == {
-        ("Intellectual Property Rights",),
-        ("Newegg Marks",),
-    }
+    chunks = to_chunks(convert(path, config=Config(), engines=[]), Config())
+    assert len({chunk["id"] for chunk in chunks}) == len(chunks)
+    definitions = {tuple(c["metadata"]["terms"]): c for c in chunks if c["metadata"]["kind"] == "definition"}
+    rights = definitions[("Intellectual Property Rights",)]
+    assert rights["text"].startswith("2.3 “Intellectual Property Rights” means")
+    assert rights["text"].endswith("in any form, media or technology now known or later developed.")
+    assert rights["metadata"]["part_of"] == ""
+    marks = definitions[("Newegg Marks",)]
+    assert marks["text"].startswith("2.4 “Newegg Marks” means")
+    assert marks["text"].endswith("collateral marketing signs of Newegg.")
+    assert definitions[("Allied Marks",)]["text"].startswith("2.5 “Allied Marks” means")
+    # no definition chunk holds another term's definition
+    for terms, chunk in definitions.items():
+        defined = set(re.findall(r"“([^”\n]{1,80})”\s+(?:means|shall\s+mean|includes)\b", chunk["text"]))
+        assert defined <= set(terms), (terms, defined)

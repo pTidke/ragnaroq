@@ -60,6 +60,12 @@ class Settings:
         return min(found) if found else headers.get(table, 1)
 
 
+def _lines(text: str) -> list[str]:
+    """The lines of the TOML as TOML counts them: split only at a line feed, so a NEL, LS or PS in a
+    quoted key or a comment is no line break (`str.splitlines` would break there)."""
+    return text.split("\n")
+
+
 def _forms(key: str) -> str:
     return "|".join(
         [re.escape(json.dumps(key, ensure_ascii=False)), re.escape("'" + key + "'"), re.escape(key)]
@@ -75,7 +81,7 @@ def _line_of(text: str, key: str, table: str = "chunking") -> int:
     sub = re.compile(rf"\s*\[\s*{re.escape(table)}\s*\.\s*(?:{forms})\s*[\].]")
     header = re.compile(rf"\s*\[\s*{re.escape(table)}\s*\]")
     found_header, inside = 1, False
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(_lines(text), 1):
         if sub.match(line):
             return number
         if header.match(line):
@@ -99,7 +105,7 @@ def _line_index(text: str) -> tuple[dict[tuple[str, str], int], dict[str, int]]:
     lines: dict[tuple[str, str], int] = {}
     headers: dict[str, int] = {}
     inside = None
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(_lines(text), 1):
         sub = _SUB.match(line)
         if sub:
             lines.setdefault((sub.group(1), sub.group(2)), number)
@@ -140,7 +146,7 @@ def _top_level_line(text: str, name: str) -> int:
     header = re.compile(rf"\s*\[\[?\s*(?:{forms})\s*[\].]")
     entry = re.compile(rf"\s*(?:{forms})\s*[=.]")
     in_table = False
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(_lines(text), 1):
         if header.match(line):
             return number
         if line.lstrip().startswith("["):
@@ -167,7 +173,7 @@ def _check_top_level(text: str, data: dict) -> None:
 def _table_at(text: str, line: int) -> str | None:
     """The one of the four tables the text is inside at the end of `line`, if any."""
     inside = None
-    for current in text.splitlines()[:line]:
+    for current in _lines(text)[:line]:
         stripped = current.lstrip()
         if stripped.startswith("["):
             found = re.match(r"\[\s*(\w+)\s*(?:\]|\.)", stripped)
@@ -241,7 +247,7 @@ def _table(data: dict, text: str, name: str) -> dict:
 def _entry_error(text: str, table: str, key: str, error: ValueError, dotted_hint: bool) -> OverrideError:
     number = _line_of(text, key, table)
     message = f"line {number}: {error}"
-    shown = text.splitlines()[number - 1]
+    shown = _lines(text)[number - 1]
     if dotted_hint and re.match(r"\s*[\w-]+\s*\.", shown):
         message += f" {_quote_hint(table)}"
     return OverrideError(message)
@@ -300,19 +306,94 @@ def _roles(data: dict, text: str, table: str) -> dict[str, RoleValues]:
     return found
 
 
+# tomllib's words for a key set twice: an entry, a dotted key or a `[table."key"]` header
+_SET_TWICE = re.compile(
+    r"Cannot (?:overwrite a value|mutate immutable namespace|redefine namespace|declare .* twice)"
+)
+_PER_FILE = ("confirm", "reject")
+# a dotted key: its first two parts
+_DOTTED = re.compile(rf"\s*{_KEY}\s*\.\s*{_KEY}")
+
+
+def _key_text(written: str) -> str | None:
+    """A key as TOML reads it, from the way it is written (in either quotes, or bare)."""
+    try:
+        (found,) = tomllib.loads(f"{written} = 0")
+    except (tomllib.TOMLDecodeError, ValueError):
+        return None
+    return found
+
+
+def _stray_dot(line: str) -> bool:
+    """The line's key is dotted and its second part is no role: the dot is in a path that was not quoted
+    (`notes.md = ...`), so its first part is no path."""
+    dotted = _DOTTED.match(line)
+    return dotted is not None and _key_text(dotted.group(2)) not in ROLE_KEYS
+
+
+def _repeated_path(text: str, line: int) -> tuple[str, str, int, int] | None:
+    """When TOML stopped at `line` on a key set twice, the `[confirm]` or `[reject]` path it repeats: the
+    table, the path, the line of its first entry and the line of the entry TOML stopped in. That entry is
+    the last key or header at or before `line`, so a value over several lines is named at its key. Lines
+    are read as `_line_index` reads them, split only at a line feed, as TOML counts them (`_lines`). None
+    when that key is new to its table, in another table, or a dotted key whose second part is no role."""
+    seen: dict[tuple[str, str], int] = {}
+    last = None
+    inside = None
+    for number, current in enumerate(_lines(text)[:line], 1):
+        sub = _SUB.match(current)
+        if sub:
+            table, written = sub.group(1), sub.group(2)
+            inside = None  # the lines below a [table."key"] header are that entry's own keys
+        elif current.lstrip().startswith("["):
+            header = _HEADER.match(current)
+            inside = header.group(1) if header else None
+            last = None
+            continue
+        elif inside is not None and (entry := _ENTRY.match(current)):
+            table, written = inside, entry.group(1)
+            if _stray_dot(current):
+                last = None
+                continue
+        else:
+            continue
+        path = _key_text(written)
+        if table not in _PER_FILE or path is None:
+            last = None
+            continue
+        first = seen.setdefault((table, path), number)
+        last = (table, path, first, number) if first != number else None
+    return last
+
+
+def _repeat_message(table: str, path: str, first: int, line: int) -> str:
+    shown = json.dumps(path, ensure_ascii=False)
+    message = (
+        f"line {line}: {shown} is already in [{table}], at line {first}; a file takes one entry, with all "
+        f"its names, as {shown} = {{ issuer = [...], parties = [...] }}"
+    )
+    if table == "confirm":
+        message += ' (the folder\'s .ragnaroq/metadata.json gives that entry for each file, under "confirm")'
+    return message
+
+
 def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         found = re.search(r"\(at line (\d+), column \d+\)", str(error))
         # tomllib says "at end of document" with no line; the error is then on the last line with text
-        line = int(found.group(1)) if found else len(text.rstrip().splitlines()) or 1
+        line = int(found.group(1)) if found else len(_lines(text.rstrip())) or 1
+        repeat = _repeated_path(text, line) if _SET_TWICE.search(str(error)) else None
+        if repeat is not None:
+            raise OverrideError(_repeat_message(*repeat)) from error
         message = f"line {line}: {error}"
-        lines = text.splitlines()
+        lines = _lines(text)
         shown = lines[line - 1] if 0 < line <= len(lines) else ""
         bare_glob = re.match(r"\s*[^\s\"'#\[=]*[/*?]", shown)
         table = _table_at(text, line)
-        if table is not None and ("Invalid statement" in str(error) or bare_glob):
+        bare_dot = table in _PER_FILE and re.match(r"\s*[\w-]+\s*\.", shown) and _stray_dot(shown)
+        if table is not None and ("Invalid statement" in str(error) or bare_glob or bare_dot):
             message += f" {_quote_hint(table)}"
         raise OverrideError(message) from error
     _check_top_level(text, data)

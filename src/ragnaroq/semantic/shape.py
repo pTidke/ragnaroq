@@ -2,9 +2,11 @@
 definitions and records, and the counts the kind rules need. Every pattern is linear."""
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 from ..anchors import JsonAnchor, XmlAnchor
+from ..chunking.marks import CLOSERS, is_abbreviation
 from ..model import Document, Line
 from .paragraphs import Para, numbering
 
@@ -29,7 +31,12 @@ _SOFT_OPENERS = frozenset(
     "the a an thus so hence therefore however also then now every each such any our no some all"
     " his her their my your its".split()
 )
-_SENTENCE_END = re.compile(r"\.(?=\s+[A-Z\"“(]|\s*$)")
+# A definition ends at a full stop, and any closing quote or bracket after it, that is followed by nothing or by
+# space and a capital, an opening quote or bracket, or a figure: a clause number ("... later developed. 2.4
+# “Newegg Marks” means ..."). Before a figure, as in the chunker's sentences, a stop after an abbreviation or an
+# initial ("No. 3", "Rs. 500", "Jan. 5", "Inc. 700 Main Street") does not end it. A semicolon does not end it,
+# though it ends a chunker's sentence: "(i) ...; (ii) ..." is one definition.
+_SENTENCE_END = re.compile(rf"\.[{re.escape(CLOSERS)}]*(?=\s+(?:[A-Z\"“(]|(\d))|\s*$)")
 _SENTENCE_START = re.compile(r"[.;]\s+")
 _TABLE_HEADERS = (("term", "definition"), ("word", "meaning"))
 
@@ -174,9 +181,23 @@ def _pairs(paras: list[Para]) -> list[tuple[Para, list[Para]]]:
 # definitions
 
 
-def _sentence_end(text: str, after: int) -> int:
-    end = _SENTENCE_END.search(text, after)
-    return end.end() if end else len(text)
+def _sentence_ends(text: str) -> tuple[list[int], list[int]]:
+    """Each sentence end of the paragraph: where its full stop is, and where the sentence ends (after the
+    stop and its closing marks). Found once for the paragraph, so that its definitions cost its length."""
+    stops, ends = [], []
+    for end in _SENTENCE_END.finditer(text):
+        if end.group(1) and is_abbreviation(text, end.start()):
+            continue
+        stops.append(end.start())
+        ends.append(end.end())
+    return stops, ends
+
+
+def _sentence_end(text: str, ends: tuple[list[int], list[int]], after: int) -> int:
+    """The end of the sentence whose full stop is the first at or after `after`; the text's end if none."""
+    stops, found = ends
+    i = bisect_left(stops, after)
+    return found[i] if i < len(stops) else len(text)
 
 
 def _is_term(words: list[str]) -> bool:
@@ -189,15 +210,16 @@ def _is_term(words: list[str]) -> bool:
 def _definitions_in(para: Para) -> list[Definition]:
     text = para.text
     found: dict[int, Definition] = {}
+    ends = _sentence_ends(text)
     for match in _QUOTED_TERM.finditer(text):
         term = match.group(1) or match.group(2)
-        found[match.start()] = Definition(term, para, match.start(), _sentence_end(text, match.end()))
+        found[match.start()] = Definition(term, para, match.start(), _sentence_end(text, ends, match.end()))
     for start in _sentence_starts(text):
         match = _PLAIN_TERM.match(text, start)
         words = match.group("term").split() if match else []
         if match and _is_term(words):
             found.setdefault(
-                start, Definition(match.group("term"), para, start, _sentence_end(text, match.end()))
+                start, Definition(match.group("term"), para, start, _sentence_end(text, ends, match.end()))
             )
     return [found[start] for start in sorted(found)]
 

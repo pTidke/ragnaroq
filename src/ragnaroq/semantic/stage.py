@@ -35,7 +35,14 @@ from .names import DocumentNames, name_document, parse_reply
 from .overrides import RoleValues
 from .places import Place, model_input, places
 
+# Two stamps, so that an upgrade asks the model again only when it must. NAMES_VERSION is in each file's
+# names key, which keys `names.json` (the model's kept reply): bump it for a change to what the model reads or
+# answers (the places, the reader's prompt, examples, recipe or token cap). BACKING_VERSION is only in the
+# result key, which says what a file's names were made from: bump it for a change to how a kept reply is
+# grounded and backed (the rules of `names.py`). Every file is then named again from its kept reply, and the
+# model is not asked.
 NAMES_VERSION = "1"
+BACKING_VERSION = "2"
 
 # Constants and cue lists whose change changes what the model reads or which names a rule backs. The
 # reader's prompt, examples, recipe and token cap (namer.PROMPT, EXAMPLES, RECIPE, MAX_NEW_TOKENS) are added
@@ -50,13 +57,14 @@ _PLACES_RULES = (
 _NAMES_RULES = (
     "MAX_NAMES", "MIN_NAME_CHARS", "MAX_NAME_CHARS", "BACKING", "LETTERHEAD_REST_CHARS", "LETTERHEAD_WORDS",
     "LETTERHEAD_LINKS", "_NEXT_WORD", "_ENUMERATOR", "ROLE_WORDS", "ROLE_QUALIFIERS", "DOCUMENT_WORDS",
-    "CONTRACT_WORDS", "TITLE_LINKS", "FUNCTION_WORDS", "TRADE_MARKERS", "TRADE_PHRASES", "_ARTICLES",
+    "CONTRACT_WORDS", "INSTRUMENT_WORDS", "TITLE_LINKS", "FUNCTION_WORDS", "TRADE_MARKERS", "TRADE_PHRASES",
+    "_ARTICLES",
     "_MARKER_LEFT", "_MARKER_RIGHT", "_QUOTE_PAIRS", "_CLOSING_QUOTES", "_BRACKETED_WORD", "_CUE_START",
     "_COMMA_LOWER", "_SENTENCE_KINDS", "_WINDOW", "_BEHALF_ALONE", "_FOR_AND_BEHALF", "_SENTENCE_MARK",
     "_NAME_CUE", "_SPAN_END", "_ACRONYM", "_ONE_WORD", "_PARTY_WORDS", "ORGANISATION_WORDS", "FORMATION_LINKS",
     "_ISSUING_START", "_EXECUTION", "_MARKS", "LIST_WORDS", "LIST_LINKS", "_PARTY_LABEL", "_ROLE_BRACKET",
     "_HEREINAFTER", "DESCRIPTOR_CHARS", "_REP_BEFORE", "_JOINT", "_REP_AFTER", "_JOINING_MARKS", "_FOLD_MARKS",
-    "_FOLD_TABLE",
+    "_FOLD_TABLE", "_PURSUANT", "_CLAUSE_END", "_HEREBY",
 )  # fmt: skip
 
 
@@ -148,9 +156,12 @@ def _values(values: RoleValues | None) -> list[list[str]]:
 
 
 def result_key(names: str, confirm: RoleValues | None, reject: RoleValues | None) -> str:
-    """What the file's names (and so its chunk labels) were made from: the names key and the `[confirm]` and
-    `[reject]` values for the file. `None` and empty are the same."""
-    return _key({"names": names, "confirm": _values(confirm), "reject": _values(reject)})
+    """What the file's names (and so its chunk labels) were made from: the names key, the backing rules
+    (`BACKING_VERSION`) and the `[confirm]` and `[reject]` values for the file. `None` and empty are the
+    same."""
+    return _key(
+        {"names": names, "backing": BACKING_VERSION, "confirm": _values(confirm), "reject": _values(reject)}
+    )
 
 
 def labels_key(issuer: list[str], parties: list[str]) -> str:

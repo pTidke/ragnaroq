@@ -96,6 +96,10 @@ CONTRACT_WORDS = frozenset(
     """agreement contract licence license lease deed amendment addendum schedule exhibit annex appendix terms
     conditions statement""".split()
 )
+# the words, besides `CONTRACT_WORDS`, that make a role definition's term the name of a document: 'Lehman
+# Brothers Inc. (the "Original Remarketing Agreement")' defines an agreement made with Lehman, not a role it
+# holds in this one
+INSTRUMENT_WORDS = frozenset("indenture plan note certificate prospectus".split())
 # the lower-case words a title may hold before its document word (R28 a ii; "&", also allowed, has no letter)
 TITLE_LINKS = frozenset("of to and for the".split())
 # ... but a formation sentence's title holds no "of" before its first document word: such a title names an act
@@ -202,6 +206,14 @@ _REP_AFTER = re.compile(
 # the words of no letter or digit a name may hold: "Procter & Gamble", "Alumni - Northern California Chapter"
 # (R33 rule 15)
 _JOINING_MARKS = frozenset({"&", "-", "–", "—"})
+# a role bracket followed, a comma allowed, by "pursuant to" and an article before a capitalised word: the
+# definition names the parties of a deal made under another document ('sold to X (the "Underwriters") pursuant to
+# the Underwriting Agreement')
+_PURSUANT = re.compile(r"\s*\([^()]*\)\s*,?\s*pursuant\s+to\s+(?:the|a|an)\s+(\S)", re.IGNORECASE)
+# where a clause ends, back from a list: a ";", or a sentence mark (a closing quote or bracket allowed) before a
+# word that starts with a capital, an opening quote or bracket first allowed ("... Inc. (the" does not end one)
+_CLAUSE_END = re.compile(r";|[.!?][\"”’)]*\s+(?=[\"“(]?[A-Z])")
+_HEREBY = re.compile(r"(?<![^\W_])hereby(?![^\W_])", re.IGNORECASE)
 # the ways of writing a quote mark or an apostrophe that a party's quote may swap for one another (R33 rule 11)
 _APOSTROPHES = "'‘’ʼ`"
 _DOUBLE_QUOTES = '"“”'
@@ -471,6 +483,58 @@ def _related(text: str, start: int) -> bool:
     return bool(words) and words[-1].casefold() == "of"
 
 
+def _earlier_deal(text: str, start: int, end: int) -> bool:
+    """The occurrence is defined as one of the buyers of a deal made under another document, not as a party of
+    this one ('the Company and the Trust issued and sold to Lehman Brothers Inc. and Banc of America Securities
+    LLC (the "Underwriters") pursuant to the Underwriting Agreement'). All of these hold:
+
+    - its role bracket is followed, a comma allowed, by "pursuant to", then "the", "a" or "an", then a word that
+      starts with a capital or a digit (`_PURSUANT`, any case);
+    - the last word of the bracket, without the characters that are not letters or digits at either end, is a
+      plural in "s" ("Underwriters", "Initial Purchasers");
+    - the occurrence is the last of a list of at least two names that directly follows the word "to": back from
+      it stand only words that start with a capital or a digit, "and" and "&", the links and particles a name
+      holds ("of", "the", "de") and the commas between them, then "to"; "to" and "and" count in any case, and
+      the list is joined by an "and" or by a comma that is not the one before a company suffix ("America,
+      Incorporated"). The list is read only in the `_WINDOW` (200) characters before the occurrence, less a
+      word their start cuts (the "to" of "into"): a list whose "to" stands further back is not refused;
+    - the clause before the list's "to", back to the last ";" or the end of the last sentence however far back,
+      holds no "hereby": a document that itself transfers to a list ('hereby assigns to X and Y (the
+      "Assignees") pursuant to the Purchase Agreement') names its own parties.
+
+    A single name after "to" is never refused, so a present-tense transfer, a statement of work, a grant or a
+    warrant made "pursuant to" an earlier agreement keeps its party, and a preamble's list follows "between",
+    "among" or "by", so an amendment made "pursuant to" an earlier agreement between its own parties is not
+    refused."""
+    pursuant = _PURSUANT.match(text, end)
+    if pursuant is None or not _capital(pursuant.group(1)):
+        return False
+    bracket = text.index("(", end)
+    term = text[bracket + 1 : text.index(")", bracket)].split()
+    if not term or not _bare_word(term[-1]).casefold().endswith("s"):
+        return False
+    base = max(0, start - _WINDOW)
+    tokens = list(re.finditer(r"\S+", text[base:start]))
+    if base > 0 and not text[base - 1].isspace() and tokens and tokens[0].start() == 0:
+        tokens = tokens[1:]  # a word the window's start cuts ("in|to") is no word of the list
+    words = [token.group() for token in tokens]
+    joined, following = False, text[start:end].split()[0]
+    while words and words[-1].casefold() != "to":
+        word = words.pop()
+        if word.casefold() == "and":
+            joined = True
+        elif not (_capital(word[0]) or word == "&" or word in LINKS or word in PARTICLES):
+            return False
+        if word.endswith(","):
+            joined = joined or _bare_word(following).casefold() not in SUFFIXES
+        following = word
+    if not words or not joined:
+        return False
+    # the clause before the list: back from its "to" to the last ";" or sentence end, however far back
+    clause = _CLAUSE_END.split(text[: base + tokens[len(words) - 1].start()])[-1]
+    return _HEREBY.search(clause) is None
+
+
 def _recital(text: str) -> bool:
     """The passage is a recital: its first word, without the characters that are not letters or digits at
     either end, is "whereas" in any case ("WHEREAS, Gamma Holdings Inc., a Delaware corporation ("Parent"),
@@ -478,6 +542,27 @@ def _recital(text: str) -> bool:
     rule 14)."""
     words = text.split(None, 1)
     return bool(words) and _bare_word(words[0]).casefold() == "whereas"
+
+
+def _document_term(text: str, end: int) -> bool:
+    """The first bracket after the name ending at `text[end]` (within `DESCRIPTOR_CHARS` and a little, where a
+    role definition's bracket stands, and with no "hereinafter" before it) holds a quoted term
+    (`places._quoted`) that names a document, not a role: its last word, without the characters that are not
+    letters or digits at either end and case-folded, is a contract word (`CONTRACT_WORDS`) or one of
+    `INSTRUMENT_WORDS`, a final "s" allowed ('between the Company and Lehman Brothers Inc. (the "Original
+    Remarketing Agreement")'). A document word that only qualifies the role ("Contract Manufacturer") does
+    not count, and neither does a document word that is no contract word ('notice to HOC (the "Rights
+    Notice")', a real party)."""
+    bracket = text.find("(", end, end + DESCRIPTOR_CHARS + 40)
+    if bracket < 0 or _HEREINAFTER.search(text, end, bracket):
+        return False  # "hereinafter" defined the role before any bracket
+    quoted = _quoted(text, bracket)
+    words = quoted[0].split() if quoted else []
+    if not words:
+        return False
+    word = _bare_word(words[-1]).casefold()
+    listed = CONTRACT_WORDS | INSTRUMENT_WORDS
+    return word in listed or (word.endswith("s") and word[:-1] in listed)
 
 
 def _whole_line(text: str, start: int, end: int) -> bool:
@@ -877,8 +962,15 @@ class _Context:
         ):
             found.append("party.between")  # "Party A: X" (R33 rule 8)
         # a role definition in a recital, or directly after "of" (one article allowed), defines a body tied to the
-        # parties, not a party (R33 rules 13 and 14, R34)
-        if not _recital(text) and not _related(text, s):
+        # parties, not a party (R33 rules 13 and 14, R34); one whose term names a document defines that
+        # document, and one after "to" and before "pursuant to" another document defines the parties of an
+        # earlier deal
+        if (
+            not _recital(text)
+            and not _related(text, s)
+            and not _document_term(text, e)
+            and not _earlier_deal(text, s, e)
+        ):
             if (s, e) in info.ranges:
                 found.append("party.definition")
             elif whole and _entry_edge(text, s) and _defined_after(text, e):
