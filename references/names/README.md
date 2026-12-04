@@ -892,7 +892,7 @@ Each change is a general shape of documents, stated in plain words. None names a
 - `names.json` caches only the model's raw reply, and round 6 changes nothing the model reads. Every cached reply is still what the model would answer, and the rules back it again on every run.
 - No released version has names yet.
 
-The digest covers the constants, cue lists and prompt, not the code of the rules, and a folder's run names a file again only when its `names.json` key changes, which holds `NAMES_VERSION` and not the digest. So an index keeps the names it backed until `NAMES_VERSION` changes. For the release (R3 allows a re-pin before it), `test_the_names_version_pins_the_rule_code` also pins the SHA-256 of the text of `places.py`, `names.py`, `namer.py` and `stage.py` as they were when held-out set B was scored (4f6ffe6): `910ebec169b4ab7a0fb436ddfc799bb0b547be7fcae74568afa6ce0e3139e5a6`. After 0.4.1 any edit to them fails that test, and `NAMES_VERSION` is bumped when the edit can change a reply or what a rule backs or proposes.
+The digest covers the constants, cue lists and prompt, not the code of the rules, and a folder's run names a file again only when its `names.json` key changes, which holds `NAMES_VERSION` and not the digest. So an index keeps the names it backed until `NAMES_VERSION` changes. For the release (R3 allows a re-pin before it), `test_the_names_version_pins_the_rule_code` also pins the SHA-256 of the text of `places.py`, `names.py`, `namer.py` and `stage.py` as they were when held-out set B was scored (4f6ffe6): `910ebec169b4ab7a0fb436ddfc799bb0b547be7fcae74568afa6ce0e3139e5a6`. After 0.4.1 any edit to them fails that test, and `NAMES_VERSION` is bumped when the edit can change a reply or what a rule backs or proposes. 0.4.2 splits the stamp in two: `NAMES_VERSION` for what the model reads or answers, and `BACKING_VERSION` for how a kept reply is backed, which names every file again from its kept reply without the model ("0.4.2" below).
 
 #### Measured effect
 
@@ -1031,7 +1031,7 @@ The guard removed the one wrong party and changed nothing else there: no entity 
 
 ### Known limits
 
-What the rules leave after tuning rounds 1 to 6, in plain words, for the CHANGELOG's "Known limits". The list covers:
+What the rules leave after tuning rounds 1 to 6, in plain words, for the CHANGELOG's "Known limits". The limits of 0.4.2's two guards are in its own section below. The list covers:
 
 - every finding of the skeptics of rounds 2 to 6 that was not fixed;
 - the values that the replays of rounds 5 and 6 leave open;
@@ -1170,6 +1170,81 @@ Confirming, rejecting and loading (found by the release review; the rules are fr
 The model and the run:
 
 - **A document whose places hold no passage that fits the model's input is still sent.** `run_stage` skips the model only when `places` finds no place; it does not look at `model_input`. When no passage fits the 4,000 characters, the model is asked with an empty input, nothing it gives can be grounded, and the call takes its seconds. Every opening and signature line is at most 1,000 characters, so this takes every line over 1,000 characters (no opening and no signature) and every issued-by, between or definition passage over about 4,000.
+
+### 0.4.2: the PDF reading and two definition guards
+
+#### Why
+
+0.4.2 reads a ruled region of a PDF page as a table only when it sets text in columns (`references/results/2026-12-03-pdf-tables.md`). Before, the page background that SEC EDGAR's conversion from HTML draws on every page made many CUAD contracts one-column tables: every line was flagged `table.member`, and no rule could back a name on it (Known limits above, "A name on a line the reader flagged"). Those lines are now read as text and accepted.
+
+The tuning set and the development set were named again under the new reading, with the pinned model and the limit of 31 seconds. The tuning set was scored by `evaluate --names`, which asks the model for every document. On the development set every PDF was read again, the model was asked again only for a document whose model input changed, and every other kept reply went through the rules. On the fitting half, parties were gained in contracts that 0.4.1 read mostly as table lines, and none was lost. Two wrong parties also reached the chunks, both in one remarketing agreement: 833 of its 877 lines were table members at 0.4.1, and all 877 are now accepted. The model's new reply gives "Lehman Brothers Inc." and "Banc of America Securities LLC" as its parties, and `party.definition` backed both:
+
+1. **A term that names a document.** "The remarketing ... is provided for in the Trust Agreement and in an agreement dated December 18, 2001 between the Company and Lehman Brothers Inc. (the “Original Remarketing Agreement”)". The bracket defines an earlier agreement made with Lehman Brothers, not a role Lehman Brothers holds in this one.
+2. **A role in an earlier deal.** "Reinsurance Group of America, Incorporated, a Missouri corporation (the “Company”), and RGA Capital Trust I, a Delaware statutory business trust (the “Trust”), issued and sold to Lehman Brothers Inc. and Banc of America Securities LLC (the “Underwriters”) pursuant to the Underwriting Agreement, dated December 12, 2001". The underwriters bought securities under another agreement; they are no parties of this one.
+
+The agreement's labelled parties are Reinsurance Group of America, RGA Capital Trust I and Barclays. The model's new reply gives none of them, so they are still missed. The text has no "Whereas", so the recital rule does not apply, and neither name follows "of", so the guard after the checking half does not either.
+
+The owner allowed narrow guards, built test first, that may only take backing away: a name that loses its backing becomes a proposal, as any unbacked name does. A guard is adopted only if it removes the wrong value it targets and adds no wrong value, and the guards together may cost at most 2 right values over the tuning set, the fitting half and the checking half. A shape that no narrow guard can catch within that bar is recorded as a known limit. The second guard must leave ordinary preambles alone ('This Agreement, dated as of March 1, 2020, is made between Acme Inc. (the "Seller") and Beta LLC (the "Buyer")'), and so an amendment made "pursuant to" an earlier agreement between its own parties.
+
+#### The guards
+
+Both are in `names.py`. They take only `party.definition` away, in both of its forms (the exact name of a role definition, and a whole name followed by a short "a …" descriptor and its own role definition), and leave every other rule as it was.
+
+- **(1) A term that names a document** (`_document_term`, `INSTRUMENT_WORDS`). A role definition backs no name when the first bracket after the name, within `DESCRIPTOR_CHARS` and 40 characters and with no "hereinafter" before it, holds a quoted term whose last word, without the characters that are not letters or digits at either end and case-folded, a final "s" allowed, is a contract word (`CONTRACT_WORDS`: agreement, contract, licence, license, lease, deed, amendment, addendum, schedule, exhibit, annex, appendix, terms, conditions, statement) or one of `INSTRUMENT_WORDS` (indenture, plan, note, certificate, prospectus). A document word that only qualifies the role ("Contract Manufacturer", "Lease Guarantor", "Agreement Parties") does not count, and neither does a document word that is no contract word: a contract of the fitting half defines 'notice to HOC (the "Rights Notice")', and HOC is one of its parties. A bracket after "hereinafter" does not count either: "hereinafter" defined the role before it.
+- **(2) The buyers in an earlier deal** (`_earlier_deal`, `_PURSUANT`, `_CLAUSE_END`, `_HEREBY`). A role definition backs no name when all of these hold:
+  - (a) its role bracket is followed directly, a comma allowed, by "pursuant to", then "the", "a" or "an" and a word that starts with a capital or a digit, in any case;
+  - (b) the bracket's last word, without the characters that are not letters or digits at either end, ends in "s": a plural term ("Underwriters", "Initial Purchasers");
+  - (c) the name is the last of a list of at least two names right after "to". Walking back from the name, only words that start with a capital or a digit, "and", "&", the links and particles a name holds ("of", "the", "de") and commas may stand before "to"; "to" and "and" count in any case; and the list must be joined by an "and", or by a comma that is not the one before a company suffix ("Gamma Group of America, Incorporated" is one name);
+  - (d) the clause before the list's "to", back to the last ";" or sentence end, holds no "hereby": a document that itself transfers to a list ('hereby assigns to Delta Inc and Gamma plc (the "Assignees") pursuant to the Asset Purchase Agreement') names its own parties.
+
+  A single name after "to" is never refused. A preamble's names follow "between", "among" or "by", not "to", so the two preambles above keep their parties. The first version of this guard also refused a single name after "to", and every term, plural or not. Review found that it took the party of a present-tense assignment, a statement of work, an option grant, a warrant and a pledge, each made to one name "pursuant to the …" an earlier agreement, so (b), (c) and (d) were added before the guards were measured again. A capitalised "to" or "and" ("To", "AND") now counts as the lower-case word does.
+
+#### Tests
+
+Each guard was made test first in `tests/test_names.py`, with the agreement's own lines and small invented passages:
+
+- **Guard 1.** `test_a_definition_whose_term_names_a_document_backs_no_party` (the agreement's lines: Barclays Capital Inc. is still backed by its own definition, and Lehman Brothers Inc. is a proposal), `test_a_term_whose_last_word_is_a_document_word_backs_no_party` (12 terms, each also after "hereinafter"), `test_a_term_that_names_a_role_still_backs_a_party` (8 brackets), `test_a_document_bracket_after_a_hereinafter_definition_does_not_count` and `test_a_document_term_after_a_descriptor_backs_no_party` (the descriptor form, with a role term that still backs).
+- **Guard 2.** `test_a_definition_of_the_buyers_in_an_earlier_deal_backs_no_party` (the agreement's lines: the company and the trust are still backed), `test_a_list_after_to_defined_before_pursuant_to_another_document_backs_no_party` (7 lists: joined by "and", by commas, by a comma alone, with "the" before the names, with "PURSUANT TO THE", with a capitalised "To" or "TO", and with a "hereby" in an earlier sentence) and `test_a_definition_that_is_no_earlier_deal_still_backs_its_party` (17 passages it must not touch: the preamble and the amendment above and a third preamble, two names after "to" with no other document after them, "pursuant to this Agreement" and "pursuant to the terms", a "pursuant to" further on, the six single names after "to" that review named, a list with a singular term, a single name with a comma before its suffix, and a list after "hereby"). 7 of the 9 cases added after review failed on the first version.
+- **Both.** `test_a_guarded_definition_leaves_the_other_backing_of_its_name` (a signature block still backs the same names; it fails with both guards taken out) and `test_the_rules_digest_follows_the_definition_guard_constants`.
+
+#### The stamps
+
+`NAMES_VERSION` stays "1": nothing the model reads or answers changes, so every `names.json` keeps its key. A new stamp, `BACKING_VERSION`, "2", is part of each file's result key only (`stage.result_key`), so an index made by 0.4.1 names every ok or review file again on its first run of 0.4.2 with the stage on: from the reply kept in its `names.json`, with no model call and no file read, except that a PDF is asked again on this upgrade because its reading changed (`tests/test_folder_names.py`, `test_a_new_backing_version_names_every_file_again_from_its_kept_reply`). `INSTRUMENT_WORDS`, `_PURSUANT`, `_CLAUSE_END` and `_HEREBY` are in the rules digest, pinned again as `57f61b83fdf7047e6ee7e40dffb5f5a89641dd8bab2df3fcceac1ddfd6392efd`, and the code digest of `places.py`, `names.py`, `namer.py` and `stage.py` as `4a9d07e115a92634f8aaba5bbd527d820835c6c6facf80786fba0d19db10e1f8`. Both pin tests pin the two stamps beside their digest and say which stamp to bump for which edit.
+
+#### Measured effect
+
+Each count is right / wrong / labelled. The tuning set's 0.4.2 row is `references/results/2026-12-04-names-tuning.md` (commit bcf54bf), and its 0.4.1 row `references/results/2026-12-03-names-tuning.md`. The development set is both halves together, 1,202 documents, scored by replaying the kept replies as in round 6.
+
+| Set and rules | Issuer | Parties |
+| --- | --- | --- |
+| Tuning set, 0.4.1 | 7 / 0 / 23 (30.4%) | 30 / 0 / 45 (66.7%) |
+| Tuning set, 0.4.2 | 7 / 0 / 23 (30.4%) | 30 / 0 / 45 (66.7%) |
+| Development set, 0.4.1 | 1 / 0 / 1172 | 206 / 0 / 475 (43.4%) |
+| Development set, 0.4.2 reading without the guards | 1 / 0 / 1172 | 244 / 2 / 475 (51.4%) |
+| Development set, 0.4.2 | 1 / 0 / 1172 | 244 / 0 / 475 (51.4%) |
+
+- **The tuning set.** Every count is as at 0.4.1 but one party proposal: `real/cuad-supply-11.pdf`, read as seven tables before and as text now, gets a new answer that no longer proposes a party it proposed before (party proposals 3 right and 9 wrong before, 2 and 9 now). Issuer proposals are 1 right and 24 wrong, and 5 names are dropped as not in the text, as before. Seconds, for 46 documents: median 4.05, 95th percentile 8.40, maximum 14.12, against 5.30, 10.42 and 19.29 at 0.4.1; they are wall-clock time and vary from run to run, and 45 of the 46 documents read the same input as at 0.4.1. The same run at the 0.4.2 reading before the guards (commit 01497a7) gave every count as here.
+- **The development set.** The new reading covers 38 more parties than 0.4.1, and the same issuer. On the fitting half, every party gained stands in a contract that 0.4.1 read mostly as table lines, and no party is lost.
+- **The guards.** They remove the two wrong values and nothing else: on the tuning set every count, proposal and model input is the same with and without them, and on the development set no right value is lost, none is gained and no model input changes, so no document was asked again for them. The two names are now proposals. On the tuning set and the fitting half, guard 1 alone removes only the Lehman Brothers value and guard 2 alone only the Banc of America value, and across every role definition of those documents guard 2's test holds for that one definition only. So both guards are adopted: each removes the wrong value it targets, neither adds one, and together they cost no right value of the 2 allowed. They were built on the tuning set and the fitting half; the checking half was only scored, by a run that changed no rule.
+- **The held-out sets** were not scored again.
+
+#### Known limits
+
+Each is also a known limit in the CHANGELOG's 0.4.2 entry, and `tests/test_release.py` runs each of its examples through the rules with a stand-in reply.
+
+- **Guard 1 takes only the shape above.** These still back the name as a party when the reply gives it as one: a term in single quotes ("Gamma plc (the 'Original Agreement')"), a bracket that goes on after the term ('(the "Original Agreement", as amended)'), a term given by "hereinafter" with no bracket ('Gamma plc, hereinafter the "Original Agreement"') and a document word outside the two lists ('(the "Original Policy")').
+- **Guard 1 can lose a party** whose own role term ends in one of the words: 'Gamma Health Plan (the "Plan")' stays a proposal unless another rule backs it. "plan" is in `INSTRUMENT_WORDS` for a stock option or incentive plan defined as a document.
+- **Guard 2 takes only a list in the shape above.** These are still backed as parties when the reply gives them:
+  - a single buyer after "to" ('sold the shares to Gamma plc (the "Purchaser") pursuant to the Share Purchase Agreement'), by choice, since a statement of work, an assignment, a grant, a warrant or a pledge made under an earlier agreement names its own party in the same words;
+  - a list defined by a term that is no plural in "s" ('(the "Underwriter")');
+  - "pursuant to that certain …", with no "the", "a" or "an";
+  - a descriptor between the last name and its bracket ('… and Gamma plc, a Delaware corporation (the "Underwriters") pursuant to the …'), or after an earlier name of the list ('to Delta Inc, a Delaware corporation, and Gamma plc (the "Underwriters") pursuant to the …'), whose lower-case words end the walk back before "to";
+  - a role given by "hereinafter" with no bracket ('hereinafter the "Underwriters", pursuant to the …');
+  - a deal under another document in other words ('under the Underwriting Agreement').
+
+  In a paragraph set all in capitals every word starts with a capital, so a descriptor there does not end the walk: 'TO DELTA INC, A DELAWARE CORPORATION, AND GAMMA PLC (THE "UNDERWRITERS") PURSUANT TO THE …' is refused, while the same list in mixed case is not.
+- **Guard 2 can lose a party.** A list that a document itself names in that shape loses its last name unless the clause before "to" holds "hereby": 'This Warrant is issued to Delta Inc and Gamma plc (the "Holders") pursuant to the Purchase Agreement' leaves Gamma plc a proposal unless another rule backs it. A single name that holds "and" counts as a list: 'sold to Blue Cross and Blue Shield Association (the "Plans") pursuant to the …' loses it the same way. On the tuning set and the fitting half guard 2's test holds for one definition only, the underwriters' above, and the guards cost no right value on the development set.
+- **The code pin does not cover every file the rules use.** `test_the_names_version_pins_the_rule_code` pins `places.py`, `names.py`, `namer.py` and `stage.py`, not `describe.py` and `paragraphs.py`, which `names.py` uses to ground and back names. An edit there that changes what a rule backs fails no pin, so `BACKING_VERSION` would have to be bumped without that reminder. This predates 0.4.2 and is not changed here.
 
 ## Sources
 

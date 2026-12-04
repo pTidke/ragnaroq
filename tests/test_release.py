@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 import test_chunking_v2
+import test_names
+import test_names_stage
 
 import ragnaroq
 from ragnaroq import native
@@ -20,7 +22,7 @@ from ragnaroq.folder import MANIFEST_VERSION, READABLE_MANIFESTS
 from ragnaroq.model import SCHEMA_VERSION, Document
 from ragnaroq.nameeval import load_labels
 from ragnaroq.readers import READING_VERSIONS
-from ragnaroq.semantic import namer, names, overrides, places, rules
+from ragnaroq.semantic import namer, names, overrides, places, rules, stage
 from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
 
 VERSION = "0.4.2"
@@ -41,6 +43,10 @@ NAMES_REPORTS = {
     "heldout-b": "2026-12-03-names-heldout-b.md",
     "tuning": "2026-12-03-names-tuning.md",
 }
+# The tuning set at the rules of 0.4.2 (its reading of PDFs and its two definition guards), which the 0.4.2
+# entry quotes. It is kept apart from the three above, whose numbers the 0.4.1 entry quotes.
+TUNING_0_4_2 = "tuning-0.4.2"
+NAMES_REPORT_FILES = {**NAMES_REPORTS, TUNING_0_4_2: "2026-12-04-names-tuning.md"}
 
 
 def entry(version: str) -> str:
@@ -255,7 +261,7 @@ def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_upgrade():
     assert f"and so do the `line_ids` of their {sum(SHORTER.values())} `glossary` entries" in upgrade
     assert "reads the four PDFs again and neither other file" in upgrade
     assert "Three of the PDFs read again give the same `document.json` but for its stamps" in upgrade
-    # the measurement of the names on 0.4.2 is pending; its bullet is held by a placeholder until it is made
+    # the names bullet is checked against its report and the names record below
     assert "- **Names.**" in section(entry(VERSION), "Measured")
 
 
@@ -347,6 +353,10 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         "every file is in `changed`",
         "the names model is asked again for each PDF, once",
         "Every other file keeps the answer in its `names.json`",
+        "its names are made again from that answer, with no file read, because the rules that back a name changed "
+        f"(`BACKING_VERSION` is `{stage.BACKING_VERSION}`)",
+        "becomes a proposal",
+        "the first later run with it asks for the PDFs and names every other file again from its kept answer",
         f"Every chunk is stamped `{VERSION}` and listed once",
         "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
         "Every other chunk keeps its id and is in `chunks_changed`",
@@ -365,6 +375,10 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         "both lines",
     ):
         assert phrase in block, phrase
+    writes = flat(README.split("\n### What the stage writes\n")[1].split("\n### ")[0])
+    assert "the model and the version of what the model reads (`NAMES_VERSION`)" in writes
+    assert "The rules that back a name have their own version (`BACKING_VERSION`)" in writes
+    assert "the version of the rules" not in writes
     guide = DOCS["vector-databases.md"]
     assert "(../README.md#upgrading-from-041)" in guide
     assert f"# the first run of {VERSION} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
@@ -398,6 +412,287 @@ def test_no_document_says_two_chunks_can_share_an_id_any_more():
     assert '{chunk["id"]: chunk for chunk in chunks}.values()' not in guide
     assert "No two chunks of a file share an id" in guide
     assert "Two chunks can share an id" in entry(NAMES_RELEASE)  # the 0.4.1 entry is kept as history
+
+
+# --- the 0.4.2 entry: the names measured again, and the two definition guards -------------------------------
+
+
+def test_no_document_or_report_holds_a_placeholder():
+    # a number left to be measured is held by an upper-case placeholder; none may reach a release
+    texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
+    for path in (
+        ROOT / "references" / "README.md",
+        ROOT / "references" / "names" / "README.md",
+        *sorted(RESULTS.glob("*.md")),
+    ):
+        texts[str(path.relative_to(ROOT))] = path.read_text(encoding="utf8")
+    for name, text in texts.items():
+        assert "PLACEHOLDER" not in text, name
+
+
+def _names_measured() -> str:
+    """The names bullet of the 0.4.2 entry's Measured, with the bullets under it, on one line."""
+    held = [
+        bullet
+        for bullet in _bullets(section(entry(VERSION), "Measured"))
+        if bullet.startswith("- **Names.**")
+    ]
+    assert len(held) == 1
+    return held[0]
+
+
+def _cells(row: str) -> list[str]:
+    return [cell.strip() for cell in row.strip("|").split("|")][1:]
+
+
+def test_the_changelog_measured_of_0_4_2_copies_the_names_report():
+    new, old = names_report(TUNING_0_4_2), names_report("tuning")
+    bullet = _names_measured()
+    cited = f"`references/results/{new['file']}`"
+    issuer, parties, seconds = new["issuer"], new["parties"], new["seconds"]
+    assert (
+        f"The tuning set (commit {new['commit']}; {cited}): issuer {_score(issuer)}, proposals "
+        f"{issuer['proposals_right']} right and {issuer['proposals_wrong']} wrong; parties {_score(parties)}, "
+        f"proposals {parties['proposals_right']} right and {parties['proposals_wrong']} wrong; {new['dropped']} names "
+        f"dropped as not in the text; seconds, for {seconds['asked']} documents: median {seconds['median']}, 95th "
+        f"percentile {seconds['p95']}, maximum {seconds['max']}." in bullet
+    )
+    # "All as at 0.4.1 but one party proposal": the two reports agree on everything else they count
+    for role in ("issuer", "parties"):
+        for key in ("right", "wrong", "labelled", "covered", "proposals_wrong"):
+            assert new[role][key] == old[role][key], (role, key)
+    assert new["issuer"]["proposals_right"] == old["issuer"]["proposals_right"]
+    assert old["parties"]["proposals_right"] - new["parties"]["proposals_right"] == 1
+    assert (new["dropped"], seconds["asked"]) == (old["dropped"], old["seconds"]["asked"])
+    assert f"All as at {NAMES_RELEASE} but one party proposal: `cuad-supply-11.pdf`" in bullet
+    # one document's model input changed (cuad-supply-11.pdf, read as text now); the seconds of 0.4.1 beside
+    before = old["seconds"]
+    assert (
+        f"{seconds['asked'] - 1} of the {seconds['asked']} documents asked read the same input as at "
+        f"{NAMES_RELEASE}, where the median was {before['median']} seconds (95th percentile {before['p95']}, "
+        f"maximum {before['max']})" in bullet
+    )
+    assert "The held-out sets were not scored again." in bullet
+    pin = namer.CANDIDATES[namer.DEFAULT]
+    repo, revision, dtype, recipe = new["model"]
+    assert (repo, dtype, recipe) == (pin.repo, pin.dtype, namer.RECIPE) and pin.revision.startswith(revision)
+    # the README and docs/evaluating.md give the same report beside the 0.4.1 one
+    timing = f"{seconds['median']}, {seconds['p95']}, {seconds['max']} ({seconds['asked']} documents)"
+    assert _cells(_row(README, f"Tuning set, at the rules of {VERSION}")) == [
+        _score(issuer),
+        _score(parties),
+        timing,
+    ]
+    evaluating = DOCS["evaluating.md"]
+    row = next(line for line in evaluating.splitlines() if line.startswith("| ") and cited in line)
+    assert _cells(row) == [_score(issuer), _score(parties), str(new["dropped"]), timing, cited]
+    assert row.startswith(f"| The tuning set, at the rules of {VERSION} |")
+    assert (
+        f"{issuer['proposals_right']} right and {issuer['proposals_wrong']} wrong for issuer and "
+        f"{parties['proposals_right']} right and {parties['proposals_wrong']} wrong for parties at {VERSION}"
+        in flat(evaluating)
+    )
+
+
+def names_0_4_2() -> dict:
+    """The rows of the measured table in the names record's 0.4.2 section, each role as its cell."""
+    part = NAMES_RECORD.split("\n### 0.4.2: ")[1].split("\n## ")[0]
+    rows = re.findall(r"^\| ((?:Tuning|Development) set, [^|]+?) \| ([^|]+?) \| ([^|]+?) \|$", part, re.M)
+    return {label: {"issuer": issuer, "parties": parties} for label, issuer, parties in rows}
+
+
+def test_the_development_set_numbers_of_0_4_2_are_copied_from_the_names_record():
+    rows = names_0_4_2()
+    new, old = names_report(TUNING_0_4_2), names_report("tuning")
+    for label, report in ((f"Tuning set, {NAMES_RELEASE}", old), (f"Tuning set, {VERSION}", new)):
+        assert rows[label] == {"issuer": _score(report["issuer"]), "parties": _score(report["parties"])}, (
+            label
+        )
+
+    def counts(label: str) -> dict:
+        return {role: _counts(cell.split(" (")[0]) for role, cell in rows[label].items()}
+
+    before = counts(f"Development set, {NAMES_RELEASE}")
+    unguarded = counts(f"Development set, {VERSION} reading without the guards")
+    after = counts(f"Development set, {VERSION}")
+    # 0.4.1's row is the whole development set of round 6, after its guard
+    assert before == development()["halves"]["Whole development set, after the guard"]
+    for role in ("issuer", "parties"):
+        assert before[role][2] == unguarded[role][2] == after[role][2]  # the same labels
+        assert unguarded[role][0] == after[role][0]  # the guards cost no right value
+        assert before[role][1] == after[role][1] == 0  # and leave no wrong value
+    assert unguarded["issuer"][1] == 0 and unguarded["parties"][1] == 2  # the two wrong values they remove
+    for label in rows:
+        if label.startswith("Development set"):
+            right, _, labelled = counts(label)["parties"]
+            assert rows[label]["parties"].endswith(f"({100 * right / labelled:.1f}%)"), label
+    bullet = _names_measured()
+    assert (
+        f"The whole development set, {VERSION}: parties {_dev(*after['parties'])}, issuer "
+        f"{_dev(*after['issuer'])}. At {NAMES_RELEASE}: parties {_dev(*before['parties'])}, issuer "
+        f"{_dev(*before['issuer'])}." in bullet
+    )
+    right, wrong, labelled = unguarded["parties"]
+    assert (
+        f"Before the guards, the {VERSION} reading gave the whole development set parties {right} / {wrong} / "
+        f"{labelled}: the {_NUMBERS[wrong]} wrong values of the remarketing agreement under Fixed, 'Lehman "
+        "Brothers Inc.' and 'Banc of America Securities LLC'." in bullet
+    )
+    assert "The guards remove both wrong values, add none and cost no right value" in bullet
+    assert "the two together could cost at most 2 right values" in bullet
+    record = flat(NAMES_RECORD.split("\n### 0.4.2: ")[1])
+    gained = after["parties"][0] - before["parties"][0]
+    assert (
+        f"The new reading covers {gained} more parties than {NAMES_RELEASE}, and the same issuer." in record
+    )
+    assert after["issuer"][0] == before["issuer"][0]
+
+    def share(score: tuple[int, int, int]) -> str:
+        return f"{100 * score[0] / score[2]:.1f}%"
+
+    assert (
+        f"On the development set it covers {share(after['parties'])} of the labelled parties with no wrong value, "
+        f"against {share(before['parties'])} at {NAMES_RELEASE}." in flat(_names_section())
+    )
+
+
+def test_the_changelog_of_0_4_2_says_what_the_two_definition_guards_do():
+    fixed = flat(section(entry(VERSION), "Fixed"))
+    first = "**A role definition whose term names a document backs no party.**"
+    second = "**The buyers in an earlier deal back no party.**"
+    document, deal = fixed[fixed.index(first) : fixed.index(second)], fixed[fixed.index(second) :]
+    # the words of each list, as the code has them
+    contract, instruments, last = re.search(
+        r"is a contract word \(([a-z, ]+)\) or one of ([a-z, ]+?) and ([a-z]+)\.", document
+    ).groups()
+    assert set(contract.split(", ")) == names.CONTRACT_WORDS
+    assert {*instruments.split(", "), last} == names.INSTRUMENT_WORDS
+    readme = flat(_row(README, "`party.definition`"))
+    instruments, last = re.search(r"a contract word or one of ([a-z, ]+?) and ([a-z]+) \(", readme).groups()
+    assert {*instruments.split(", "), last} == names.INSTRUMENT_WORDS
+    record = flat(NAMES_RECORD.split("\n### 0.4.2: ")[1])
+    assert (
+        set(re.search(r"`CONTRACT_WORDS`: ([a-z, ]+)\)", record).group(1).split(", ")) == names.CONTRACT_WORDS
+    )
+    listed = re.search(r"one of `INSTRUMENT_WORDS` \(([a-z, ]+)\)", record).group(1)
+    assert set(listed.split(", ")) == names.INSTRUMENT_WORDS
+    for phrase in (
+        "between the Company and Lehman Brothers Inc. (the “Original Remarketing Agreement”)",
+        'A document word that only qualifies a role ("Contract Manufacturer") does not count',
+        'nor a bracket after "hereinafter"',
+        "the name becomes a proposal, as any unbacked name does",
+    ):
+        assert phrase in document, phrase
+    for phrase in (
+        "issued and sold to Lehman Brothers Inc. and Banc of America Securities LLC (the “Underwriters”) pursuant "
+        "to the Underwriting Agreement, dated December 12, 2001",
+        'the bracket is followed directly, a comma allowed, by "pursuant to", then "the", "a" or "an"',
+        'the bracket\'s term ends in a plural in "s"',
+        'the name is the last of a list of at least two names right after "to"',
+        'holds no "hereby"',
+        'A single name after "to" is never refused',
+        "This Agreement, dated as of March 1, 2020, is made between Acme Inc. (the “Seller”) and Beta LLC (the "
+        "“Buyer”)",
+        'an amendment made "pursuant to" an earlier agreement between its own parties are not touched',
+    ):
+        assert phrase in deal, phrase
+    # the quotes are the agreement's own lines, as the tests of the guards hold them
+    assert "between the Company and Lehman Brothers Inc. (the “Original Remarketing Agreement”)" in " ".join(
+        test_names.REMARKETING
+    )
+    assert (
+        "issued and sold to Lehman Brothers Inc. and Banc of America Securities LLC (the “Underwriters”) pursuant "
+        "to the Underwriting Agreement, dated December 12, 2001" in " ".join(test_names.UNDERWRITING)
+    )
+    # the ordinary preamble keeps both its parties
+    preamble = "This Agreement, dated as of March 1, 2020, is made between Acme Inc. (the “Seller”) and Beta LLC (the “Buyer”)."
+    kept = test_names.named(
+        f"LICENSE AGREEMENT\n\n{preamble}{test_names.EXECUTED}",
+        test_names.Reply((), ("Acme Inc.", "Beta LLC")),
+    )
+    assert [name for name, _ in test_names.party_pairs(kept)] == ["Acme Inc.", "Beta LLC"]
+    changed = flat(section(entry(VERSION), "Changed"))
+    for phrase in (
+        f"The rules that back a name have a stamp of their own, `BACKING_VERSION`, now `{stage.BACKING_VERSION}`.",
+        f"which holds `NAMES_VERSION`, still `{stage.NAMES_VERSION}`",
+        "names every file again from its kept answer, with no model call and no file read",
+        "every ok or review file is named again: a PDF by asking the model, every other file from its kept answer",
+        "its names are made again from that answer under the 0.4.2 rules",
+    ):
+        assert phrase in changed, phrase
+    assert (
+        "With `--semantic`, that run asks the names model again for every PDF and names every other file again "
+        "from the answer it keeps, without the model." in flat(entry(VERSION))
+    )
+
+
+# Each example the 0.4.2 known limits give of the two guards: the passage quoted, a sentence that holds it, the
+# name the reply gives, and whether a role definition still backs it (True) or the name is only a proposal.
+_GUARD_LIMITS = [
+    ("Gamma plc (the 'Original Agreement')", "Acme Ltd licenses the marks under an agreement between it and {}.",
+     "Gamma plc", True),
+    ('(the "Original Agreement", as amended)',
+     "Acme Ltd licenses the marks under an agreement between it and Gamma plc {}.", "Gamma plc", True),
+    ('Gamma plc, hereinafter the "Original Agreement"',
+     "Acme Ltd licenses the marks under an agreement between it and {}.", "Gamma plc", True),
+    ('(the "Original Policy")', "Acme Ltd licenses the marks under an agreement between it and Gamma plc {}.",
+     "Gamma plc", True),
+    ('Gamma Health Plan (the "Plan")', "Acme Ltd provides the services to {}.", "Gamma Health Plan", False),
+    ('sold the shares to Gamma plc (the "Purchaser") pursuant to the Share Purchase Agreement', "Acme Ltd {}.",
+     "Gamma plc", True),
+    ('(the "Underwriter")', "Acme Ltd sold the shares to Delta Inc and Gamma plc {} pursuant to the Old Deed.",
+     "Gamma plc", True),
+    ("pursuant to that certain",
+     'Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Underwriters") {} Old Deed.', "Gamma plc", True),
+    ('and Gamma plc, a Delaware corporation (the "Underwriters") pursuant to the',
+     "Acme Ltd sold the shares to Delta Inc {} Old Deed.", "Gamma plc", True),
+    ('to Delta Inc, a Delaware corporation, and Gamma plc (the "Underwriters") pursuant to the',
+     "Acme Ltd sold the shares {} Old Deed.", "Gamma plc", True),
+    ('hereinafter the "Underwriters", pursuant to the', "Acme Ltd sold the shares to Delta Inc and Gamma plc, {} Old Deed.",
+     "Gamma plc", True),
+    ("under the Underwriting Agreement",
+     'Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Underwriters") {}.', "Gamma plc", True),
+    ('TO DELTA INC, A DELAWARE CORPORATION, AND GAMMA PLC (THE "UNDERWRITERS") PURSUANT TO THE',
+     "ACME LTD SOLD THE SHARES {} OLD DEED.", "GAMMA PLC", False),
+    ('This Warrant is issued to Delta Inc and Gamma plc (the "Holders") pursuant to the Purchase Agreement', "{}.",
+     "Gamma plc", False),
+    ('sold to Blue Cross and Blue Shield Association (the "Plans") pursuant to the', "Acme Ltd {} Old Deed.",
+     "Blue Cross and Blue Shield Association", False),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("quoted", "sentence", "name", "backed"), _GUARD_LIMITS, ids=[q[:40] for q, *_ in _GUARD_LIMITS]
+)
+def test_each_known_limit_of_the_two_guards_is_true_of_the_code(quoted, sentence, name, backed):
+    limits = flat(section(entry(VERSION), "Known limits"))
+    assert quoted in limits
+    text = f"LICENSE AGREEMENT\n\n{sentence.format(quoted)}{test_names.EXECUTED}"
+    found = test_names.named(text, test_names.Reply((), (name,)))
+    if backed:
+        assert test_names.party_pairs(found) == [(name, "party.definition")]
+    else:
+        assert found.parties == [] and test_names.proposed(found) == [name]
+
+
+def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
+    limits = flat(section(entry(VERSION), "Known limits"))
+    for phrase in (
+        "**A role definition that names a document is caught only in the shape above.**",
+        "**The buyers in an earlier deal are caught only as a list in that shape.**",
+        "by choice, since a document made under an earlier agreement names its own party in the same words",
+        "**A list that a document itself names in that shape loses its last name.**",
+        "**`BACKING_VERSION` is bumped by hand.**",
+        "A third is narrower: a page of prose is no longer read as a one-column PDF table",
+    ):
+        assert phrase in limits, phrase
+    # the files the code pin covers, and the two it does not, as the limit says
+    pinned = test_names_stage.RULE_CODE
+    assert f"`{pinned[0]}`, `{pinned[1]}`, `{pinned[2]}` or `{pinned[3]}`" in limits and len(pinned) == 4
+    assert "It does not cover `describe.py` and `paragraphs.py`" in limits
+    assert {"describe.py", "paragraphs.py"}.isdisjoint(pinned)
+    source = (ROOT / "src" / "ragnaroq" / "semantic" / "names.py").read_text(encoding="utf8")
+    assert "from .describe import" in source and "from .paragraphs import" in source
 
 
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
@@ -489,8 +784,8 @@ def names_share(covered: int, labelled: int) -> str:
 
 def names_report(name: str) -> dict:
     """The numbers of one stored names report, parsed from its text as `evaluate --names` writes it."""
-    text = (RESULTS / NAMES_REPORTS[name]).read_text(encoding="utf8")
-    report: dict = {"file": NAMES_REPORTS[name]}
+    text = (RESULTS / NAMES_REPORT_FILES[name]).read_text(encoding="utf8")
+    report: dict = {"file": NAMES_REPORT_FILES[name]}
     for role in ("issuer", "parties"):
         block = re.search(rf"^## {role.capitalize()}\n(.*?)(?=^## |\Z)", text, re.S | re.M).group(1)
         fields = {
