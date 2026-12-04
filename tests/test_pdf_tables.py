@@ -84,6 +84,7 @@ def test_a_rate_table_on_a_boxed_page_keeps_its_own_lines_and_the_text_around_it
 
     (table,) = document.pages[0].tables
     assert (table.rows, table.columns) == (3, 2)
+    assert table.id == "p1-t1"  # the page background, found first and dropped, takes no number
     roles = {line.text: (line.role, line.table_id) for line in lines_of(document)}
     assert roles["Service Fee"] == roles["Set-up $9.95"] == roles["Monthly $5.95"] == ("table", table.id)
     assert roles["The fees payable under this Agreement are set out in the table below."] == ("body", None)
@@ -166,3 +167,47 @@ def test_stacked_cells_of_12_words_are_running_text_not_a_table(tmp_path):
     document = stacked_cells(tmp_path, 12)
     assert document.pages[0].tables == []
     assert {line.role for line in lines_of(document)} == {"body"}
+
+
+def test_a_ruled_box_of_one_column_is_not_a_table(tmp_path):
+    """Short lines, so only the one-column rule makes it a box. The line of text above it gives the page
+    enough of a text layer not to be taken for a scan."""
+    path = tmp_path / "box.pdf"
+    page = canvas.Canvas(str(path), pagesize=A4)
+    page.drawString(50, 790, "Read the notes in the box below.")
+    grid(page, [["Short note"], ["Another"]], [300], 770)
+    page.save()
+
+    document = convert(path, engines=[])
+
+    assert document.pages[0].tables == []
+    boxed = [line for line in lines_of(document) if line.text in ("Short note", "Another")]
+    assert [(line.role, line.table_id) for line in boxed] == [("body", None), ("body", None)]
+
+
+def test_an_empty_ruled_grid_is_still_a_table(tmp_path):
+    """A form to fill in. The line of text elsewhere on the page gives the page a text layer."""
+    path = tmp_path / "form.pdf"
+    page = canvas.Canvas(str(path), pagesize=A4)
+    page.drawString(50, 790, "Write the amounts in the boxes below.")
+    grid(page, [["", ""], ["", ""]], [200, 200], 770)
+    page.save()
+
+    document = convert(path, engines=[])
+
+    (table,) = document.pages[0].tables
+    assert (table.rows, table.columns) == (2, 2)
+
+
+def test_stacked_cells_of_figures_stay_a_table(tmp_path):
+    """Only a word with a letter counts toward running text: 20 figures to a cell are no sentence."""
+    path = tmp_path / "figures.pdf"
+    page = canvas.Canvas(str(path), pagesize=A4)
+    cell = " ".join(str(figure) for figure in range(20))
+    grid(page, [["", cell], ["", cell], ["", cell]], [60, 420], 780)
+    page.save()
+
+    document = convert(path, engines=[])
+
+    assert len(document.pages[0].tables) == 1
+    assert {line.role for line in lines_of(document)} == {"table"}

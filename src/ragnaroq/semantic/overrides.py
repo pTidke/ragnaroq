@@ -301,8 +301,12 @@ def _roles(data: dict, text: str, table: str) -> dict[str, RoleValues]:
 
 
 # tomllib's words for a key set twice: an entry, a dotted key or a `[table."key"]` header
-_SET_TWICE = re.compile(r"Cannot (?:overwrite a value|mutate immutable namespace|declare .* twice)")
+_SET_TWICE = re.compile(
+    r"Cannot (?:overwrite a value|mutate immutable namespace|redefine namespace|declare .* twice)"
+)
 _PER_FILE = ("confirm", "reject")
+# a dotted key: its first two parts
+_DOTTED = re.compile(rf"\s*{_KEY}\s*\.\s*{_KEY}")
 
 
 def _key_text(written: str) -> str | None:
@@ -314,15 +318,23 @@ def _key_text(written: str) -> str | None:
     return found
 
 
+def _stray_dot(line: str) -> bool:
+    """The line's key is dotted and its second part is no role: the dot is in a path that was not quoted
+    (`notes.md = ...`), so its first part is no path."""
+    dotted = _DOTTED.match(line)
+    return dotted is not None and _key_text(dotted.group(2)) not in ROLE_KEYS
+
+
 def _repeated_path(text: str, line: int) -> tuple[str, str, int, int] | None:
     """When TOML stopped at `line` on a key set twice, the `[confirm]` or `[reject]` path it repeats: the
     table, the path, the line of its first entry and the line of the entry TOML stopped in. That entry is
     the last key or header at or before `line`, so a value over several lines is named at its key. Lines
-    are read as `_line_index` reads them. None when that key is new to its table, or in another table."""
+    are read as `_line_index` reads them, but split only at a line feed, as TOML counts them. None when that
+    key is new to its table, in another table, or a dotted key whose second part is no role."""
     seen: dict[tuple[str, str], int] = {}
     last = None
     inside = None
-    for number, current in enumerate(text.splitlines()[:line], 1):
+    for number, current in enumerate(text.split("\n")[:line], 1):
         sub = _SUB.match(current)
         if sub:
             table, written = sub.group(1), sub.group(2)
@@ -334,6 +346,9 @@ def _repeated_path(text: str, line: int) -> tuple[str, str, int, int] | None:
             continue
         elif inside is not None and (entry := _ENTRY.match(current)):
             table, written = inside, entry.group(1)
+            if _stray_dot(current):
+                last = None
+                continue
         else:
             continue
         path = _key_text(written)
@@ -371,7 +386,8 @@ def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
         shown = lines[line - 1] if 0 < line <= len(lines) else ""
         bare_glob = re.match(r"\s*[^\s\"'#\[=]*[/*?]", shown)
         table = _table_at(text, line)
-        if table is not None and ("Invalid statement" in str(error) or bare_glob):
+        bare_dot = table in _PER_FILE and re.match(r"\s*[\w-]+\s*\.", shown) and _stray_dot(shown)
+        if table is not None and ("Invalid statement" in str(error) or bare_glob or bare_dot):
             message += f" {_quote_hint(table)}"
         raise OverrideError(message) from error
     _check_top_level(text, data)

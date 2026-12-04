@@ -1,6 +1,6 @@
 # A ruled box is a PDF table only when it sets text in columns
 
-Status: written on 2026-12-03 from the owner's brief, together with the change and its tests. Awaiting the owner's review. A fix for 0.4.1.
+Status: written on 2026-12-03, together with the change and its tests. Shipped in 0.4.2.
 
 ## Why
 
@@ -52,10 +52,10 @@ The data: all 471 CUAD contracts outside the names held-out sets, read at 700750
    - Kept tables are numbered `p<n>-t1`, `p<n>-t2` and so on, without gaps.
    - The `geometry.out-of-bounds` flag that came only from the background box's edges goes too.
 3. **Versions.** The PDF reading version, `READING_VERSIONS["pdf"]`, is part of each file's reading key. It goes from 1 to 2.
-   - `ragnaroq index` therefore reads every PDF of a 0.4.0 index again, once.
+   - `ragnaroq index` therefore reads every PDF of a 0.4.1 or 0.4.0 index again, once.
    - A 0.3 index's PDFs are read again instead of being carried forward.
    - The schema is unchanged: `document.json` keeps its shape and only holds fewer tables.
-   - The 0.4.1 release notes and the README's upgrade section must say this (plan Task 17 is amended to match).
+   - 0.4.2's release notes and the README's upgrade sections say this.
 
 ## Measured
 
@@ -72,7 +72,7 @@ The same 471 contracts, read before (7007500) and after the change. The full per
 | Table chunks / all chunks | 2,204 / 42,875 | 896 / 48,701 |
 
 - **No contract's share went up.** 55 contracts went from review to ok, and none went the other way.
-- **The five contracts the brief names** went from 100%, 98.5%, 97.8%, 96.5% and 96.2% to 0%.
+- **The five contracts first measured** went from 100%, 98.5%, 97.8%, 96.5% and 96.2% to 0%.
 - **Real tables are kept.**
   - Twelve CUAD contracts were chosen for their real tables. Every table in them with text side by side is kept, and so is the signature block of one short entry per row.
   - What goes in those twelve is one-column boxes:
@@ -82,7 +82,7 @@ The same 471 contracts, read before (7007500) and after the change. The full per
   - The 3 contracts still over 20% all hold real tables: a store list on several pages, a severity matrix with a responsibilities matrix, and a schedule of reseller prices.
   - The contract with the most tables left (429) is a collaboration agreement whose plot schedules and seed register are ruled one row at a time.
 - **On five irs.gov forms and publications:**
-  - Form 1040 and Form W-4 are unchanged.
+  - Form W-4 is unchanged. Form 1040 keeps its table lines (66.9%), but its 17 tables become 12, as five one-column boxes that hold none of its lines go.
   - Publication 15 loses 3 of its 500 table lines, Publication 501 goes from 9.8% to 6.3%, and Publication 505 from 19.9% to 9.2%.
   - What goes is one-column boxes (notes, "Caution" boxes, schedules that pdfplumber had merged into one column) and two blank worksheets. See the known limits.
 - **Party names.** CUAD's "Parties" answers, with role words removed, give 1,815 names in 463 contracts. Of these, 1,549 occur on a line. Before the change, 110 of them, in 50 contracts, occurred only on table lines, so no rule could back them. After it, none do. Names on at least one table line go from 258 to 50. The owner's names development set was not available here and should be measured again.

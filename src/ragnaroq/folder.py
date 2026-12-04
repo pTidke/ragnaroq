@@ -11,13 +11,14 @@ run some reading).
 One file's failure never stops the run. A file that is unchanged since the last run, read
 with the same reading key, is not read again; when only its chunking key changed (the chunk
 size, the override that applies to it, a new chunking rule) its metadata and chunks are made again
-from the `document.json` it already has. A 0.3 index is upgraded this way: its PDFs, xlsx and csv
-readings are kept. `ragnaroq.toml` at the folder's root may name a strategy for files.
+from the `document.json` it already has. A 0.3 index is upgraded this way: its xlsx and csv
+readings are kept (its PDFs are read again, as the PDF reading is now version 2). `ragnaroq.toml` at the folder's root may name a strategy for files.
 
 With a `namer` (a names reader, see semantic/stage.py) a last pass names each ok or review file from its
 stored `document.json`: it never reads the original, never runs OCR and never re-cuts chunks. The model's
 reply is kept in the file's `names.json`; `names` in the file's entry says what the metadata was made from
-(the file, its reading, the model, and the file's `[confirm]` and `[reject]`).
+(the file, its reading, the model, the backing rules (`BACKING_VERSION`), and the file's `[confirm]` and
+`[reject]`).
 
 Someone may be writing into the folder while it is indexed, so nothing here works by path
 after a first open: `.ragnaroq` is opened once and its descriptor held; `files/` and `tmp/`

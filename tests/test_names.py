@@ -4635,16 +4635,36 @@ def test_a_list_after_to_defined_before_pursuant_to_another_document_backs_no_pa
             "Deed.",
             ("Gamma plc",),
         ),
-        # a comma before a company suffix joins no list
+        # a single name after "to" whose own text holds a comma before a company suffix
         (
             'Acme Ltd sold the shares to Gamma Group of America, Incorporated (the "Purchasers") pursuant to '
             "the Old Deed.",
             ("Gamma Group of America, Incorporated",),
         ),
+        # a list after "to" and a plural term, but "pursuant to" a word with no capital: no other document
+        (
+            'Acme Ltd sold the shares to Delta Inc and Gamma plc (the "Purchasers") pursuant to the terms below.',
+            ("Gamma plc",),
+        ),
         # a list after "to" made by this document ("hereby"): its own parties
         (
             'Acme Ltd hereby assigns to Delta Inc and Gamma plc (the "Assignees") pursuant to the Asset '
             "Purchase Agreement all of its rights.",
+            ("Gamma plc",),
+        ),
+        # ... however far back in the clause "hereby" stands
+        (
+            'Acme Corporation (the "Assignor") hereby irrevocably and unconditionally sells, assigns, transfers, '
+            "conveys, grants, sets over and delivers, without recourse, representation or warranty of any kind, "
+            "express or implied, to Alpha Capital Partners LLC and Beta Investment Holdings LP (the "
+            '"Assignees") pursuant to the Asset Purchase Agreement all of its rights.',
+            ("Acme Corporation", "Beta Investment Holdings LP"),
+        ),
+        (
+            "Acme Ltd hereby sells, assigns, transfers and conveys, free and clear of all liens, charges, "
+            "security interests, options, claims and encumbrances of any kind whatsoever, all of its right, "
+            'title and interest in the shares to Delta Inc and Gamma plc (the "Purchasers") pursuant to the '
+            "Share Purchase Agreement.",
             ("Gamma plc",),
         ),
     ],

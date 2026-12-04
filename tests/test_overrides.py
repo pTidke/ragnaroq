@@ -393,6 +393,21 @@ def repeated(line: int, path: str, first: int, table: str = "confirm") -> str:
             '"a.docx" = { parties = ["X"] }\n"a.docx" = { parties = ["Y"] }\n',
             repeated(7, '"a.docx"', 6),
         ),
+        # a [confirm."path"] table and a dotted key under [confirm] after it
+        (
+            '[confirm."a.docx"]\nparties = ["X"]\n[confirm]\n"a.docx".issuer = ["Y"]\n',
+            repeated(4, '"a.docx"', 1),
+        ),
+        # an entry, then a dotted key that adds to it
+        ('[confirm]\n"a.docx" = { parties = ["X"] }\n"a.docx".issuer = ["Y"]\n', repeated(3, '"a.docx"', 2)),
+        # a bare dotted key whose second part is a role: a file named "notes"
+        ('[confirm]\nnotes.parties = ["X"]\nnotes.parties = ["Y"]\n', repeated(3, '"notes"', 2)),
+        # lines are counted as TOML counts them: a NEL, LS or PS in an earlier key is no line break
+        (
+            '[confirm]\n"a\u0085b.md" = { parties = ["X"] }\n"c\u2028d.md" = { parties = ["X"] }\n'
+            '"e.md" = { parties = ["X"] }\n"e.md" = { parties = ["Y"] }\n',
+            repeated(5, '"e.md"', 4),
+        ),
         # the path is shown quoted, as it would be written
         (
             '[confirm]\n"x/\\"odd\\" [1].md" = { parties = ["X"] }\n"x/\\"odd\\" [1].md" = { parties = ["Y"] }\n',
@@ -434,6 +449,9 @@ def test_dotted_keys_that_build_one_entry_over_two_lines_still_load():
         ('[reject]\ndocs/a.pdf = { issuer = ["X"] }\n', 2, 'must be quoted, as "contracts/acme.docx"'),
         ('[confirm]\nfaq.pdf = { issuer = ["X"] }\n', 2, "must be quoted"),
         ('[chunking]\nfaq.pdf = "sentences"\n', 2, 'must be quoted, as "faq.pdf" = "sentences"'),
+        # a bare dotted path written twice is no repeat of the path "notes": the path must be quoted
+        ('[confirm]\nnotes.md = { parties = ["X"] }\nnotes.md = { issuer = ["Y"] }\n', 3, "must be quoted"),
+        ('[reject]\nnotes.md.parties = ["X"]\nnotes.md.parties = ["Y"]\n', 3, "must be quoted"),
     ],
 )
 def test_a_bare_dotted_or_slashed_key_in_any_table_gets_the_quote_hint(text, line, hint):

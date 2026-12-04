@@ -206,9 +206,9 @@ _REP_AFTER = re.compile(
 # the words of no letter or digit a name may hold: "Procter & Gamble", "Alumni - Northern California Chapter"
 # (R33 rule 15)
 _JOINING_MARKS = frozenset({"&", "-", "–", "—"})
-# a role bracket directly followed by "pursuant to" and an article before a capitalised word: the definition
-# names the parties of a deal made under another document ('sold to X (the "Underwriters") pursuant to the
-# Underwriting Agreement')
+# a role bracket followed, a comma allowed, by "pursuant to" and an article before a capitalised word: the
+# definition names the parties of a deal made under another document ('sold to X (the "Underwriters") pursuant to
+# the Underwriting Agreement')
 _PURSUANT = re.compile(r"\s*\([^()]*\)\s*,?\s*pursuant\s+to\s+(?:the|a|an)\s+(\S)", re.IGNORECASE)
 # where a clause ends, back from a list: a ";", or a sentence mark (a closing quote or bracket allowed) before a
 # word that starts with a capital, an opening quote or bracket first allowed ("... Inc. (the" does not end one)
@@ -488,17 +488,18 @@ def _earlier_deal(text: str, start: int, end: int) -> bool:
     this one ('the Company and the Trust issued and sold to Lehman Brothers Inc. and Banc of America Securities
     LLC (the "Underwriters") pursuant to the Underwriting Agreement'). All of these hold:
 
-    - its role bracket is directly followed by "pursuant to", "the", "a" or "an" and a word that starts with a
-      capital or a digit (`_PURSUANT`, any case);
+    - its role bracket is followed, a comma allowed, by "pursuant to", then "the", "a" or "an", then a word that
+      starts with a capital or a digit (`_PURSUANT`, any case);
     - the last word of the bracket, without the characters that are not letters or digits at either end, is a
       plural in "s" ("Underwriters", "Initial Purchasers");
     - the occurrence is the last of a list of at least two names that directly follows the word "to": back from
       it stand only words that start with a capital or a digit, "and" and "&", the links and particles a name
       holds ("of", "the", "de") and the commas between them, then "to"; "to" and "and" count in any case, and
       the list is joined by an "and" or by a comma that is not the one before a company suffix ("America,
-      Incorporated");
-    - the clause before the list's "to", back to the last ";" or the end of the last sentence, holds no "hereby": a
-      document that itself transfers to a list ('hereby assigns to X and Y (the "Assignees") pursuant to the
+      Incorporated"). The list is read only in the `_WINDOW` (200) characters before the occurrence: a list
+      whose "to" stands further back is not refused;
+    - the clause before the list's "to", back to the last ";" or the end of the last sentence however far back,
+      holds no "hereby": a document that itself transfers to a list ('hereby assigns to X and Y (the "Assignees") pursuant to the
       Purchase Agreement') names its own parties.
 
     A single name after "to" is never refused, so a present-tense transfer, a statement of work, a grant or a
@@ -512,8 +513,9 @@ def _earlier_deal(text: str, start: int, end: int) -> bool:
     term = text[bracket + 1 : text.index(")", bracket)].split()
     if not term or not _bare_word(term[-1]).casefold().endswith("s"):
         return False
-    head = text[max(0, start - _WINDOW) : start]
-    words = head.split()
+    base = max(0, start - _WINDOW)
+    tokens = list(re.finditer(r"\S+", text[base:start]))
+    words = [token.group() for token in tokens]
     joined, following = False, text[start:end].split()[0]
     while words and words[-1].casefold() != "to":
         word = words.pop()
@@ -526,9 +528,8 @@ def _earlier_deal(text: str, start: int, end: int) -> bool:
         following = word
     if not words or not joined:
         return False
-    # the clause before the list: back from its "to" to the last ";" or sentence end
-    before = " ".join(words)
-    clause = _CLAUSE_END.split(before)[-1]
+    # the clause before the list: back from its "to" to the last ";" or sentence end, however far back
+    clause = _CLAUSE_END.split(text[: base + tokens[len(words) - 1].start()])[-1]
     return _HEREBY.search(clause) is None
 
 

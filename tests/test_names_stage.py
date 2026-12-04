@@ -498,7 +498,7 @@ def test_the_names_version_pins_the_rule_code():
     assert (NAMES_VERSION, BACKING_VERSION, rule_code_digest()) == (
         "1",
         "2",
-        "4a9d07e115a92634f8aaba5bbd527d820835c6c6facf80786fba0d19db10e1f8",
+        "901fdaace700a55a40c647bb026a4c0541504a01e539b3c12e5d74df52d5ddad",
     )
 
 

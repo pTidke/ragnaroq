@@ -485,12 +485,12 @@ def test_no_question_is_apart_from_its_answer(corpus):
 def test_every_metadata_value_is_grounded(corpus):
     for s in corpus:
         assert grounded_values(s.document, s.meta) == [], s.label
+        assert grounded_chunks(s) == [], s.label
 
 
 def test_no_two_chunks_of_a_document_share_an_id(corpus):
     for s in corpus:
         assert shared_ids(s.chunks) == [], s.label
-        assert grounded_chunks(s) == [], s.label
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")

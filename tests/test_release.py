@@ -173,6 +173,9 @@ def test_the_changelog_of_0_4_2_says_what_was_fixed():
         "The folder's `.ragnaroq/metadata.json` gains `confirm`",
         "A path that `[confirm]` or `[reject]` holds twice now stops the run with a message that names both "
         "lines and says to merge them",
+        'when it is written under a `[confirm]` or `[reject]` header or in a `[confirm."path"]` table',
+        "and other TOML errors, keep TOML's message",
+        "A path with a dot that is not quoted (`notes.md = ...`) and is written twice gets the hint to quote it",
         "and so is `NAMES_VERSION`",
         # PDF tables
         "A page of prose in a PDF is no longer read as a table.",
@@ -301,6 +304,17 @@ def test_the_changelog_measured_of_0_4_2_copies_the_pdf_tables_report_and_the_ge
     irs = r"\| `(?:f1040|fw4|p\d+)`"  # the five irs.gov PDFs; the other rows are CUAD contracts
     kept = [line for line in real.splitlines() if line.startswith("| `") and not re.match(irs, line)]
     assert f"Every table with text side by side in {_NUMBERS[len(kept)]} contracts" in tables
+    forms = {}
+    for line in PDF_TABLES.splitlines():
+        form = re.match(r"\| `(f1040|fw4)`", line)
+        if form:
+            forms.setdefault(form.group(1), [cell.strip() for cell in line.split("|")[3:6]])
+    share, again, (before, after) = forms["fw4"][0], forms["fw4"][1], forms["fw4"][2].split(" → ")
+    assert share == again and before == after and "Form W-4 is unchanged" in tables
+    share, again, (before, after) = forms["f1040"][0], forms["f1040"][1], forms["f1040"][2].split(" → ")
+    assert share == again and before != after
+    assert f"Form 1040 keeps its table lines ({share}) but its {before} tables become {after}" in tables
+    assert "Form 1040 and Form W-4 are unchanged" not in tables
     names_before = _pdf_tables_row("Names only on table lines")[0]
     count, held = re.match(r"(\d+) \((\d+) contracts\)", names_before).groups()
     assert f"{count} in {held} contracts stood only on table lines" in tables
@@ -373,8 +387,16 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         "that section gives the lines to use on this upgrade instead",
         "A path that `[confirm]` or `[reject]` holds twice still stops the run, now with a message that names "
         "both lines",
+        'when the path is written under its `[confirm]` or `[reject]` header or in a `[confirm."path"]` table; '
+        "written another way, it keeps TOML's message",
+        "only the new chunks, and the chunks of such a PDF whose `embedding_text` changed, need embedding",
+        "when the lines it holds changed (every chunk, for a PDF read wholly as tables)",
     ):
         assert phrase in block, phrase
+    assert (
+        'The same path twice under the `[confirm]` or `[reject]` header, or in a `[confirm."path"]` table, stops '
+        "the run with a message that names both lines"
+    ) in flat(README)
     writes = flat(README.split("\n### What the stage writes\n")[1].split("\n### ")[0])
     assert "the model and the version of what the model reads (`NAMES_VERSION`)" in writes
     assert "The rules that back a name have their own version (`BACKING_VERSION`)" in writes
@@ -589,6 +611,8 @@ def test_the_changelog_of_0_4_2_says_what_the_two_definition_guards_do():
         'the bracket is followed directly, a comma allowed, by "pursuant to", then "the", "a" or "an"',
         'the bracket\'s term ends in a plural in "s"',
         'the name is the last of a list of at least two names right after "to"',
+        f'with that "to" in the {names._WINDOW} characters before the name',
+        'back to the last semicolon or sentence end however far back, holds no "hereby"',
         'holds no "hereby"',
         'A single name after "to" is never refused',
         "This Agreement, dated as of March 1, 2020, is made between Acme Inc. (the “Seller”) and Beta LLC (the "
@@ -680,19 +704,29 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
     for phrase in (
         "**A role definition that names a document is caught only in the shape above.**",
         "**The buyers in an earlier deal are caught only as a list in that shape.**",
+        f'a list whose "to" stands more than {names._WINDOW} characters before its last name',
         "by choice, since a document made under an earlier agreement names its own party in the same words",
         "**A list that a document itself names in that shape loses its last name.**",
         "**`BACKING_VERSION` is bumped by hand.**",
         "A third is narrower: a page of prose is no longer read as a one-column PDF table",
     ):
         assert phrase in limits, phrase
-    # the files the code pin covers, and the two it does not, as the limit says
+    # the files the code pin covers, and the modules they use that it does not, as the limit says
     pinned = test_names_stage.RULE_CODE
     assert f"`{pinned[0]}`, `{pinned[1]}`, `{pinned[2]}` or `{pinned[3]}`" in limits and len(pinned) == 4
-    assert "It does not cover `describe.py` and `paragraphs.py`" in limits
-    assert {"describe.py", "paragraphs.py"}.isdisjoint(pinned)
-    source = (ROOT / "src" / "ragnaroq" / "semantic" / "names.py").read_text(encoding="utf8")
-    assert "from .describe import" in source and "from .paragraphs import" in source
+    assert (
+        "It does not cover the modules those files use: `describe.py` and `paragraphs.py`, which `names.py` and "
+        "`places.py` use to ground and back names and to find places, and `chunking/sentences.py` with "
+        "`chunking/marks.py`, which `places.py` uses to cut the sentences the model reads"
+    ) in limits
+    assert {"describe.py", "paragraphs.py", "sentences.py", "marks.py"}.isdisjoint(pinned)
+    semantic = ROOT / "src" / "ragnaroq" / "semantic"
+    for name in ("names.py", "places.py"):
+        source = (semantic / name).read_text(encoding="utf8")
+        assert "from .describe import" in source and "from .paragraphs import" in source, name
+    assert "from ..chunking.sentences import" in (semantic / "places.py").read_text(encoding="utf8")
+    sentences = (ROOT / "src" / "ragnaroq" / "chunking" / "sentences.py").read_text(encoding="utf8")
+    assert "from .marks import" in sentences
 
 
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
@@ -1251,7 +1285,8 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
         "run ends",
         "Every document's `metadata.json`, its entry in the folder's `documents` and the folder's "
         f"`metadata.json` are stamped `{VERSION}`, and change as on the upgrade from {NAMES_RELEASE}",
-        "only the new chunks need embedding",
+        "only the new chunks, and the chunks of a PDF read otherwise whose `embedding_text` changed, need "
+        "embedding",
         '`[""]`',
         "`--semantic`",
         _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),

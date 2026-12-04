@@ -34,7 +34,7 @@ Measured on 2026-12-03 for the change in `docs/superpowers/specs/2026-12-03-pdf-
 
 The 73 contracts over 50% before: table lines 45,068 → 1,484 of 46,989, accepted lines 1,920 → 45,491, needing review 73 → 28.
 
-## The five contracts the brief names
+## The five contracts first measured
 
 | Document | Lines | Table lines before | After | Tables | Accepted | Status |
 | --- | --- | --- | --- | --- | --- | --- |

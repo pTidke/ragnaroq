@@ -1519,25 +1519,44 @@ def test_a_new_pdf_reading_asks_the_model_again_for_each_pdf_alone(tmp_path, mon
     # A file's names key holds its reading key, and the reading key holds its format's reading version. 0.4.2
     # raises the PDF reading to version 2, so the upgrade from 0.4.1 reads every PDF again and, with the stage
     # on, sends its places to the model again, even when they are the same text; every other file keeps its
-    # cached answer, as its key and its input are the same.
+    # cached answer, as its key and its input are the same. 0.4.2 also raises the chunking version and the
+    # backing stamp, so every file is cut again and named again, the other files from their kept answers.
+    from ragnaroq.semantic import stage
+
     root = tmp_path / "root"
     root.mkdir()
     source = Path(__file__).parent / "fixtures" / "index_0_4" / "source"
-    for name in ("circular.pdf", "contract.docx", "notice.md", "ruling.md"):
+    files = ("circular.pdf", "contract.docx", "notice.md", "ruling.md")
+    for name in files:
         shutil.copy(source / name, root / name)
     namer = FakeNamer(reply(issuer=["CBDT"]))
     with monkeypatch.context() as as_in_0_4_1:
         as_in_0_4_1.setitem(readers.READING_VERSIONS, "pdf", "1")
+        as_in_0_4_1.setattr(folder, "CHUNKING_VERSION", "1")
+        as_in_0_4_1.setattr(stage, "BACKING_VERSION", "1")
         run(root, namer=namer)
     first = list(namer.calls)
     assert len(first) == 4 and first[0].startswith("[opening]\nCircular 12\n")  # every file has places
     reads = count_reads(monkeypatch)
-    run(root, namer=namer)
+    named, real_one = [], folder._name_one
+
+    def counting(held, entry, *args, **kwargs):
+        named.append(entry.path)
+        return real_one(held, entry, *args, **kwargs)
+
+    monkeypatch.setattr(folder, "_name_one", counting)
+    report = run(root, namer=namer)
     assert reads.paths == ["circular.pdf"]
     assert namer.calls[len(first) :] == [first[0]]  # the PDF alone, asked again with the same input
+    assert sorted(named) == sorted(files)  # every file is named again, the others from their kept answers
+    for entry in report.manifest.files:  # under the backing rules of this release
+        key = stage.names_key(entry.sha256, entry.settings, stage.reader_identity(namer))
+        assert entry.names == stage.result_key(key, None, None)
+    assert len(changes(root)["changed"]) == len(files)  # every file is in `changed`, by its id
     reads.paths.clear()
+    named.clear()
     run(root, namer=namer)
-    assert reads.paths == [] and len(namer.calls) == len(first) + 1
+    assert reads.paths == named == [] and len(namer.calls) == len(first) + 1
 
 
 class _Stopped(BaseException):

@@ -832,11 +832,10 @@ The controller runs this task itself, not a subagent, at the frozen commit of Ta
   - **Added** names `issuer`, `parties`, `[names]`, `[confirm]`, `[reject]`, `--semantic`, `ragnaroq[semantic]`, `evaluate --names` and `names.json`;
   - **Measured** copies every number of the held-out and tuning reports;
   - the README has a "Names: issuer and parties" section, built from constants: `MODEL_INPUT_CHARS` written as `4,000`, `CHUNK_LIST_LIMIT`, and the three tables;
-  - the README has "### Upgrading from 0.4.0": every PDF is read again once, because the PDF reading version is 2 (what counts as a PDF table, `docs/superpowers/specs/2026-12-03-pdf-tables-design.md`), so with OCR engines installed every text-layer page is cross-checked again; no other file is read again; every chunk is listed in `chunks_changed`, and its id and embedded text are unchanged, except the chunks of a PDF that held a ruled box that is no longer a table, whose ids and text change (they are in `chunks_added` and `chunks_removed` and need embedding);
-  - **Changed** says a ruled box on a PDF page is a table only when it sets text in columns, and that the PDF reading version is 2; **Measured** copies the numbers of `references/results/2026-12-03-pdf-tables.md`; **Known limits** adds its known limits;
+  - the README has "### Upgrading from 0.4.0": every chunk is listed in `chunks_changed`; ids and embedded text are unchanged, so no new embeddings are needed;
   - the roadmap's 0.4.x row says issuer and parties are done, and that type, topics, main date and the second opinion come later;
   - `docs/evaluating.md` describes `evaluate --names`.
-- [ ] **Step 2: Bump the versions and regenerate the schemas,** then update the 0.4.0 literals in the tests named above. Extend Task 11's upgrade test on `tests/fixtures/index_0_4`. It asserts no file but the PDF is read again (`test_upgrading_a_0_4_0_index_reads_its_pdf_again_and_carries_every_other_file` in `tests/test_folder.py` already pins that), every chunk is in `chunks_changed`, and chunks, manifest and folder metadata are stamped `0.4.1`.
+- [ ] **Step 2: Bump the versions and regenerate the schemas,** then update the 0.4.0 literals in the tests named above. Extend Task 11's upgrade test on `tests/fixtures/index_0_4`. It asserts no file is read again, every chunk is in `chunks_changed`, and chunks, manifest and folder metadata are stamped `0.4.1`.
 - [ ] **Step 3: Write the docs** per spec §10. Known limits include:
   - names given only outside the places are missed;
   - names from a text-layer PDF reach chunks only when its lines are accepted: cross-checked by OCR, or under `--trust-native`;
