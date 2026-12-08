@@ -27,6 +27,7 @@ easyocr = ["easyocr>=1.7,<2", "numpy"]
 vlm = ["torch>=2.15", "transformers>=5.24,<6"]
 describe = ["torch>=2.15", "transformers>=5.24,<6"]
 semantic = ["torch>=2.15", "transformers>=5.24,<6"]
+embed = ["torch>=2.15", "transformers>=5.24,<6", "numpy>=2"]
 formats = [
   "python-docx>=1.1,<2",
   "openpyxl>=3.1,<4",
@@ -54,6 +55,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["model: runs a real model, and is skipped when its files are not there"]
 
 [tool.ruff]
 target-version = "py312"

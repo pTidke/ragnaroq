@@ -2,6 +2,7 @@
 reciprocal rank fusion. The embedders here are fakes: no model is loaded."""
 
 import json
+import sys
 from dataclasses import asdict
 from pathlib import Path
 
@@ -163,6 +164,9 @@ def test_vector_retriever_without_an_embedder_is_an_error_naming_ragnaroq_embed(
     for retrievers in (("vector",), ("bm25", "hybrid")):
         with pytest.raises(ValueError, match=r"retriever needs embeddings, from ragnaroq\[embed\]"):
             run_chunking(docs, questions, Config(), retrievers=retrievers)
+    # The command makes the local embedder, which without the extra stops before anything is read.
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     out = tmp_path / "out"
     argv = ["evaluate", str(docs), "--chunking", str(questions), "--out", str(out)]
     assert main([*argv, "--retriever", "bm25", "--retriever", "vector"]) == 1

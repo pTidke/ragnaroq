@@ -30,6 +30,9 @@ from .reference import PROFILES
 from .semantic.overrides import Override
 from .semantic.rules import MAX_CHARS_LIMITS, STRATEGIES
 from .serve import FolderNotIndexed, parse_filters
+from .serve.embed import CANDIDATES as EMBED_MODELS
+from .serve.embed import DEFAULT as EMBED_DEFAULT
+from .serve.embed import LocalEmbedder
 from .serve.filters import KEYS
 from .serve.search import MAX_K, RETRIEVERS, search
 
@@ -290,6 +293,21 @@ def main(argv: list[str] | None = None) -> int:
             help="Fetch missing model files into --describe-models, or the Hugging Face cache when "
             "that is not given",
         )
+    for command in (idx, seek, serving, check):
+        command.add_argument("--embed-models", help="Folder with the embedding model's files")
+        command.add_argument(
+            "--embed-download",
+            action="store_true",
+            help="Fetch missing model files into --embed-models, or the Hugging Face cache when that is "
+            "not given",
+        )
+    check.add_argument(
+        "--embed-model",
+        choices=sorted(EMBED_MODELS),
+        default=EMBED_DEFAULT,
+        help="With --chunking: the embedding model of the vector and hybrid retrievers "
+        f"(default {EMBED_DEFAULT})",
+    )
     for command in (run, listing, check, idx):
         command.add_argument("--easyocr-models", help="Folder with EasyOCR's model files (the second reader)")
         command.add_argument(
@@ -629,11 +647,22 @@ def _names(args, config, namer) -> int:
 def _chunking(args, config) -> int:
     from . import chunkeval
 
+    retrievers = args.retriever or ("bm25",)
+    embedder = None
+    if {"vector", "hybrid"} & set(retrievers):
+        embedder = LocalEmbedder(
+            model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model
+        )
+        try:
+            embedder.check()  # before any file is read
+        except (EngineUnavailable, OSError) as error:
+            print(json.dumps({"error": str(error)}), file=sys.stderr)
+            return 1
     try:
         report = chunkeval.run_chunking(
-            Path(args.folder), Path(args.chunking), config, retrievers=args.retriever or ("bm25",)
+            Path(args.folder), Path(args.chunking), config, retrievers=retrievers, embedder=embedder
         )
-    except (OSError, ValueError) as error:
+    except (EngineUnavailable, OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
     for name, why in report.unread.items():
