@@ -1475,6 +1475,49 @@ def test_the_retrieval_choices_follow_the_rule_from_the_tuning_report():
     assert f"The rule as written chose **{fastest}**" in text and "a decision recorded after the runs" in text
 
 
+RETRIEVAL_HELDOUT = "2026-12-08-retrieval-heldout"
+
+
+def test_the_heldout_set_scored_once_can_only_turn_hybrid_off():
+    """The held-out report scores the frozen choices once (the default model at its pinned revision, the fusion
+    constant of the code) on 78 questions, beside the tuning report's numbers for the same choices. Hybrid is
+    the default only if it ranked above BM25 on both sets, and the report's tables hold its JSON's numbers."""
+    tuning = json.loads((RESULTS / f"{RETRIEVAL_TUNING}.json").read_text(encoding="utf8"))
+    report = json.loads((RESULTS / f"{RETRIEVAL_HELDOUT}.json").read_text(encoding="utf8"))
+    text = (RESULTS / f"{RETRIEVAL_HELDOUT}.md").read_text(encoding="utf8")
+    assert re.fullmatch(r"[0-9a-f]{40}", report["commit"]) and f"Commit: {report['commit']}" in text
+    pin = embed.CANDIDATES[embed.DEFAULT]
+    assert report["model"] == {"name": embed.DEFAULT, "repo": pin.repo, "revision": pin.revision}
+    assert report["rrf_k"] == fusion.RRF_K == tuning["choice"]["rrf_k"]
+    held, tuned = report["sets"]["heldout"], report["sets"]["tuning"]
+    assert tuned == tuning["sets"]["tuning"] and tuned["questions"] == 77
+    assert (held["questions"], held["chunks"], held["missing"], held["unread"]) == (78, tuned["chunks"], 0, 0)
+    # Beside them, the tuning report's numbers for the default model, hybrid at the fusion constant that ships.
+    chosen = tuning["candidates"][embed.DEFAULT]["tuning"]
+    assert report["scores"]["tuning"] == {
+        "bm25": chosen["bm25"],
+        "vector": chosen["vector"],
+        "hybrid": tuning["rrf_trials"][embed.DEFAULT][str(fusion.RRF_K)],
+    }
+    # The held-out set could only turn hybrid off: it stays the default only if it ranked above BM25 there too,
+    # the bm25 row ranking every chunk and hybrid fusing only the chunks that hold a word of the question.
+    scores = report["scores"]["heldout"]
+    assert list(scores) == ["bm25", "vector", "hybrid"]
+    wins = scores["hybrid"]["mrr"] > scores["bm25"]["mrr"]
+    assert (
+        serve_search.HYBRID_DEFAULT
+        is (tuning["choice"]["hybrid_default"] and wins)
+        is report["hybrid_default"]
+    )
+    assert f"| Hybrid by default (`HYBRID_DEFAULT`) | **{serve_search.HYBRID_DEFAULT}** |" in text
+    assert "the bm25 row ranks every chunk" in text
+    for key, shown in (("heldout", "held-out"), ("tuning", "tuning")):
+        total = report["sets"][key]["questions"]
+        for retriever, s in report["scores"][key].items():
+            shares = " | ".join(f"{s[top]} ({s[top] / total:.0%})" for top in ("top1", "top3", "top10"))
+            assert f"| {retriever} | {shown} | {shares} | {s['mrr']:.3f} |" in text
+
+
 # --- the roadmap and docs/evaluating.md for 0.4.1 -----------------------------------------------------------
 
 

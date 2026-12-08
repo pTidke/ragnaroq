@@ -1,0 +1,89 @@
+{
+  "commit": "2ef300738bae759aafeb1870bf7024c9bc55dc9e",
+  "date": "2026-12-08",
+  "machine": {
+    "cpus": 4,
+    "ram_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1362 x86_64",
+    "python": "3.13.18",
+    "torch": "2.15.0+cu132",
+    "transformers": "5.24.1",
+    "numpy": "2.5.5"
+  },
+  "sets": {
+    "heldout": {
+      "folder": "references/names/tuning",
+      "questions_file": "references/retrieval/heldout.questions.jsonl",
+      "questions": 78,
+      "chunks": 911,
+      "missing": 0,
+      "unread": 0
+    },
+    "tuning": {
+      "folder": "references/names/tuning",
+      "questions_file": "references/retrieval/tuning.questions.jsonl",
+      "questions": 77,
+      "chunks": 911
+    }
+  },
+  "embedding": {
+    "batch": 32,
+    "threads": 4,
+    "dtype": "float32"
+  },
+  "model": {
+    "name": "bge-small-en-v1.5",
+    "repo": "BAAI/bge-small-en-v1.5",
+    "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+  },
+  "rrf_k": 20,
+  "rows": {
+    "bm25": "every chunk, by its BM25 score for the question (BM25.rank); the chunks that hold no word of the question score 0 and follow in file order",
+    "vector": "every chunk, by the cosine of its embedding_text with the question",
+    "hybrid": "reciprocal rank fusion at rrf_k of BM25's ranking of only the chunks that hold a word of the question (BM25.top) and the vector ranking of every chunk"
+  },
+  "scores": {
+    "heldout": {
+      "bm25": {
+        "mrr": 0.42472469304426613,
+        "top1": 24,
+        "top3": 40,
+        "top10": 47
+      },
+      "vector": {
+        "mrr": 0.5742666137343048,
+        "top1": 36,
+        "top3": 47,
+        "top10": 61
+      },
+      "hybrid": {
+        "mrr": 0.5134537725239773,
+        "top1": 29,
+        "top3": 46,
+        "top10": 63
+      }
+    },
+    "tuning": {
+      "bm25": {
+        "mrr": 0.44248661178071436,
+        "top1": 29,
+        "top3": 36,
+        "top10": 44
+      },
+      "vector": {
+        "mrr": 0.5975453859136041,
+        "top1": 37,
+        "top3": 51,
+        "top10": 63
+      },
+      "hybrid": {
+        "mrr": 0.5242426923805728,
+        "top1": 32,
+        "top3": 44,
+        "top10": 60
+      }
+    }
+  },
+  "rule": "hybrid stays the default only if its held-out MRR is above the bm25 row's; at or below it, HYBRID_DEFAULT becomes False. The held-out set can turn hybrid off, never on.",
+  "hybrid_default": true
+}
