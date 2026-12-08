@@ -9,13 +9,14 @@ the wrong type, is a tool error of one line. Each tool returns one JSON object a
 page counts its `max_chars` in that text.
 
 Search fuses BM25 with the vectors of the folder's vector index where `search` finds one. The embedding model
-is made by the first search, and its files are loaded once, by the first search that embeds a query; the
-vector index is read again when `fresh()` gives a new load of the folder, or an update has replaced it. The
-server never downloads a model.
+is made by the first search, and its files are loaded once, by the first search that embeds a query: searches
+run one at a time, however many a host sends at once. The vector index is read again when `fresh()` gives a
+new load of the folder, or an update has replaced it. The server never downloads a model.
 
 Optional: `pip install 'ragnaroq[serve]'`. The `mcp` SDK is imported only when a server is built."""
 
 import json
+import threading
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -232,7 +233,9 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
 
     `embedder_factory` makes the embedder of the queries. It is called once, by the first search, and the
     embedder is kept. Without one, or when it gives None, the embedder is the default embedding model's,
-    its files from the Hugging Face cache, never downloaded."""
+    its files from the Hugging Face cache, never downloaded. Searches run one at a time, as the SDK runs
+    each call on a thread of its own: the embedder is made and its model loaded once even when the first
+    searches come at once, and the model embeds one query at a time."""
     try:
         from mcp.server import MCPServer
         from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
@@ -257,6 +260,7 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
     server = Server("ragnaroq", version=__version__)
     read_only = ToolAnnotations(read_only_hint=True)
     embedder: Embedder | None = None
+    one_search = threading.Lock()  # held while a search makes the embedder and runs
 
     def query_embedder() -> "Embedder":
         """The embedder of the queries: made by the first search, then kept, so its model loads once."""
@@ -302,7 +306,8 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
             "date_from": date_from,
             "date_to": date_to,
         }
-        return answer(_search, query, k, given, query_embedder())
+        with one_search:
+            return answer(_search, query, k, given, query_embedder())
 
     @server.tool(description=_described(LIST), annotations=read_only, structured_output=False)
     def list_documents(

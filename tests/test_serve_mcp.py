@@ -4,6 +4,7 @@ against `python -m ragnaroq serve FOLDER` in a subprocess, or against the server
 import json
 import subprocess
 import sys
+import threading
 import tomllib
 from pathlib import Path
 
@@ -640,6 +641,61 @@ def test_search_reports_retriever_and_coverage(tmp_path, monkeypatch):
     )
     assert result(stale)["note"].endswith("; the rest rank by BM25 only")
     assert result(stale)["hits"][0]["path"] == "zoo.md"
+
+
+class SlowLoading(HashingEmbedder):
+    """A HashingEmbedder whose model loads on its first query, as LocalEmbedder's does, with no lock of its
+    own. A load is slow: it waits up to half a second for `expected` queries to come in, and counts itself."""
+
+    def __init__(self, expected: int):
+        super().__init__()
+        self.loads = 0
+        self._loaded = False
+        self._expected = expected
+        self._arrived = 0
+        self._arriving = threading.Condition()
+
+    def embed_query(self, text: str):
+        if not self._loaded:
+            with self._arriving:
+                self._arrived += 1
+                self._arriving.notify_all()
+                self._arriving.wait_for(lambda: self._arrived >= self._expected, timeout=0.5)
+            self.loads += 1
+            self._loaded = True
+        return super().embed_query(text)
+
+
+@needs_mcp
+def test_first_searches_at_once_make_the_embedder_and_load_it_once(tmp_path, monkeypatch):
+    """A host may send searches at once, and the SDK runs each on a thread of its own."""
+    pytest.importorskip("numpy")
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    root = make(tmp_path / "folder", {name: FILES[name] for name in ("notes.md", "lease.md")})
+    update_index(root, HashingEmbedder())
+    queries = ("invoice", "rent", "repair")
+    made = []
+
+    def embedder():
+        made.append(SlowLoading(len(queries)))
+        return made[-1]
+
+    async def run():
+        found = {}
+        async with Client(build_server(root, embedder_factory=embedder)) as client:
+
+            async def one(query):
+                found[query] = await client.call_tool("search", {"query": query})
+
+            async with anyio.create_task_group() as group:
+                for query in queries:
+                    group.start_soon(one, query)
+        return found
+
+    found = anyio.run(run)
+    assert [result(found[query])["retriever"] for query in queries] == ["hybrid"] * len(queries)
+    assert len(made) == 1 and made[0].loads == 1
+    assert sorted(made[0].queries) == list(queries)
 
 
 def test_importing_the_main_module_runs_no_command():
