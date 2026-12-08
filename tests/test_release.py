@@ -1422,7 +1422,8 @@ RETRIEVAL_TUNING = "2026-12-08-retrieval-tuning"
 
 def test_the_retrieval_choices_follow_the_rule_from_the_tuning_report():
     """The embedding model, the fusion constant and whether hybrid is the default are what the report's rule
-    gives from the report's numbers, and the report says so."""
+    gives from the report's numbers, with its speed key set aside as the report's decision says, and the report
+    says so."""
     report = json.loads((RESULTS / f"{RETRIEVAL_TUNING}.json").read_text(encoding="utf8"))
     text = (RESULTS / f"{RETRIEVAL_TUNING}.md").read_text(encoding="utf8")
     assert report["sets"]["tuning"]["questions"] == 77
@@ -1434,28 +1435,44 @@ def test_the_retrieval_choices_follow_the_rule_from_the_tuning_report():
             bm25["tuning"],
             bm25["generated"],
         )
-    # The default model: the best hybrid MRR of the small candidates, and of those within 0.01 of it, the
-    # fastest. The large model is a reference only.
+    # The small candidates within 0.01 of the best hybrid MRR at k = 60. The large model is a reference only.
     small = {name: c for name, c in report["candidates"].items() if not c["reference"]}
     (reference,) = set(report["candidates"]) - set(small)
     hybrid = {name: c["tuning"]["hybrid"]["mrr"] for name, c in small.items()}
     near = [name for name in small if max(hybrid.values()) - hybrid[name] <= 0.01 + 1e-9]
-    default = min(near, key=lambda name: (small[name]["speed"]["seconds_per_1000"], -hybrid[name], name))
+    trials = {
+        name: {int(k): trial["mrr"] for k, trial in report["rrf_trials"][name].items()} for name in near
+    }
+
+    def best(mrrs: dict[int, float]) -> int:
+        """The fusion constant for a model: the best of 20, 60 and 100; a tie keeps 60, else the smaller."""
+        tied = [k for k in sorted(mrrs) if max(mrrs.values()) - mrrs[k] <= 1e-9]
+        return 60 if 60 in tied else tied[0]
+
+    for name in near:
+        assert sorted(trials[name]) == [20, 60, 100] and trials[name][60] == hybrid[name]
+    # The rule's speed key could not tell them apart, so it was set aside: at the constant that is the best for
+    # each of them, the default model has the best hybrid MRR, more than 0.01 ahead of each of the others.
+    (k,) = {best(trials[name]) for name in near}
+    default = max(near, key=lambda name: trials[name][k])
+    assert all(trials[default][k] - trials[name][k] > 0.01 for name in near if name != default)
     assert embed.DEFAULT == default == report["choice"]["default"]
-    assert set(embed.CANDIDATES) == {default, reference}
-    # The fusion constant: the best of 20, 60 and 100 for the default model; a tie keeps 60, else the smaller.
-    trials = {int(k): trial["mrr"] for k, trial in report["rrf_trials"][default].items()}
-    assert sorted(trials) == [20, 60, 100] and trials[60] == hybrid[default]
-    tied = [k for k in sorted(trials) if max(trials.values()) - trials[k] <= 1e-9]
-    k = 60 if 60 in tied else tied[0]
-    assert fusion.RRF_K == k == report["choice"]["rrf_k"]
+    # Kept: the default, the alternative for text not in English, and the reference.
+    kept = {default, "multilingual-e5-small", reference}
+    assert set(embed.CANDIDATES) == set(report["choice"]["kept"]) == kept
+    # The fusion constant: the best of the three for the default model.
+    assert fusion.RRF_K == k == best(trials[default]) == report["choice"]["rrf_k"]
     # Hybrid by default only if it beat BM25 on the tuning set (until the held-out set is scored, which may
     # turn it off but never on).
-    wins = trials[k] > bm25["tuning"]["mrr"]
+    wins = trials[default][k] > bm25["tuning"]["mrr"]
     assert serve_search.HYBRID_DEFAULT is wins is report["choice"]["hybrid_default"]
     assert f"| Default model | **{default}** |" in text
     assert f"| Fusion constant (`RRF_K`) | **{k}** |" in text
     assert f"| Hybrid by default (`HYBRID_DEFAULT`) | **{wins}** |" in text
+    # The rule as written chose the fastest of them, and the report says so beside the decision.
+    fastest = min(near, key=lambda name: (small[name]["speed"]["seconds_per_1000"], -hybrid[name], name))
+    assert fastest == report["choice"]["by_the_rule_as_written"] != default
+    assert f"The rule as written chose **{fastest}**" in text and "a decision recorded after the runs" in text
 
 
 # --- the roadmap and docs/evaluating.md for 0.4.1 -----------------------------------------------------------

@@ -47,8 +47,17 @@ SMALL = EmbedPin(
     dims=4,
 )
 # What each model card prescribes: repository, pooling, query prefix, passage prefix, token cap, dimensions.
-# The model chosen on the tuning set, and the large model kept as a reference.
+# The model chosen on the tuning set, the alternative for text not in English, and the large model kept as a
+# reference.
 CARDS = {
+    "bge-small-en-v1.5": (
+        "BAAI/bge-small-en-v1.5",
+        "cls",
+        "Represent this sentence for searching relevant passages: ",
+        "",
+        512,
+        384,
+    ),
     "multilingual-e5-small": ("intfloat/multilingual-e5-small", "mean", "query: ", "passage: ", 512, 384),
     "qwen3-embedding-0.6b": (
         "Qwen/Qwen3-Embedding-0.6B",
@@ -85,7 +94,7 @@ def test_the_candidates_are_pinned_by_revision_and_checksum():
         for name, p in CANDIDATES.items()
     }
     assert shown == CARDS
-    assert DEFAULT == "multilingual-e5-small"  # chosen on the tuning set; the large model is a reference only
+    assert DEFAULT == "bge-small-en-v1.5"  # chosen on the tuning set; the large model is a reference only
     for pin in CANDIDATES.values():
         assert re.fullmatch(r"[0-9a-f]{40}", pin.revision)
         assert re.fullmatch(r"\d+(\.\d+)? [KMG]B", pin.size)
@@ -487,9 +496,14 @@ def test_a_real_model_embeds_deterministically(name, monkeypatch):
     assert query.shape == (pin.dims,) and abs(float(np.linalg.norm(query)) - 1) <= 1e-5
     assert int(np.argmax(first[:4] @ query)) in (0, 1)  # the rent, not the roof or the notice
     del embedder
-    # The same model with no prefixes, given the texts with them, gives the same bytes: they are applied.
     monkeypatch.setitem(CANDIDATES, "bare", replace(pin, query_prefix="", passage_prefix=""))
     bare = LocalEmbedder(model_dir=str(folder), pin="bare")
+    # A passage prefix (multilingual-e5-small's) changes the vectors: each text embedded as a passage differs
+    # from the same text embedded by the pin with no prefixes.
+    if pin.passage_prefix:
+        unmarked = bare.embed_passages(TEXTS)
+        assert all(a.tobytes() != b.tobytes() for a, b in zip(first, unmarked, strict=True))
+    # The same model with no prefixes, given the texts with them, gives the same bytes: they are applied.
     assert bare.embed_passages([pin.passage_prefix + t for t in TEXTS]).tobytes() == first.tobytes()
     asked = bare.embed_passages([pin.query_prefix + "When must the rent be paid?"])[0]
     assert asked.tobytes() == query.tobytes()

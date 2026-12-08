@@ -69,11 +69,29 @@ class EmbedPin:
 # itself for the small ones. The pooling and the prefixes are the ones each model card prescribes for
 # retrieval with short queries; the token cap is the card's, or the 512 of the small models for
 # Qwen3-Embedding-0.6B, so it reads the same text. A bake-off on the tuning half of the paraphrase retrieval
-# set chose multilingual-e5-small of four small candidates, and the other three (bge-small-en-v1.5,
-# all-MiniLM-L6-v2 and snowflake-arctic-embed-s) were dropped, as
-# references/results/2026-12-08-retrieval-tuning.md reports. Qwen3-Embedding-0.6B is kept, measured only to
-# show what a small model gives up, and is never the default.
+# set chose bge-small-en-v1.5 of four small candidates, as references/results/2026-12-08-retrieval-tuning.md
+# reports. Qwen3-Embedding-0.6B is kept, measured only to show what a small model gives up, and is never the
+# default.
 CANDIDATES: dict[str, EmbedPin] = {
+    "bge-small-en-v1.5": EmbedPin(  # MIT
+        repo="BAAI/bge-small-en-v1.5",
+        revision="5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+        files={
+            "config.json": "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750",
+            "model.safetensors": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad",
+            "special_tokens_map.json": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
+            "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+            "tokenizer_config.json": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
+            "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+        },
+        size="134 MB",
+        pooling="cls",
+        query_prefix="Represent this sentence for searching relevant passages: ",
+        passage_prefix="",
+        max_tokens=512,
+        dims=384,
+    ),
+    # Kept as the alternative for text not in English: the one multilingual model of the four.
     "multilingual-e5-small": EmbedPin(  # MIT
         repo="intfloat/multilingual-e5-small",
         revision="614241f622f53c4eeff9890bdc4f31cfecc418b3",
@@ -92,6 +110,8 @@ CANDIDATES: dict[str, EmbedPin] = {
         max_tokens=512,
         dims=384,
     ),
+    # all-minilm-l6-v2 dropped: not chosen on the tuning set (see the report).
+    # arctic-embed-s dropped: not chosen on the tuning set (see the report).
     "qwen3-embedding-0.6b": EmbedPin(  # Apache-2.0; a reference only
         repo="Qwen/Qwen3-Embedding-0.6B",
         revision="97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
@@ -112,8 +132,9 @@ CANDIDATES: dict[str, EmbedPin] = {
         dims=1024,
     ),
 }
-# Chosen on the tuning set: within 0.01 of the best hybrid MRR, and the fastest to embed of those.
-DEFAULT = "multilingual-e5-small"
+# Chosen on the tuning set: of the small candidates within 0.01 of the best hybrid MRR, the one that leads the
+# others by more than 0.01 at the fusion constant that ships; their speeds were too close to choose by.
+DEFAULT = "bge-small-en-v1.5"
 
 NEEDS = "Embeddings need torch, transformers and numpy: pip install 'ragnaroq[embed]'."
 BATCH = 32  # texts per forward pass, in the order given

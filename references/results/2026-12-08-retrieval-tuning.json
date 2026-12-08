@@ -431,7 +431,7 @@
     "hybrid_default": "true only if the default model's tuning hybrid MRR at that k is above the tuning BM25 MRR"
   },
   "choice": {
-    "default": "multilingual-e5-small",
+    "default": "bge-small-en-v1.5",
     "rrf_k": 20,
     "hybrid_default": true,
     "eligible": [
@@ -442,6 +442,12 @@
     "best_two": [
       "arctic-embed-s",
       "bge-small-en-v1.5"
+    ],
+    "by_the_rule_as_written": "multilingual-e5-small",
+    "kept": [
+      "bge-small-en-v1.5",
+      "multilingual-e5-small",
+      "qwen3-embedding-0.6b"
     ]
   },
   "supplementary": {
@@ -483,6 +489,18 @@
         "padded": 229184,
         "padded_squared": 57928064
       }
+    }
+  },
+  "decision": {
+    "when": "after the runs, before the held-out set was scored",
+    "why": "the speed key could not separate the models within 0.01 MRR: bge-small-en-v1.5 and arctic-embed-s run the same computation on the same tokens, yet their medians differed by 11% in the timing the rule used, and a second timing of the three in one process put their medians within 3.3% of each other, in the reverse order",
+    "default": "of the small candidates within 0.01 of the best tuning hybrid MRR at k = 60, the best tuning hybrid MRR at the fusion constant that is the best of 20, 60 and 100 for each of them; it must lead each of the others there by more than 0.01",
+    "rrf_k": "as the rule: the best of 20, 60 and 100 for the default model",
+    "hybrid_default": "as the rule",
+    "kept": {
+      "bge-small-en-v1.5": "the default",
+      "multilingual-e5-small": "the alternative for text not in English: the one multilingual candidate",
+      "qwen3-embedding-0.6b": "a reference only, never the default"
     }
   }
 }
