@@ -217,8 +217,8 @@ def _scale_line(row: dict) -> str:
     """How the 0.6.0 entry gives one row of the 50,000-chunk timing."""
     return (
         f"{row['folder'].capitalize()}, {row['retriever']}: load {row['load_seconds']:.2f} s, first search "
-        f"{row['first_search_seconds']:.2f} s, query {row['query_ms_median']:.1f} ms, peak resident memory "
-        f"{row['peak_resident_mib']:,} MiB"
+        f"{row['first_search_seconds']:.2f} s, query {row['query_ms_median']:.1f} ms, slowest query "
+        f"{row['query_ms_max']:,.1f} ms, peak resident memory {row['peak_resident_mib']:,} MiB"
     )
 
 
@@ -247,7 +247,18 @@ def _multilingual_on_the_tuning_set() -> str:
 def _hybrid_ms() -> str:
     """The median hybrid query over 50,000 chunks, as the scale report gives it."""
     (row,) = [row for row in _report(SERVE_SCALE)["timings"] if row["retriever"] == "hybrid"]
-    return f"{row['query_ms_median']:.1f} ms over 50,000 chunks"
+    return f"{row['query_ms_median']:.1f} ms over 50,000 chunks, the median of 20"
+
+
+def _hybrid_tail() -> str:
+    """The hybrid queries over 50,000 chunks that took over 1 s, as the scale report gives them: as many in each
+    of the three runs, and the slowest of them."""
+    (row,) = [row for row in _report(SERVE_SCALE)["timings"] if row["retriever"] == "hybrid"]
+    assert {run["queries_over_1_s"] for run in row["runs"]} == {row["queries_over_1_s"]}
+    return (
+        f"{row['queries_over_1_s']} of the 20 queries took over 1 s in each of three runs, up to "
+        f"{row['query_ms_max'] / 1000:.2f} s"
+    )
 
 
 def test_the_changelog_of_0_6_0_copies_both_retrieval_reports():
@@ -336,7 +347,14 @@ def test_the_50000_chunk_timing_is_in_its_report_and_the_changelog_within_the_ta
         assert row["chunks"] == 50_000 and len(row["runs"]) == 3
         for key in (*keys, "resident_after_imports_mib", "resident_after_first_search_mib"):
             assert row[key] == sorted(run[key] for run in row["runs"])[1], (row["folder"], key)  # the median
-        # the targets: a load under 15 s and a query under 1 s
+        # the slowest query of each run and how many took over 1 s, from its times; the row has the worst run's
+        for run in row["runs"]:
+            assert len(run["query_seconds"]) == 20
+            assert run["query_ms_max"] == round(max(run["query_seconds"]) * 1000, 1), row["folder"]
+            assert run["queries_over_1_s"] == sum(seconds > 1 for seconds in run["query_seconds"])
+        assert row["query_ms_max"] == max(run["query_ms_max"] for run in row["runs"])
+        assert row["queries_over_1_s"] == max(run["queries_over_1_s"] for run in row["runs"])
+        # the targets: a load under 15 s and a median query under 1 s
         assert row["load_seconds"] < scale["targets"]["load_seconds_under"] == 15
         assert row["query_ms_median"] < scale["targets"]["query_seconds_under"] * 1000 == 1000
         assert _scale_line(row) in text, row
@@ -346,6 +364,8 @@ def test_the_50000_chunk_timing_is_in_its_report_and_the_changelog_within_the_ta
             f"{row['load_seconds']:.2f}",
             f"{row['first_search_seconds']:.2f}",
             f"{row['query_ms_median']:.1f}",
+            f"{row['query_ms_max']:,.1f}",
+            f"{row['queries_over_1_s']}",
             "" if row["resident_after_load_mib"] is None else f"{row['resident_after_load_mib']:,}",
             f"{row['resident_after_first_search_mib']:,}",
             f"{row['peak_resident_mib']:,}",
@@ -360,7 +380,14 @@ def test_the_50000_chunk_timing_is_in_its_report_and_the_changelog_within_the_ta
     assert {row["resident_after_imports_mib"] for row in scale["timings"]} == {37}
     assert f"keeps its index in memory ({_bm25_mib(bm25[1])} MiB for 50,000 chunks" in flat(README)
     assert "After the imports, before the load, it was 37 MiB." in flat(report)
-    assert "load under 15 s and a query under 1 s" in text
+    # the targets are on the median of the 20 queries, and the docs say how many hybrid queries took over 1 s
+    bm25_slowest = max(row["query_ms_max"] for row in bm25)
+    assert [row["queries_over_1_s"] for row in scale["timings"]] == [0, 0, 4]
+    for where in (flat(report), text):
+        assert "a load under 15 s and a median query under 1 s" in where
+        assert "The targets are on the median of the 20 queries" in where
+        assert _hybrid_tail() in where
+    assert f"the slowest BM25 query took {bm25_slowest:.1f} ms" in flat(report)
 
 
 def test_the_changelog_of_0_6_0_says_what_it_adds_and_its_limits():
@@ -390,6 +417,7 @@ def test_the_changelog_of_0_6_0_says_what_it_adds_and_its_limits():
         f"{_bm25_mib(tuned[0])} MiB",
         f"on top of the {_loaded_mib(tuned[0])} MiB the loaded chunks take",
         _hybrid_ms(),
+        _hybrid_tail(),
         "need `ragnaroq[embed]` and a vector index made by `ragnaroq index FOLDER --embed`",
         "Local only.",
         _multilingual_on_the_tuning_set(),
@@ -484,27 +512,57 @@ def test_serving_md_gives_the_filters_trust_index_files_determinism_and_limits()
         f"beside {_loaded_mib(tuned)} MiB for the loaded chunks",
         f"about {tuned['first_search_seconds']:.0f} s, and a query {tuned['query_ms_median']:.0f} ms",
         _hybrid_ms(),
+        _hybrid_tail(),
         "`ragnaroq[embed]`",
         "`ragnaroq index FOLDER --embed`",
     ):
         assert phrase in limits, phrase
 
 
+def _generated_k() -> int:
+    """The fusion constant hybrid ran at on the generated set, as the tuning report gives it: the constant of the
+    code when the models ran, not the one hybrid ships with."""
+    report = (RESULTS / f"{RETRIEVAL_TUNING}.md").read_text(encoding="utf8")
+    found = re.search(r"^## The generated set\b.*?\n\nHybrid at k = (\d+)\.$", report, re.S | re.M)
+    assert found
+    return int(found.group(1))
+
+
 def _models_paragraph_numbers() -> list[str]:
     """What the README and docs/serving.md say of the models, from the reports: the tuning set's vector and
-    hybrid MRR, the held-out set's, and the generated set's hybrid MRR, the best there."""
+    hybrid MRR, the held-out set's, both with hybrid at the k it ships with, and the generated set's hybrid MRR,
+    the best there, at the k it was scored at."""
     held, tuning = _report(RETRIEVAL_HELDOUT), _report(RETRIEVAL_TUNING)
     tuned, scores = held["scores"]["tuning"], held["scores"]["heldout"]
     generated = tuning["candidates"][embed.DEFAULT]["generated"]
+    assert tuned["hybrid"] == tuning["rrf_trials"][embed.DEFAULT][str(fusion.RRF_K)]
     return [
-        f"vector alone ranked better than hybrid on the tuning set ({tuned['vector']['mrr']:.3f} against "
-        f"{tuned['hybrid']['mrr']:.3f} MRR) and on the held-out set ({scores['vector']['mrr']:.3f} against "
-        f"{scores['hybrid']['mrr']:.3f})",
-        f"hybrid ranked best on the generated set ({generated['hybrid']['mrr']:.3f}, against "
-        f"{generated['vector']['mrr']:.3f} for vector and {generated['bm25']['mrr']:.3f} for BM25)",
+        f"vector alone ranked better than hybrid (fused at k = {fusion.RRF_K}) on the tuning set "
+        f"({tuned['vector']['mrr']:.3f} against {tuned['hybrid']['mrr']:.3f} MRR) and on the held-out set "
+        f"({scores['vector']['mrr']:.3f} against {scores['hybrid']['mrr']:.3f})",
+        f"On the generated set, whose questions share their answers' words, hybrid ranked best at "
+        f"k = {_generated_k()}, the constant when the models ran ({generated['hybrid']['mrr']:.3f}, against "
+        f"{generated['vector']['mrr']:.3f} for vector and {generated['bm25']['mrr']:.3f} for BM25); hybrid at "
+        f"k = {fusion.RRF_K}, the constant it ships with, was not scored on that set.",
         f"Hybrid stays the default because it ranks above BM25 ({scores['hybrid']['mrr']:.3f} against "
         f"{scores['bm25']['mrr']:.3f} on the held-out set)",
     ]
+
+
+def test_every_doc_that_says_hybrid_ranked_best_on_the_generated_set_gives_its_k():
+    """Hybrid was scored on the generated set only at the fusion constant of the code when the models ran, not at
+    the one it ships with, so each sentence that says it ranked best there names the k it ran at."""
+    generated_k = _generated_k()
+    assert generated_k != fusion.RRF_K
+    claims = [
+        (name, sentence)
+        for name, text in (("README.md", README), ("serving.md", SERVING), ("CHANGELOG.md", entry(VERSION)))
+        for sentence in re.split(r"(?<=\.)\s+", flat(text))
+        if "generated set" in sentence and "best" in sentence
+    ]
+    assert {name for name, _ in claims} == {"README.md", "serving.md", "CHANGELOG.md"}
+    for name, sentence in claims:
+        assert f"k = {generated_k}" in sentence, (name, sentence)
 
 
 @pytest.mark.parametrize("name", ["README.md", "serving.md"])
