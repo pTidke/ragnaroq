@@ -80,5 +80,5 @@ The FAQ pages include irs.gov's site navigation; the questions target the FAQ co
 ## Deviations from the design
 
 - Publication 501 is the HTML edition, not its PDF (https://www.irs.gov/pub/irs-pdf/p501.pdf). The PDF's two columns are read interleaved line by line (the reader has no multi-column reading order yet), which would measure the reader rather than the chunker.
-- The spec said the documents would be fetched by a `ragnaroq reference chunking` command. They are committed instead, and no fetch command exists. irs.gov's HTML pages change daily, so a download pinned by hash could not be rebuilt; committing the files keeps the set fixed.
+- The design said the documents would be fetched by a `ragnaroq reference chunking` command. They are committed instead, and no fetch command exists. irs.gov's HTML pages change daily, so a download pinned by hash could not be rebuilt; committing the files keeps the set fixed.
 - The US Code could not be reached from the build environment (uscode.house.gov, govinfo.gov and law.cornell.edu are blocked), so Revenue Procedure 2024-40, with numbered paragraphs such as `.15 Standard Deduction.` and `(1) In general.`, stands in for numbered subsections.

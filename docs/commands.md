@@ -119,7 +119,7 @@ ragnaroq evaluate refs/ --out results/            # how often an accepted line i
 
 | Command | `0` | `2` | `1` | Other |
 | --- | --- | --- | --- | --- |
-| `convert` | Nothing needs a person: every line, table and image was accepted by rule, and no flag on the file counts | The files were written, and something needs a person | The file could not be processed | |
+| `convert` | Nothing needs a person: every line, table and image was accepted by rule, and the file carries no flag that needs a person | The files were written, and something needs a person | The file could not be processed | |
 | `index` | Every file is `ok` | The files were written, and something needs a person (a file is `review`) | A file failed; or, with `--embed`, the model is missing or the vector index could not be made; or the folder cannot be indexed (not a folder, Windows, a mistake in `ragnaroq.toml`, the model files of `--semantic` missing) | |
 | `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
 | `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |

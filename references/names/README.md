@@ -203,13 +203,13 @@ The replies that changed with the prompt (the others in the first table are unch
 
 #### Verdict
 
-No candidate reaches zero wrong values with coverage of at least 0.5 for both roles. After round 1, qwen3-1.7b has 6 wrong values (3 issuer, 3 parties) with coverage 30.4% (issuer) and 66.7% (parties); qwen3-0.6b has 1 wrong value (parties) with coverage 21.7% and 48.9%. With round 1's rules and the earlier prompt, the run with the fewest wrong values, neither reaches it either: qwen3-1.7b has 2 wrong values (both parties) at 30.4% and 66.7%, and qwen3-0.6b 1 wrong value at 21.7% and 53.3%. In every run the issuer coverage of both candidates is below 0.5, while the rules allow 56.5% (oracle). Under the plan, tuning stops here and the numbers go to the owner.
+No candidate reaches zero wrong values with coverage of at least 0.5 for both roles. After round 1, qwen3-1.7b has 6 wrong values (3 issuer, 3 parties) with coverage 30.4% (issuer) and 66.7% (parties); qwen3-0.6b has 1 wrong value (parties) with coverage 21.7% and 48.9%. With round 1's rules and the earlier prompt, the run with the fewest wrong values, neither reaches it either: qwen3-1.7b has 2 wrong values (both parties) at 30.4% and 66.7%, and qwen3-0.6b 1 wrong value at 21.7% and 53.3%. In every run the issuer coverage of both candidates is below 0.5, while the rules allow 56.5% (oracle). By the rules set before tuning, tuning stopped here and the numbers go to the owner.
 
 ### Round 2
 
 #### The gate the owner set
 
-After round 1 the owner changed the gate (the spec's section 9 and the plan say so): zero wrong values on chunks for issuer and for parties, and coverage of at least 0.5 for parties. Issuer coverage is reported with no floor: most issuers of the tuning set are named only where these rules do not look (a Federal Register notice's `AGENCY:` field, or the subject of a sentence such as "the IRS published"). The winner, among candidates within 6 GiB of peak resident memory that have zero wrong values and parties coverage of at least 0.5, is the one with the highest parties coverage, then the higher issuer coverage, then the lower median seconds.
+After round 1 the owner changed the gate: zero wrong values on chunks for issuer and for parties, and coverage of at least 0.5 for parties. Issuer coverage is reported with no floor: most issuers of the tuning set are named only where these rules do not look (a Federal Register notice's `AGENCY:` field, or the subject of a sentence such as "the IRS published"). The winner, among candidates within 6 GiB of peak resident memory that have zero wrong values and parties coverage of at least 0.5, is the one with the highest parties coverage, then the higher issuer coverage, then the lower median seconds.
 
 #### The changes
 
@@ -387,7 +387,7 @@ Each change was made test first in `tests/test_names.py` (the section of tuning 
 - **(d) A letterhead line that runs on** (`names._letterhead`, `names.LETTERHEAD_LINKS`). issuer.letterhead also refuses a line whose rest (after the name) ends in a link: of, the, for, and, at, in, on (case-folded, without closing marks) or "&". Case it closes: a heading whose first line is `Government of Canada and the`, whose name runs on into the next line.
 - **(e) A staggered two-column signature** (`names._same_cue`). When the cue line directly below a line is directly followed by a line that starts with the same cue ("By:" then "By:", "Name:" then "Name:", in any case), the line above is two blocks side by side, as in round 2's (c)(i): party.signature backs nothing from it. Cases it closes: round 2's `AURORA FOODS GROUP CASCADIA TRADING PARTNERS` and round 3's `ORBIT LABS INC. NIMBUS DEVICES LLC` above "By: /s/ ..." and "By: /s/ ...", as a party (no recorded reply gave the glued line; the tests show it would be backed).
 - **(f) The four test gaps** round 3's skeptic found are closed: the start of "This" (`test_this_must_be_the_first_word`), `_bare_word`'s right strip (`test_a_bare_word_strips_what_is_not_a_letter_or_digit_at_either_end`, `test_a_lower_case_word_with_a_closing_mark_refuses_a_letterhead`: "Acme Ltd (in liquidation)"), and the marker's left and right characters, each one on its own (`test_a_marker_after_an_opening_bracket_or_quote_is_a_marker`, `test_a_marker_before_a_closing_bracket_quote_or_stop_is_a_marker`, `test_a_name_with_a_bracketed_or_quoted_marker_is_dropped`).
-- **(g)** The spec's section 4 states the two contract tests and the formation sentence, and says them in issuer.letterhead, issuer.issued-by, issuer.signature ("not a contract"), party.between, party.definition and party.signature.
+- **(g)** The design states the two contract tests and the formation sentence, and says them in issuer.letterhead, issuer.issued-by, issuer.signature ("not a contract"), party.between, party.definition and party.signature.
 
 #### Measured effect
 
@@ -546,7 +546,7 @@ The title form of the formation sentence (round 4's (a)(ii), `names._formation`)
     - The party test counts a formation sentence that is not its place's first passage.
     - `_same_cue` collapses leading whitespace on the line after the cue line.
   - A digest test follows `FUNCTION_WORDS`.
-- **(c) The spec**, section 4, states the three requirements, their examples and their cost. Its stale line ("One name can hold both roles in one document, for example a contract one party issued") now says that since the letterhead guard and round 4's (b) no rule backs an issuer in a document that makes parties, so only `[confirm]` can give one name both roles. After round 5's skeptics it also says that a contract that makes no parties can have its letterhead name backed as its issuer, and that the letterhead guard's comparison is exact and case-sensitive (Known costs below).
+- **(c) The design** states the three requirements, their examples and their cost. Its stale line ("One name can hold both roles in one document, for example a contract one party issued") now says that since the letterhead guard and round 4's (b) no rule backs an issuer in a document that makes parties, so only `[confirm]` can give one name both roles. After round 5's skeptics it also says that a contract that makes no parties can have its letterhead name backed as its issuer, and that the letterhead guard's comparison is exact and case-sensitive (Known costs below).
 
 #### Measured effect
 

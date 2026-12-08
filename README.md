@@ -48,7 +48,7 @@ pip install "ragnaroq[formats]"          # ragnaroq, spelt with a q; [formats] a
 ragnaroq index ./my-docs
 ```
 
-It prints one line for each file on stderr, then a summary as JSON on stdout. Here it ran on a copy of the 48 sample documents in this repository's [`references/names/tuning`](https://github.com/pTidke/ragnaroq/tree/main/references/names/tuning) folder, with no OCR engine installed; clone the repository to try the same. The search results, the chunk and the question below come from those documents too.
+It prints one line for each file on stderr, then a summary as JSON on stdout. Here it ran on a copy of the 48 sample documents in this repository's [`references/names/tuning`](https://github.com/pTidke/ragnaroq/tree/main/references/names/tuning) folder, with no OCR engine installed; to try the same, run `git clone https://github.com/pTidke/ragnaroq.git` and `cp -r ragnaroq/references/names/tuning my-docs`. The search results, the chunk and the question below come from those documents too.
 
 ```
 ok       generated/circular-clinics.md
@@ -73,7 +73,7 @@ HARBOUR VALLEY WATER AUTHORITY 14 Quayside Road, Harbour Valley Notice of Planne
 SUPPLY AGREEMENT This Agreement is made between Northgate Foods plc (hereinafter "the Supplier") and Dunmore Catering Ltd ("Buyer"), which replaces its agreement with Gamma plc. 1. Supply The Supplier will deliver fresh bread and dairy goods to the Buyer's kitchens each weekday before seven in the …
 ```
 
-Each hit gives its cite (the file and the paragraphs, page or cells it came from) and its status in brackets. On stderr it also says which ranking ran: here keyword search (BM25), as the folder has no vector index yet. Its hint, `ragnaroq index my-docs --embed`, needs the `embed` extra and, the first time, `--embed-download`: [Vector and hybrid search](#vector-and-hybrid-search) has the steps.
+Each hit gives its cite (the file and the paragraphs, page or cells it came from) and its status in brackets. On stderr it also prints a line such as `auto chose bm25: no vector index of …; run: ragnaroq index my-docs --embed`: keyword search (BM25) ran, because the folder has no vector index yet. That command needs the `embed` extra and, the first time, `--embed-download`: [Vector and hybrid search](#vector-and-hybrid-search) has the steps.
 
 **3. Optional: let an AI assistant use it.** With Claude Code:
 
@@ -285,6 +285,8 @@ collection.upsert(
 )
 ```
 
+It embeds and upserts every chunk, which is always safe. To embed only what changed, first keep the chunks whose `id` is in `chunks_added` or `chunks_changed`.
+
 [docs/vector-databases.md](https://github.com/pTidke/ragnaroq/blob/main/docs/vector-databases.md) has the same for Qdrant, Pinecone and pgvector, filters on the list keys, and what to do when `changes.json` says `reset`.
 
 ### Convert one file
@@ -324,7 +326,7 @@ To read one PDF (for other formats, use `ragnaroq convert`):
 ```python
 from ragnaroq import convert, write
 
-document = convert("notification.pdf")     # convert(..., config=Config(languages=("eng", "hin"))) adds OCR languages
+document = convert("notification.pdf")     # convert(..., config=Config(languages=("eng", "hin"))), with Config from ragnaroq, adds OCR languages
 print(document.summary)                    # the count of lines accepted, flagged and blocked, and more
 write(document, "out/")
 ```
@@ -353,7 +355,7 @@ A small local model reads the places where a document names its issuer and parti
 
 ### Measure it on your own questions
 
-Write a JSON Lines file of questions, each with the file and a short passage of it that answers the question:
+Write a JSON Lines file of questions, each with the file's path inside the folder and a short passage of it that answers the question:
 
 ```json
 {"question": "When does Revenue Procedure 2026-10 take effect?", "path": "real/irs-rp-26-10.pdf", "answer": "effective for all ruling requests received on or after"}
@@ -363,7 +365,7 @@ Write a JSON Lines file of questions, each with the file and a short passage of 
 ragnaroq evaluate ./my-docs --chunking questions.jsonl --out results/
 ```
 
-The report, `results/chunking.md`, says where the chunk holding each answer ranks, for the current chunker (labelled `0.4`, the release that brought it) and the older one of 0.3 (labelled `0.3`). [docs/evaluating.md](https://github.com/pTidke/ragnaroq/blob/main/docs/evaluating.md) covers this and the other measurements.
+The report, `results/chunking.md`, says where the chunk holding each answer ranks, for the current chunker (labelled `0.4`, the release that brought it) and the older one of 0.3 (labelled `0.3`). It exits `1` when a passage is held whole by no chunk. [docs/evaluating.md](https://github.com/pTidke/ragnaroq/blob/main/docs/evaluating.md) covers this and the other measurements.
 
 ## Understanding the output
 
@@ -382,11 +384,11 @@ The report, `results/chunking.md`, says where the chunk holding each answer rank
 | JSON | JSON pointer | `/deductions/0/section` |
 | CSV | row and column | `row 12, Amount` |
 
-A PDF chunk names its page (`native.pdf, p. 1`), and a sheet's chunk the range of its cells (`rates.xlsx, Rates!A1:D12`). A Markdown place is itself a range of lines, so a chunk that runs from the block on lines 1–1 to the block on lines 7–7 cites `generated/guidance-filing.md, lines 1–1–lines 7–7`. [Formats and anchors](https://github.com/pTidke/ragnaroq/blob/main/docs/output.md#formats-and-anchors) has every format.
+A PDF chunk names its page (`native.pdf, p. 1`), or its pages when it runs over several (`pp. 2–3`), and a sheet's chunk the range of its cells (`rates.xlsx, Rates!A1:D12`). A Markdown place is itself a range of lines, so a chunk that runs from the block on lines 1–1 to the block on lines 7–7 cites `generated/guidance-filing.md, lines 1–1–lines 7–7`. [Formats and anchors](https://github.com/pTidke/ragnaroq/blob/main/docs/output.md#formats-and-anchors) has every format.
 
-**Exit codes.** `0`: done, and nothing needs a person (for `search`: it ran, with or without hits). `1`: an error, such as a file that failed, a folder not indexed, or a query, `--k` or filter that is not valid. `2`: the output is written, and something needs a person: a line, table or image not accepted, or a flag on a file, as on a folder of PDFs with no OCR engine installed. So `convert` can exit `2` with every line accepted, when the file carries a flag such as `encoding.guessed`.
+**Exit codes.** `0`: done, and nothing needs a person (for `search`: it ran, with or without hits). `1`: an error, such as a file that failed, a folder not indexed, an empty query, a `--k` outside 1 to 50, or a filter that is not valid. `2`: the output is written, and something needs a person: a line, table or image not accepted, or a flag on a file, as on a folder of PDFs with no OCR engine installed. So `convert` can exit `2` with every line accepted, when the file carries a flag such as `encoding.guessed`.
 
-Every command also exits `2` when its command line is wrong (an unknown option, a missing argument, or a value its choices refuse, such as `--retriever foo`). It then prints a usage message on stderr and nothing on stdout, so in a script, tell this apart from "something needs a person" by checking that stdout holds the JSON summary. [docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#exit-codes) has the codes of every command.
+Every command also exits `2` when its command line is wrong (an unknown option, a missing argument, or a value it refuses, such as `--retriever foo` or `--k abc`). It then prints a usage message on stderr and nothing on stdout, so in a script, tell this apart from "something needs a person" by checking that stdout holds the JSON summary. [docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#exit-codes) has the codes of every command.
 
 ## Troubleshooting
 

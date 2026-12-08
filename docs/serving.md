@@ -74,7 +74,7 @@ The default was chosen on the tuning half of a paraphrase question set ([the tun
 
 ## Filters
 
-Every search can be narrowed by the chunks' metadata. Each key given must match; a key given more than once matches any of its values.
+Every search can be narrowed by the chunks' metadata. Each key given must match; a key given more than once matches any of its values (except `path`, `date_from` and `date_to`, which take one).
 
 | Key | Matches |
 | --- | --- |
