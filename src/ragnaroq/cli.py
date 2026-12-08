@@ -5,7 +5,8 @@ person; 1 the file (for `index`, any file) could not be processed, or, for `eval
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
 `evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
 `search` exits 1 when the folder is not indexed or the query, `--k`, a filter or the retriever is not
-valid, else 0.
+valid, else 0. `serve` exits 1 when the folder is not indexed or ragnaroq[serve] is not installed, else 0
+when the host closes the connection.
 """
 
 import argparse
@@ -153,6 +154,10 @@ def main(argv: list[str] | None = None) -> int:
     seek.add_argument(
         "--json", action="store_true", help="Print one JSON object, with each chunk's whole text"
     )
+    serving = sub.add_parser(
+        "serve", help="Serve an indexed folder, read-only, to a local MCP host over stdio (ragnaroq[serve])"
+    )
+    serving.add_argument("folder")
     schema = sub.add_parser("schema", help="Print the JSON schema of document.json")
     schema.add_argument("--metadata", action="store_true", help="Print the schema of metadata.json instead")
     listing = sub.add_parser("engines", help="List the OCR engines that can run here")
@@ -318,6 +323,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "search":
         return _search(args)
+    if args.command == "serve":
+        return _serve(args)
     third_reader = None
     if args.command in ("convert", "evaluate", "index") and args.third_reader:
         from .ocr.paddle_vl import PaddleOcrVl
@@ -661,6 +668,19 @@ def _search(args) -> int:
         blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
     if blocks:
         print("\n\n".join(blocks))
+    return 0
+
+
+def _serve(args) -> int:
+    """Serve the folder over stdio until the host closes the connection. A folder that is not indexed, or a
+    missing ragnaroq[serve], is one line on stderr before anything is served."""
+    from .serve.mcp import run_stdio
+
+    try:
+        run_stdio(Path(args.folder))
+    except (EngineUnavailable, FolderNotIndexed) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
     return 0
 
 
