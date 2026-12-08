@@ -1,6 +1,6 @@
 # Search and the MCP server
 
-Once `ragnaroq index` has made a folder ready, the folder can be searched from the command line and from Python, and served to a language model through MCP (Bifröst in the [README](../README.md#rag-n-aroq)). Every text a search or the server returns carries its `cite`, its `status` and its ids, so an answer can always be traced to the lines it rests on. Everything here runs on the machine that holds the folder, and nothing is sent anywhere.
+Once `ragnaroq index` has made a folder ready, the folder can be searched from the command line and from Python, and served to a language model through MCP (Bifröst, in [the name](name.md)). Every text a search or the server returns carries its `cite`, its `status` and its ids, so an answer can always be traced to the lines it rests on. Everything here runs on the machine that holds the folder, and nothing is sent anywhere.
 
 ```bash
 pip install ragnaroq                       # keyword search
@@ -82,7 +82,7 @@ Every search can be narrowed by the chunks' metadata. Each key given must match;
 | `path` | An exact path, a folder prefix ending in `/` (`notices/`), or a glob (`*.pdf`, where `*` crosses folders). One value |
 | `file_type` | The file's type: `pdf`, `docx`, `xlsx`, `pptx`, `html`, `md`, `json`, `xml`, `csv` |
 | `kind` | The chunk's kind: `text`, `table`, `image`, `definition`, `summary` |
-| `issuer`, `parties` | Any of the names given, as the folder groups them ([Names](../README.md#names-issuer-and-parties)) |
+| `issuer`, `parties` | Any of the names given, as the folder groups them ([Names](names.md)) |
 | `references`, `terms` | Any of the references or defined terms given, whole, without regard to case. A reference may be given as a document writes it (`Section 80C`, `Notification No. 1/2026`): it is matched in the form the chunks keep (`section 80C`, `notification 1/2026`) |
 | `date_from`, `date_to` | YYYY-MM-DD. The chunks whose dates (`date_first` to `date_last`) overlap the range; a chunk that names no date never passes |
 

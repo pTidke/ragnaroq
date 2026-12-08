@@ -2,7 +2,7 @@
 
 Today ragnaroq reads a folder of PDFs, Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV files, and writes text a language model can read and a vector index can ingest, with every line anchored to its place in its file and a rule-based verdict on whether it can be trusted. It searches the folder, and serves it to a model on the same machine over MCP ([serving.md](serving.md)).
 
-The goal is wider. The Norse names used below are explained in the [README](../README.md#rag-n-aroq). In three steps:
+The goal is wider. The Norse names used below are explained in [the name](name.md). In three steps:
 
 1. Add ragnaroq to your project.
 2. Point it at a folder.
