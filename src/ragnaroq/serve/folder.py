@@ -8,10 +8,12 @@ load while the new one fails, as it does while a run is writing."""
 
 import hashlib
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from ..chunkeval.bm25 import BM25
 from ..export.citing import citation
 from ..folder import MANIFEST_VERSION, STATE, Manifest
 from ..jsonl import read_rows
@@ -59,7 +61,7 @@ class DocumentPage:
 class ServedFolder:
     """`chunks` are the rows of `chunks.jsonl` in file order, `by_id` the place of each chunk id in them,
     `documents` the documents of the folder's `metadata.json`, and `stamp` the SHA-256 of the bytes of
-    the `manifest.json` they were loaded with."""
+    the `manifest.json` they were loaded with. `bm25` ranks the chunks."""
 
     def __init__(
         self, root: Path, stamp: str, manifest: Manifest, chunks: list[dict], documents: list[dict]
@@ -124,6 +126,12 @@ class ServedFolder:
             return self.open(self.root)
         except (OSError, FolderNotIndexed):
             return self
+
+    @cached_property
+    def bm25(self) -> BM25:
+        """BM25 over the chunks' `embedding_text`, in file order: made on the first search, then kept with
+        this load."""
+        return BM25([chunk["embedding_text"] for chunk in self.chunks])
 
     def document_page(self, path: str, from_line: int = 0, max_chars: int = 20_000) -> DocumentPage:
         """The document's lines from `from_line` (0 is the first) while they fit in `max_chars`. Each line is

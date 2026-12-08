@@ -4,6 +4,8 @@ Exit codes: 0 everything accepted by rule; 2 files were written but something ne
 person; 1 the file (for `index`, any file) could not be processed, or, for `evaluate`, a file
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
 `evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
+`search` exits 1 when the folder is not indexed or the query, `--k`, a filter or the retriever is not
+valid, else 0.
 """
 
 import argparse
@@ -11,7 +13,7 @@ import json
 import math
 import re
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from . import __version__, evaluate, folder, isolation, reference
@@ -25,6 +27,11 @@ from .readers import ReaderRefused, ReaderUnavailable, detect
 from .reference import PROFILES
 from .semantic.overrides import Override
 from .semantic.rules import MAX_CHARS_LIMITS, STRATEGIES
+from .serve import FolderNotIndexed, parse_filters
+from .serve.filters import KEYS
+from .serve.search import MAX_K, RETRIEVERS, search
+
+_SHOWN_CHARS = 300  # the characters of a hit's text that `search` prints without --json
 
 # Every extension a reader takes, as the formats message lists them (detect() decides by content first).
 _EXTENSIONS = (
@@ -121,6 +128,30 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         help="Most cells or lines read from one file that is not a PDF; the rest is cut and flagged "
         "(default 200000)",
+    )
+    seek = sub.add_parser("search", help="Search the chunks of an indexed folder by keyword (BM25)")
+    seek.add_argument("folder")
+    seek.add_argument("query")
+    seek.add_argument(
+        "--k", type=int, default=10, help=f"How many chunks to return, 1 to {MAX_K} (default 10)"
+    )
+    seek.add_argument(
+        "--filter",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help=f"Search only the chunks whose metadata match; the keys are {', '.join(KEYS)}. Repeat a key "
+        "for any of its values. status is accepted, flagged, blocked or all (default accepted and flagged); "
+        "path an exact path, a prefix ending in /, or a glob; dates YYYY-MM-DD",
+    )
+    seek.add_argument(
+        "--retriever",
+        choices=RETRIEVERS,
+        default="auto",
+        help="auto is bm25; vector and hybrid need ragnaroq[embed]",
+    )
+    seek.add_argument(
+        "--json", action="store_true", help="Print one JSON object, with each chunk's whole text"
     )
     schema = sub.add_parser("schema", help="Print the JSON schema of document.json")
     schema.add_argument("--metadata", action="store_true", help="Print the schema of metadata.json instead")
@@ -285,6 +316,8 @@ def main(argv: list[str] | None = None) -> int:
                 made.append({"pdf": str(pdf_path), "truth": str(truth_path)})
         print(json.dumps({"references": made}))
         return 0
+    if args.command == "search":
+        return _search(args)
     third_reader = None
     if args.command in ("convert", "evaluate", "index") and args.third_reader:
         from .ocr.paddle_vl import PaddleOcrVl
@@ -604,6 +637,31 @@ def _chunking(args, config) -> int:
         )
     )
     return 1 if report.missing or report.unread else 0
+
+
+def _search(args) -> int:
+    """Each hit as `rank. cite [status]` and its text, whitespace collapsed and cut to _SHOWN_CHARS, with a
+    blank line between hits, and the note on stderr; or, with --json, the whole result."""
+    try:
+        result = search(
+            args.folder, args.query, k=args.k, filters=parse_filters(args.filter), retriever=args.retriever
+        )
+    except (FolderNotIndexed, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(asdict(result)))
+        return 0
+    if result.note:
+        print(_plain(result.note), file=sys.stderr)
+    blocks = []
+    for rank, hit in enumerate(result.hits, start=1):
+        text = " ".join(hit.text.split())
+        shown = text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 1] + "…"
+        blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
+    if blocks:
+        print("\n\n".join(blocks))
+    return 0
 
 
 if __name__ == "__main__":
