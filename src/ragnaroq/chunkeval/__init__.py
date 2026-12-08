@@ -1,15 +1,25 @@
-"""Measure chunkers: rank each chunker's chunks for a set of questions and score where the answer lands."""
+"""Measure chunkers: rank each chunker's chunks for a set of questions and score where the answer lands.
+BM25 ranks the chunks of both chunkers; the current chunker's can also be ranked by their vectors, or by
+the two fused."""
 
 import json
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..config import Config
 from ..export.chunks import to_chunks
 from ..jsonl import has_lone_surrogate, read_rows
 from ..readers import ReaderRefused, detect, read_bytes
+from ..serve.fusion import rrf
 from .baseline import baseline_chunks
 from .bm25 import BM25
+
+if TYPE_CHECKING:
+    from ..serve.embed import Embedder
+
+RETRIEVERS = ("bm25", "vector", "hybrid")  # in the order the report lists their scores
 
 
 @dataclass
@@ -33,7 +43,7 @@ class ChunkerScore:
 @dataclass
 class ChunkingReport:
     questions: list[Question]
-    scores: dict[str, ChunkerScore]
+    scores: dict[str, ChunkerScore]  # "0.3" and "0.4" by BM25; "0.4/vector" and "0.4/hybrid"
     missing: list[int]
     unread: dict[str, str] = field(default_factory=dict)  # path -> why a file could not be read
 
@@ -70,12 +80,13 @@ def _files(folder: Path):
         yield path, relative.as_posix()
 
 
-def _score(chunks: list[dict], questions: list[Question]) -> ChunkerScore:
-    search = BM25([chunk["embedding_text"] for chunk in chunks])
+def _score(chunks: list[dict], questions: list[Question], rankings: Iterable[Sequence[int]]) -> ChunkerScore:
+    """Each question's rank is the place, from 1, of the first chunk holding its answer in its ranking of
+    `chunks` (by index), or None when none does."""
     ranks: list[int | None] = []
-    for question in questions:
+    for question, ranking in zip(questions, rankings, strict=True):
         found = None
-        for position, index in enumerate(search.rank(question.question), start=1):
+        for position, index in enumerate(ranking, start=1):
             if is_hit(chunks[index], question):
                 found = position
                 break
@@ -91,7 +102,45 @@ def _score(chunks: list[dict], questions: list[Question]) -> ChunkerScore:
     )
 
 
-def run_chunking(folder: Path, questions: Path, config: Config) -> ChunkingReport:
+def _vectors(chunks: list[dict], questions: list[Question], embedder: "Embedder") -> list[list[int]]:
+    """For each question, every chunk by the cosine of its `embedding_text` with the question, highest
+    first, and the lower index first among equal scores. The chunks are embedded once, in file order."""
+    import numpy as np
+
+    passages = embedder.embed_passages([chunk["embedding_text"] for chunk in chunks])
+    rankings = []
+    for question in questions:
+        cosines = passages @ embedder.embed_query(question.question)
+        rankings.append(np.argsort(-cosines, kind="stable").tolist())
+    return rankings
+
+
+def _retrievers(retrievers: Sequence[str], embedder: "Embedder | None") -> list[str]:
+    """The retrievers asked for, each once, in the order of RETRIEVERS; a ValueError for a wrong one."""
+    for name in retrievers:
+        if name not in RETRIEVERS:
+            raise ValueError(f"unknown retriever {name!r}; the retrievers are {', '.join(RETRIEVERS)}")
+    chosen = [name for name in RETRIEVERS if name in retrievers]
+    if not chosen:
+        raise ValueError(f"no retriever; the retrievers are {', '.join(RETRIEVERS)}")
+    for name in chosen:
+        if name != "bm25" and embedder is None:
+            raise ValueError(f"the {name} retriever needs embeddings, from ragnaroq[embed]; use bm25")
+    return chosen
+
+
+def run_chunking(
+    folder: Path,
+    questions: Path,
+    config: Config,
+    retrievers: Sequence[str] = ("bm25",),
+    embedder: "Embedder | None" = None,
+) -> ChunkingReport:
+    """Score where each question's answer lands. bm25 scores both chunkers ("0.3" and "0.4"); vector and
+    hybrid, which need `embedder`, score the current chunker's chunks only ("0.4/vector", "0.4/hybrid").
+    Hybrid fuses the BM25 and vector rankings by reciprocal rank fusion. A wrong retriever, or vector or
+    hybrid without an embedder, is a ValueError before any file is read."""
+    chosen = _retrievers(retrievers, embedder)
     folder = Path(folder)
     if not folder.is_dir():
         raise ValueError(f"{folder} is not a folder.")
@@ -113,7 +162,24 @@ def run_chunking(folder: Path, questions: Path, config: Config) -> ChunkingRepor
         old.extend(baseline_chunks(document, config, path=name))
         new.extend(to_chunks(document, config, path=name))
     missing = [i for i, q in enumerate(asked) if not any(is_hit(c, q) for c in new)]
-    scores = {"0.3": _score(old, asked), "0.4": _score(new, asked)}
+    scores: dict[str, ChunkerScore] = {}
+    current = BM25([chunk["embedding_text"] for chunk in new])
+    if "bm25" in chosen:
+        baseline = BM25([chunk["embedding_text"] for chunk in old])
+        scores["0.3"] = _score(old, asked, (baseline.rank(q.question) for q in asked))
+        scores["0.4"] = _score(new, asked, (current.rank(q.question) for q in asked))
+    if "vector" in chosen or "hybrid" in chosen:
+        vectors = _vectors(new, asked, embedder)
+        if "vector" in chosen:
+            scores["0.4/vector"] = _score(new, asked, vectors)
+        if "hybrid" in chosen:
+            # The BM25 ranking holds only the chunks that hold a word of the question, as search's does.
+            # The rest all score 0, so their order would be their index alone: they add nothing.
+            fused = (
+                rrf([[index for index, _ in current.top(q.question, len(new))], ranking])
+                for q, ranking in zip(asked, vectors, strict=True)
+            )
+            scores["0.4/hybrid"] = _score(new, asked, fused)
     return ChunkingReport(questions=asked, scores=scores, missing=missing, unread=unread)
 
 

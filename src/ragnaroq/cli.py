@@ -18,6 +18,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from . import __version__, evaluate, folder, isolation, reference
+from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
 from .isolation import BudgetExceeded
 from .model import Document
@@ -182,6 +183,13 @@ def main(argv: list[str] | None = None) -> int:
         "--chunking",
         metavar="QUESTIONS",
         help="A JSON Lines file of questions: compare 0.3's chunker with the current one instead",
+    )
+    check.add_argument(
+        "--retriever",
+        action="append",
+        choices=SCORED_RETRIEVERS,
+        help="With --chunking: rank the chunks by bm25 (the default), vector or hybrid; repeat for several. "
+        "vector and hybrid rank the current chunker's chunks only, and need ragnaroq[embed]",
     )
     check.add_argument(
         "--names",
@@ -622,7 +630,9 @@ def _chunking(args, config) -> int:
     from . import chunkeval
 
     try:
-        report = chunkeval.run_chunking(Path(args.folder), Path(args.chunking), config)
+        report = chunkeval.run_chunking(
+            Path(args.folder), Path(args.chunking), config, retrievers=args.retriever or ("bm25",)
+        )
     except (OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
