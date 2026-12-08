@@ -14,7 +14,7 @@ Model: bge-small-en-v1.5, the default, pinned at `BAAI/bge-small-en-v1.5` revisi
 Fusion constant: k = 20 (`RRF_K`).
 Set: the held-out half of the paraphrase retrieval set (`references/retrieval/heldout.questions.jsonl`), 78 questions over the 48 documents of `references/names/tuning`, which cut to 911 chunks at the default settings. Every document was read, and every answer is held whole by a chunk.
 
-The model, the fusion constant and the rule below were frozen and written down in [the tuning report](2026-12-08-retrieval-tuning.md) before this run, at the commit above. The held-out set had not been scored before. It was scored once, and the numbers below are as that run gave them; only these totals were taken from its output, not its rank for each question. Every number is also in [2026-12-08-retrieval-heldout.json](2026-12-08-retrieval-heldout.json). The scores are the same for the same commit, model files and questions.
+The model, the fusion constant and the rule below were frozen and written down in [the tuning report](2026-12-08-retrieval-tuning.md) before this run, at the commit above. The held-out set had not been scored before. It was scored once, and the numbers below are as that run gave them; only these totals were taken from its output, not its rank for each question. Every measured number is also in [2026-12-08-retrieval-heldout.json](2026-12-08-retrieval-heldout.json); the differences, shares and ratios in the prose are worked out from them. The scores are the same for the same commit, model files and questions.
 
 ## What the rows rank
 

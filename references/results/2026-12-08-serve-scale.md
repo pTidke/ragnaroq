@@ -5,7 +5,7 @@ Machine: 4 CPUs (Intel Xeon @ 2.10GHz), 15.7 GiB RAM, no GPU, Linux 6.18.44-fc-v
 Date: 2026-12-08 (UTC)
 Model: bge-small-en-v1.5, the default, from its pinned files, offline.
 
-How long a folder of 50,000 chunks takes to load and to search, how much memory it holds, and how large its vector index is. Every number below is also in [2026-12-08-serve-scale.json](2026-12-08-serve-scale.json), with each run's times. The times and the memory change from run to run.
+How long a folder of 50,000 chunks takes to load and to search, how much memory it holds, and how large its vector index is. Every measured number below is also in [2026-12-08-serve-scale.json](2026-12-08-serve-scale.json), with each run's times; the differences, shares and ratios in the prose are worked out from them. The times and the memory change from run to run.
 
 ## The folders
 
@@ -31,7 +31,7 @@ Each row is the median of three runs, but for the slowest query and the queries 
 - **Queries over 1 s**: how many of a run's 20 searches took over 1 s, in the run where most did.
 - **Resident memory**: the process's resident set (`VmRSS`) after the load and after the first search, and its peak (`ru_maxrss`). After the imports, before the load, it was 37 MiB. The hybrid runs did not record it after the load. The BM25 adds 93 MiB to the demo copies and 337 MiB to the tuning copies. The hybrid peak also holds torch, the model and the 50,000 vectors.
 
-Both retrievers stay within the targets for a folder of this size, a load under 15 s and a median query under 1 s. The targets are on the median of the 20 queries, not on each one: for hybrid, 4 of the 20 queries took over 1 s in each of three runs, up to 1.62 s, while the slowest BM25 query took 144.9 ms. A hybrid query, 416.4 ms in the median, takes about five times a BM25 query: about half of it is the fusion of the two rankings, which ranks all 50,000 chunks in Python.
+Both retrievers stay within the targets for a folder of this size, a load under 15 s and a median query under 1 s. The targets are on the median of the 20 queries, not on each one: for hybrid, 4 of the 20 queries took over 1 s in each of three runs, up to 1.62 s, while the slowest BM25 query took 144.9 ms. A hybrid query, 416.4 ms in the median, takes about five times a BM25 query: much of it is Python work over all 50,000 chunks, ranking the vectors' cosines and fusing the two rankings.
 
 ## The vector index
 

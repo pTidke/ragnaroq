@@ -317,6 +317,8 @@ for hit in result.hits:
     print(hit.cite, hit.status, hit.text)
 ```
 
+Given a path, a search loads the folder again. For many searches, keep a loaded folder and an embedding model, `ServedFolder.open(...)` and `LocalEmbedder()` of `ragnaroq.serve`, and pass them to each one ([docs/serving.md](docs/serving.md#search) shows how).
+
 `--filter KEY=VALUE` narrows the chunks searched by `status` (accepted and flagged by default; `status=all` adds blocked text), `path` (exact, a folder prefix ending in `/`, or a glob), `file_type`, `kind`, `issuer`, `parties`, `references`, `terms`, and a date range, `date_from` and `date_to`.
 
 **Embeddings, optional.** A local embedding model keeps a vector index of the chunks beside them, in `.ragnaroq/index/`, and search then fuses the keyword ranking with the vectors' (hybrid):
@@ -345,7 +347,7 @@ A host starts the server as a command and its arguments, under a name of your ch
 {"command": "ragnaroq", "args": ["serve", "/path/to/folder"]}
 ```
 
-The server serves the latest index that `ragnaroq index` has written whole, writes nothing, and never downloads a model: with `--embed`, fetch the model's files once with `ragnaroq index --embed --embed-download`, or pass `--embed-models DIR` among the arguments.
+The server serves the latest index that `ragnaroq index` has written whole, writes nothing, and never downloads a model: with `--embed`, fetch the model's files once with `ragnaroq index --embed --embed-download`, or pass `--embed-models DIR` among the arguments. A host starts the server with few of your environment variables, so if your Hugging Face cache is not in `~/.cache/huggingface` (you set `HF_HOME`, `HF_HUB_CACHE` or `XDG_CACHE_HOME`), pass `--embed-models DIR`, or set that variable under `env` in the host's settings for the server.
 
 **Local only.** Search, the embedding model and the server run on the machine that holds the folder, and nothing is sent anywhere. Serving from another machine, over HTTP with logins, comes next.
 

@@ -14,7 +14,7 @@ Machine: 4 CPUs, 15.7 GiB RAM, no GPU, Linux 6.18.44-fc-v1362 x86_64, Python 3.1
 Date: 2026-12-08 (UTC)
 Sets: the tuning half of the paraphrase retrieval set (`references/retrieval/tuning.questions.jsonl`), 77 questions over the 48 documents of `references/names/tuning`, which cut to 911 chunks at the default settings; and, as a regression check, the generated chunking set (`references/chunking/generated.questions.jsonl`), 61 questions over `references/chunking/generated` (86 chunks). The held-out half was not opened.
 
-Each model ran in a process of its own, one at a time, with nothing else running, from its pinned files and offline: float32, 4 torch threads, batches of 32 texts in the order given, each text cut at the model's token cap. Every number below is also in [2026-12-08-retrieval-tuning.json](2026-12-08-retrieval-tuning.json). The scores are the same for the same commit, model files and questions; the times and the memory change from run to run.
+Each model ran in a process of its own, one at a time, with nothing else running, from its pinned files and offline: float32, 4 torch threads, batches of 32 texts in the order given, each text cut at the model's token cap. Every measured number below is also in [2026-12-08-retrieval-tuning.json](2026-12-08-retrieval-tuning.json); the differences, shares and ratios in the prose are worked out from them. The scores are the same for the same commit, model files and questions; the times and the memory change from run to run.
 
 ## What the rows rank
 
