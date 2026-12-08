@@ -1,7 +1,8 @@
 """Command line: `ragnaroq convert file.pdf --out dir`, and `reference make` / `evaluate` to measure it.
 
 Exit codes: 0 everything accepted by rule; 2 files were written but something needs a
-person; 1 the file (for `index`, any file) could not be processed, or, for `evaluate`, a file
+person; 1 the file (for `index`, any file) could not be processed, or, for `index --embed`, the
+embedding model is missing or the vector index could not be made, or, for `evaluate`, a file
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
 `evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
 `search` exits 1 when the folder is not indexed or the query, `--k`, a filter or the retriever is not
@@ -34,6 +35,7 @@ from .serve.embed import CANDIDATES as EMBED_MODELS
 from .serve.embed import DEFAULT as EMBED_DEFAULT
 from .serve.embed import LocalEmbedder
 from .serve.filters import KEYS
+from .serve.index import update_index
 from .serve.search import MAX_K, RETRIEVERS, search
 
 _SHOWN_CHARS = 300  # the characters of a hit's text that `search` prints without --json
@@ -133,6 +135,12 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         help="Most cells or lines read from one file that is not a PDF; the rest is cut and flagged "
         "(default 200000)",
+    )
+    idx.add_argument(
+        "--embed",
+        action="store_true",
+        help="Then bring the vector index in .ragnaroq/index/ up to date: a local embedding model "
+        "(ragnaroq[embed]) embeds only the chunk texts it has not embedded before",
     )
     seek = sub.add_parser("search", help="Search the chunks of an indexed folder by keyword (BM25)")
     seek.add_argument("folder")
@@ -392,6 +400,17 @@ def main(argv: list[str] | None = None) -> int:
         # A PDF has no figures in this version, so there is nothing to describe, and no model to load.
         print("--describe-images has no effect on a PDF: its pages have no figures yet.", file=sys.stderr)
 
+    embedder = None
+    if args.command == "index" and args.embed:
+        embedder = LocalEmbedder(model_dir=args.embed_models, download=args.embed_download)
+        try:
+            embedder.check()  # before any file is read or anything is written
+        except (EngineUnavailable, OSError) as error:
+            print(json.dumps({"error": str(error)}), file=sys.stderr)
+            return 1
+    elif args.command == "index" and (args.embed_models or args.embed_download):
+        print("--embed-models and --embed-download have no effect without --embed.", file=sys.stderr)
+
     def with_budget(config):
         if args.third_reader_budget is None:
             return config
@@ -440,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
         too_high = limit is not None and (rates["critical_false_accept_rate"] or 0) > limit
         return 3 if too_high else 1 if failed else 0
     if args.command == "index":
-        return _index(args, with_budget, engines_here, third_reader, describer, namer)
+        return _index(args, with_budget, engines_here, third_reader, describer, namer, embedder)
     config = _output_options(
         args,
         Config(
@@ -554,7 +573,7 @@ def _plain(text: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda found: f"\\x{ord(found.group()):02x}", text)
 
 
-def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None) -> int:
+def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None, embedder=None) -> int:
     config = Config(
         dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
     )
@@ -577,6 +596,14 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
     except (folder.FolderError, EngineUnavailable, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
+    update, failure = None, None
+    if embedder is not None:  # the chunks are written: their vectors now
+        try:
+            update = update_index(
+                Path(args.folder), embedder, progress=lambda note: print(note, file=sys.stderr, flush=True)
+            )
+        except (folder.FolderError, FolderNotIndexed, EngineUnavailable, OSError, ValueError) as error:
+            failure = str(error)
     # The same hint for many files is said once. Printing is the last thing and best-effort: a
     # closed pipe changes no exit code.
     hints = {e.error.rsplit(": ", 1)[-1] for e in report.manifest.files if e.rule == "reader.unavailable"}
@@ -585,13 +612,23 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
             print(_plain(note), file=sys.stderr)
         for hint in sorted(hints):
             print(f"Some files were not read, because a library is missing: {_plain(hint)}", file=sys.stderr)
-        _summary(report, args.folder)
+        if failure is not None:
+            print(json.dumps({"error": failure}), file=sys.stderr)
+        if update is not None:
+            print(
+                f"embedded {update.embedded:,}, reused {update.reused:,}, dropped {update.dropped:,} "
+                f"in {update.seconds:.1f} s",
+                file=sys.stderr,
+            )
+        _summary(report, args.folder, update)
     except OSError:
         pass
-    return 1 if report.failed else 2 if report.needs_review else 0
+    return 1 if report.failed or failure is not None else 2 if report.needs_review else 0
 
 
-def _summary(report, root) -> None:
+def _summary(report, root, update=None) -> None:
+    """One JSON line: the files by status, the changes, where they are, and with --embed what the update of
+    the vector index did."""
     changes = report.changes
     print(
         json.dumps(
@@ -609,6 +646,7 @@ def _summary(report, root) -> None:
                     "chunks_removed": len(changes.chunks_removed),
                 },
                 "out": str(Path(root) / folder.STATE),
+                **({"embed": {**asdict(update), "seconds": round(update.seconds, 1)}} if update else {}),
             }
         )
     )

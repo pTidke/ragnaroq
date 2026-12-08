@@ -274,6 +274,11 @@ class LocalEmbedder(Embedder):
         self._found: Path | None = None  # where check() found the files
         self._failed: EngineUnavailable | None = None
 
+    @property
+    def pinned(self) -> EmbedPin:
+        """The model's pin: a vector index of its vectors records it."""
+        return self._pin
+
     @staticmethod
     def _libraries():
         try:
