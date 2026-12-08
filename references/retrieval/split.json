@@ -1,0 +1,17 @@
+{
+  "seed": 972723513,
+  "tuning": {
+    "generated": 21,
+    "cuad": 28,
+    "fr": 15,
+    "irs": 13,
+    "total": 77
+  },
+  "heldout": {
+    "generated": 21,
+    "cuad": 28,
+    "fr": 16,
+    "irs": 13,
+    "total": 78
+  }
+}

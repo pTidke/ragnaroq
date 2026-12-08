@@ -1,20 +1,29 @@
 """Command line: `ragnaroq convert file.pdf --out dir`, and `reference make` / `evaluate` to measure it.
 
 Exit codes: 0 everything accepted by rule; 2 files were written but something needs a
-person; 1 the file (for `index`, any file) could not be processed, or, for `evaluate`, a file
+person; 1 the file (for `index`, any file) could not be processed, or, for `index --embed`, the
+embedding model is missing or the vector index could not be made, or, for `evaluate`, a file
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
 `evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
+`search` exits 1 when the folder is not indexed, the query, `--k`, a filter or the retriever is not
+valid, or vector or hybrid, asked for, cannot run (no vector index of the embedding model, or the model is
+missing), else 0, with or without hits (a closed pipe changes no exit code). `serve` exits 1 when the folder
+is not indexed or ragnaroq[serve] is not installed, else 0 when the host closes the connection; Ctrl-C ends
+it at once, as SIGINT does (130 in a shell).
 """
 
 import argparse
 import json
 import math
+import os
 import re
+import signal
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from . import __version__, evaluate, folder, isolation, reference
+from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
 from .isolation import BudgetExceeded
 from .model import Document
@@ -25,6 +34,15 @@ from .readers import ReaderRefused, ReaderUnavailable, detect
 from .reference import PROFILES
 from .semantic.overrides import Override
 from .semantic.rules import MAX_CHARS_LIMITS, STRATEGIES
+from .serve import FolderNotIndexed, parse_filters
+from .serve.embed import CANDIDATES as EMBED_MODELS
+from .serve.embed import DEFAULT as EMBED_DEFAULT
+from .serve.embed import LocalEmbedder
+from .serve.filters import KEYS
+from .serve.index import update_index
+from .serve.search import HYBRID_DEFAULT, MAX_K, RETRIEVERS, search
+
+_SHOWN_CHARS = 300  # the characters of a hit's text that `search` prints without --json
 
 # Every extension a reader takes, as the formats message lists them (detect() decides by content first).
 _EXTENSIONS = (
@@ -122,6 +140,53 @@ def main(argv: list[str] | None = None) -> int:
         help="Most cells or lines read from one file that is not a PDF; the rest is cut and flagged "
         "(default 200000)",
     )
+    idx.add_argument(
+        "--embed",
+        action="store_true",
+        help="Then bring the vector index in .ragnaroq/index/ up to date: a local embedding model "
+        "(ragnaroq[embed]) embeds only the chunk texts it has not embedded before",
+    )
+    seek = sub.add_parser(
+        "search",
+        help="Search the chunks of an indexed folder by keyword (BM25), and by the vectors of their meaning "
+        "where the folder has a vector index",
+    )
+    seek.add_argument("folder")
+    seek.add_argument("query")
+    seek.add_argument(
+        "--k", type=int, default=10, help=f"How many chunks to return, 1 to {MAX_K} (default 10)"
+    )
+    seek.add_argument(
+        "--filter",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help=f"Search only the chunks whose metadata match; the keys are {', '.join(KEYS)}. Repeat a key "
+        "for any of its values. status is accepted, flagged, blocked or all (default accepted and flagged); "
+        "path an exact path, a prefix ending in /, or a glob; references as section 80C or notification "
+        "1/2026, however the document writes them, and terms as the documents define them, both matched "
+        "without regard to case; dates YYYY-MM-DD",
+    )
+    auto = (
+        "auto is hybrid where the folder has a vector index of the embedding model and the model runs, "
+        "else bm25"
+        if HYBRID_DEFAULT
+        else "auto is bm25"
+    )
+    seek.add_argument(
+        "--retriever",
+        choices=RETRIEVERS,
+        default="auto",
+        help=f"{auto}; vector and hybrid need ragnaroq[embed] and a vector index "
+        "(ragnaroq index FOLDER --embed)",
+    )
+    seek.add_argument(
+        "--json", action="store_true", help="Print one JSON object, with each chunk's whole text"
+    )
+    serving = sub.add_parser(
+        "serve", help="Serve an indexed folder, read-only, to a local MCP host over stdio (ragnaroq[serve])"
+    )
+    serving.add_argument("folder")
     schema = sub.add_parser("schema", help="Print the JSON schema of document.json")
     schema.add_argument("--metadata", action="store_true", help="Print the schema of metadata.json instead")
     listing = sub.add_parser("engines", help="List the OCR engines that can run here")
@@ -146,6 +211,13 @@ def main(argv: list[str] | None = None) -> int:
         "--chunking",
         metavar="QUESTIONS",
         help="A JSON Lines file of questions: compare 0.3's chunker with the current one instead",
+    )
+    check.add_argument(
+        "--retriever",
+        action="append",
+        choices=SCORED_RETRIEVERS,
+        help="With --chunking: rank the chunks by bm25 (the default), vector or hybrid; repeat for several. "
+        "vector and hybrid rank the current chunker's chunks only, and need ragnaroq[embed]",
     )
     check.add_argument(
         "--names",
@@ -246,6 +318,28 @@ def main(argv: list[str] | None = None) -> int:
             help="Fetch missing model files into --describe-models, or the Hugging Face cache when "
             "that is not given",
         )
+    for command in (idx, seek, serving, check):
+        command.add_argument("--embed-models", help="Folder with the embedding model's files")
+    for command in (idx, seek, check):  # the server never downloads
+        command.add_argument(
+            "--embed-download",
+            action="store_true",
+            help="Fetch missing model files into --embed-models, or the Hugging Face cache when that is "
+            "not given",
+        )
+    check.add_argument(
+        "--embed-model",
+        choices=sorted(EMBED_MODELS),
+        default=EMBED_DEFAULT,
+        help="With --chunking: the embedding model of the vector and hybrid retrievers "
+        f"(default {EMBED_DEFAULT})",
+    )
+    for command in (idx, seek, serving):  # each model has a vector index of its own
+        command.add_argument(
+            "--embed-model",
+            choices=sorted(EMBED_MODELS),
+            help=f"The embedding model whose vector index is kept and searched (default {EMBED_DEFAULT})",
+        )
     for command in (run, listing, check, idx):
         command.add_argument("--easyocr-models", help="Folder with EasyOCR's model files (the second reader)")
         command.add_argument(
@@ -285,6 +379,14 @@ def main(argv: list[str] | None = None) -> int:
                 made.append({"pdf": str(pdf_path), "truth": str(truth_path)})
         print(json.dumps({"references": made}))
         return 0
+    if args.command == "search":
+        return _search(args)
+    if args.command == "serve":
+        return _serve(args)
+    if args.command == "index" and not folder.supported():
+        # Said before any model is checked: a check may import torch and download a model for nothing.
+        print(json.dumps({"error": folder.UNSUPPORTED}), file=sys.stderr)
+        return 1
     third_reader = None
     if args.command in ("convert", "evaluate", "index") and args.third_reader:
         from .ocr.paddle_vl import PaddleOcrVl
@@ -324,6 +426,22 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "convert" and args.describe_images:
         # A PDF has no figures in this version, so there is nothing to describe, and no model to load.
         print("--describe-images has no effect on a PDF: its pages have no figures yet.", file=sys.stderr)
+
+    embedder = None
+    if args.command == "index" and args.embed:
+        embedder = LocalEmbedder(
+            model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model or EMBED_DEFAULT
+        )
+        try:
+            embedder.check()  # before any file is read or anything is written
+        except (EngineUnavailable, OSError) as error:
+            print(json.dumps({"error": str(error)}), file=sys.stderr)
+            return 1
+    elif args.command == "index" and (args.embed_model or args.embed_models or args.embed_download):
+        print(
+            "--embed-model, --embed-models and --embed-download have no effect without --embed.",
+            file=sys.stderr,
+        )
 
     def with_budget(config):
         if args.third_reader_budget is None:
@@ -373,7 +491,7 @@ def main(argv: list[str] | None = None) -> int:
         too_high = limit is not None and (rates["critical_false_accept_rate"] or 0) > limit
         return 3 if too_high else 1 if failed else 0
     if args.command == "index":
-        return _index(args, with_budget, engines_here, third_reader, describer, namer)
+        return _index(args, with_budget, engines_here, third_reader, describer, namer, embedder)
     config = _output_options(
         args,
         Config(
@@ -487,7 +605,7 @@ def _plain(text: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda found: f"\\x{ord(found.group()):02x}", text)
 
 
-def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None) -> int:
+def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None, embedder=None) -> int:
     config = Config(
         dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
     )
@@ -510,6 +628,16 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
     except (folder.FolderError, EngineUnavailable, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
+    update, failure = None, None
+    if embedder is not None:  # the chunks are written: their vectors now
+        try:
+            update = update_index(
+                Path(args.folder), embedder, progress=lambda note: print(note, file=sys.stderr, flush=True)
+            )
+        except (folder.FolderError, FolderNotIndexed, EngineUnavailable, OSError, ValueError) as error:
+            failure = str(error)
+    changed = report.changes.chunks_added or report.changes.chunks_changed
+    behind = _vector_indexes_behind(Path(args.folder)) if embedder is None and changed else []
     # The same hint for many files is said once. Printing is the last thing and best-effort: a
     # closed pipe changes no exit code.
     hints = {e.error.rsplit(": ", 1)[-1] for e in report.manifest.files if e.rule == "reader.unavailable"}
@@ -518,13 +646,55 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
             print(_plain(note), file=sys.stderr)
         for hint in sorted(hints):
             print(f"Some files were not read, because a library is missing: {_plain(hint)}", file=sys.stderr)
-        _summary(report, args.folder)
+        for line in behind:
+            print(_plain(line), file=sys.stderr)
+        if failure is not None:
+            print(json.dumps({"error": failure}), file=sys.stderr)
+        if update is not None:
+            print(
+                f"embedded {update.embedded:,}, reused {update.reused:,}, dropped {update.dropped:,} "
+                f"in {update.seconds:.1f} s",
+                file=sys.stderr,
+            )
+        _summary(report, args.folder, update)
     except OSError:
         pass
-    return 1 if report.failed else 2 if report.needs_review else 0
+    return 1 if report.failed or failure is not None else 2 if report.needs_review else 0
 
 
-def _summary(report, root) -> None:
+def _vector_indexes_behind(root: Path) -> list[str]:
+    """A line for each vector index in the folder, after an index run without --embed that added or changed
+    chunks: they rank by BM25 only until the index is brought up to date, and the line says how."""
+    from .serve.embed import candidate_keys
+    from .serve.folder import index_command
+    from .serve.index import INDEX
+
+    names = candidate_keys()
+    try:
+        keys = sorted(
+            path.name for path in (root / folder.STATE / INDEX).iterdir() if (path / "index.json").is_file()
+        )
+    except OSError:
+        return []
+    lines = []
+    for key in keys:
+        name = names.get(key)
+        where = (
+            f"in {folder.STATE}/{INDEX}/ was not brought up to date: new and changed chunks rank by BM25 only"
+        )
+        if name is None:
+            lines.append(f"the vector index {key} {where} until it is updated")
+        else:
+            flags = ["--embed-model", name] if name != EMBED_DEFAULT else []
+            lines.append(
+                f"the vector index of {name} {where} until: {index_command(root, '--embed', *flags)}"
+            )
+    return lines
+
+
+def _summary(report, root, update=None) -> None:
+    """One JSON line: the files by status, the changes, where they are, and with --embed what the update of
+    the vector index did."""
     changes = report.changes
     print(
         json.dumps(
@@ -542,6 +712,7 @@ def _summary(report, root) -> None:
                     "chunks_removed": len(changes.chunks_removed),
                 },
                 "out": str(Path(root) / folder.STATE),
+                **({"embed": {**asdict(update), "seconds": round(update.seconds, 1)}} if update else {}),
             }
         )
     )
@@ -581,9 +752,22 @@ def _names(args, config, namer) -> int:
 def _chunking(args, config) -> int:
     from . import chunkeval
 
+    retrievers = args.retriever or ("bm25",)
+    embedder = None
+    if {"vector", "hybrid"} & set(retrievers):
+        embedder = LocalEmbedder(
+            model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model
+        )
+        try:
+            embedder.check()  # before any file is read
+        except (EngineUnavailable, OSError) as error:
+            print(json.dumps({"error": str(error)}), file=sys.stderr)
+            return 1
     try:
-        report = chunkeval.run_chunking(Path(args.folder), Path(args.chunking), config)
-    except (OSError, ValueError) as error:
+        report = chunkeval.run_chunking(
+            Path(args.folder), Path(args.chunking), config, retrievers=retrievers, embedder=embedder
+        )
+    except (EngineUnavailable, OSError, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
     for name, why in report.unread.items():
@@ -604,6 +788,81 @@ def _chunking(args, config) -> int:
         )
     )
     return 1 if report.missing or report.unread else 0
+
+
+def _search(args) -> int:
+    """Each hit as `rank. cite [status]` and its text, whitespace collapsed and cut to _SHOWN_CHARS, with a
+    blank line between hits, and the note, and "no hits" when there are none, on stderr; or, with --json,
+    the whole result. The embedding model's files come from --embed-models or the Hugging Face cache, and
+    are fetched only with --embed-download, when a vector index needs them."""
+    embedder = LocalEmbedder(
+        model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model or EMBED_DEFAULT
+    )
+    try:
+        result = search(
+            args.folder,
+            args.query,
+            k=args.k,
+            filters=parse_filters(args.filter),
+            retriever=args.retriever,
+            embedder=embedder,
+        )
+    except (FolderNotIndexed, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    try:
+        if args.json:
+            print(json.dumps(asdict(result)))
+        else:
+            if result.note:
+                print(_plain(result.note), file=sys.stderr)
+            if not result.hits:
+                print("no hits", file=sys.stderr)
+            blocks = []
+            for rank, hit in enumerate(result.hits, start=1):
+                text = " ".join(hit.text.split())
+                shown = text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 1] + "…"
+                blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
+            if blocks:
+                print("\n\n".join(blocks))
+        sys.stdout.flush()  # here, so a closed pipe is met here and not at exit
+    except BrokenPipeError:
+        # A reader that stopped early (`| head`) changes no exit code; what is left goes nowhere.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    return 0
+
+
+def _serve(args) -> int:
+    """Serve the folder over stdio until the host closes the connection. A folder that is not indexed, or a
+    missing ragnaroq[serve], is one line on stderr before anything is served. The embedding model's files
+    come from --embed-models or the Hugging Face cache: the server never downloads."""
+    from .serve.mcp import run_stdio
+
+    def embedder():
+        return LocalEmbedder(
+            model_dir=args.embed_models,
+            download=False,
+            pin=args.embed_model or EMBED_DEFAULT,
+            serving=args.folder,  # its messages name `ragnaroq index` to fetch the files, not serve
+        )
+
+    # Ctrl-C ends the server at once, with no traceback: it writes nothing, and the system releases what it
+    # holds. Python's own handler would only cancel the task waiting on stdin, which a terminal never closes.
+    try:
+        previous = signal.signal(signal.SIGINT, signal.SIG_DFL)
+    except ValueError:  # not the main thread: the handler stays the caller's
+        previous = None
+    try:
+        run_stdio(Path(args.folder), embedder_factory=embedder)
+    except (EngineUnavailable, FolderNotIndexed) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
+    return 0
 
 
 if __name__ == "__main__":

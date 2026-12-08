@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ragnaroq"
-version = "0.4.2"
+version = "0.6.0"
 description = "Turn a folder of PDFs and Office, web and data files into checked, chunked, RAG-ready text, with every line anchored to its source and a rule-based trust verdict."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -27,6 +27,7 @@ easyocr = ["easyocr>=1.7,<2", "numpy"]
 vlm = ["torch>=2.15", "transformers>=5.24,<6"]
 describe = ["torch>=2.15", "transformers>=5.24,<6"]
 semantic = ["torch>=2.15", "transformers>=5.24,<6"]
+embed = ["torch>=2.15", "transformers>=5.24,<6", "numpy>=2"]
 formats = [
   "python-docx>=1.1,<2",
   "openpyxl>=3.1,<4",
@@ -34,6 +35,7 @@ formats = [
   "markdown-it-py>=3,<5",
   "lxml>=5,<7",
 ]
+serve = ["mcp>=2.3,<3"]
 test = [
   "pytest>=8",
   "reportlab>=4",
@@ -53,6 +55,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["model: runs a real model, and is skipped when its files are not there"]
 
 [tool.ruff]
 target-version = "py312"

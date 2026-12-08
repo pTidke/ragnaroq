@@ -4,6 +4,8 @@ Documents whose correct text is known, for measuring how often RAGnaroq is wrong
 
 The documents and questions for judging the chunking strategies of 0.4 are in [chunking/](chunking/README.md): ten generated documents the rules were tuned on and five public documents held out.
 
+The questions for judging search in 0.6 are in [retrieval/](retrieval/README.md): 155 questions about the 48 documents of the names tuning set, each worded unlike its answer, split into a tuning half of 77 and a held-out half of 78. The embedding model and the fusion were chosen on the tuning half ([the tuning report](results/2026-12-08-retrieval-tuning.md)), and the held-out half was then scored once ([the held-out report](results/2026-12-08-retrieval-heldout.md)). [The 50,000-chunk timing](results/2026-12-08-serve-scale.md) gives the load, search and memory of a large folder, and the size of its vector index.
+
 The reference PDFs themselves are not stored here, since they are large images. They are rebuilt from public sources with the commands below, and the same input always gives byte-identical references.
 
 ## IRS forms and publications

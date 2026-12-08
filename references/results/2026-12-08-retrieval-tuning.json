@@ -1,0 +1,506 @@
+{
+  "commit": "30ab138734175e24c0bdd1c5e9f76dfcb80620f2",
+  "date": "2026-12-08",
+  "machine": {
+    "cpus": 4,
+    "ram_gib": 15.7,
+    "system": "Linux 6.18.44-fc-v1362 x86_64",
+    "python": "3.13.18",
+    "torch": "2.15.0+cu132",
+    "transformers": "5.24.1",
+    "numpy": "2.5.5"
+  },
+  "sets": {
+    "tuning": {
+      "folder": "references/names/tuning",
+      "questions_file": "references/retrieval/tuning.questions.jsonl",
+      "questions": 77,
+      "chunks": 911
+    },
+    "generated": {
+      "folder": "references/chunking/generated",
+      "questions_file": "references/chunking/generated.questions.jsonl",
+      "questions": 61,
+      "chunks": 86
+    }
+  },
+  "embedding": {
+    "batch": 32,
+    "threads": 4,
+    "dtype": "float32"
+  },
+  "bm25": {
+    "tuning": {
+      "mrr": 0.44248661178071436,
+      "top1": 29,
+      "top3": 36,
+      "top10": 44
+    },
+    "generated": {
+      "mrr": 0.8304872495446266,
+      "top1": 44,
+      "top3": 57,
+      "top10": 60
+    }
+  },
+  "candidates": {
+    "bge-small-en-v1.5": {
+      "repo": "BAAI/bge-small-en-v1.5",
+      "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+      "reference": false,
+      "tuning": {
+        "bm25": {
+          "mrr": 0.44248661178071436,
+          "top1": 29,
+          "top3": 36,
+          "top10": 44
+        },
+        "vector": {
+          "mrr": 0.5975453859136041,
+          "top1": 37,
+          "top3": 51,
+          "top10": 63
+        },
+        "hybrid": {
+          "mrr": 0.5060308406760425,
+          "top1": 31,
+          "top3": 43,
+          "top10": 54
+        }
+      },
+      "generated": {
+        "bm25": {
+          "mrr": 0.8304872495446266,
+          "top1": 44,
+          "top3": 57,
+          "top10": 60
+        },
+        "vector": {
+          "mrr": 0.8615534738485559,
+          "top1": 48,
+          "top3": 55,
+          "top10": 60
+        },
+        "hybrid": {
+          "mrr": 0.8767830530125612,
+          "top1": 48,
+          "top3": 58,
+          "top10": 60
+        }
+      },
+      "speed": {
+        "chunks": 911,
+        "runs_seconds": [
+          51.066511994000166,
+          51.640724170999874,
+          50.54002041700005
+        ],
+        "seconds_per_1000": 56.055446755214234,
+        "load_seconds": 2.017694218000088,
+        "query_ms_median": 13.949188500191667,
+        "query_ms_min": 11.262488999818743,
+        "query_ms_max": 17.70644899988838,
+        "embed_query_ms_median": 11.605792500176904,
+        "queries": 50,
+        "size_bytes": 134410442,
+        "size_mb": 134,
+        "rss_after_imports_mib": 544.51171875,
+        "peak_rss_mib": 1386.2578125
+      }
+    },
+    "multilingual-e5-small": {
+      "repo": "intfloat/multilingual-e5-small",
+      "revision": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+      "reference": false,
+      "tuning": {
+        "bm25": {
+          "mrr": 0.44248661178071436,
+          "top1": 29,
+          "top3": 36,
+          "top10": 44
+        },
+        "vector": {
+          "mrr": 0.5321569651181269,
+          "top1": 34,
+          "top3": 41,
+          "top10": 55
+        },
+        "hybrid": {
+          "mrr": 0.5008540735137194,
+          "top1": 32,
+          "top3": 40,
+          "top10": 49
+        }
+      },
+      "generated": {
+        "bm25": {
+          "mrr": 0.8304872495446266,
+          "top1": 44,
+          "top3": 57,
+          "top10": 60
+        },
+        "vector": {
+          "mrr": 0.8449648711943795,
+          "top1": 46,
+          "top3": 56,
+          "top10": 61
+        },
+        "hybrid": {
+          "mrr": 0.8863458945426159,
+          "top1": 49,
+          "top3": 59,
+          "top10": 60
+        }
+      },
+      "speed": {
+        "chunks": 911,
+        "runs_seconds": [
+          45.12146661199995,
+          42.712995057999706,
+          45.00143756500029
+        ],
+        "seconds_per_1000": 49.39784584522535,
+        "load_seconds": 4.329624010000316,
+        "query_ms_median": 12.935541500155523,
+        "query_ms_min": 10.509095999623241,
+        "query_ms_max": 18.462828999872727,
+        "embed_query_ms_median": 10.544099999833634,
+        "queries": 50,
+        "size_bytes": 492794646,
+        "size_mb": 493,
+        "rss_after_imports_mib": 544.4375,
+        "peak_rss_mib": 1959.70703125
+      }
+    },
+    "all-minilm-l6-v2": {
+      "repo": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "reference": false,
+      "tuning": {
+        "bm25": {
+          "mrr": 0.44248661178071436,
+          "top1": 29,
+          "top3": 36,
+          "top10": 44
+        },
+        "vector": {
+          "mrr": 0.5637516581452205,
+          "top1": 37,
+          "top3": 43,
+          "top10": 61
+        },
+        "hybrid": {
+          "mrr": 0.49062703223510407,
+          "top1": 31,
+          "top3": 38,
+          "top10": 56
+        }
+      },
+      "generated": {
+        "bm25": {
+          "mrr": 0.8304872495446266,
+          "top1": 44,
+          "top3": 57,
+          "top10": 60
+        },
+        "vector": {
+          "mrr": 0.8355506515342581,
+          "top1": 46,
+          "top3": 54,
+          "top10": 60
+        },
+        "hybrid": {
+          "mrr": 0.8852650082158279,
+          "top1": 49,
+          "top3": 59,
+          "top10": 59
+        }
+      },
+      "speed": {
+        "chunks": 911,
+        "runs_seconds": [
+          17.231856283999605,
+          16.16495386500037,
+          15.90999420099979
+        ],
+        "seconds_per_1000": 17.744186459934546,
+        "load_seconds": 1.790639720999934,
+        "query_ms_median": 7.198621000043204,
+        "query_ms_min": 4.982733999895572,
+        "query_ms_max": 15.456226999958744,
+        "embed_query_ms_median": 4.9795325001014135,
+        "queries": 50,
+        "size_bytes": 91567205,
+        "size_mb": 92,
+        "rss_after_imports_mib": 544.27734375,
+        "peak_rss_mib": 1086.234375
+      }
+    },
+    "arctic-embed-s": {
+      "repo": "Snowflake/snowflake-arctic-embed-s",
+      "revision": "e596f507467533e48a2e17c007f0e1dacc837b33",
+      "reference": false,
+      "tuning": {
+        "bm25": {
+          "mrr": 0.44248661178071436,
+          "top1": 29,
+          "top3": 36,
+          "top10": 44
+        },
+        "vector": {
+          "mrr": 0.5820409768553257,
+          "top1": 37,
+          "top3": 47,
+          "top10": 64
+        },
+        "hybrid": {
+          "mrr": 0.5083625706921473,
+          "top1": 32,
+          "top3": 41,
+          "top10": 53
+        }
+      },
+      "generated": {
+        "bm25": {
+          "mrr": 0.8304872495446266,
+          "top1": 44,
+          "top3": 57,
+          "top10": 60
+        },
+        "vector": {
+          "mrr": 0.8225865209471767,
+          "top1": 44,
+          "top3": 55,
+          "top10": 61
+        },
+        "hybrid": {
+          "mrr": 0.8703427719821163,
+          "top1": 47,
+          "top3": 59,
+          "top10": 60
+        }
+      },
+      "speed": {
+        "chunks": 911,
+        "runs_seconds": [
+          46.03431054600014,
+          44.899995036999826,
+          46.03030906599997
+        ],
+        "seconds_per_1000": 50.52723278375409,
+        "load_seconds": 1.7987084440001126,
+        "query_ms_median": 14.390558500053885,
+        "query_ms_min": 11.393287999908353,
+        "query_ms_max": 27.012064999780705,
+        "embed_query_ms_median": 12.012173000130133,
+        "queries": 50,
+        "size_bytes": 133816572,
+        "size_mb": 134,
+        "rss_after_imports_mib": 544.2890625,
+        "peak_rss_mib": 1395.2578125
+      }
+    },
+    "qwen3-embedding-0.6b": {
+      "repo": "Qwen/Qwen3-Embedding-0.6B",
+      "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+      "reference": true,
+      "tuning": {
+        "bm25": {
+          "mrr": 0.44248661178071436,
+          "top1": 29,
+          "top3": 36,
+          "top10": 44
+        },
+        "vector": {
+          "mrr": 0.59111331978433,
+          "top1": 36,
+          "top3": 52,
+          "top10": 65
+        },
+        "hybrid": {
+          "mrr": 0.5139399653860284,
+          "top1": 32,
+          "top3": 42,
+          "top10": 56
+        }
+      },
+      "generated": {
+        "bm25": {
+          "mrr": 0.8304872495446266,
+          "top1": 44,
+          "top3": 57,
+          "top10": 60
+        },
+        "vector": {
+          "mrr": 0.8934426229508197,
+          "top1": 49,
+          "top3": 61,
+          "top10": 61
+        },
+        "hybrid": {
+          "mrr": 0.8908345752608048,
+          "top1": 49,
+          "top3": 59,
+          "top10": 60
+        }
+      },
+      "speed": {
+        "chunks": 911,
+        "runs_seconds": [
+          961.7414360600001
+        ],
+        "seconds_per_1000": 1055.698612579583,
+        "load_seconds": 3.5121031519997814,
+        "query_ms_median": 333.01555400021243,
+        "query_ms_min": 282.31084999970335,
+        "query_ms_max": 436.8403409998791,
+        "embed_query_ms_median": 327.34970999990765,
+        "queries": 50,
+        "size_bytes": 1207469240,
+        "size_mb": 1207,
+        "rss_after_imports_mib": 544.30859375,
+        "peak_rss_mib": 7596.55859375
+      }
+    }
+  },
+  "rrf_trials": {
+    "arctic-embed-s": {
+      "20": {
+        "mrr": 0.5130755681422153,
+        "top1": 32,
+        "top3": 41,
+        "top10": 59
+      },
+      "60": {
+        "mrr": 0.5083625706921473,
+        "top1": 32,
+        "top3": 41,
+        "top10": 53
+      },
+      "100": {
+        "mrr": 0.5052472658433693,
+        "top1": 32,
+        "top3": 41,
+        "top10": 53
+      }
+    },
+    "bge-small-en-v1.5": {
+      "20": {
+        "mrr": 0.5242426923805728,
+        "top1": 32,
+        "top3": 44,
+        "top10": 60
+      },
+      "60": {
+        "mrr": 0.5060308406760425,
+        "top1": 31,
+        "top3": 43,
+        "top10": 54
+      },
+      "100": {
+        "mrr": 0.5040620571098999,
+        "top1": 31,
+        "top3": 43,
+        "top10": 54
+      }
+    },
+    "multilingual-e5-small": {
+      "20": {
+        "mrr": 0.50490540811605,
+        "top1": 32,
+        "top3": 40,
+        "top10": 53
+      },
+      "60": {
+        "mrr": 0.5008540735137194,
+        "top1": 32,
+        "top3": 40,
+        "top10": 49
+      },
+      "100": {
+        "mrr": 0.4998812122006753,
+        "top1": 32,
+        "top3": 40,
+        "top10": 50
+      }
+    }
+  },
+  "rule": {
+    "default": "the best tuning hybrid MRR (at k = 60) among the small candidates; within 0.01 MRR of it, the fewest seconds per 1,000 chunks",
+    "rrf_k": "of 20, 60 and 100, the best tuning hybrid MRR for the default model; a tie keeps 60, else the smaller",
+    "hybrid_default": "true only if the default model's tuning hybrid MRR at that k is above the tuning BM25 MRR"
+  },
+  "choice": {
+    "default": "bge-small-en-v1.5",
+    "rrf_k": 20,
+    "hybrid_default": true,
+    "eligible": [
+      "bge-small-en-v1.5",
+      "multilingual-e5-small",
+      "arctic-embed-s"
+    ],
+    "best_two": [
+      "arctic-embed-s",
+      "bge-small-en-v1.5"
+    ],
+    "by_the_rule_as_written": "multilingual-e5-small",
+    "kept": [
+      "bge-small-en-v1.5",
+      "multilingual-e5-small",
+      "qwen3-embedding-0.6b"
+    ]
+  },
+  "supplementary": {
+    "interleaved_seconds": {
+      "multilingual-e5-small": [
+        52.94189205600014,
+        47.081705159000194,
+        52.898499088000335
+      ],
+      "arctic-embed-s": [
+        50.557373847000235,
+        52.1397932320001,
+        54.96742330200004
+      ],
+      "bge-small-en-v1.5": [
+        47.069375147999835,
+        51.222880970999995,
+        59.865881950999665
+      ]
+    },
+    "tokens": {
+      "bge-small-en-v1.5": {
+        "tokens": 137899,
+        "padded": 311377,
+        "padded_squared": 115050831
+      },
+      "arctic-embed-s": {
+        "tokens": 137899,
+        "padded": 311377,
+        "padded_squared": 115050831
+      },
+      "multilingual-e5-small": {
+        "tokens": 146518,
+        "padded": 301855,
+        "padded_squared": 103852463
+      },
+      "all-minilm-l6-v2": {
+        "tokens": 128691,
+        "padded": 229184,
+        "padded_squared": 57928064
+      }
+    }
+  },
+  "decision": {
+    "when": "after the runs, before the held-out set was scored",
+    "why": "the speed key could not separate the models within 0.01 MRR: bge-small-en-v1.5 and arctic-embed-s run the same computation on the same tokens, yet their medians differed by 11% in the timing the rule used, and a second timing of the three in one process put their medians within 3.3% of each other, in the reverse order",
+    "default": "of the small candidates within 0.01 of the best tuning hybrid MRR at k = 60, the best tuning hybrid MRR at the fusion constant that is the best of 20, 60 and 100 for each of them; it must lead each of the others there by more than 0.01",
+    "rrf_k": "as the rule: the best of 20, 60 and 100 for the default model",
+    "hybrid_default": "as the rule",
+    "kept": {
+      "bge-small-en-v1.5": "the default",
+      "multilingual-e5-small": "the alternative for text not in English: the one multilingual candidate",
+      "qwen3-embedding-0.6b": "a reference only, never the default"
+    }
+  }
+}
