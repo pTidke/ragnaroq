@@ -4,7 +4,6 @@ and model (with real torch, where it is installed), and the last, marked `model`
 files are in `$RAGNAROQ_EMBED_MODELS/<name>` or the Hugging Face cache."""
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -16,6 +15,7 @@ from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
+from fakes_embed import model_folder
 
 from ragnaroq.cli import main
 from ragnaroq.ocr import EngineUnavailable
@@ -464,23 +464,10 @@ TEXTS = [
 ]
 
 
-def _model_folder(name: str) -> Path | None:
-    """The folder holding every file of candidate `name`: `$RAGNAROQ_EMBED_MODELS/<name>`, else the Hugging
-    Face cache. None when a file is not there, or torch, transformers or numpy is not installed."""
-    if not all(importlib.util.find_spec(m) for m in ("numpy", "torch", "transformers")):
-        return None
-    pin = CANDIDATES[name]
-    root = os.environ.get("RAGNAROQ_EMBED_MODELS")
-    folder = Path(root) / name if root else default_folder(pin)
-    return folder if all((folder / f).is_file() for f in pin.files) else None
-
-
 @pytest.mark.model
 @pytest.mark.parametrize("name", sorted(CANDIDATES))
 def test_a_real_model_embeds_deterministically(name, monkeypatch):
-    folder = _model_folder(name)
-    if folder is None:
-        pytest.skip(f"needs the files of {name} in $RAGNAROQ_EMBED_MODELS/{name} or the cache, and the extra")
+    folder = model_folder(name)
     import numpy as np
     import torch
 

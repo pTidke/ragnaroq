@@ -4,7 +4,6 @@ embedder (numpy, no model), and one, marked `model`, on the default model where 
 
 import errno
 import hashlib
-import importlib.util
 import json
 import os
 import re
@@ -13,13 +12,14 @@ import sys
 from pathlib import Path
 
 import pytest
+from fakes_embed import model_folder
 
 from ragnaroq import Config, __version__, cli, folder
 from ragnaroq.cli import main
 from ragnaroq.folder import STATE, FolderError
 from ragnaroq.serve import FolderNotIndexed
 from ragnaroq.serve import index as vector_index
-from ragnaroq.serve.embed import CANDIDATES, DEFAULT, EmbedPin, LocalEmbedder, default_folder
+from ragnaroq.serve.embed import CANDIDATES, DEFAULT, EmbedPin, LocalEmbedder
 from ragnaroq.serve.index import INDEX_VERSION, IndexUpdate, VectorIndex, load_index, update_index
 
 if sys.platform == "win32":
@@ -209,17 +209,6 @@ def test_removed_chunks_are_dropped(root, hashing):
     assert loaded.vectors.shape == (len(made), 64)
 
 
-def _model_folder(name: str) -> Path | None:
-    """The folder holding every file of candidate `name`: `$RAGNAROQ_EMBED_MODELS/<name>`, else the Hugging
-    Face cache. None when a file is not there, or torch, transformers or numpy is not installed."""
-    if not all(importlib.util.find_spec(m) for m in ("numpy", "torch", "transformers")):
-        return None
-    pin = CANDIDATES[name]
-    models = os.environ.get("RAGNAROQ_EMBED_MODELS")
-    found = Path(models) / name if models else default_folder(pin)
-    return found if all((found / f).is_file() for f in pin.files) else None
-
-
 @pytest.mark.parametrize("model", ["hashing", pytest.param(DEFAULT, marks=pytest.mark.model)])
 def test_two_builds_are_byte_identical(root, model):
     if model == "hashing":
@@ -229,11 +218,7 @@ def test_two_builds_are_byte_identical(root, model):
         def embedder():
             return HashingEmbedder()
     else:
-        files = _model_folder(model)
-        if files is None:
-            pytest.skip(
-                f"needs the files of {model} in $RAGNAROQ_EMBED_MODELS/{model} or the cache, and the extra"
-            )
+        files = model_folder(model)
 
         def embedder():
             return LocalEmbedder(model_dir=str(files), pin=model)
