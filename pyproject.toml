@@ -4,12 +4,41 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ragnaroq"
-version = "0.6.0"
-description = "Turn a folder of PDFs and Office, web and data files into checked, chunked, RAG-ready text, with every line anchored to its source and a rule-based trust verdict."
+version = "0.6.0.post1"
+description = "Turn a folder of PDFs and Office, web and data files into chunks ready for retrieval, with every line anchored to its place in the source and given a verdict by fixed rules before you use it."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
+keywords = [
+  "rag",
+  "retrieval",
+  "chunking",
+  "document-parsing",
+  "pdf",
+  "ocr",
+  "docx",
+  "citations",
+  "vector-database",
+  "hybrid-search",
+  "bm25",
+  "embeddings",
+  "mcp",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Topic :: Text Processing",
+  "Topic :: Text Processing :: Indexing",
+]
 dependencies = [
   "pdfplumber>=0.11,<0.12",
   "pypdf>=6,<7",
@@ -19,7 +48,10 @@ dependencies = [
 ]
 
 [project.urls]
+Documentation = "https://github.com/pTidke/ragnaroq#documentation"
 Repository = "https://github.com/pTidke/ragnaroq"
+Issues = "https://github.com/pTidke/ragnaroq/issues"
+Changelog = "https://github.com/pTidke/ragnaroq/blob/main/CHANGELOG.md"
 Roadmap = "https://github.com/pTidke/ragnaroq/blob/main/docs/roadmap.md"
 
 [project.optional-dependencies]

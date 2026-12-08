@@ -1,4 +1,4 @@
-"""Release 0.6.0: the version, and the documents that describe the release, checked against the code and
+"""Release 0.6.0.post1, the code of 0.6.0 with a new page on PyPI: the version, and the documents that describe the release, checked against the code and
 the stored reports they quote. The changelog keeps the 0.4.2, 0.4.1 and 0.4.0 entries, and their tests stay
 below."""
 
@@ -36,7 +36,8 @@ from ragnaroq.serve import index as serve_index
 from ragnaroq.serve import mcp as serve_mcp
 from ragnaroq.serve import search as serve_search
 
-VERSION = "0.6.0"
+VERSION = "0.6.0.post1"  # the package version: the code of 0.6.0, uploaded again with the new README
+RELEASE = "0.6.0"  # the release whose changelog entry describes the code, and the version the docs give
 # The stamp of every format: document.json, the chunks, the metadata and the manifest. A format's stamp changes
 # only when the format does, and 0.6.0 changed none, so they stay those of 0.4.2.
 FORMAT = "0.4.2"
@@ -92,7 +93,7 @@ def flat(text: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_6_0_everywhere_the_package_version_appears():
+def test_the_version_is_0_6_0_post1_everywhere_the_package_version_appears():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == ragnaroq.__version__ == VERSION
     # what records the version that wrote it: a document's engine, the manifest, a vector index and the server
@@ -104,8 +105,9 @@ def test_the_version_is_0_6_0_everywhere_the_package_version_appears():
         == VERSION
     )
     assert Manifest().ragnaroq == VERSION
-    assert f"Version {VERSION}:" in README
+    assert f"Version {RELEASE}:" in README
     assert entry(VERSION).startswith(f"## {VERSION} — ")
+    assert entry(RELEASE).startswith(f"## {RELEASE} — ")
 
 
 def test_the_format_stamps_stay_0_4_2_because_no_format_changed():
@@ -119,10 +121,10 @@ def test_the_format_stamps_stay_0_4_2_because_no_format_changed():
     assert READING_VERSIONS["pdf"] == "2"
     # the vector index is a format of its own, with its own stamp
     assert serve_index.INDEX_VERSION == "1"
-    changed = flat(section(entry(VERSION), "Changed"))
+    changed = flat(section(entry(RELEASE), "Changed"))
     assert "A format's stamp changes only when the format does." in changed
     assert (
-        f"The package version is {VERSION}, and the format stamps stay `{FORMAT}`: the `document.json` schema, "
+        f"The package version is {RELEASE}, and the format stamps stay `{FORMAT}`: the `document.json` schema, "
         "the chunk format, the metadata format and the manifest" in changed
     )
     assert f"The vector index has its own stamp, `index_version` `{serve_index.INDEX_VERSION}`" in changed
@@ -172,6 +174,38 @@ def test_the_command_line_says_the_version(capsys):
         main(["--version"])
     assert stopped.value.code == 0
     assert capsys.readouterr().out.strip() == VERSION
+
+
+def test_the_pypi_page_summary_is_the_readmes_opening_and_its_links_lead_somewhere():
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
+    summary = project["description"]
+    assert summary.startswith("Turn ") and summary.endswith(".") and "\n" not in summary
+    # the summary under the title on PyPI says what the README's first paragraph says, without its aside
+    opening = flat(README.split("\n\n")[2]).replace("**", "")
+    assert opening.startswith("The end of bad RAG. RAGnaroq turns ")
+    what, how = summary.removeprefix("Turn ").removesuffix(".").split(", with ")
+    assert what in opening and f", with {how}." in opening
+    urls = project["urls"]
+    assert list(urls) == ["Documentation", "Repository", "Issues", "Changelog", "Roadmap"]
+    repository = "https://github.com/pTidke/ragnaroq"
+    assert urls["Repository"] == repository and urls["Issues"] == f"{repository}/issues"
+    assert urls["Documentation"] == f"{repository}#documentation" and "\n## Documentation\n" in README
+    for name in ("Changelog", "Roadmap"):
+        assert urls[name].startswith(BLOB) and (ROOT / urls[name].removeprefix(BLOB)).is_file(), name
+    # the classifiers say only what pyproject.toml says elsewhere: Python 3.12 and later, no licence classifier
+    # beside the SPDX licence
+    assert "Programming Language :: Python :: 3.12" in project["classifiers"]
+    assert project["requires-python"] == ">=3.12"
+    assert not any(c.startswith("License ::") for c in project["classifiers"])
+
+
+def test_the_post_release_changes_only_the_page_on_pypi():
+    changed = flat(section(entry(VERSION), "Changed"))
+    assert f"Only the manifest's `ragnaroq` field, the version that wrote it, becomes `{VERSION}`" in changed
+    assert f"the code is that of {RELEASE}, file for file" in flat(entry(VERSION))
+    block = flat(_upgrade(RELEASE))
+    assert f"Nothing to do: {VERSION} has the code of {RELEASE}" in block
+    assert UPGRADING.index(f"\n## Upgrading from {RELEASE}\n") < UPGRADING.index(f"\n## Upgrading from {PREVIOUS}\n")
 
 
 @pytest.mark.parametrize(
@@ -271,7 +305,7 @@ def _hybrid_tail() -> str:
 
 
 def test_the_changelog_of_0_6_0_copies_both_retrieval_reports():
-    measured = section(entry(VERSION), "Measured")
+    measured = section(entry(RELEASE), "Measured")
     lines = measured.splitlines()
     rows = _retrieval_rows()
     start = lines.index("| Retriever | Set | Top 1 | Top 3 | Top 10 | MRR |")
@@ -315,7 +349,7 @@ def test_the_changelog_of_0_6_0_copies_both_retrieval_reports():
 
 
 def test_the_changelog_of_0_6_0_copies_the_speed_size_and_memory():
-    text = flat(section(entry(VERSION), "Measured"))
+    text = flat(section(entry(RELEASE), "Measured"))
     speed = _report(RETRIEVAL_TUNING)["candidates"][embed.DEFAULT]["speed"]
     for phrase in (
         f"{embed.DEFAULT} embeds 1,000 chunks in {speed['seconds_per_1000']:.1f} s",
@@ -344,7 +378,7 @@ def test_the_changelog_of_0_6_0_copies_the_speed_size_and_memory():
 def test_the_50000_chunk_timing_is_in_its_report_and_the_changelog_within_the_targets():
     scale = _report(SERVE_SCALE)
     report = (RESULTS / f"{SERVE_SCALE}.md").read_text(encoding="utf8")
-    text = flat(section(entry(VERSION), "Measured"))
+    text = flat(section(entry(RELEASE), "Measured"))
     assert f"Commit: {scale['commit']}" in report and re.fullmatch(r"[0-9a-f]{40}", scale["commit"])
     assert [(row["folder"], row["retriever"]) for row in scale["timings"]] == [
         ("demo copies", "bm25"),
@@ -400,7 +434,7 @@ def test_the_50000_chunk_timing_is_in_its_report_and_the_changelog_within_the_ta
 
 
 def test_the_changelog_of_0_6_0_says_what_it_adds_and_its_limits():
-    added = flat(section(entry(VERSION), "Added"))
+    added = flat(section(entry(RELEASE), "Added"))
     for phrase in (
         "`ragnaroq search FOLDER QUERY`",
         "`from ragnaroq import search`",
@@ -415,7 +449,7 @@ def test_the_changelog_of_0_6_0_says_what_it_adds_and_its_limits():
     ):
         assert phrase in added, phrase
     assert all(f"`{key}`" in added for key in serve_filters.KEYS)
-    limits = flat(section(entry(VERSION), "Known limits"))
+    limits = flat(section(entry(RELEASE), "Known limits"))
     scale = _report(SERVE_SCALE)
     tuned = [
         row for row in scale["timings"] if row["folder"] == "tuning copies" and row["retriever"] == "bm25"
@@ -435,7 +469,7 @@ def test_the_changelog_of_0_6_0_says_what_it_adds_and_its_limits():
     # the tokeniser that splits at a vowel sign: a word character class without the combining marks
     assert serve_bm25.tokens("किताब") == ["क", "त", "ब"]
     assert "`किताब` is searched as `क`, `त` and `ब`" in limits
-    intro = flat(entry(VERSION).split("\n### ")[0])
+    intro = flat(entry(RELEASE).split("\n### ")[0])
     assert "reads no file and lists no chunk in `changes.json`" in intro
 
 
@@ -569,7 +603,7 @@ def test_every_doc_that_says_hybrid_ranked_best_on_the_generated_set_gives_its_k
             ("README.md", README),
             ("measuring.md", DOCS["measuring.md"]),
             ("serving.md", SERVING),
-            ("CHANGELOG.md", entry(VERSION)),
+            ("CHANGELOG.md", entry(RELEASE)),
         )
         for sentence in re.split(r"(?<=\.)\s+", flat(text))
         if "generated set" in sentence and "best" in sentence
@@ -1420,15 +1454,17 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_6_0_and_keeps_0_4_2_0_4_1_and_0_4_0():
+def test_the_changelog_opens_with_0_6_0_post1_and_keeps_0_6_0_0_4_2_0_4_1_and_0_4_0():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:4] == [
+    assert headings[:5] == [
         f"{VERSION} — 8 December 2026",
+        f"{RELEASE} — 8 December 2026",
         f"{PREVIOUS} — 4 December 2026",
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Added", "Changed", "Measured", "Known limits"]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Changed"]
+    assert re.findall(r"^### (.*)$", entry(RELEASE), re.M) == ["Added", "Changed", "Measured", "Known limits"]
     assert re.findall(r"^### (.*)$", entry(PREVIOUS), re.M) == [
         "Fixed",
         "Changed",
@@ -2014,7 +2050,7 @@ def test_the_upgrade_from_0_3_lands_on_the_0_4_2_format():
 
 def test_the_readme_and_the_status_page_are_about_0_6_0():
     for text in (README, STATUS):
-        assert f"Version {VERSION}:" in text and f"Version {PREVIOUS}:" not in text
+        assert f"Version {RELEASE}:" in text and f"Version {PREVIOUS}:" not in text
         assert "versioned `0.4.0`" not in text and f"versioned `{NAMES_RELEASE}`" not in text
     assert f"versioned `{FORMAT}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in STATUS
     # the limits of the names, which 0.4.2 was the last to change
