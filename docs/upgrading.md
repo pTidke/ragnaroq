@@ -2,9 +2,13 @@
 
 How to move a folder indexed by an earlier version to this one, newest first. In every case you run `ragnaroq index` on the same folder; the sections say what that run reads again, which chunks it lists in `changes.json`, and what to do in your vector database. [vector-databases.md](vector-databases.md) has the lines for each store, and [CHANGELOG.md](../CHANGELOG.md) every change of each release.
 
+## Upgrading from 0.6.0
+
+Nothing to do: 0.6.0.post1 has the code of 0.6.0 and changes only the page on PyPI. The first run reads no file, cuts no chunk and embeds no text, and `changes.json` lists no file and no chunk. Only the manifest's `ragnaroq` field, the version that wrote it, becomes `0.6.0.post1`.
+
 ## Upgrading from 0.4.2
 
-Run `ragnaroq index` on the same folder, or just search or serve it: 0.6.0 uses a 0.4.2 index as it is. No file is read again, no chunk is cut again, and the first run's `changes.json` lists no file and no chunk. The manifest stays `0.4.2`; only its `ragnaroq` field, the version that wrote it, becomes `0.6.0`. The formats did not change, and a format's stamp changes only when its format does.
+Run `ragnaroq index` on the same folder, or just search or serve it: 0.6.0 uses a 0.4.2 index as it is. No file is read again, no chunk is cut again, and the first run's `changes.json` lists no file and no chunk. The manifest stays `0.4.2`; only its `ragnaroq` field, the version that wrote it, becomes `0.6.0.post1`. The formats did not change, and a format's stamp changes only when its format does.
 
 - **Your vector database.** There is nothing to do: no chunk, id, payload or `embedding_text` changed.
 - **Search.** `ragnaroq search` and `ragnaroq serve` work on the index as it is, by keyword. For vector and hybrid search, run `ragnaroq index ./my-folder --embed` once ([Search and serve](serving.md)); it embeds every chunk the first time and only new texts after, and changes nothing outside `.ragnaroq/index/`.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0.post1 — 8 December 2026
+
+The page on PyPI, and nothing else: the code is that of 0.6.0, file for file. PyPI shows each version with the README it was uploaded with, so the new guide reaches it only with a new version.
+
+### Changed
+
+- **The README is a guide for a first-time user:** what RAGnaroq does, a quick start, the common tasks, how to read the output and what to do when something goes wrong. The reference it held moved into `docs/`, and its links are absolute, so they work on PyPI as well as on GitHub.
+- **The package's metadata:** the summary follows the README's opening; the links add the documentation, the issues and this changelog to the repository and the roadmap; and the package has keywords and classifiers.
+- **A 0.6.0 index is used as it is:** no file is read again, no chunk is cut again and no text is embedded again. Only the manifest's `ragnaroq` field, the version that wrote it, becomes `0.6.0.post1`.
+
 ## 0.6.0 — 8 December 2026
 
 Search, embeddings and a local MCP server. `ragnaroq search` finds the chunks of an indexed folder by keyword with the core install; `ragnaroq index --embed` keeps a vector index of them beside the chunks, made by a pinned local model on a CPU; and `ragnaroq serve` serves the folder, read-only, to an MCP host on the same machine. Every text a search or the server returns carries its `cite`, its `status` and its ids, so an answer can be traced to its lines. Where a folder has a vector index, search fuses the keyword ranking with the vectors' (hybrid), which ranked above keyword search alone on a held-out question set scored once. Reading, chunking and the formats are unchanged: the first run of 0.6.0 on a 0.4.2 index reads no file and lists no chunk in `changes.json`. Serving from another machine comes next, as 0.6.x; the review UI, 0.5, is still to come.
