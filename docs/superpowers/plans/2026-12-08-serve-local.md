@@ -62,8 +62,8 @@
     - `@classmethod open(cls, root: Path | str) -> ServedFolder`;
     - `root: Path`, `chunks: list[dict]` (the rows of `chunks.jsonl`, in file order), `by_id: dict[str, int]`, `documents: list[dict]` (the folder `metadata.json` catalogue), `stamp: str` (the SHA-256 of `manifest.json`'s bytes);
     - `fresh(self) -> ServedFolder`: self when the manifest is unchanged or the new load fails, else a new load;
-    - `document_page(self, path: str, from_line: int = 0, max_chars: int = 20_000) -> DocumentPage`.
-  - `@dataclass DocumentPage(path: str, lines: list[tuple[str, str, str]], next_line: int | None)`, where each line is (line id, text, cite).
+    - `document_page(self, path: str, from_line: int = 0, max_chars: int = 20_000) -> DocumentPage`. `max_chars` bounds the page as served in JSON: each line's id, text, cite and status with their keys and punctuation, and the page's path and `next_line`. A line longer than the page comes alone, its text cut to fit and ended by a note of what is left out, and the next page starts after it.
+  - `@dataclass DocumentPage(path: str, lines: list[tuple[str, str, str, str]], next_line: int | None)`, where each line is (line id, text, cite, status), and status is the line's own `accepted` or `flagged`.
   - `@dataclass(frozen=True) Filters` with:
     - `status: tuple[str, ...] = ("accepted", "flagged")`;
     - `path: str | None = None`: an exact path, a prefix ending in `/`, or a glob holding `*`, `?` or `[`;
@@ -80,7 +80,7 @@
     - `test_fresh_keeps_the_last_load_while_files_are_half_written`: truncate `chunks.jsonl` and change `manifest.json`; `f.fresh() is f`.
     - `test_fresh_reloads_after_a_new_index`: add a file and index again; `f.fresh().stamp != f.stamp`.
     - `test_open_writes_nothing`: snapshot the mtimes of every file under `.ragnaroq/`; they are unchanged after `open` and `fresh`.
-    - `test_document_page_pages_by_chars_with_line_ids_and_cites`.
+    - `test_document_page_pages_by_chars_with_line_ids_and_cites` (with each line's status).
   - Filters:
     - `test_default_filters_drop_blocked`;
     - `test_path_exact_prefix_and_glob`;
@@ -156,7 +156,7 @@
 |---|---|---|
 | `search` | `query: str`, `k: int = 10`, `status: list[str] \| None`, `path: str \| None`, `file_type`, `kind`, `issuer`, `parties`, `references`, `terms`: `list[str] \| None`, `date_from: str \| None`, `date_to: str \| None` (ISO `YYYY-MM-DD`) | `{retriever, note, covered, total, hits: [{id, cite, status, path, heading_path, parent_id, kind, score, text}]}`, each `text` cut to `HIT_CHARS = 2_000` with a note when cut |
 | `list_documents` | `path`, `issuer`, `parties`, `kind`: optional | `{documents: [{path, title, kind, issuer, parties, dates, chunks: {accepted, flagged, blocked}}]}`, at most `LIST_LIMIT = 500`, with a note when cut |
-| `get_document` | `path: str`, `from_line: int = 0`, `max_chars: int = 20_000` (cap 20,000) | `{path, lines: [{id, cite, text}], next_line}` |
+| `get_document` | `path: str`, `from_line: int = 0`, `max_chars: int = 20_000` (cap 20,000) | `{path, lines: [{id, cite, text, status}], next_line}` |
 | `get_chunk` | `id: str`, `context: "parent" \| "neighbours" \| "none" = "parent"` | `{chunk, context: [...]}`, at most `CONTEXT_LIMIT = 20` chunks |
 
 - Every tool description says three things, in plain words:

@@ -19,6 +19,9 @@ from ..model import Document
 from ..semantic.folder import FolderMetadata
 
 SHOWN = ("accepted", "flagged")  # the lines a document page shows: those the chunks hold
+LINE_CHARS = len('{"id": "", "cite": "", "text": "", "status": ""}, ')  # a served line beside its values
+PAGE_CHARS = len('{"path": "", "lines": [], "next_line": null}')  # a served page beside its path and lines
+CUT = "[cut: {:,} more characters]"  # ends the text of a line longer than its page
 
 
 class FolderNotIndexed(Exception):
@@ -38,10 +41,18 @@ def _why(error: Exception) -> str:
     return str(error)
 
 
+def _cut(text: str, room: int) -> str:
+    """`text`, longer than `room`, cut to fit in it with a note of how many characters are left out; just
+    the note when not even that fits."""
+    kept = text[: max(0, room - len(CUT.format(len(text))) - 1)].rstrip()
+    note = CUT.format(len(text) - len(kept))
+    return f"{kept} {note}" if kept else note
+
+
 @dataclass
 class DocumentPage:
     path: str
-    lines: list[tuple[str, str, str]]  # (line id, text, cite)
+    lines: list[tuple[str, str, str, str]]  # (line id, text, cite, status)
     next_line: int | None  # the `from_line` of the next page; None after the last line
 
 
@@ -115,10 +126,15 @@ class ServedFolder:
             return self
 
     def document_page(self, path: str, from_line: int = 0, max_chars: int = 20_000) -> DocumentPage:
-        """The document's lines from `from_line` (0 is the first) while their text fits in `max_chars`; a
-        page holds at least one line, so a longer line comes whole, alone. Each line is (line id, text,
-        cite), cited as a chunk of that line alone is. The lines are those its chunks draw on: accepted or
-        flagged, not excluded, not blank. A path that is not a document of the folder raises ValueError."""
+        """The document's lines from `from_line` (0 is the first) while they fit in `max_chars`. Each line is
+        (line id, text, cite, status), cited as a chunk of that line alone is, with its own status. The
+        lines are those its chunks draw on: accepted or flagged, not excluded, not blank.
+
+        A page counts as it is served, as JSON before escapes: each line's four values and LINE_CHARS around
+        them, and the path, PAGE_CHARS and room for any next line number around the lines. A page holds at
+        least one line: a line longer than the page comes alone, its text cut to fit and ended by a note of
+        what is left out, and the next page starts after it. A path that is not a document of the folder
+        raises ValueError."""
         if from_line < 0 or max_chars < 1:
             raise ValueError(
                 f"from_line must be 0 or more and max_chars 1 or more, not {from_line}, {max_chars}"
@@ -138,13 +154,16 @@ class ServedFolder:
             for line in document.lines()
             if line.status in SHOWN and not line.excluded and line.text.strip()
         ]
-        page: list[tuple[str, str, str]] = []
-        used = 0
+        page: list[tuple[str, str, str, str]] = []
+        used = len(path) + PAGE_CHARS + len(str(len(lines)))  # next_line is null or below len(lines)
         for number in range(from_line, len(lines)):
-            line, text = lines[number], lines[number].text.strip()
-            if page and used + len(text) > max_chars:
-                return DocumentPage(path, page, number)
-            cited = citation([line])
-            page.append((line.id, text, f"{path}, {cited}" if cited else path))
-            used += len(text)
+            line, text, cited = lines[number], lines[number].text.strip(), citation([lines[number]])
+            cite = f"{path}, {cited}" if cited else path
+            size = len(line.id) + len(cite) + len(line.status) + LINE_CHARS
+            if used + size + len(text) > max_chars:
+                if page:
+                    return DocumentPage(path, page, number)
+                text = _cut(text, max_chars - used - size)
+            page.append((line.id, text, cite, line.status))
+            used += size + len(text)
         return DocumentPage(path, page, None)
