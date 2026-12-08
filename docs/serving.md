@@ -1,6 +1,6 @@
 # Search and the MCP server
 
-Once `ragnaroq index` has made a folder ready, the folder can be searched from the command line and from Python, and served to a language model through MCP (Bifröst in the [README](../README.md#rag-n-aroq)). Every text a search or the server returns carries its `cite`, its `status` and its ids, so an answer can always be traced to the lines it rests on. Everything here runs on the machine that holds the folder, and nothing is sent anywhere.
+Once `ragnaroq index` has made a folder ready, the folder can be searched from the command line and from Python, and served to a language model through MCP (Bifröst, in [the name](name.md)). Every text a search or the server returns carries its `cite`, its `status` and its ids, so an answer can always be traced to the lines it rests on. Everything here runs on the machine that holds the folder, and nothing is sent anywhere.
 
 ```bash
 pip install ragnaroq                       # keyword search
@@ -24,7 +24,7 @@ ragnaroq search ./my-folder "deadline for the annual return" --k 5 --filter file
 It prints each hit as its rank, `cite` and `status`, then the first 300 characters of its text, whitespace collapsed. A note, when there is one, goes to stderr: why `auto` chose the retriever it ran, how many chunks the vectors ranked, or that the query was cut. `--json` prints the whole result instead, each hit with its whole text. A folder that is not indexed, a bad filter and a query with no word exit `1` with one line on stderr.
 
 - `--k`: how many hits, 1 to 50 (10 by default).
-- `--filter KEY=VALUE`: see [Filters](#filters). Repeat a key for any of its values.
+- `--filter KEY=VALUE`: see [Filters](#filters). Repeat a key for any of its values, except `path`, `date_from` and `date_to`, which take one.
 - `--retriever`: `auto` (the default), `bm25`, `vector` or `hybrid`; see [Retrievers](#retrievers).
 - `--embed-model`, `--embed-models DIR`, `--embed-download`: which embedding model's vector index to search, and where its files are; see [Embedding models](#embedding-models).
 
@@ -74,7 +74,7 @@ The default was chosen on the tuning half of a paraphrase question set ([the tun
 
 ## Filters
 
-Every search can be narrowed by the chunks' metadata. Each key given must match; a key given more than once matches any of its values.
+Every search can be narrowed by the chunks' metadata. Each key given must match; a key given more than once matches any of its values (except `path`, `date_from` and `date_to`, which take one).
 
 | Key | Matches |
 | --- | --- |
@@ -82,9 +82,9 @@ Every search can be narrowed by the chunks' metadata. Each key given must match;
 | `path` | An exact path, a folder prefix ending in `/` (`notices/`), or a glob (`*.pdf`, where `*` crosses folders). One value |
 | `file_type` | The file's type: `pdf`, `docx`, `xlsx`, `pptx`, `html`, `md`, `json`, `xml`, `csv` |
 | `kind` | The chunk's kind: `text`, `table`, `image`, `definition`, `summary` |
-| `issuer`, `parties` | Any of the names given, as the folder groups them ([Names](../README.md#names-issuer-and-parties)) |
+| `issuer`, `parties` | Any of the names given, as the folder groups them ([Names](names.md)) |
 | `references`, `terms` | Any of the references or defined terms given, whole, without regard to case. A reference may be given as a document writes it (`Section 80C`, `Notification No. 1/2026`): it is matched in the form the chunks keep (`section 80C`, `notification 1/2026`) |
-| `date_from`, `date_to` | YYYY-MM-DD. The chunks whose dates (`date_first` to `date_last`) overlap the range; a chunk that names no date never passes |
+| `date_from`, `date_to` | YYYY-MM-DD. The chunks whose dates (`date_first` to `date_last`) overlap the range; a chunk that names no date never passes. One value each |
 
 On the command line they are `--filter KEY=VALUE`; in Python, `parse_filters(["KEY=VALUE", ...])` or `Filters(...)`; for the server, arguments of the `search` tool. The filters pick the chunks searched before any ranking, so `k` hits are the best of those. When no chunk passes them, a search gives no hits and its note says so.
 

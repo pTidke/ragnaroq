@@ -63,7 +63,7 @@ The **threshold table** re-decides every line at agreement thresholds from 0.80 
 ragnaroq evaluate refs/ --out results/ --easyocr-models ~/easyocr-models --third-reader
 ```
 
-`--third-reader` adds a local model (PaddleOCR-VL-1.6, from `ragnaroq[vlm]`) that reads the crop of each scanned line Tesseract and EasyOCR disagree on. A fixed rule then settles the line or keeps it for a person; see "How it decides" in the [README](../README.md#how-it-decides). The model is chosen with `--vlm-models DIR` and fetched only with `--vlm-download`. `--third-reader-budget SECONDS` limits the time it may spend on each document. That budget, like the limit of 120 seconds on each line, is wall-clock time, so on a slow or busy machine it can change which lines are read.
+`--third-reader` adds a local model (PaddleOCR-VL-1.6, from `ragnaroq[vlm]`) that reads the crop of each scanned line Tesseract and EasyOCR disagree on. A fixed rule then settles the line or keeps it for a person; see [How it decides](how-it-works.md#how-it-decides). The model is chosen with `--vlm-models DIR` and fetched only with `--vlm-download`. `--third-reader-budget SECONDS` limits the time it may spend on each document. That budget, like the limit of 120 seconds on each line, is wall-clock time, so on a slow or busy machine it can change which lines are read.
 
 It changes `evaluate` in three ways:
 
@@ -142,7 +142,7 @@ Both reports are in `references/results/`. Held out, 0.4's MRR is 0.760 against 
 
 ## Evaluating the names
 
-The issuer and parties on the chunks ([README](../README.md#names-issuer-and-parties)) have numbers too: how many values on chunks are wrong, and how many of the labelled names reach the chunks. `ragnaroq evaluate --names` measures them.
+The issuer and parties on the chunks ([Names](names.md)) have numbers too: how many values on chunks are wrong, and how many of the labelled names reach the chunks. `ragnaroq evaluate --names` measures them.
 
 ```bash
 ragnaroq evaluate FOLDER --names LABELS --out results/names

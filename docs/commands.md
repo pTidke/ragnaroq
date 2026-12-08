@@ -1,0 +1,130 @@
+# The command line
+
+`ragnaroq --help` lists the commands, and `ragnaroq COMMAND --help` lists every option of one. `ragnaroq --version` prints the version.
+
+| Command | What it does |
+| --- | --- |
+| [`ragnaroq index FOLDER`](#ragnaroq-index) | Reads every file of a folder and writes `.ragnaroq/` inside it: the chunks, the metadata and a manifest. Run it again after the folder changes |
+| [`ragnaroq search FOLDER QUERY`](#ragnaroq-search) | Searches an indexed folder |
+| [`ragnaroq serve FOLDER`](#ragnaroq-serve) | Serves an indexed folder to an AI assistant on the same machine, over MCP |
+| [`ragnaroq convert FILE --out DIR`](#ragnaroq-convert) | Reads one file and writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` into `DIR` |
+| [`ragnaroq evaluate FOLDER --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Measures the reading, the chunks or the names against answers written by hand |
+| [`ragnaroq reference make PDF... --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Turns born-digital PDFs into scans whose text is known, for `evaluate` |
+| [`ragnaroq schema`](#ragnaroq-schema-and-ragnaroq-engines) | Prints the JSON schema of `document.json` (`--metadata`: of `metadata.json`) |
+| [`ragnaroq engines`](#ragnaroq-schema-and-ragnaroq-engines) | Lists the OCR engines that can run on this machine |
+
+## `ragnaroq index`
+
+```bash
+ragnaroq index ./my-folder
+```
+
+It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again. A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
+
+`ragnaroq index` works on Linux and macOS only (POSIX). On Windows it exits with code `1`. `ragnaroq convert` works anywhere.
+
+It prints a line for each file on stderr, its status and its path, and a summary as JSON on stdout:
+
+```
+ok       generated/circular-clinics.md
+review   generated/consultancy-rao.pdf
+...
+{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
+```
+
+[output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds.
+
+The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--page-memory-mb`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+
+More options, each with its own page:
+
+- `--embed`, with `--embed-model`, `--embed-models` and `--embed-download`: keep a vector index beside the chunks, for vector and hybrid search ([serving.md](serving.md#the-vector-index)).
+- `--semantic`, with `--semantic-models`, `--semantic-download`, `--semantic-seconds` and `--semantic-budget`: name each document's issuer and parties ([names.md](names.md#switching-it-on)).
+- `--describe-images`, with `--describe-models` and `--describe-download`: a model's one-sentence description of each image ([output.md](output.md#images)).
+- `--third-reader`, with `--vlm-models`, `--vlm-download` and `--third-reader-budget`, and `--easyocr-models` with `--easyocr-download`: more OCR readers for scanned pages ([ocr.md](ocr.md)).
+
+A `ragnaroq.toml` at the folder's root can choose the chunking of a file or a pattern ([chunking.md](chunking.md#overrides-ragnaroqtoml)) and settle names ([names.md](names.md#ragnaroqtoml-names-confirm-and-reject)).
+
+## `ragnaroq convert`
+
+```bash
+ragnaroq convert notification.pdf --out out/
+```
+
+It reads one file, of any format it supports, and writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` into `--out` ([output.md](output.md#the-files-of-a-document)), and prints a summary as JSON:
+
+```
+{"summary": {"pages": 1, "pages_failed": 0, "pages_scanned": 0, "lines": 11, "accepted": 0, "flagged": 11, "blocked": 0, "excluded": 0, "tables": 0, "figures": 0, "figures_flagged": 0, "figures_blocked": 0}, "files": {"document": "out/document.json", "markdown": "out/document.md", "chunks": "out/chunks.jsonl", "metadata": "out/metadata.json"}}
+```
+
+It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--page-memory-mb`, and the model options above but `--embed`), and two of its own:
+
+- `--strategy NAME` cuts the chunks with that strategy instead of the one the rules choose ([chunking.md](chunking.md#overrides-ragnaroqtoml)).
+- `--no-isolation` reads in the same process: quicker to start, with no time or memory limit ([how-it-works.md](how-it-works.md#pdfs-you-did-not-choose)).
+
+`convert` reads no `ragnaroq.toml`, so with `--semantic` it names the one file without `[names]`, `[confirm]` or `[reject]` ([names.md](names.md#switching-it-on)).
+
+The same from Python:
+
+```python
+from ragnaroq import Config, convert, write
+
+document = convert("notification.pdf", config=Config(languages=("eng",)))
+print(document.summary)        # the count of lines accepted, flagged and blocked, and more
+write(document, "out/")
+```
+
+## `ragnaroq search`
+
+```bash
+ragnaroq search ./my-folder "when are returns due"
+ragnaroq search ./my-folder "penalty for late filing" --k 5 --filter file_type=pdf --filter date_from=2026-01-01
+ragnaroq search ./my-folder "penalty for late filing" --json
+```
+
+- `--k` is how many chunks to return, 1 to 50 (default 10).
+- `--filter KEY=VALUE` searches only the chunks whose metadata match; repeat a key for any of its values, except `path`, `date_from` and `date_to` ([serving.md](serving.md#filters)).
+- `--retriever` is `auto` (the default), `bm25`, `vector` or `hybrid`. `auto` is hybrid where the folder has a vector index of the embedding model and the model runs, else BM25; a note on stderr says which it chose and why ([serving.md](serving.md#retrievers)).
+- `--json` prints one JSON object, with each chunk's whole text. Without it, each hit is printed with its `cite` and `status` and the first 300 characters of its text, and "no hits" goes to stderr when there are none.
+- `--embed-model`, `--embed-models` and `--embed-download` choose the embedding model, as for `index`.
+
+## `ragnaroq serve`
+
+```bash
+ragnaroq serve ./my-folder
+```
+
+It serves an indexed folder, read-only, to an MCP host on the same machine over stdio. It needs `ragnaroq[serve]`. It takes `--embed-model` and `--embed-models`, and never downloads a model. [serving.md](serving.md#the-tools) has the tools, and the [README](../README.md#use-it-from-an-ai-assistant) how to add it to Claude Code or Claude Desktop.
+
+## `ragnaroq evaluate` and `ragnaroq reference make`
+
+```bash
+ragnaroq reference make notice.pdf --out refs/     # born-digital PDFs become scans with a known answer
+ragnaroq evaluate refs/ --out results/            # how often an accepted line is wrong
+```
+
+`reference make` takes `--profile` (`clean`, `low-res`, `blurred`, `tilted`; repeat for several, all by default) and `--pages` (`"1-3,7"`). `evaluate` scores a folder of references, or of files with `*.expected.jsonl` answer keys, and writes `evaluation.md` and `evaluation.json` into `--out`. Three options make it score something else:
+
+- `--chunking QUESTIONS`: where the passage that answers each question ranks among the chunks, 0.4's against 0.3's, and with `--retriever` (repeatable: `bm25`, `vector`, `hybrid`) by each retriever ([measuring.md](measuring.md#measuring-the-chunks)).
+- `--names LABELS`: the issuer and parties on the chunks against hand-written labels ([names.md](names.md#measuring-the-names)).
+- `--max-critical-false-accepts SHARE`: exit `3` when the share of accepted lines wrong on a number, date or negation is above it, for example `0.001`.
+
+[evaluating.md](evaluating.md) explains every method and option.
+
+## `ragnaroq schema` and `ragnaroq engines`
+
+`ragnaroq schema` prints the JSON schema of `document.json`, and `ragnaroq schema --metadata` that of one document's entry of `metadata.json`; both are in `schemas/` too. `ragnaroq engines` prints each OCR engine that can run here with its version, one a line, and nothing when there is none ([ocr.md](ocr.md)).
+
+## Exit codes
+
+| Command | `0` | `2` | `1` | Other |
+| --- | --- | --- | --- | --- |
+| `convert` | Nothing needs a person: every line, table and image was accepted by rule, and the file carries no flag that needs a person | The files were written, and something needs a person | The file could not be processed | |
+| `index` | Every file is `ok` | The files were written, and something needs a person (a file is `review`) | A file failed; or, with `--embed`, the model is missing or the vector index could not be made; or the folder cannot be indexed (not a folder, Windows, a mistake in `ragnaroq.toml`, the model files of `--semantic` missing) | |
+| `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
+| `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |
+| `evaluate` | Every file with an answer key scored `ok` | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read | `3`: more critical errors let through than `--max-critical-false-accepts` allows |
+
+One file's failure never stops an `index` run: the other files are read and written, and the run exits `1`.
+
+Every command also exits `2` when its command line is wrong: an unknown option, a missing argument, or a value its choices refuse, such as `--retriever foo` or `--k abc`. It then prints a usage message on stderr and nothing on stdout, where `index` and `convert` print their JSON summary when they exit `2` with their work written.

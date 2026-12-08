@@ -1,6 +1,6 @@
 # Names evaluation
 
-Frozen rules on the tuning set (Task 15 Step 5). Run on 2026-11-30 at commit 2e44a71 plus the change committed with this report (the pinned model and the per-document limit of 31 seconds), with `ragnaroq evaluate references/names/tuning --names references/names/tuning.labels.jsonl --semantic-models DIR --out OUT`, where DIR holds the pinned Qwen3-1.7B files.
+Frozen rules on the tuning set. Run on 2026-11-30 at commit 2e44a71 plus the change committed with this report (the pinned model and the per-document limit of 31 seconds), with `ragnaroq evaluate references/names/tuning --names references/names/tuning.labels.jsonl --semantic-models DIR --out OUT`, where DIR holds the pinned Qwen3-1.7B files.
 
 Model: namer Qwen/Qwen3-1.7B@70d244cc86cc bfloat16 torch=2.15.0+cu132 transformers=5.24.1 recipe=names-1
 These results were scored with --trust-native: lines a text layer gives are accepted without an OCR cross-check.

@@ -6,7 +6,7 @@ Machine: 4 CPUs, 15.7 GiB RAM, Linux 6.18.44-fc-v880 x86_64, Python 3.13.18
 Date: 2026-11-30 (UTC)
 Set: references/names/tuning, 48 files, labelled in references/names/tuning.labels.jsonl.
 
-Each candidate ran in a process of its own, offline, with a limit of 600 seconds per document. The results were scored with --trust-native: lines a text layer gives are accepted without an OCR cross-check, as `ragnaroq evaluate --names` scores them (plan deviation 11). Peak resident memory is the child process's `ru_maxrss`. The times and the memory change from run to run; every other figure is the same for the same commit, model files and machine.
+Each candidate ran in a process of its own, offline, with a limit of 600 seconds per document. The results were scored with --trust-native: lines a text layer gives are accepted without an OCR cross-check, as `ragnaroq evaluate --names` scores them. Peak resident memory is the child process's `ru_maxrss`. The times and the memory change from run to run; every other figure is the same for the same commit, model files and machine.
 
 ## Summary
 
@@ -167,5 +167,5 @@ Model: namer Qwen/Qwen3-0.6B@c1899de289a0 float32 torch=2.15.0+cu132 transformer
 
 ## Not run
 
-- Gemma 4 E2B and Qwen3-4B, the larger models the design named, fit within the floor only when quantised. Loading either with torch alone needs 8 to 10 GB before any quantisation, more than the floor of 6 GiB of peak resident memory, and the one CPU route that avoids that, llama.cpp, has no wheel for this platform (plan deviation 10).
+- Gemma 4 E2B and Qwen3-4B, the larger models the design named, fit within the floor only when quantised. Loading either with torch alone needs 8 to 10 GB before any quantisation, more than the floor of 6 GiB of peak resident memory, and the one CPU route that avoids that, llama.cpp, has no wheel for this platform.
 - SmolLM3-3B was dropped before the bake-off: its chat template writes today's date into the prompt, so the same document would be asked a different question each day and its names would not be repeatable. The names model refuses a chat template that reads the date.

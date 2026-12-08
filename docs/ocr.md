@@ -1,0 +1,68 @@
+# Scanned pages and OCR
+
+Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV files carry their own text, and so does a PDF page with a text layer. A scanned page is only a picture of text, so it has to be read by OCR (optical character recognition). ragnaroq uses OCR in two ways:
+
+- to **read** a scanned page, and a picture inside a Word, PowerPoint, Excel, HTML or Markdown file that has no caption or alt text;
+- to **check** a PDF page that has a text layer: an independent OCR reading of the rendered page must agree with the text layer before a line is accepted ([How it decides](how-it-works.md#how-it-decides)).
+
+OCR is optional, but without it no PDF line can be accepted by rule.
+
+## Without an OCR engine
+
+`ragnaroq engines` lists the OCR engines that can run on this machine, one line each with its version, and prints nothing when there is none. With no engine:
+
+- every text-layer PDF line is **flagged** `crosscheck.not-run` ("No independent reading was available to confirm it."), so each PDF is listed as `review` and `ragnaroq index` exits `2`. The text is still written, chunked and searchable: a search returns flagged chunks unless you filter them out;
+- a scanned PDF page is **blocked** (`ocr.unavailable`: "A scanned page and no OCR engine."), so its text is in no chunk;
+- a picture in another file that has no caption or alt text gets no description (`image.no-description`).
+
+`--trust-native` (on `convert` and `index`) accepts clean text-layer lines with no OCR cross-check (`Policy.accept_native_without_crosscheck`). A line a validator objects to is still flagged, a text layer that sits over a page-sized image (an old OCR layer, `native.image-backed`) is still checked, and a line of a PDF table is never accepted. Use it only for PDFs you trust to have a correct text layer.
+
+## Tesseract
+
+For scanned pages, install the Tesseract program and the language data you need (`eng`, `hin`, …). ragnaroq runs the `tesseract` command it finds on your `PATH`.
+
+```bash
+sudo apt-get install tesseract-ocr                  # Debian and Ubuntu: the program, with English
+sudo apt-get install tesseract-ocr-hin              # another language: tesseract-ocr-<code>
+brew install tesseract                              # macOS, with Homebrew
+brew install tesseract-lang                         # macOS: every other language
+ragnaroq engines                                    # should now print: tesseract <version>
+```
+
+Then read a file as usual. `--lang` names the OCR languages, joined by `+` (`eng` by default), and `--exclude-script` leaves the lines written wholly in a script out of `document.md`, the chunks and the metadata (`document.json` keeps them, marked `excluded`):
+
+```bash
+ragnaroq convert notification.pdf --out out/
+```
+
+```bash
+ragnaroq convert gazette.pdf --out out/ --lang eng+hin --exclude-script Deva
+```
+
+Pages are drawn for OCR at `--dpi` (200 by default). A scanned page whose image holds under 150 dots per inch is read at 300 instead. `ragnaroq index` takes the same options.
+
+## A second reader: EasyOCR
+
+A second reader for scanned pages, so lines that both readers agree on need no person:
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install "ragnaroq[easyocr]"
+ragnaroq convert scan.pdf --out out/ --easyocr-models ~/easyocr-models --easyocr-download
+```
+
+The models are fetched once into `--easyocr-models`; leave out `--easyocr-download` afterwards to stay offline. If they are missing, EasyOCR is left out at the start and Tesseract reads alone. EasyOCR confirms scanned pages only: a page with a text layer is cross-checked by the first engine (`Config.native_crosscheck_engines`). A confirming reader that fails on a page flags the page (`ocr.reader-failed`) and the first reader's lines stand.
+
+## A third reader
+
+A third reader for the scanned lines the two readers still dispute, PaddleOCR-VL-1.6 through Hugging Face transformers (an optional extra; about 1.9 GB of model files, checked against pinned SHA-256 sums):
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install "ragnaroq[vlm]"
+ragnaroq convert scan.pdf --out out/ --third-reader --vlm-download
+```
+
+The files are fetched once, into `--vlm-models` or the Hugging Face cache when it is not given; leave out `--vlm-download` afterwards to stay offline.
+
+[How it decides](how-it-works.md#how-it-decides) gives the rule the third reader follows, its measured results and its limits. [evaluating.md](evaluating.md) says how OCR accuracy is measured, and [measuring.md](measuring.md) gives the numbers.
