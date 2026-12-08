@@ -7,6 +7,7 @@ import dataclasses
 import json
 import math
 import re
+import shlex
 import sys
 import tomllib
 import typing
@@ -46,6 +47,14 @@ README = (ROOT / "README.md").read_text(encoding="utf8")
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf8")
 # Every user doc, keyed by file name, so the guards on application names, rulings and links cover them all.
 DOCS = {path.name: path.read_text(encoding="utf8") for path in sorted((ROOT / "docs").glob("*.md"))}
+# The README is a user guide; the reference it held moved into these pages of docs/.
+NAMES_DOC = DOCS.get("names.md", "")  # the names stage: issuer and parties
+UPGRADING = DOCS.get("upgrading.md", "")  # each upgrade, newest first
+STATUS = DOCS.get("status.md", "")  # the version and the state of every part
+OUTPUT = DOCS.get("output.md", "")  # what it writes: the files of a document and every chunk key
+CHUNKING = DOCS.get("chunking.md", "")  # the strategies, the rules that choose them, and the overrides
+# The README's links that must work on PyPI too are absolute, to the repository's main branch.
+BLOB = "https://github.com/pTidke/ragnaroq/blob/main/"
 RESULTS = ROOT / "references" / "results"
 GENERATED = (RESULTS / "2026-11-27-chunking-generated.md").read_text(encoding="utf8")
 PUBLIC = (RESULTS / "2026-11-27-chunking-public.md").read_text(encoding="utf8")
@@ -378,7 +387,7 @@ def test_the_50000_chunk_timing_is_in_its_report_and_the_changelog_within_the_ta
     for where in (report, text):
         assert all(f"{_bm25_mib(row)} MiB" in flat(where) for row in bm25)
     assert {row["resident_after_imports_mib"] for row in scale["timings"]} == {37}
-    assert f"keeps its index in memory ({_bm25_mib(bm25[1])} MiB for 50,000 chunks" in flat(README)
+    assert f"keeps its index in memory ({_bm25_mib(bm25[1])} MiB for 50,000 chunks" in flat(DOCS["limits.md"])
     assert "After the imports, before the load, it was 37 MiB." in flat(report)
     # the targets are on the median of the 20 queries, and the docs say how many hybrid queries took over 1 s
     bm25_slowest = max(row["query_ms_max"] for row in bm25)
@@ -529,7 +538,7 @@ def _generated_k() -> int:
 
 
 def _models_paragraph_numbers() -> list[str]:
-    """What the README and docs/serving.md say of the models, from the reports: the tuning set's vector and
+    """What docs/measuring.md and docs/serving.md say of the models, from the reports: the tuning set's vector and
     hybrid MRR, the held-out set's, both with hybrid at the k it ships with, and the generated set's hybrid MRR,
     the best there, at the k it was scored at."""
     held, tuning = _report(RETRIEVAL_HELDOUT), _report(RETRIEVAL_TUNING)
@@ -556,22 +565,33 @@ def test_every_doc_that_says_hybrid_ranked_best_on_the_generated_set_gives_its_k
     assert generated_k != fusion.RRF_K
     claims = [
         (name, sentence)
-        for name, text in (("README.md", README), ("serving.md", SERVING), ("CHANGELOG.md", entry(VERSION)))
+        for name, text in (
+            ("README.md", README),
+            ("measuring.md", DOCS["measuring.md"]),
+            ("serving.md", SERVING),
+            ("CHANGELOG.md", entry(VERSION)),
+        )
         for sentence in re.split(r"(?<=\.)\s+", flat(text))
         if "generated set" in sentence and "best" in sentence
     ]
-    assert {name for name, _ in claims} == {"README.md", "serving.md", "CHANGELOG.md"}
+    # the README gives no such claim; the pages that give the numbers do
+    assert {name for name, _ in claims} == {"measuring.md", "serving.md", "CHANGELOG.md"}
     for name, sentence in claims:
         assert f"k = {generated_k}" in sentence, (name, sentence)
 
 
-@pytest.mark.parametrize("name", ["README.md", "serving.md"])
+@pytest.mark.parametrize("name", ["measuring.md", "serving.md"])
 def test_the_docs_name_the_default_model_and_the_one_for_text_not_in_english(name):
-    text = flat(README if name == "README.md" else SERVING)
+    text = flat(DOCS[name])
     assert f"`{embed.DEFAULT}`" in text and "English" in text
     assert "`--embed-model multilingual-e5-small`" in text and "multilingual-e5-small" in embed.CANDIDATES
     for phrase in _models_paragraph_numbers():
         assert phrase in text, (name, phrase)
+
+
+def _upgrade(version: str) -> str:
+    """One section of docs/upgrading.md."""
+    return UPGRADING.split(f"\n## Upgrading from {version}\n")[1].split("\n## ")[0]
 
 
 def _readme_part(title: str) -> str:
@@ -580,27 +600,48 @@ def _readme_part(title: str) -> str:
     return found.group(1)
 
 
+def test_the_readme_names_the_default_model_and_the_one_for_text_not_in_english():
+    text = flat(README)
+    assert f"`{embed.DEFAULT}`" in text and "English" in text
+    assert "`--embed-model multilingual-e5-small`" in text and "multilingual-e5-small" in embed.CANDIDATES
+    scores = _report(RETRIEVAL_HELDOUT)["scores"]["heldout"]
+    assert f"MRR {scores['hybrid']['mrr']:.3f} against {scores['bm25']['mrr']:.3f}" in text
+
+
 def test_the_readme_says_how_to_search_and_serve(tmp_path, monkeypatch):
-    part = _readme_part("Search and serve")
-    text = flat(part)
+    text = flat(README)
     for phrase in (
-        "ragnaroq search ./my-folder",
-        "ragnaroq index ./my-folder --embed",
-        "ragnaroq serve ./my-folder",
+        "ragnaroq search ./my-docs",
+        "ragnaroq index ./my-docs --embed",
         'pip install "ragnaroq[serve]"',
         'pip install "ragnaroq[embed]"',
-        "[docs/serving.md](docs/serving.md)",
+        f"]({BLOB}docs/serving.md)",
         "Local only.",
     ):
         assert phrase in text, phrase
-    # the generic MCP host snippet runs `ragnaroq serve` on a folder
-    [snippet] = re.findall(r"```json\n(.*?)```", part, re.S)
-    config = json.loads(snippet)
-    assert config == {"command": "ragnaroq", "args": ["serve", "/path/to/folder"]}
+    assert "ragnaroq serve ./my-folder" in flat(SERVING)
     served = []
     monkeypatch.setattr(serve_mcp, "run_stdio", lambda where, embedder_factory=None: served.append(where))
-    assert main(config["args"]) == 0
-    assert served == [Path("/path/to/folder")]
+    # Claude Code: the command after `--` is `ragnaroq serve FOLDER`, both given by their full paths
+    # the quick start and the section on assistants give the same line
+    [line] = {line for line in README.splitlines() if line.startswith("claude mcp add ragnaroq -- ")}
+    command, *args = shlex.split(line.split(" -- ", 1)[1])
+    assert command == "$PWD/.venv/bin/ragnaroq" and args == ["serve", "$PWD/my-docs"]
+    assert main(args) == 0
+    # Claude Desktop, and the generic host settings of docs/serving.md
+    [desktop] = [
+        json.loads(snippet)
+        for snippet in re.findall(r"```json\n(.*?)```", README, re.S)
+        if '"mcpServers"' in snippet
+    ]
+    server = desktop["mcpServers"]["ragnaroq"]
+    assert Path(server["command"]).is_absolute() and Path(server["command"]).name == "ragnaroq"
+    assert server["args"][0] == "serve" and Path(server["args"][1]).is_absolute()
+    generic = json.loads(re.findall(r"```json\n(.*?)```", SERVING, re.S)[0])
+    assert generic == {"command": "ragnaroq", "args": ["serve", "/path/to/folder"]}
+    for config in (server, generic):
+        assert main(config["args"]) == 0
+    assert served == [Path("$PWD/my-docs"), Path(server["args"][1]), Path("/path/to/folder")]
 
 
 def test_ci_installs_the_serve_extra_and_numpy_and_the_readme_says_so():
@@ -613,8 +654,8 @@ def test_ci_installs_the_serve_extra_and_numpy_and_the_readme_says_so():
     assert 'CI installs them with `pip install -e ".[test,serve]" numpy`' in flat(_readme_part("Development"))
 
 
-def test_the_readme_says_how_to_upgrade_from_0_4_2():
-    block = flat(README.split("### Upgrading from 0.4.2")[1].split("\n### ")[0])
+def test_the_docs_say_how_to_upgrade_from_0_4_2():
+    block = flat(_upgrade("0.4.2"))
     for phrase in (
         "No file is read again, no chunk is cut again, and the first run's `changes.json` lists no file and no "
         "chunk",
@@ -688,11 +729,11 @@ def test_the_roadmap_marks_0_6_done_locally_with_remote_next_and_0_5_still_to_co
     assert lines.index(review) < lines.index(done)
     assert f"`{embed.DEFAULT}`" in flat(text.split("## Open questions")[1])
     assert "(serving.md)" in text
-    # the roadmap's row and the README's status table give the held-out MRR as the held-out report does
+    # the roadmap's row and the status table give the held-out MRR as the held-out report does
     scores = _report(RETRIEVAL_HELDOUT)["scores"]["heldout"]
     measured = f"hybrid MRR {scores['hybrid']['mrr']:.3f} against BM25's {scores['bm25']['mrr']:.3f}"
     assert measured in done
-    assert measured in next(line for line in README.splitlines() if "ragnaroq index --embed" in line)
+    assert measured in next(line for line in STATUS.splitlines() if "ragnaroq index --embed" in line)
 
 
 # --- the changelog and the README: the 0.4.2 entry ----------------------------------------------------------
@@ -942,7 +983,7 @@ def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
         "again",
     ):
         assert phrase in changed, phrase
-    from_0_4_0 = flat(README.split("### Upgrading from 0.4.0")[1].split("\n### ")[0])
+    from_0_4_0 = flat(_upgrade("0.4.0"))
     assert (
         "and, in a PDF whose ruled boxes are now read as text, a chunk whose lines changed and the summary chunk "
         "of a table whose number on its page changed, has a new id, in `chunks_removed` and `chunks_added`, as "
@@ -961,20 +1002,20 @@ def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
         "and a table's summary can take the id another table's summary had",
     ):
         assert phrase in guide, phrase
-    assert "(for a table's summary chunk, its table's id, as `p1-t2`)" in _row(README, "`id`")
+    assert "(for a table's summary chunk, its table's id, as `p1-t2`)" in _row(OUTPUT, "`id`")
     # the code the docs describe: a summary's id is made from its table's id
     source = (ROOT / "src" / "ragnaroq" / "chunking" / "additions.py").read_text(encoding="utf8")
     assert 'what_prefix="summary:",\n                what_key=para.table.id,' in source
 
 
-def test_the_readme_says_how_to_upgrade_from_0_4_1():
+def test_the_docs_say_how_to_upgrade_from_0_4_1():
     assert (
-        README.index("### Upgrading from 0.4.2")
-        < README.index("### Upgrading from 0.4.1")
-        < README.index("### Upgrading from 0.4.0")
-        < README.index("### Upgrading from 0.3")
+        UPGRADING.index("\n## Upgrading from 0.4.2\n")
+        < UPGRADING.index("\n## Upgrading from 0.4.1\n")
+        < UPGRADING.index("\n## Upgrading from 0.4.0\n")
+        < UPGRADING.index("\n## Upgrading from 0.3\n")
     )
-    block = flat(README.split("### Upgrading from 0.4.1")[1].split("\n### ")[0])
+    block = flat(_upgrade("0.4.1"))
     for phrase in (
         f"the manifest becomes `{FORMAT}`",
         "Every PDF is read again, once, because what counts as a PDF table changed",
@@ -998,7 +1039,7 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         f"the manifest stays `{NAMES_RELEASE}` until a run ends",
         "the next run reads the PDFs again and lists every chunk again",
         f"Every document's `metadata.json`, and the folder's, is made again and stamped `{FORMAT}`",
-        "The folder's file gains `confirm` ([What the stage writes](#what-the-stage-writes))",
+        "The folder's file gains `confirm` ([What the stage writes](names.md#what-the-stage-writes))",
         "unless its file is a PDF that the new reading reads otherwise",
         "picks none here",
         "that section gives the lines to use on this upgrade instead",
@@ -1015,13 +1056,13 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
     assert (
         'The same path twice under the `[confirm]` or `[reject]` header, or in a `[confirm."path"]` table, stops '
         "the run with a message that names both lines"
-    ) in flat(README)
-    writes = flat(README.split("\n### What the stage writes\n")[1].split("\n### ")[0])
+    ) in flat(NAMES_DOC)
+    writes = flat(NAMES_DOC.split("\n## What the stage writes\n")[1].split("\n## ")[0])
     assert "the model and the version of what the model reads (`NAMES_VERSION`)" in writes
     assert "The rules that back a name have their own version (`BACKING_VERSION`)" in writes
     assert "the version of the rules" not in writes
     guide = DOCS["vector-databases.md"]
-    assert "(../README.md#upgrading-from-041)" in guide
+    assert "(upgrading.md#upgrading-from-041)" in guide
     assert f"# the first run of {PREVIOUS} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
     assert (
         'if by_id[i]["metadata"]["file_type"] != "pdf" or by_id[i]["embedding_text"] == embedded.get(i)'
@@ -1030,14 +1071,13 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
 
 
 def test_the_docs_say_where_a_definition_ends():
-    for text in (README, DOCS["chunking.md"]):
-        flat_text = flat(text)
-        assert "a semicolon does not" in flat_text
-        assert "`developed. 2.4`" in flat_text
+    flat_text = flat(CHUNKING)
+    assert "a semicolon does not" in flat_text
+    assert "`developed. 2.4`" in flat_text
 
 
 def test_the_docs_say_what_counts_as_a_pdf_table():
-    decides = flat(README.split("\n## How it decides\n")[1].split("\n## ")[0])
+    decides = flat(DOCS["how-it-works.md"].split("\n## How it decides\n")[1].split("\n## ")[0])
     assert "A ruled region of a PDF page is a table only when it sets text in columns" in decides
     assert f"at least half of the text is in cells of {native.SENTENCE_WORDS} words or more" in decides
     before, after = (cell.split(" (")[1].rstrip(")") for cell in _pdf_tables_row("Table lines"))
@@ -1048,7 +1088,8 @@ def test_the_docs_say_what_counts_as_a_pdf_table():
 
 
 def test_no_document_says_two_chunks_can_share_an_id_any_more():
-    assert "Two chunks can share an id" not in README
+    for text in (README, *DOCS.values()):
+        assert "Two chunks can share an id" not in text
     guide = DOCS["vector-databases.md"]
     assert '{chunk["id"]: chunk for chunk in chunks}.values()' not in guide
     assert "No two chunks of a file share an id" in guide
@@ -1117,9 +1158,9 @@ def test_the_changelog_measured_of_0_4_2_copies_the_names_report():
     pin = namer.CANDIDATES[namer.DEFAULT]
     repo, revision, dtype, recipe = new["model"]
     assert (repo, dtype, recipe) == (pin.repo, pin.dtype, namer.RECIPE) and pin.revision.startswith(revision)
-    # the README and docs/evaluating.md give the same report beside the 0.4.1 one
+    # docs/names.md and docs/evaluating.md give the same report beside the 0.4.1 one
     timing = f"{seconds['median']}, {seconds['p95']}, {seconds['max']} ({seconds['asked']} documents)"
-    assert _cells(_row(README, f"Tuning set, at the rules of {PREVIOUS}")) == [
+    assert _cells(_row(NAMES_DOC, f"Tuning set, at the rules of {PREVIOUS}")) == [
         _score(issuer),
         _score(parties),
         timing,
@@ -1208,7 +1249,7 @@ def test_the_changelog_of_0_4_2_says_what_the_two_definition_guards_do():
     ).groups()
     assert set(contract.split(", ")) == names.CONTRACT_WORDS
     assert {*instruments.split(", "), last} == names.INSTRUMENT_WORDS
-    readme = flat(_row(README, "`party.definition`"))
+    readme = flat(_row(NAMES_DOC, "`party.definition`"))
     instruments, last = re.search(r"a contract word or one of ([a-z, ]+?) and ([a-z]+) \(", readme).groups()
     assert {*instruments.split(", "), last} == names.INSTRUMENT_WORDS
     record = flat(NAMES_RECORD.split("\n### 0.4.2: ")[1])
@@ -1320,7 +1361,7 @@ def test_each_known_limit_of_the_two_guards_is_true_of_the_code(quoted, sentence
 
 def test_every_doc_gives_the_list_walk_its_window_as_the_code_has_it():
     window = names._WINDOW
-    row = flat(_row(README, "`party.definition`"))
+    row = flat(_row(NAMES_DOC, "`party.definition`"))
     assert (
         f"The list is read only in the {window} characters before the name, so a longer one is not refused"
         in row
@@ -1586,11 +1627,11 @@ def test_the_changelog_known_limits_of_0_4_1_are_all_there():
         assert phrase in limits, phrase
 
 
-# --- the README's names section, built from the constants ---------------------------------------------------
+# --- docs/names.md, built from the constants ----------------------------------------------------------------
 
 
 def _names_section() -> str:
-    return README.split("\n## Names: issuer and parties\n")[1].split("\n## ")[0]
+    return NAMES_DOC.split("# Names: issuer and parties\n", 1)[1]
 
 
 def _row(text: str, first: str) -> str:
@@ -1598,7 +1639,7 @@ def _row(text: str, first: str) -> str:
 
 
 def _names_problems(text: str) -> list[str]:
-    """What the README's names section does not state as the code has it."""
+    """What docs/names.md does not state as the code has it."""
     flat = " ".join(text.split())
     pin = namer.CANDIDATES[namer.DEFAULT]
     tables = [_code(f"[{table}]") for table in overrides.TABLES]
@@ -1610,7 +1651,7 @@ def _names_problems(text: str) -> list[str]:
         f"shorter than {names.MIN_NAME_CHARS} characters or longer than {names.MAX_NAME_CHARS}",
         f"(default {NamesSettings().seconds:g})",
         f"(`{pin.repo}`, Apache-2.0), loaded in {pin.dtype}: about {pin.size} of files",
-        f"### `ragnaroq.toml`: {_listed(tables[1:])}",
+        f"## `ragnaroq.toml`: {_listed(tables[1:])}",
         f"{_WORDS[len(tables) - 1].capitalize()} tables join {tables[0]}",
     ]
     problems = [phrase for phrase in phrases if phrase not in flat]
@@ -1645,11 +1686,13 @@ def _names_problems(text: str) -> list[str]:
     return problems
 
 
-def test_the_readme_names_section_is_written_from_the_constants():
+def test_the_names_page_is_written_from_the_constants():
+    assert NAMES_DOC.startswith("# Names: issuer and parties\n")
+    assert "\n## `ragnaroq.toml`: `[names]`, `[confirm]` and `[reject]`\n" in NAMES_DOC
     assert _names_problems(_names_section()) == []
     default = NamesSettings().seconds
     measured = float(
-        re.search(r"three times the 95th percentile .*? \(([\d.]+) seconds\), rounded up", README).group(1)
+        re.search(r"three times the 95th percentile .*? \(([\d.]+) seconds\), rounded up", NAMES_DOC).group(1)
     )
     assert math.ceil(3 * measured) == default
 
@@ -1680,18 +1723,18 @@ _NAMES_CONSTANTS = [
 @pytest.mark.parametrize(
     ("module", "constant", "other"), _NAMES_CONSTANTS, ids=[c for _, c, _ in _NAMES_CONSTANTS]
 )
-def test_changing_a_names_constant_makes_the_readme_check_fail(monkeypatch, module, constant, other):
+def test_changing_a_names_constant_makes_the_names_page_check_fail(monkeypatch, module, constant, other):
     assert _names_problems(_names_section()) == []
     monkeypatch.setattr(module, constant, other)
     assert _names_problems(_names_section()) != []
 
 
-def test_the_readme_gives_the_held_out_and_tuning_numbers():
-    flat = " ".join(README.split())
+def test_the_docs_give_the_held_out_and_tuning_numbers():
+    flat = " ".join(NAMES_DOC.split())
     a, b, tuning = (names_report(name) for name in NAMES_REPORTS)
     assert b["issuer"]["right"] == b["issuer"]["wrong"] == b["parties"]["wrong"] == 0
     status = _row(
-        README,
+        STATUS,
         "Issuer and parties: a small local model reads the places where a document names them, "
         "rules back each name, and the names are two filter keys on every chunk",
     )
@@ -1708,7 +1751,7 @@ def test_the_readme_gives_the_held_out_and_tuning_numbers():
     )
     rows = {"heldout-a": "Held-out set A", "heldout-b": "Held-out set B", "tuning": "Tuning set"}
     for name, report in zip(NAMES_REPORTS, (a, b, tuning), strict=True):
-        row = next(line for line in README.splitlines() if line.startswith(f"| {rows[name]}, "))
+        row = next(line for line in NAMES_DOC.splitlines() if line.startswith(f"| {rows[name]}, "))
         seconds = report["seconds"]
         assert [cell.strip() for cell in row.strip("|").split("|")][1:] == [
             _score(report["issuer"]),
@@ -1925,9 +1968,9 @@ def test_the_development_set_and_set_a_numbers_are_copied_from_the_names_record(
     assert f"it gave {missed} of the {of} missed parties right" in evaluating
 
 
-def test_the_readme_says_how_to_upgrade_from_0_4_0():
-    assert README.index("### Upgrading from 0.4.0") < README.index("### Upgrading from 0.3")
-    block = README.split("### Upgrading from 0.4.0")[1].split("\n### ")[0]
+def test_the_docs_say_how_to_upgrade_from_0_4_0():
+    assert UPGRADING.index("\n## Upgrading from 0.4.0\n") < UPGRADING.index("\n## Upgrading from 0.3\n")
+    block = _upgrade("0.4.0")
     flat = " ".join(block.split())
     for phrase in (
         f"the manifest becomes `{FORMAT}`",
@@ -1941,7 +1984,7 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
         f"`metadata.json` are stamped `{FORMAT}`, and change as on the upgrade from {NAMES_RELEASE}",
         "only the new chunks, and the chunks of a PDF read otherwise whose `embedding_text` changed, need "
         "embedding",
-        "keep its vector ([Payload-only updates](docs/vector-databases.md#payload-only-updates) shows how for "
+        "keep its vector ([Payload-only updates](vector-databases.md#payload-only-updates) shows how for "
         "each store), except for a chunk of a PDF read otherwise whose `embedding_text` changed, which you "
         "embed again",
         '`[""]`',
@@ -1951,11 +1994,11 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
         assert phrase in flat, phrase
     assert "keeps the stamp `0.4.0`" not in flat and "The chunks are not cut again" not in flat
     assert "No file is read again" not in flat  # every PDF is, since the PDF reading is version 2
-    assert "(../README.md#upgrading-from-040)" in DOCS["vector-databases.md"]
+    assert "(upgrading.md#upgrading-from-040)" in DOCS["vector-databases.md"]
 
 
-def test_the_readme_upgrade_from_0_3_lands_on_the_0_4_2_format():
-    block = " ".join(README.split("### Upgrading from 0.3")[1].split("\n### ")[0].split())
+def test_the_upgrade_from_0_3_lands_on_the_0_4_2_format():
+    block = " ".join(_upgrade("0.3").split())
     golden = sorted((ROOT / "tests" / "golden" / "baseline-0.3").glob("*.jsonl"))[0]
     keys_0_3 = json.loads(golden.read_text(encoding="utf8").splitlines()[0])["metadata"]
     added = [key for key in METADATA_KEYS if key not in keys_0_3]
@@ -1969,14 +2012,15 @@ def test_the_readme_upgrade_from_0_3_lands_on_the_0_4_2_format():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_is_about_0_6_0():
-    assert f"Version {VERSION}:" in README and f"Version {PREVIOUS}:" not in README
-    assert f"versioned `{FORMAT}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in README
-    assert "versioned `0.4.0`" not in README and f"versioned `{NAMES_RELEASE}`" not in README
+def test_the_readme_and_the_status_page_are_about_0_6_0():
+    for text in (README, STATUS):
+        assert f"Version {VERSION}:" in text and f"Version {PREVIOUS}:" not in text
+        assert "versioned `0.4.0`" not in text and f"versioned `{NAMES_RELEASE}`" not in text
+    assert f"versioned `{FORMAT}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in STATUS
     # the limits of the names, which 0.4.2 was the last to change
-    assert f"lists every limit of {PREVIOUS}, with its cost" in README
-    assert "## Names: issuer and parties" in README and "### Measuring the names" in README
-    assert "(#names-issuer-and-parties)" in README
+    assert f"lists every limit of {PREVIOUS}, with its cost" in NAMES_DOC
+    assert NAMES_DOC.startswith("# Names: issuer and parties\n") and "\n## Measuring the names\n" in NAMES_DOC
+    assert f"]({BLOB}docs/names.md)" in README and f"]({BLOB}docs/status.md)" in README
 
 
 # --- the retrieval choices, made on the tuning set and written down in its report --------------------------
@@ -2317,43 +2361,44 @@ def test_the_changelog_names_the_limits_and_changes_of_the_fix_wave():
     assert "Files not read" in version
 
 
-def test_the_readme_has_an_upgrade_section_and_the_vector_guide_points_to_it():
-    assert "### Upgrading from 0.3" in README
-    block = README.split("### Upgrading from 0.3")[1].split("\n### ")[0]
+def test_the_docs_have_an_upgrade_section_and_the_vector_guide_points_to_it():
+    assert "\n## Upgrading from 0.3\n" in UPGRADING
+    assert f"]({BLOB}docs/upgrading.md)" in README
+    block = _upgrade("0.3")
     for phrase in ("chunks_removed", "read once more", "OCR", "200 to 4,000", "embed the whole folder again"):
         assert phrase in block, phrase
-    assert "(../README.md#upgrading-from-03)" in DOCS["vector-databases.md"]
+    assert "(upgrading.md#upgrading-from-03)" in DOCS["vector-databases.md"]
 
 
 def test_the_docs_say_which_schema_the_command_prints_and_which_scripts_a_chunk_names():
-    assert "schema of one document's entry" in README
+    assert "schema of one document's entry" in DOCS["metadata.md"]
     assert "schema of one document's entry" in section(entry("0.4.0"), "Added")
-    for text in (README, DOCS["chunking.md"]):
-        assert "union of the scripts of the whole lines" in text
+    assert "union of the scripts of the whole lines" in CHUNKING
     row = next(line for line in DOCS["chunking.md"].splitlines() if line.startswith("| `scripts`"))
     assert "one script to a chunk" not in row and "usually one" in row
     assert "one script to a chunk" not in DOCS["roadmap.md"]
 
 
-# --- the README ----------------------------------------------------------------------------------------------
+# --- the 0.4 sections, now in docs/ ----------------------------------------------------------------------------
 
 
-def test_the_readme_keeps_its_0_4_sections():
-    assert "versioned `0.3.0`" not in README
-    assert "works on Linux and macOS only in 0.3" not in README
-    for heading in (
-        "## Metadata: `metadata.json`",
-        "## Chunking strategies",
-        "## Overrides: `ragnaroq.toml`",
-        "## Measuring the chunks",
+def test_the_docs_keep_the_0_4_sections():
+    for text in (README, STATUS):
+        assert "versioned `0.3.0`" not in text
+        assert "works on Linux and macOS only in 0.3" not in text
+    assert DOCS["metadata.md"].startswith("# Metadata: `metadata.json`\n")
+    for page, heading in (
+        ("chunking.md", "## Chunking strategies"),
+        ("chunking.md", "## Overrides: `ragnaroq.toml`"),
+        ("measuring.md", "## Measuring the chunks"),
     ):
-        assert heading in README, heading
-    assert "evaluate references/chunking/generated --chunking" in README or "evaluate --chunking" in README
+        assert f"\n{heading}\n" in DOCS[page], heading
+    assert "evaluate references/chunking/generated --chunking" in DOCS["measuring.md"]
 
 
-def test_the_readme_lists_the_strategies_with_the_rules_that_choose_them():
+def test_the_chunking_page_lists_the_strategies_with_the_rules_that_choose_them():
     for name in rules.STRATEGIES:
-        assert f"`{name}`" in README, name
+        assert f"`{name}`" in CHUNKING, name
     for number in (
         f"{rules.SINGLE_MAX_CHARS:,}",
         str(rules.FAQ_MIN_PAIRS),
@@ -2362,9 +2407,9 @@ def test_the_readme_lists_the_strategies_with_the_rules_that_choose_them():
         f"{rules.SECTIONED_MIN_CHARS:,}",
         f"{rules.TABLE_SHARE:.0%}",
     ):
-        assert number in README, number
+        assert number in CHUNKING, number
     for kind in ("spreadsheet", "slides", "data", "faq", "numbered", "sectioned", "prose"):
-        assert f"`{kind}`" in README, kind
+        assert f"`{kind}`" in CHUNKING, kind
 
 
 def _rule_phrases() -> list[str]:
@@ -2391,13 +2436,17 @@ def _missing_phrases(text: str) -> list[str]:
     return [phrase for phrase in _rule_phrases() if phrase not in flat]
 
 
-@pytest.mark.parametrize("name", ["README.md", "chunking.md"])
+# The rules and their limits, as the docs give them: the chunking page, and the chunk keys of the output page,
+# which give the list limit.
+RULES_DOCS = CHUNKING + "\n" + OUTPUT
+
+
+@pytest.mark.parametrize("name", ["chunking.md and output.md", "chunking.md"])
 def test_every_threshold_is_written_in_the_rules_tables_as_the_code_has_it(name):
-    text = README if name == "README.md" else DOCS[name]
-    if name == "chunking.md":  # the list limit is written in the README and the vector guide
-        assert [p for p in _missing_phrases(text) if "values" not in p] == []
+    if name == "chunking.md":  # the list limit is written in the output page and the vector guide
+        assert [p for p in _missing_phrases(CHUNKING) if "values" not in p] == []
     else:
-        assert _missing_phrases(text) == []
+        assert _missing_phrases(RULES_DOCS) == []
 
 
 _THRESHOLDS = [
@@ -2420,35 +2469,34 @@ _THRESHOLDS = [
 
 @pytest.mark.parametrize(("constant", "other"), _THRESHOLDS)
 def test_changing_a_threshold_makes_the_doc_check_fail(monkeypatch, constant, other):
-    assert _missing_phrases(README) == []
+    assert _missing_phrases(RULES_DOCS) == []
     monkeypatch.setattr(rules, constant, other)
-    assert _missing_phrases(README) != []
+    assert _missing_phrases(RULES_DOCS) != []
 
 
-def test_the_readme_gives_the_override_keys_and_limits():
+def test_the_chunking_page_gives_the_override_keys_and_limits():
     for word in ("strategy", "max_chars", "min_chars", "200 to 4,000", "half of", "--strategy", "fnmatch"):
-        assert word in README, word
+        assert word in CHUNKING, word
     assert set(overrides.KEYS) == {"strategy", "max_chars", "min_chars"}
     assert rules.MAX_CHARS_LIMITS == (200, 4000)
 
 
-def test_the_readme_lists_every_chunk_key_and_the_list_limits():
+def test_the_docs_list_every_chunk_key_and_the_list_limits():
     for key in METADATA_KEYS:
-        assert f"`{key}`" in README, key
-    assert f"{rules.CHUNK_LIST_LIMIT}" in README
-    assert f"{rules.DOC_LIST_LIMIT:,}" in README
-    assert '[""]' in README
+        assert f"`{key}`" in OUTPUT, key
+    assert f"at most {rules.CHUNK_LIST_LIMIT} values" in OUTPUT
+    assert f"A list field holds at most {rules.DOC_LIST_LIMIT:,} values" in DOCS["metadata.md"]
+    assert '[""]' in OUTPUT and '[""]' in README
 
 
-def test_the_readme_and_chunking_say_how_scripts_and_headings_are_kept():
-    for text in (README, DOCS["chunking.md"]):
-        assert "Deva+Latn" in text
-        assert "dominant script" in text
-        assert "heading-only" in text
-        assert "never cut by script" in text
+def test_the_chunking_page_says_how_scripts_and_headings_are_kept():
+    for phrase in ("Deva+Latn", "dominant script", "heading-only", "never cut by script"):
+        assert phrase in CHUNKING, phrase
 
 
-@pytest.mark.parametrize("text", [README, DOCS["evaluating.md"]], ids=["README", "evaluating"])
+@pytest.mark.parametrize(
+    "text", [DOCS["measuring.md"], DOCS["evaluating.md"]], ids=["measuring", "evaluating"]
+)
 def test_the_example_question_is_a_line_of_the_generated_questions_file(text):
     questions = [
         json.loads(line)
@@ -2462,8 +2510,8 @@ def test_the_example_question_is_a_line_of_the_generated_questions_file(text):
         assert example in questions, example
 
 
-def test_the_readme_has_a_note_on_the_timing_tests():
-    for text in (README, DOCS["evaluating.md"]):
+def test_the_docs_have_a_note_on_the_timing_tests():
+    for text in (DOCS["development.md"], DOCS["evaluating.md"]):
         assert "garbage collector" in text and "ratios" in text
 
 
@@ -2547,6 +2595,59 @@ def test_relative_links_resolve(name):
         assert (path.parent / target.split("#")[0]).exists(), (name, target)
 
 
+_FENCED = re.compile(r"^```.*?^```", re.S | re.M)
+
+
+def _anchors(text: str) -> set[str]:
+    """The anchors GitHub makes of a page's headings: lower case, every character but letters, digits, `_`,
+    `-` and spaces dropped, spaces made hyphens, and a repeated heading numbered `-1`, `-2`."""
+    seen: dict[str, int] = {}
+    anchors = set()
+    for heading in re.findall(r"^#{1,6} (.+)$", _FENCED.sub("", text), re.M):
+        slug = re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+        anchors.add(f"{slug}-{seen[slug]}" if seen.get(slug) else slug)
+        seen[slug] = seen.get(slug, 0) + 1
+    return anchors
+
+
+def _links(text: str) -> list[str]:
+    return re.findall(r"\]\(([^)\s]+)\)", _FENCED.sub("", text))
+
+
+@pytest.mark.parametrize("name", ["README.md", *DOCS])
+def test_every_link_and_anchor_resolves(name):
+    """Each relative link of the README and of docs/, each absolute link into this repository's main branch,
+    and each `#anchor` of them names a file, and a heading of it, that exist."""
+    path = ROOT / name if name == "README.md" else ROOT / "docs" / name
+    for target in _links(path.read_text(encoding="utf8")):
+        if target.startswith(BLOB):
+            where = ROOT / target[len(BLOB) :].split("#")[0]
+        elif re.match(r"https?:|mailto:", target):
+            continue
+        else:
+            where = path.parent / target.split("#")[0] if not target.startswith("#") else path
+        assert where.exists(), (name, target)
+        if "#" in target and where.suffix == ".md":
+            assert target.split("#", 1)[1] in _anchors(where.read_text(encoding="utf8")), (name, target)
+
+
+def test_the_anchor_check_knows_a_heading_from_a_missing_one():
+    names_page = _anchors(NAMES_DOC)
+    assert {"ragnaroqtoml-names-confirm-and-reject", "what-the-stage-writes"} <= names_page
+    assert "overrides-ragnaroqtoml" in _anchors(CHUNKING)
+    assert "upgrading-from-041" in _anchors(UPGRADING) and "upgrading-from-0.4.1" not in _anchors(UPGRADING)
+    assert "names-issuer-and-parties" not in _anchors(README)  # the names moved to docs/names.md
+    assert _anchors("# A\n\n## A\n\n```\n# not a heading\n```\n") == {"a", "a-1"}
+
+
+def test_the_readme_links_work_on_pypi_too():
+    """The README is the package's description on PyPI, where a relative link leads nowhere: every link of it
+    is absolute, or an anchor of the README itself."""
+    assert len(_links(README)) > 20
+    for target in _links(README):
+        assert target.startswith(("https://", "#")), target
+
+
 def test_no_document_names_an_application():
     references = (ROOT / "references" / "README.md").read_text(encoding="utf8")  # linked from the docs
     for text in (README, CHANGELOG, references, *DOCS.values()):
@@ -2587,12 +2688,11 @@ def test_a_chunk_can_run_over_max_chars_in_three_more_ways_and_the_docs_say_so()
     assert any(c["metadata"]["chars"] > 300 for c in trailing)
     assert any(c["metadata"]["chars"] > 300 and c["metadata"]["kind"] == "table" for c in onto_table)
     assert any(c["metadata"]["chars"] > 300 and c["metadata"]["kind"] == "text" for c in lead)
-    for text in (README, DOCS["chunking.md"]):
-        size = re.search(r"\*\*(?:Size|Maximum)\.\*\*.*", text).group()
-        assert "trailing headings" in size or "trail the last piece" in size
-        assert "table piece" in size
-        assert "first sentence" in size and "lead" in size
-        assert "own length" in size
+    size = re.search(r"\*\*(?:Size|Maximum)\.\*\*.*", CHUNKING).group()
+    assert "trailing headings" in size or "trail the last piece" in size
+    assert "table piece" in size
+    assert "first sentence" in size and "lead" in size
+    assert "own length" in size
     assert "trail the last piece" in entry("0.4.0")
 
 
@@ -2604,7 +2704,7 @@ def test_the_default_min_chars_is_200_or_half_of_a_small_max_chars():
     document = ts.md("# A\n\nWord. " * 100)
     assert ts.plan(document, "sentences", max_chars=200).parameters["min_chars"] == 100
     assert ts.plan(document, "sentences", max_chars=800).parameters["min_chars"] == 200
-    for text in (README, DOCS["chunking.md"], entry("0.4.0")):
+    for text in (CHUNKING, entry("0.4.0")):
         assert "200, or half of `max_chars` when that is less" in text
 
 
@@ -2626,9 +2726,9 @@ def test_a_trailing_heading_in_another_script_makes_a_two_script_chunk_and_the_d
     mixed = [c for c in chunks if c["metadata"]["scripts"] == "Deva+Latn"]
     assert len(mixed) == 1 and mixed[0]["metadata"]["kind"] == "text"
     assert mixed[0]["text"].endswith("नमस्ते दुनिया")
-    for text in (README, DOCS["chunking.md"], entry("0.4.0"), DOCS["vector-databases.md"]):
+    for text in (README, entry("0.4.0"), *DOCS.values()):
         assert "These are the only chunks that name more than one" not in text
         assert "Tables and heading-led chunks are the only chunks that name more than one" not in text
         assert "No other chunk mixes scripts" not in text
-    for text in (README, DOCS["chunking.md"], entry("0.4.0")):
+    for text in (CHUNKING, entry("0.4.0")):
         assert "trails the last run" in text
