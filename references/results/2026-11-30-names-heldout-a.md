@@ -1,6 +1,6 @@
 # Names evaluation
 
-Held-out set A, scored once (Task 16 Step 1) on 2026-11-30 at commit 33bc869 (the frozen rules and the pinned model), with `ragnaroq evaluate references/names/heldout-a --names references/names/heldout-a.labels.jsonl --semantic-models DIR --out OUT`, where DIR holds the pinned Qwen3-1.7B files. Gate (zero wrong values for issuer and parties, parties coverage of at least 0.5): **fails** (2 wrong party values; parties coverage 35%).
+Held-out set A, scored once on 2026-11-30 at commit 33bc869 (the frozen rules and the pinned model), with `ragnaroq evaluate references/names/heldout-a --names references/names/heldout-a.labels.jsonl --semantic-models DIR --out OUT`, where DIR holds the pinned Qwen3-1.7B files. Gate (zero wrong values for issuer and parties, parties coverage of at least 0.5): **fails** (2 wrong party values; parties coverage 35%).
 
 Model: namer Qwen/Qwen3-1.7B@70d244cc86cc bfloat16 torch=2.15.0+cu132 transformers=5.24.1 recipe=names-1
 These results were scored with --trust-native: lines a text layer gives are accepted without an OCR cross-check.

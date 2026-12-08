@@ -2194,12 +2194,29 @@ def test_evaluating_md_describes_evaluate_names(tmp_path, capsys):
         ), name
 
 
+# The documents of references/ that the docs link or quote: the sets' READMEs, the names record and the
+# reports. Never the held-out folders, which stay closed.
+REFERENCE_DOCS = [
+    "references/README.md",
+    "references/chunking/README.md",
+    *(str(path.relative_to(ROOT)) for path in sorted((ROOT / "references" / "retrieval").glob("*.md"))),
+    "references/names/README.md",
+    *(str(path.relative_to(ROOT)) for path in sorted(RESULTS.glob("*.md"))),
+]
+# A row of a reading report that quotes a line of a document as read (`| p1-l5 | ...`): a form's own
+# "Step 1:" is the document's text, not a plan's step.
+_QUOTED_LINE = re.compile(r"^\| p\d+-l\d+ \|.*$", re.M)
+
+
 def test_no_document_for_readers_names_a_ruling_or_a_plan_task():
     texts = {"README.md": README, "CHANGELOG.md": CHANGELOG}
     texts |= {path.name: path.read_text(encoding="utf8") for path in sorted((ROOT / "docs").glob("*.md"))}
+    texts |= {name: _QUOTED_LINE.sub("", (ROOT / name).read_text(encoding="utf8")) for name in REFERENCE_DOCS}
+    assert "references/names/README.md" in texts and "references/results/2026-12-03-names-tuning.md" in texts
     for name, text in texts.items():
         assert not re.findall(r"(?<![\w-])R[1-9]\d?(?![\w-])", text), name
-        assert not re.findall(r"\b(?:Task|Step) \d+\b", text), name
+        assert not re.findall(r"\b(?:Task|Step)s? \d+", text), name
+        assert not re.findall(r"plan deviation|\b[Rr]uling R", text), name
 
 
 # --- the changelog: the 0.4.0 entry, kept -------------------------------------------------------------------
@@ -2614,14 +2631,29 @@ def _links(text: str) -> list[str]:
     return re.findall(r"\]\(([^)\s]+)\)", _FENCED.sub("", text))
 
 
-@pytest.mark.parametrize("name", ["README.md", *DOCS])
+TREE = "https://github.com/pTidke/ragnaroq/tree/main/"
+# The pages whose links are checked: the README, the changelog, docs/ and the READMEs of references/.
+LINKED_PAGES = [
+    "README.md",
+    "CHANGELOG.md",
+    *(f"docs/{name}" for name in DOCS),
+    "references/README.md",
+    "references/chunking/README.md",
+    "references/retrieval/README.md",
+    "references/names/README.md",
+]
+
+
+@pytest.mark.parametrize("name", LINKED_PAGES)
 def test_every_link_and_anchor_resolves(name):
-    """Each relative link of the README and of docs/, each absolute link into this repository's main branch,
-    and each `#anchor` of them names a file, and a heading of it, that exist."""
-    path = ROOT / name if name == "README.md" else ROOT / "docs" / name
+    """Each relative link of the README, the changelog, docs/ and the READMEs of references/, each absolute
+    link into this repository's main branch, and each `#anchor` of them names a file, and a heading of it,
+    that exist."""
+    path = ROOT / name
     for target in _links(path.read_text(encoding="utf8")):
-        if target.startswith(BLOB):
-            where = ROOT / target[len(BLOB) :].split("#")[0]
+        if target.startswith((BLOB, TREE)):
+            prefix = BLOB if target.startswith(BLOB) else TREE
+            where = ROOT / target[len(prefix) :].split("#")[0]
         elif re.match(r"https?:|mailto:", target):
             continue
         else:

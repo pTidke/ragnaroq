@@ -70,7 +70,7 @@ The same from Python:
 from ragnaroq import Config, convert, write
 
 document = convert("notification.pdf", config=Config(languages=("eng",)))
-print(document.summary)        # {'lines': 120, 'accepted': 112, 'flagged': 8, ...}
+print(document.summary)        # the count of lines accepted, flagged and blocked, and more
 write(document, "out/")
 ```
 
@@ -83,7 +83,7 @@ ragnaroq search ./my-folder "penalty for late filing" --json
 ```
 
 - `--k` is how many chunks to return, 1 to 50 (default 10).
-- `--filter KEY=VALUE` searches only the chunks whose metadata match; repeat a key for any of its values ([serving.md](serving.md#filters)).
+- `--filter KEY=VALUE` searches only the chunks whose metadata match; repeat a key for any of its values, except `path`, `date_from` and `date_to` ([serving.md](serving.md#filters)).
 - `--retriever` is `auto` (the default), `bm25`, `vector` or `hybrid`. `auto` is hybrid where the folder has a vector index of the embedding model and the model runs, else BM25; a note on stderr says which it chose and why ([serving.md](serving.md#retrievers)).
 - `--json` prints one JSON object, with each chunk's whole text. Without it, each hit is printed with its `cite` and `status` and the first 300 characters of its text, and "no hits" goes to stderr when there are none.
 - `--embed-model`, `--embed-models` and `--embed-download` choose the embedding model, as for `index`.
@@ -119,10 +119,12 @@ ragnaroq evaluate refs/ --out results/            # how often an accepted line i
 
 | Command | `0` | `2` | `1` | Other |
 | --- | --- | --- | --- | --- |
-| `convert` | Every line was accepted by rule | The files were written, and something needs a person | The file could not be processed | |
+| `convert` | Nothing needs a person: every line, table and image was accepted by rule, and no flag on the file counts | The files were written, and something needs a person | The file could not be processed | |
 | `index` | Every file is `ok` | The files were written, and something needs a person (a file is `review`) | A file failed; or, with `--embed`, the model is missing or the vector index could not be made; or the folder cannot be indexed (not a folder, Windows, a mistake in `ragnaroq.toml`, the model files of `--semantic` missing) | |
-| `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k`, a filter or the retriever is not valid; or vector or hybrid, asked for, cannot run | |
+| `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
 | `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |
 | `evaluate` | Every file with an answer key scored `ok` | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read | `3`: more critical errors let through than `--max-critical-false-accepts` allows |
 
-Exit code `0` means every line was accepted by rule, `2` means the files were written and something needs a person, `1` means the file could not be processed. One file's failure never stops an `index` run.
+One file's failure never stops an `index` run: the other files are read and written, and the run exits `1`.
+
+Every command also exits `2` when its command line is wrong: an unknown option, a missing argument, or a value its choices refuse, such as `--retriever foo` or `--k abc`. It then prints a usage message on stderr and nothing on stdout, where `index` and `convert` print their JSON summary when they exit `2` with their work written.
