@@ -63,34 +63,17 @@ class EmbedPin:
     dims: int
 
 
-_RETRIEVAL_QUERY = "Represent this sentence for searching relevant passages: "
-
 # Each revision is the repository's commit on 2026-12-08. Each repository was ungated and its card's licence
 # was the one noted on that day, checked through the Hub API; each has safetensors weights, and loading reads
-# no `.py` file (all-MiniLM-L6-v2's repository holds a training script, which is not a file of the pin). The
-# checksums are the Hub's `lfs.sha256` for the large files and the SHA-256 of the file itself for the small
-# ones. The pooling and the prefixes are the ones each model card prescribes for retrieval with short queries;
-# the token cap is the card's, or the 512 of the small models for Qwen3-Embedding-0.6B, so it reads the same
-# text. Qwen3-Embedding-0.6B is measured only to show what a small model gives up, and is never the default.
+# no `.py` file. The checksums are the Hub's `lfs.sha256` for the large files and the SHA-256 of the file
+# itself for the small ones. The pooling and the prefixes are the ones each model card prescribes for
+# retrieval with short queries; the token cap is the card's, or the 512 of the small models for
+# Qwen3-Embedding-0.6B, so it reads the same text. A bake-off on the tuning half of the paraphrase retrieval
+# set chose multilingual-e5-small of four small candidates, and the other three (bge-small-en-v1.5,
+# all-MiniLM-L6-v2 and snowflake-arctic-embed-s) were dropped, as
+# references/results/2026-12-08-retrieval-tuning.md reports. Qwen3-Embedding-0.6B is kept, measured only to
+# show what a small model gives up, and is never the default.
 CANDIDATES: dict[str, EmbedPin] = {
-    "bge-small-en-v1.5": EmbedPin(  # MIT
-        repo="BAAI/bge-small-en-v1.5",
-        revision="5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
-        files={
-            "config.json": "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750",
-            "model.safetensors": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad",
-            "special_tokens_map.json": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3",
-            "tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
-            "tokenizer_config.json": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
-            "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
-        },
-        size="134 MB",
-        pooling="cls",
-        query_prefix=_RETRIEVAL_QUERY,
-        passage_prefix="",
-        max_tokens=512,
-        dims=384,
-    ),
     "multilingual-e5-small": EmbedPin(  # MIT
         repo="intfloat/multilingual-e5-small",
         revision="614241f622f53c4eeff9890bdc4f31cfecc418b3",
@@ -106,42 +89,6 @@ CANDIDATES: dict[str, EmbedPin] = {
         pooling="mean",
         query_prefix="query: ",
         passage_prefix="passage: ",
-        max_tokens=512,
-        dims=384,
-    ),
-    "all-minilm-l6-v2": EmbedPin(  # Apache-2.0
-        repo="sentence-transformers/all-MiniLM-L6-v2",
-        revision="1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
-        files={
-            "config.json": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41",
-            "model.safetensors": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
-            "special_tokens_map.json": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
-            "tokenizer.json": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
-            "tokenizer_config.json": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b",
-            "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
-        },
-        size="92 MB",
-        pooling="mean",
-        query_prefix="",
-        passage_prefix="",
-        max_tokens=256,
-        dims=384,
-    ),
-    "arctic-embed-s": EmbedPin(  # Apache-2.0
-        repo="Snowflake/snowflake-arctic-embed-s",
-        revision="e596f507467533e48a2e17c007f0e1dacc837b33",
-        files={
-            "config.json": "4e519aa92ec40943356032afe458c8829d70c5766b109e4a57490b82f72dcfb7",
-            "model.safetensors": "0350e62666ee2403db0223fc7cef6293c951cc63d1d2e71468da9a5aea3b544a",
-            "special_tokens_map.json": "5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a",
-            "tokenizer.json": "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
-            "tokenizer_config.json": "9ca59277519f6e3692c8685e26b94d4afca2d5438deff66483db495e48735810",
-            "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
-        },
-        size="134 MB",
-        pooling="cls",
-        query_prefix=_RETRIEVAL_QUERY,
-        passage_prefix="",
         max_tokens=512,
         dims=384,
     ),
@@ -165,8 +112,8 @@ CANDIDATES: dict[str, EmbedPin] = {
         dims=1024,
     ),
 }
-# The first candidate, until the bake-off on the tuning set chooses one.
-DEFAULT = "bge-small-en-v1.5"
+# Chosen on the tuning set: within 0.01 of the best hybrid MRR, and the fastest to embed of those.
+DEFAULT = "multilingual-e5-small"
 
 NEEDS = "Embeddings need torch, transformers and numpy: pip install 'ragnaroq[embed]'."
 BATCH = 32  # texts per forward pass, in the order given

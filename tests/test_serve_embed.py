@@ -46,13 +46,10 @@ SMALL = EmbedPin(
     max_tokens=16,
     dims=4,
 )
-QUERY = "Represent this sentence for searching relevant passages: "
 # What each model card prescribes: repository, pooling, query prefix, passage prefix, token cap, dimensions.
+# The model chosen on the tuning set, and the large model kept as a reference.
 CARDS = {
-    "bge-small-en-v1.5": ("BAAI/bge-small-en-v1.5", "cls", QUERY, "", 512, 384),
     "multilingual-e5-small": ("intfloat/multilingual-e5-small", "mean", "query: ", "passage: ", 512, 384),
-    "all-minilm-l6-v2": ("sentence-transformers/all-MiniLM-L6-v2", "mean", "", "", 256, 384),
-    "arctic-embed-s": ("Snowflake/snowflake-arctic-embed-s", "cls", QUERY, "", 512, 384),
     "qwen3-embedding-0.6b": (
         "Qwen/Qwen3-Embedding-0.6B",
         "last",
@@ -88,7 +85,7 @@ def test_the_candidates_are_pinned_by_revision_and_checksum():
         for name, p in CANDIDATES.items()
     }
     assert shown == CARDS
-    assert DEFAULT in CANDIDATES and DEFAULT != "qwen3-embedding-0.6b"  # the large model is a reference only
+    assert DEFAULT == "multilingual-e5-small"  # chosen on the tuning set; the large model is a reference only
     for pin in CANDIDATES.values():
         assert re.fullmatch(r"[0-9a-f]{40}", pin.revision)
         assert re.fullmatch(r"\d+(\.\d+)? [KMG]B", pin.size)

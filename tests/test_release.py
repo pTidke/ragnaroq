@@ -24,6 +24,8 @@ from ragnaroq.nameeval import load_labels
 from ragnaroq.readers import READING_VERSIONS
 from ragnaroq.semantic import namer, names, overrides, places, rules, stage
 from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
+from ragnaroq.serve import embed, fusion
+from ragnaroq.serve import search as serve_search
 
 VERSION = "0.4.2"
 NAMES_RELEASE = "0.4.1"  # the release of the names stage, whose changelog entry is kept as history
@@ -1411,6 +1413,49 @@ def test_the_readme_is_about_0_4_2():
     assert f"lists every limit of {VERSION}, with its cost" in README
     assert "## Names: issuer and parties" in README and "### Measuring the names" in README
     assert "(#names-issuer-and-parties)" in README
+
+
+# --- the retrieval choices, made on the tuning set and written down in its report --------------------------
+
+RETRIEVAL_TUNING = "2026-12-08-retrieval-tuning"
+
+
+def test_the_retrieval_choices_follow_the_rule_from_the_tuning_report():
+    """The embedding model, the fusion constant and whether hybrid is the default are what the report's rule
+    gives from the report's numbers, and the report says so."""
+    report = json.loads((RESULTS / f"{RETRIEVAL_TUNING}.json").read_text(encoding="utf8"))
+    text = (RESULTS / f"{RETRIEVAL_TUNING}.md").read_text(encoding="utf8")
+    assert report["sets"]["tuning"]["questions"] == 77
+    # The regression check, and BM25 the same in every model's run.
+    bm25 = report["bm25"]
+    assert f"{bm25['generated']['mrr']:.3f}" == "0.830"
+    for candidate in report["candidates"].values():
+        assert (candidate["tuning"]["bm25"], candidate["generated"]["bm25"]) == (
+            bm25["tuning"],
+            bm25["generated"],
+        )
+    # The default model: the best hybrid MRR of the small candidates, and of those within 0.01 of it, the
+    # fastest. The large model is a reference only.
+    small = {name: c for name, c in report["candidates"].items() if not c["reference"]}
+    (reference,) = set(report["candidates"]) - set(small)
+    hybrid = {name: c["tuning"]["hybrid"]["mrr"] for name, c in small.items()}
+    near = [name for name in small if max(hybrid.values()) - hybrid[name] <= 0.01 + 1e-9]
+    default = min(near, key=lambda name: (small[name]["speed"]["seconds_per_1000"], -hybrid[name], name))
+    assert embed.DEFAULT == default == report["choice"]["default"]
+    assert set(embed.CANDIDATES) == {default, reference}
+    # The fusion constant: the best of 20, 60 and 100 for the default model; a tie keeps 60, else the smaller.
+    trials = {int(k): trial["mrr"] for k, trial in report["rrf_trials"][default].items()}
+    assert sorted(trials) == [20, 60, 100] and trials[60] == hybrid[default]
+    tied = [k for k in sorted(trials) if max(trials.values()) - trials[k] <= 1e-9]
+    k = 60 if 60 in tied else tied[0]
+    assert fusion.RRF_K == k == report["choice"]["rrf_k"]
+    # Hybrid by default only if it beat BM25 on the tuning set (until the held-out set is scored, which may
+    # turn it off but never on).
+    wins = trials[k] > bm25["tuning"]["mrr"]
+    assert serve_search.HYBRID_DEFAULT is wins is report["choice"]["hybrid_default"]
+    assert f"| Default model | **{default}** |" in text
+    assert f"| Fusion constant (`RRF_K`) | **{k}** |" in text
+    assert f"| Hybrid by default (`HYBRID_DEFAULT`) | **{wins}** |" in text
 
 
 # --- the roadmap and docs/evaluating.md for 0.4.1 -----------------------------------------------------------

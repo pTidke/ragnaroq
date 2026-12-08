@@ -4,7 +4,10 @@ the retrievers that made them (BM25's and a cosine) never need to be put on one 
 import math
 from collections.abc import Sequence
 
-RRF_K = 60  # the k of 1 / (k + rank): the larger it is, the less a first place counts above a tenth
+# The k of 1 / (k + rank): the larger it is, the less a first place counts above a tenth. The best of 20,
+# 60 and 100 for the default embedding model on the tuning set, as
+# references/results/2026-12-08-retrieval-tuning.md reports.
+RRF_K = 20
 
 
 def rrf(rankings: Sequence[Sequence[int]], k: int = RRF_K) -> list[int]:

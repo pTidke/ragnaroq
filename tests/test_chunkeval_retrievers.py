@@ -62,26 +62,35 @@ class TableEmbedder:
 
 
 def test_rrf_merges_and_breaks_ties_deterministically():
-    assert RRF_K == 60
     # 0 and 2 hold the same two ranks, so the same score, 1/61 + 1/63; the first ranking puts 0 first. 1 has
     # 2/62, which is less.
-    assert rrf([[0, 1, 2], [2, 1, 0]]) == [0, 2, 1]
+    assert rrf([[0, 1, 2], [2, 1, 0]], k=60) == [0, 2, 1]
     # A ranking that lacks an item adds nothing for it: 1 has 1/62 + 1/61, 3 has 1/61 and 4 has 1/62.
-    assert rrf([[3, 1], [1, 4]]) == [1, 3, 4]
+    assert rrf([[3, 1], [1, 4]], k=60) == [1, 3, 4]
     # A tie between an item of the first ranking and one it lacks: the first ranking's item goes first, even
     # with the higher index.
-    assert rrf([[2], [1]]) == [2, 1]
+    assert rrf([[2], [1]], k=60) == [2, 1]
     # A tie between two items the first ranking lacks: the lower index goes first.
-    assert rrf([[5], [7, 6], [6, 7]]) == [6, 7, 5]
+    assert rrf([[5], [7, 6], [6, 7]], k=60) == [6, 7, 5]
     # 1 is third in both rankings; 0 and 2 are first in one each. At k = 60, 1 has 2/63 and leads 0 and 2,
     # at 1/61; then 5 and 6, at 1/62. At k = 1, 0, 1 and 2 all have 1/2, so the first ranking orders them.
-    assert rrf([[0, 5, 1], [2, 6, 1]]) == [1, 0, 2, 5, 6]
+    assert rrf([[0, 5, 1], [2, 6, 1]], k=60) == [1, 0, 2, 5, 6]
     assert rrf([[0, 5, 1], [2, 6, 1]], k=1) == [0, 1, 2, 5, 6]
     # 0 has 1/61 + 1/67 + 1/62 and 1 has 1/62 + 1/61 + 1/67: equal, though adding them one by one in those
     # orders gives 1 the larger float. Equal sums tie, so the first ranking puts 0 first.
     rankings = [[0, 1], [1, 2, 3, 4, 5, 6, 0], [7, 0, 8, 9, 10, 11, 1]]
-    assert rrf(rankings) == [0, 1, 7, 2, 3, 8, 4, 9, 5, 10, 6, 11]
+    assert rrf(rankings, k=60) == [0, 1, 7, 2, 3, 8, 4, 9, 5, 10, 6, 11]
     assert rrf([]) == [] and rrf([[], []]) == []
+
+
+def test_the_fusion_constant_is_the_one_chosen_on_the_tuning_set():
+    assert RRF_K == 20
+    # 0 is first in one ranking; 1 is 30th in both. At k = 20, 0 has 1/21 and leads 1, at 2/50; at k = 60,
+    # 1 has 2/90 and leads 0, at 1/61. A call without k fuses at RRF_K.
+    rankings = [[0, *range(100, 128), 1], [*range(200, 229), 1]]
+    assert rankings[0].index(1) == rankings[1].index(1) == 29
+    assert rrf(rankings).index(0) < rrf(rankings).index(1)
+    assert rrf(rankings, k=60).index(1) < rrf(rankings, k=60).index(0)
 
 
 def _scores_and_missing(out: Path) -> dict:
@@ -140,8 +149,8 @@ def test_vector_ranks_by_cosine_and_hybrid_fuses_it_with_bm25(tmp_path):
         docs, questions, Config(), retrievers=("bm25", "vector", "hybrid"), embedder=TableEmbedder()
     )
     # "deadline for returns": BM25 finds "returns" in d.md alone, so d.md is first. Its vector ties with
-    # b.md's, and the lower index, b.md, goes first: d.md is second. Fused, d.md has 1/61 + 1/62 and b.md
-    # only 1/61: d.md is first.
+    # b.md's, and the lower index, b.md, goes first: d.md is second. Fused, d.md has 1/(k+1) + 1/(k+2) and
+    # b.md only 1/(k+1): d.md is first.
     # "renting ground": no chunk holds a word of it, so BM25 scores every chunk 0 and ranks them by index:
     # c.md is third. Its vector is second to a.md's. Fused, a chunk holding no word of the question has no
     # BM25 rank at all, so the vector order stands: c.md is second.

@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 MAX_K = 50
 MAX_QUERY_CHARS = 2_000
 RETRIEVERS = ("auto", "bm25", "vector", "hybrid")
+# Whether auto means hybrid when a vector index for the embedding model is present: True only because hybrid
+# ranked better than BM25 on the tuning set (references/results/2026-12-08-retrieval-tuning.md). The held-out
+# set, scored once, may turn it off, never on.
+HYBRID_DEFAULT: bool = True
 
 
 @dataclass
