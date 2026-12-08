@@ -9,15 +9,17 @@ chunk's whole `text`; BM25 and the embedding model read each chunk's `embedding_
 chunk's `embedding_text` as it now is, so a search never mixes new chunks with the vectors of old ones."""
 
 import math
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..chunkeval.bm25 import tokens
+from ..folder import STATE
 from ..ocr import EngineUnavailable
-from .embed import LocalEmbedder
+from .embed import CANDIDATES, DEFAULT, LocalEmbedder, candidate_keys, default_folder, embed_flags
 from .filters import Filters
-from .folder import ServedFolder
+from .folder import ServedFolder, index_command
 from .fusion import RRF_K, rrf
 
 if TYPE_CHECKING:
@@ -81,6 +83,31 @@ class _NoVectors(Exception):
     The message says why, and what to do, in one line."""
 
 
+def _make_index(served: ServedFolder, embedder: "Embedder") -> str:
+    """The command that brings the vector index of `embedder` in the folder up to date, quoted for the shell:
+    with the switches that choose its model and files (see `embed_flags`)."""
+    return f"run: {index_command(served.root, '--embed', *embed_flags(embedder))}"
+
+
+def _no_index(served: ServedFolder, embedder: "Embedder") -> str:
+    """What to do when the folder has no vector index of `embedder`: make one, or, when the folder has the
+    index of another candidate model, search with that model."""
+    from .index import INDEX
+
+    others = [
+        name
+        for key, name in candidate_keys().items()
+        if key != embedder.key and (served.root / STATE / INDEX / key / "index.json").is_file()
+    ]
+    if not others:
+        return _make_index(served, embedder)
+    if len(others) == 1:
+        found = f"a vector index of {others[0]}, searched with --embed-model {others[0]}"
+    else:
+        found = f"vector indexes of {' and '.join(others)}, each searched with --embed-model and its name"
+    return f"the folder has {found}; or {_make_index(served, embedder)}"
+
+
 def _by_vectors(
     served: ServedFolder, embedder: "Embedder", query: str, allowed: list[int]
 ) -> list[tuple[int, float]]:
@@ -92,7 +119,7 @@ def _by_vectors(
     try:
         index = served.vector_index(key)
         if index is None:
-            raise _NoVectors(f"no vector index of {key}; run: ragnaroq index {served.root} --embed")
+            raise _NoVectors(f"no vector index of {key}; {_no_index(served, embedder)}")
         query_vector = embedder.embed_query(query)
     except EngineUnavailable as error:
         raise _NoVectors(" ".join(str(error).split())) from None
@@ -114,6 +141,26 @@ def _by_vectors(
     return [(places[at], float(cosines[at])) for at in np.argsort(-cosines, kind="stable")]
 
 
+# The default embedder of searches given none, by the folder its files come from, kept while it works: a new
+# one would load its model again. One that fails is dropped, so the next search tries again.
+_KEPT: dict[str, "Embedder"] = {}
+_KEEPING = threading.Lock()
+
+
+def _default_embedder() -> tuple[str, "Embedder"]:
+    where = str(default_folder(CANDIDATES[DEFAULT]))
+    with _KEEPING:
+        if where not in _KEPT:
+            _KEPT[where] = LocalEmbedder()
+        return where, _KEPT[where]
+
+
+def _drop(where: str, embedder: "Embedder") -> None:
+    with _KEEPING:
+        if _KEPT.get(where) is embedder:
+            del _KEPT[where]
+
+
 def search(
     folder: ServedFolder | Path | str,
     query: str,
@@ -131,14 +178,18 @@ def search(
     hybrid fuses the two rankings by reciprocal rank fusion (RRF_K), so a chunk the index does not cover
     ranks by BM25 only. auto is hybrid when HYBRID_DEFAULT is set, the folder has a vector index of
     `embedder`, and the model runs; otherwise it is bm25, and the note says why. `embedder` defaults to
-    the default embedding model, its files from the Hugging Face cache, never downloaded; vector and
-    hybrid need ragnaroq[embed]. Keep the folder and the embedder for many searches: a new embedder loads
-    its model again.
+    the default embedding model, its files from the Hugging Face cache, never downloaded, kept for the next
+    search while it works; vector and hybrid need ragnaroq[embed]. Keep the folder and the embedder for many
+    searches: a new embedder loads its model again.
 
     `folder` is a loaded folder, kept by the caller so its BM25 and its vector index are read once, or the
     path of one. A bad argument raises ValueError, as do vector and hybrid when there is no vector index of
     the model or the model cannot run, and a folder that is not indexed raises FolderNotIndexed, each in one
     line."""
+    if not isinstance(query, str):
+        raise ValueError(f"the query must be a string, not {type(query).__name__}")
+    if filters is not None and not isinstance(filters, Filters):
+        raise ValueError('filters must be a Filters; make one with parse_filters(["KEY=VALUE", ...])')
     if retriever not in RETRIEVERS:
         raise ValueError(f"unknown retriever {retriever!r}; the retrievers are {', '.join(RETRIEVERS)}")
     if isinstance(k, bool) or not isinstance(k, int):
@@ -153,16 +204,22 @@ def search(
         notes.append(f"the query was cut to its first {MAX_QUERY_CHARS:,} characters, of {len(query):,}")
         query = query[:MAX_QUERY_CHARS]
     served = folder if isinstance(folder, ServedFolder) else ServedFolder.open(folder)
-    filters = Filters() if filters is None else filters
-    allowed = [place for place, chunk in enumerate(served.chunks) if filters.matches(chunk["metadata"])]
+    picked = Filters() if filters is None else filters
+    allowed = [place for place, chunk in enumerate(served.chunks) if picked.matches(chunk["metadata"])]
+    if filters is not None and not allowed:
+        notes.append("no chunk passes the filters")
     ran, vectors = "bm25", None
     if retriever == "auto" and not HYBRID_DEFAULT:
         notes.append("auto chose bm25: hybrid is not the default")
     elif retriever != "bm25":
-        embedder = LocalEmbedder() if embedder is None else embedder
+        kept = None
+        if embedder is None:
+            kept, embedder = _default_embedder()
         try:
             vectors = _by_vectors(served, embedder, query, allowed)
         except _NoVectors as why:
+            if kept is not None:
+                _drop(kept, embedder)
             if retriever != "auto":
                 raise ValueError(f"the {retriever} retriever cannot run: {why}") from None
             notes.append(f"auto chose bm25: {why}")
@@ -174,6 +231,7 @@ def search(
             )
             if len(vectors) < len(allowed):
                 covers += "; the rest rank by BM25 only" if ran == "hybrid" else "; the rest are left out"
+                covers += f"; {_make_index(served, embedder)} to cover them"
             if retriever == "auto":
                 notes.append(f"auto chose hybrid: {covers}")
             elif len(vectors) < len(allowed):

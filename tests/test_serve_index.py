@@ -460,7 +460,91 @@ def test_an_update_that_cannot_take_the_lock_stops_as_an_index_run_does(root, ha
     assert not (root / STATE / "index").exists()
 
 
+def test_an_update_opens_the_lock_for_writing_and_creates_nothing(root, hashing, monkeypatch):
+    # An NFS client takes an exclusive flock only on a file open for writing.
+    opened = []
+    real = os.open
+
+    def recording(path, flags, *args, **kwargs):
+        if str(path).endswith(f"{STATE}/lock"):
+            opened.append(flags)
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(vector_index.os, "open", recording)
+    before = (root / STATE / "lock").read_bytes()
+    update_index(root, hashing)
+    [flags] = opened
+    assert flags & os.O_ACCMODE == os.O_RDWR and not flags & os.O_CREAT
+    assert (root / STATE / "lock").read_bytes() == before
+
+
+@pytest.mark.parametrize("planted", ["fifo", "folder"])
+def test_a_lock_that_is_not_a_file_stops_the_update(root, hashing, planted):
+    lock = root / STATE / "lock"
+    lock.unlink()
+    if planted == "fifo":
+        os.mkfifo(lock)
+    else:
+        lock.mkdir()
+    open_before = len(os.listdir("/dev/fd"))
+    with pytest.raises(FolderError) as caught:
+        update_index(root, hashing)
+    assert str(caught.value) == f"The folder could not be locked ({STATE}/lock is not a file)."
+    assert len(os.listdir("/dev/fd")) == open_before  # nothing left open
+    assert not (root / STATE / "index").exists()
+
+
 # --- the command line --------------------------------------------------------------------------------------
+
+
+def test_index_says_where_it_cannot_run_before_any_model_is_checked(tmp_path, monkeypatch, capsys):
+    checked = []
+
+    class Stub:
+        def __init__(self, **kwargs):
+            pass
+
+        def check(self):
+            checked.append(True)  # on a real system: torch imported, and the model downloaded
+
+    monkeypatch.setattr(cli, "LocalEmbedder", Stub)
+    monkeypatch.delattr(os, "fwalk")  # as on a system index does not run on
+    (tmp_path / "notes.md").write_text("# Notes\n", encoding="utf8")
+    assert main(["index", str(tmp_path), "--ocr", "none", "--embed", "--embed-download"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and json.loads(captured.err) == {
+        "error": "ragnaroq index works on Linux and macOS only in this version."
+    }
+    assert checked == [] and not (tmp_path / STATE).exists()
+
+
+def test_index_without_embed_says_when_a_vector_index_falls_behind(root, hashing, monkeypatch, capsys):
+    from fakes_embed import HashingEmbedder
+
+    class AsE5(HashingEmbedder):
+        key = LocalEmbedder(pin="multilingual-e5-small").key
+
+    update_index(root, hashing)  # an index of no candidate model
+    update_index(root, AsE5())
+    assert main(["index", str(root), "--ocr", "none"]) == 0  # nothing new: nothing to say
+    assert "vector index" not in capsys.readouterr().err
+    (root / "notice.md").write_text(LATER, encoding="utf8")
+    assert main(["index", str(root), "--ocr", "none"]) == 0
+    said = [line for line in capsys.readouterr().err.splitlines() if "vector index" in line]
+    assert said == [
+        f"the vector index {KEY} in {STATE}/index/ was not brought up to date: new and changed chunks rank by "
+        "BM25 only until it is updated",
+        f"the vector index of multilingual-e5-small in {STATE}/index/ was not brought up to date: new and "
+        f"changed chunks rank by BM25 only until: ragnaroq index {root} --embed --embed-model "
+        "multilingual-e5-small",
+    ]
+    # With --embed, the index of the model asked for is brought up to date, and nothing is said.
+    asked = as_cli_embedder(monkeypatch, AsE5())
+    (root / "notice.md").write_text(FILES["notice.md"], encoding="utf8")
+    assert (
+        main(["index", str(root), "--ocr", "none", "--embed", "--embed-model", "multilingual-e5-small"]) == 0
+    )
+    assert asked and "was not brought up to date" not in capsys.readouterr().err
 
 
 def test_index_embed_lists_no_chunk_in_changes_json(root, hashing, monkeypatch, capsys):

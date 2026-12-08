@@ -262,12 +262,21 @@ def _embed(embedder: Embedder, texts: Sequence[str], progress, np) -> "np.ndarra
 
 def _hold_lock(root: Path) -> int:
     """The folder's lock, held as an index run holds it, until the descriptor returned is closed. The lock
-    file is opened for reading only: nothing outside index/ is written."""
+    file is the one an index run made: it is opened, never created, and nothing is written to it, or
+    anywhere outside index/. It is opened for writing all the same, because an NFS client takes an
+    exclusive flock only on a file open for writing. A lock that is not a file raises FolderError."""
     try:
-        fd = os.open(root / STATE / "lock", os.O_RDONLY | _NOFOLLOW | _NONBLOCK)
+        fd = os.open(root / STATE / "lock", os.O_RDWR | _NOFOLLOW | _NONBLOCK)
     except FileNotFoundError:
         ServedFolder.open(root)  # says why the folder is not indexed
         raise _not_indexed(root, f"no {STATE}/lock") from None
+    except OSError as error:
+        if error.errno not in (errno.ELOOP, errno.EISDIR, errno.EMLINK):
+            raise
+        raise FolderError(f"The folder could not be locked ({STATE}/lock is not a file).") from None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise FolderError(f"The folder could not be locked ({STATE}/lock is not a file).")
     return _flock(fd)
 
 

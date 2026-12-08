@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shlex
 import sys
 
 import pytest
@@ -78,9 +79,49 @@ def test_open_an_unindexed_folder_says_run_index(tmp_path):
     with pytest.raises(FolderNotIndexed, match="run: ragnaroq index") as caught:
         ServedFolder.open(tmp_path)
     assert_run_index(caught, tmp_path)
-    with pytest.raises(FolderNotIndexed, match="run: ragnaroq index") as caught:
+
+
+def test_the_index_command_it_gives_is_quoted_for_the_shell(tmp_path):
+    spaced = tmp_path / "My Drive" / "it's here"
+    spaced.mkdir(parents=True)
+    (spaced / "notes.md").write_text(NOTES, encoding="utf8")
+    with pytest.raises(FolderNotIndexed) as caught:
+        ServedFolder.open(spaced)
+    message = str(caught.value)
+    assert message.startswith(f"{spaced}: ")  # the folder as it is, then the command to type
+    command = message.split("; run: ", 1)[1]
+    assert command == f"ragnaroq index {shlex.quote(str(spaced))}"
+    assert shlex.split(command) == ["ragnaroq", "index", str(spaced)]  # one folder argument
+
+
+def test_a_path_that_is_no_folder_of_documents_says_what_to_give_instead(root, tmp_path):
+    # A path that is not there, or a file, gets no advice to index it: indexing it would fail too.
+    with pytest.raises(FolderNotIndexed) as caught:
         ServedFolder.open(tmp_path / "missing")
-    assert_run_index(caught, tmp_path / "missing")
+    assert str(caught.value) == f"{tmp_path / 'missing'}: no such folder"
+    with pytest.raises(FolderNotIndexed) as caught:
+        ServedFolder.open(root / "notes.md")
+    assert (
+        str(caught.value) == f"{root / 'notes.md'} is a file, not a folder; search the folder that holds it"
+    )
+    # The index's own folder: indexing it would index the index; the folder it is in is what to give.
+    for given in (root / STATE, root / STATE / "files"):
+        with pytest.raises(FolderNotIndexed) as caught:
+            ServedFolder.open(given)
+        message = str(caught.value)
+        assert "\n" not in message and "run: ragnaroq index" not in message
+        assert message == (
+            f"{given} is inside the index ragnaroq keeps for a folder; give that folder instead: "
+            f"{shlex.quote(str(root))}"
+        )
+    # A folder of documents that holds a manifest.json of its own is no index.
+    own = tmp_path / "web"
+    own.mkdir()
+    (own / "manifest.json").write_text("{}", encoding="utf8")
+    with pytest.raises(FolderNotIndexed) as caught:
+        ServedFolder.open(own)
+    assert_run_index(caught, own)
+    assert not (root / STATE / STATE).exists()
 
 
 def test_open_an_old_manifest_says_run_index(root):

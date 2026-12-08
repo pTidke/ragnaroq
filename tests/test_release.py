@@ -478,7 +478,7 @@ def test_serving_md_names_the_four_tools_as_the_server_registers_them():
     # every tool is read-only, and the server never downloads a model
     source = (ROOT / "src" / "ragnaroq" / "serve" / "mcp.py").read_text(encoding="utf8")
     assert source.count("annotations=read_only") == len(tools) == 4
-    assert "LocalEmbedder(download=False)" in source
+    assert "LocalEmbedder(download=False, serving=root)" in source
 
 
 def test_serving_md_gives_the_filters_trust_index_files_determinism_and_limits():

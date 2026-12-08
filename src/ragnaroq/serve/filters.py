@@ -10,10 +10,14 @@ from dataclasses import dataclass
 from datetime import date
 from fnmatch import fnmatchcase
 
+from ..semantic.find import references as found_references
+
 STATUSES = ("accepted", "flagged", "blocked")
 LIST_KEYS = ("issuer", "parties", "references", "terms")  # lists in a chunk, [""] when it has none
 KEYS = ("status", "path", "file_type", "kind", *LIST_KEYS, "date_from", "date_to")
 ONE_VALUE = ("path", "date_from", "date_to")
+TUPLE_KEYS = ("status", "file_type", "kind", *LIST_KEYS)
+ANY_CASE = ("references", "terms")  # matched without regard to case: a chunk keeps them in one form
 _GLOB = re.compile(r"[*?\[]")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}|\d{8}")
 
@@ -26,12 +30,20 @@ def _path_matches(wanted: str, path: str) -> bool:
     return path == wanted
 
 
+def _named(value) -> str:
+    return type(value).__name__
+
+
 @dataclass(frozen=True)
 class Filters:
-    """Every key that is set must match. A tuple matches any of its values, and an empty one anything;
-    `status` lists the statuses served (blocked chunks only when asked for). A date filter keeps the
-    chunks whose dates (`date_first` to `date_last`) overlap the range, so a chunk that names no date
-    never passes one."""
+    """Every key that is set must match. A tuple matches any of its values, and an empty one, except
+    status, anything; `status` lists the statuses served (blocked chunks only when asked for) and is never
+    empty. A value matches a whole value of the chunk, never a part of one; `references` and `terms` match
+    without regard to case, the others exactly. A date filter keeps the chunks whose dates (`date_first` to
+    `date_last`) overlap the range, so a chunk that names no date never passes one.
+
+    Each tuple field takes a tuple (or a list) of str, never one str; a value of the wrong type, an empty
+    `status` or a status that is not one of STATUSES raises ValueError, in one line."""
 
     status: tuple[str, ...] = ("accepted", "flagged")
     path: str | None = None  # an exact path, a prefix ending in "/", or a glob holding *, ? or [
@@ -44,6 +56,34 @@ class Filters:
     date_from: int | None = None  # YYYYMMDD
     date_to: int | None = None  # YYYYMMDD
 
+    def __post_init__(self) -> None:
+        for key in TUPLE_KEYS:
+            value = getattr(self, key)
+            if isinstance(value, str):
+                raise ValueError(f"{key} takes a tuple of values, such as ({value!r},), not a str")
+            if not isinstance(value, (tuple, list)) or not all(isinstance(one, str) for one in value):
+                raise ValueError(f"{key} takes a tuple of str, not {value!r}")
+            object.__setattr__(self, key, tuple(value))  # frozen: set as the dataclass sets it
+        if not self.status:
+            raise ValueError(
+                f"status needs at least one of {', '.join(STATUSES)}; pass STATUSES for every status"
+            )
+        unknown = [value for value in self.status if value not in STATUSES]
+        if unknown:
+            raise ValueError(f"unknown status {unknown[0]!r}; the statuses are {', '.join(STATUSES)}")
+        if self.path is not None and not isinstance(self.path, str):
+            raise ValueError(f"path takes one str, such as 'notes/', not a {_named(self.path)}")
+        for key in ("date_from", "date_to"):
+            value = getattr(self, key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                raise ValueError(
+                    f"{key} takes a whole number YYYYMMDD, such as 20260101, not a {_named(value)}"
+                )
+        # what references and terms are matched against, folded once
+        object.__setattr__(
+            self, "_folded", {key: {v.casefold() for v in getattr(self, key)} for key in ANY_CASE}
+        )
+
     def matches(self, metadata: dict) -> bool:
         if metadata.get("status") not in self.status:
             return False
@@ -55,7 +95,14 @@ class Filters:
             return False
         for key in LIST_KEYS:
             wanted = getattr(self, key)
-            if wanted and not any(value and value in wanted for value in metadata.get(key) or ()):
+            if not wanted:
+                continue
+            values = [value for value in metadata.get(key) or () if isinstance(value, str) and value]
+            if key in ANY_CASE:
+                folded = self._folded[key]
+                if not any(value.casefold() in folded for value in values):
+                    return False
+            elif not any(value in wanted for value in values):
                 return False
         if self.date_from is None and self.date_to is None:
             return True
@@ -76,10 +123,18 @@ def _day(key: str, value: str) -> int:
         raise ValueError(f"{key}={value!r} is not a date: use YYYY-MM-DD") from None
 
 
+def _reference(value: str) -> str:
+    """A reference as a chunk keeps it (`Section 80C` and `s. 80C` as `section 80C`, `Notification No.
+    1/2026` as `notification 1/2026`) when `value` holds exactly one; else `value` as it is."""
+    found = found_references(value)
+    return found[0].value if len(found) == 1 and isinstance(found[0].value, str) else value
+
+
 def parse_filters(pairs: Sequence[str]) -> Filters:
     """The filters `KEY=VALUE` pairs give (see `KEYS`). A repeated key matches any of its values, and
     `status=all` means every status. `path`, `date_from` and `date_to` take one value; a date is
-    YYYY-MM-DD or YYYYMMDD. A pair that is not one of these raises ValueError, in one line."""
+    YYYY-MM-DD or YYYYMMDD. A reference is written as a chunk keeps it (see `_reference`), so it may be
+    given as the document writes it. A pair that is not one of these raises ValueError, in one line."""
     given: dict[str, list[str]] = {}
     for pair in pairs:
         key, equals, value = pair.partition("=")
@@ -107,6 +162,8 @@ def parse_filters(pairs: Sequence[str]) -> Filters:
                     f"unknown status {unknown[0]!r}; the statuses are {', '.join(STATUSES)} and all"
                 )
             fields[key] = STATUSES if "all" in values else tuple(values)
+        elif key == "references":
+            fields[key] = tuple(dict.fromkeys(_reference(value) for value in values))
         else:
             fields[key] = tuple(values)
     return Filters(**fields)

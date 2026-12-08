@@ -15,12 +15,13 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from ..ocr import EngineUnavailable, disable_xet
+from .folder import index_command, shell_quote
 
 if TYPE_CHECKING:
     import numpy as np
@@ -161,7 +162,14 @@ def default_folder(pin: EmbedPin) -> Path:
     return root / f"models--{pin.repo.replace('/', '--')}" / "snapshots" / pin.revision
 
 
-def _fetch_hint(pin: EmbedPin) -> str:
+def _fetch_hint(pin: EmbedPin, fetch: str | None = None) -> str:
+    """How to get the pinned files: a folder of them, or `--embed-download`; for a server's embedder, which
+    never downloads, `fetch`, the `ragnaroq index` command that fetches them."""
+    if fetch:
+        return (
+            f"Pass --embed-models with a folder of the model's files, or fetch them once with: {fetch} "
+            f"({pin.size}); the server never downloads."
+        )
     return (
         f"Pass --embed-models with a folder of the model's files, or --embed-download to fetch {pin.repo} at "
         f"revision {pin.revision[:12]} ({pin.size})."
@@ -204,23 +212,28 @@ def _unpinned(folder: Path, pin: EmbedPin) -> list[str]:
     return found
 
 
-def verify(folder: Path, pin: EmbedPin) -> None:
+def _unlisted(folder: Path, pin: EmbedPin, extra: list[str]) -> EngineUnavailable:
+    return EngineUnavailable(
+        f"{folder} holds {', '.join(extra)}, which the pin does not list, and a model is loaded from the "
+        f"pinned files only. Remove them, or pass --embed-models with a folder of its own for {pin.repo} "
+        f"at revision {pin.revision[:12]} ({pin.size})."
+    )
+
+
+def verify(folder: Path, pin: EmbedPin, fetch: str | None = None) -> None:
     """Raise EngineUnavailable naming the files that are missing, the files the pin does not list, or the
     first file whose SHA-256 differs from the pin. Each message names the download size, and the missing and
-    changed files name `--embed-download`; files the pin does not list call for a folder of the model's own
-    (`--embed-models`) instead, as a download adds no file and removes none."""
+    changed files name `--embed-download` (for a server's embedder, `fetch`, the `ragnaroq index` command
+    that fetches them, as a server never downloads); files the pin does not list call for a folder of the
+    model's own (`--embed-models`) instead, as a download adds no file and removes none."""
     missing = [name for name in pin.files if not (folder / name).is_file()]
     if missing:
         raise EngineUnavailable(
-            f"Model files are missing from {folder} ({', '.join(missing)}). {_fetch_hint(pin)}"
+            f"Model files are missing from {folder} ({', '.join(missing)}). {_fetch_hint(pin, fetch)}"
         )
     extra = _unpinned(folder, pin)
     if extra:
-        raise EngineUnavailable(
-            f"{folder} holds {', '.join(extra)}, which the pin does not list, and a model is loaded from the "
-            f"pinned files only. Remove them, or pass --embed-models with a folder of its own for {pin.repo} "
-            f"at revision {pin.revision[:12]} ({pin.size})."
-        )
+        raise _unlisted(folder, pin, extra)
     for name, expected in pin.files.items():
         digest = hashlib.sha256()
         try:
@@ -229,13 +242,45 @@ def verify(folder: Path, pin: EmbedPin) -> None:
                     digest.update(block)
         except OSError as error:
             raise EngineUnavailable(
-                f"{name} in {folder} could not be read ({type(error).__name__}: {error}). {_fetch_hint(pin)}"
+                f"{name} in {folder} could not be read ({type(error).__name__}: {error}). "
+                f"{_fetch_hint(pin, fetch)}"
             ) from error
         if digest.hexdigest() != expected:
             raise EngineUnavailable(
                 f"{name} in {folder} is not the file of {pin.repo}@{pin.revision[:12]} (its SHA-256 differs). "
-                f"Remove it and fetch the model again. {_fetch_hint(pin)}"
+                f"Remove it and fetch the model again. {_fetch_hint(pin, fetch)}"
             )
+
+
+def candidate_keys() -> dict[str, str]:
+    """The key of each candidate's vector index, with the candidate's name (as `--embed-model` takes it).
+    Making the keys loads no model."""
+    return {LocalEmbedder(pin=name).key: name for name in CANDIDATES}
+
+
+def embed_flags(embedder: "Embedder") -> list[str]:
+    """The switches that give `ragnaroq index --embed` the model and the files of `embedder`: `--embed-model`
+    for a candidate other than the default, `--embed-models` when its files come from a folder given; none
+    for the default model from the cache, or for an embedder that is not a candidate."""
+    flags = []
+    name = getattr(embedder, "name", DEFAULT)
+    if name in CANDIDATES and name != DEFAULT:
+        flags += ["--embed-model", name]
+    model_dir = getattr(embedder, "model_dir", None)
+    if model_dir:
+        flags += ["--embed-models", shell_quote(model_dir)]
+    return flags
+
+
+def _quiet_progress(transformers) -> "Callable[[], None]":
+    """Turn transformers' progress bars off, so loading a model draws no "Loading weights" bar among the
+    notes on stderr; give back what turns them on again if they were on."""
+    logging = getattr(getattr(transformers, "utils", None), "logging", None)
+    if logging is None or not hasattr(logging, "disable_progress_bar"):
+        return lambda: None
+    shown = logging.is_progress_bar_enabled()
+    logging.disable_progress_bar()
+    return logging.enable_progress_bar if shown else (lambda: None)
 
 
 # ------------------------------------------------------------------------------------------ the embedder
@@ -257,16 +302,27 @@ def _pool(hidden, mask, pooling: str):
 
 
 class LocalEmbedder(Embedder):
-    """A pinned model of CANDIDATES, run locally. The files come from `model_dir`, else the Hugging Face
-    cache; with `download`, the missing ones are fetched there first. The model is loaded on the first text
-    to embed."""
+    """A pinned model of CANDIDATES, chosen by its name (`pin`, as `--embed-model` takes it), run locally. The
+    files come from `model_dir`, else the Hugging Face cache; with `download`, the missing ones are fetched
+    there first. The model is loaded on the first text to embed.
 
-    def __init__(self, model_dir: str | None = None, download: bool = False, pin: str = DEFAULT):
+    `serving` is the folder a server serves with this embedder. A server never downloads, so the message
+    for missing or changed files then gives the `ragnaroq index` command that fetches them for that folder,
+    not `--embed-download` alone."""
+
+    def __init__(
+        self,
+        model_dir: str | None = None,
+        download: bool = False,
+        pin: str = DEFAULT,
+        serving: str | os.PathLike | None = None,
+    ):
         if pin not in CANDIDATES:
             raise ValueError(
                 f"Unknown embedding model {pin!r}; the models are {', '.join(sorted(CANDIDATES))}."
             )
-        self.model_dir, self.download = model_dir, download
+        self.model_dir, self.download, self.serving = model_dir, download, serving
+        self.name = pin
         self._pin = p = CANDIDATES[pin]
         # The prefixes and the token cap change the vectors too: a short digest of them ends the key.
         shaping = json.dumps([p.query_prefix, p.passage_prefix, p.max_tokens]).encode()
@@ -275,6 +331,7 @@ class LocalEmbedder(Embedder):
         self.dims = p.dims
         self._loaded: tuple | None = None  # numpy, torch, tokenizer, model
         self._found: Path | None = None  # where check() found the files
+        self._verified: Path | None = None  # where check() checked them
         self._failed: EngineUnavailable | None = None
 
     @property
@@ -295,28 +352,42 @@ class LocalEmbedder(Embedder):
     def _folder(self) -> Path:
         return Path(self.model_dir) if self.model_dir else default_folder(self._pin)
 
+    def _fetch(self) -> str | None:
+        """For a server's embedder, the `ragnaroq index` command that fetches the files for its folder."""
+        if self.serving is None:
+            return None
+        return index_command(self.serving, "--embed", *embed_flags(self), "--embed-download")
+
     def _locate(self) -> Path:
         """The folder holding the files: `model_dir` or the cache, after a download when it is asked for and
-        files are missing; without `download`, a missing file is an error. Nothing is checked or loaded."""
+        files are missing; without `download`, a missing file is an error. Only the missing files are
+        fetched, so a file already there is never replaced (the check names one that differs), and nothing
+        is fetched into a `model_dir` that holds files the pin does not list: it is another model's folder,
+        or the user's. Nothing is checked or loaded."""
         folder = self._folder()
-        missing = [name for name in self._pin.files if not (folder / name).is_file()]
+        pin = self._pin
+        missing = [name for name in pin.files if not (folder / name).is_file()]
         if not missing:
             return folder
         if not self.download:
             raise EngineUnavailable(
-                f"Model files are missing from {folder} ({', '.join(missing)}). {_fetch_hint(self._pin)}"
+                f"Model files are missing from {folder} ({', '.join(missing)}). {_fetch_hint(pin, self._fetch())}"
             )
+        if self.model_dir:
+            extra = _unpinned(folder, pin)  # a folder not there yet holds none
+            if extra:
+                raise _unlisted(folder, pin, extra)
         disable_xet()  # Xet transfers hang behind a proxy
-        pin = self._pin
         try:
             from huggingface_hub import snapshot_download
 
-            # Only the pinned files; checked and loaded where they landed, whatever the cache settings.
+            # Only the pinned files that are missing; checked and loaded where they landed, whatever the cache
+            # settings.
             return Path(
                 snapshot_download(
                     pin.repo,
                     revision=pin.revision,
-                    allow_patterns=list(pin.files),
+                    allow_patterns=missing,
                     **({"local_dir": self.model_dir} if self.model_dir else {}),
                 )
             )
@@ -326,11 +397,18 @@ class LocalEmbedder(Embedder):
             ) from error
 
     def check(self) -> None:
-        """What a run asks for at its start: the libraries are installed (the files are of no use without
-        them), and the files are there, fetched first with `download=True`. Their checksums and the loading
-        wait for the first text to embed."""
+        """What a run asks for at its start, so it learns before any file is read whether it can embed: the
+        libraries are installed (the files are of no use without them), and the files are there, fetched
+        first with `download=True`, and are the pinned ones (`verify`, which the load then does not do
+        again). The loading waits for the first text to embed."""
         self._libraries()
         self._found = self._locate()
+        try:
+            verify(self._found, self._pin, self._fetch())
+        except EngineUnavailable as error:
+            self._failed = error
+            raise
+        self._verified = self._found
 
     def _load(self) -> tuple:
         if self._loaded:
@@ -340,9 +418,11 @@ class LocalEmbedder(Embedder):
         numpy, torch, transformers = self._libraries()
         folder = self._found or self._locate()
         try:
-            verify(folder, self._pin)
+            if folder != self._verified:
+                verify(folder, self._pin, self._fetch())
             # Only the checked files: nothing fetched, no code run, no pickled weights.
             offline = {"trust_remote_code": False, "local_files_only": True, "use_safetensors": True}
+            shown_again = _quiet_progress(transformers)
             try:
                 tokenizer = transformers.AutoTokenizer.from_pretrained(folder, **offline)
                 model = transformers.AutoModel.from_pretrained(folder, dtype=torch.float32, **offline)
@@ -350,6 +430,8 @@ class LocalEmbedder(Embedder):
                 raise EngineUnavailable(
                     f"The embedding model could not be loaded ({type(error).__name__}: {error})."
                 ) from error
+            finally:
+                shown_again()
         except EngineUnavailable as error:
             self._failed = error
             raise

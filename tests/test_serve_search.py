@@ -5,6 +5,7 @@ Python (`from ragnaroq import search`) and the command line. The vector tests ru
 
 import json
 import math
+import shlex
 import sys
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING
@@ -17,7 +18,7 @@ from ragnaroq.chunkeval.bm25 import BM25, tokens
 from ragnaroq.cli import main
 from ragnaroq.folder import STATE
 from ragnaroq.ocr import EngineUnavailable
-from ragnaroq.serve import Filters, ServedFolder
+from ragnaroq.serve import Filters, ServedFolder, parse_filters
 from ragnaroq.serve import search as searching
 from ragnaroq.serve.embed import DEFAULT, NEEDS, LocalEmbedder, default_folder
 from ragnaroq.serve.fusion import RRF_K, rrf
@@ -200,6 +201,27 @@ def test_devanagari_query_ranks(root):
     assert long.note == "the query was cut to its first 2,000 characters, of 9,999"
 
 
+def test_a_query_or_filters_of_the_wrong_type_are_an_error_in_one_line(root):
+    for query, shown in ((None, "NoneType"), (3, "int"), (b"rent", "bytes")):
+        with pytest.raises(ValueError) as raised:
+            search(root, query)
+        assert str(raised.value) == f"the query must be a string, not {shown}"
+    for filters in (["file_type=pdf"], "status=all", {"status": ("all",)}):
+        with pytest.raises(ValueError) as raised:
+            search(root, "invoice", filters=filters)
+        assert (
+            str(raised.value) == 'filters must be a Filters; make one with parse_filters(["KEY=VALUE", ...])'
+        )
+
+
+def test_filters_that_let_no_chunk_through_say_so(root):
+    nothing = search(root, "invoice total", filters=Filters(path="missing.md"), retriever="bm25")
+    assert (nothing.hits, nothing.total, nothing.note) == ([], 0, "no chunk passes the filters")
+    found = search(root, "invoice total", filters=parse_filters(["references=Section 80C"]), retriever="bm25")
+    assert found.note == "no chunk passes the filters"
+    assert search(root, "zebra", retriever="bm25").note == ""  # no hits, but chunks were searched
+
+
 def test_k_above_50_is_an_error(root):
     assert MAX_K == 50
     assert search(root, "the", k=50).hits
@@ -240,6 +262,75 @@ def test_auto_is_bm25_without_an_index_with_a_note(root, monkeypatch):
     assert embedder.queries == []  # no query embedded, and no model loaded
     # Without an embedder, auto looks for the index of the default model, whose files come from the cache.
     assert search(root, "invoice total").note == auto_note(root, LocalEmbedder().key)
+
+
+class Named(HashingEmbedder):
+    """The hashing embedder standing in for a candidate: its name and the key of that candidate's index."""
+
+    def __init__(self, name: str, model_dir: str | None = None):
+        super().__init__()
+        self.name, self.model_dir = name, model_dir
+        self.key = LocalEmbedder(pin=name).key
+
+
+def test_the_advice_to_make_an_index_names_the_model_and_its_files_and_is_quoted(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    spaced = make(tmp_path / "My Drive")
+    run = f"run: ragnaroq index {shlex.quote(str(spaced))} --embed"
+    e5 = Named("multilingual-e5-small")
+    note = search(spaced, "invoice total", embedder=e5).note
+    assert note == f"auto chose bm25: no vector index of {e5.key}; {run} --embed-model multilingual-e5-small"
+    assert shlex.split(note.split("run: ")[1])[2] == str(spaced)  # one folder argument
+    assert search(spaced, "invoice total", embedder=Named(DEFAULT)).note.endswith(f"; {run}")
+    models = Named(DEFAULT, model_dir=str(tmp_path / "my models"))
+    assert search(spaced, "invoice total", embedder=models).note.endswith(
+        f"; {run} --embed-models {shlex.quote(str(tmp_path / 'my models'))}"
+    )
+    with pytest.raises(ValueError) as raised:
+        search(spaced, "invoice total", retriever="hybrid", embedder=e5)
+    assert str(raised.value).endswith(f"{run} --embed-model multilingual-e5-small")
+
+    # The folder has the index of another model: the note says which, and how to search it.
+    update_index(spaced, Named(DEFAULT))
+    note = search(spaced, "invoice total", embedder=Named("multilingual-e5-small")).note
+    assert note == (
+        f"auto chose bm25: no vector index of {e5.key}; the folder has a vector index of {DEFAULT}, searched "
+        f"with --embed-model {DEFAULT}; or {run} --embed-model multilingual-e5-small"
+    )
+
+
+def test_search_without_an_embedder_keeps_the_default_one_while_it_works(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    made = []
+
+    class Failing(Named):
+        def embed_query(self, text):
+            raise EngineUnavailable("Model files are missing")
+
+    def local(model_dir=None, download=False, pin=DEFAULT):
+        assert (model_dir, download, pin) == (None, False, DEFAULT)
+        made.append((Failing if len(made) == 1 else Named)(DEFAULT))
+        return made[-1]
+
+    monkeypatch.setattr(searching, "LocalEmbedder", local)
+    root = make(tmp_path / "folder")
+    update_index(root, Named(DEFAULT))
+    served = ServedFolder.open(root)
+    assert search(served, "invoice total").retriever == "hybrid"
+    assert search(served, "rent").retriever == "hybrid"
+    assert len(made) == 1 and made[0].queries == ["invoice total", "rent"]  # made once, loaded once
+    searching._KEPT.clear()
+    failed = search(served, "invoice total")  # a failure is not kept: the next search makes a new one
+    assert (failed.retriever, failed.note) == ("bm25", "auto chose bm25: Model files are missing")
+    assert search(served, "invoice total").retriever == "hybrid"
+    assert len(made) == 3
+    # Another cache is another model folder: a new embedder.
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "other"))
+    search(served, "invoice total")
+    assert len(made) == 4
 
 
 def test_auto_is_hybrid_with_an_index(embedded, hashing, monkeypatch):
@@ -291,7 +382,7 @@ def test_a_stale_row_is_not_used_and_coverage_says_so(embedded, hashing, monkeyp
     assert (result.retriever, result.covered, result.total) == ("hybrid", count - 1, count)
     assert result.note == (
         f"auto chose hybrid: the vector index of {KEY} covers {count - 1} of the {count} chunks searched; "
-        "the rest rank by BM25 only"
+        f"the rest rank by BM25 only; run: ragnaroq index {embedded} --embed to cover them"
     )
     zoo = [hit for hit in result.hits if hit.path == "zoo.md"]
     assert [hit.ranks for hit in zoo] == [{"bm25": 1, "vector": None}]
@@ -305,13 +396,14 @@ def test_a_stale_row_is_not_used_and_coverage_says_so(embedded, hashing, monkeyp
     assert (hybrid.covered, hybrid.total) == (count - 2, count)
     assert hybrid.note == (
         f"the vector index of {KEY} covers {count - 2} of the {count} chunks searched; "
-        "the rest rank by BM25 only"
+        f"the rest rank by BM25 only; run: ragnaroq index {embedded} --embed to cover them"
     )
     assert next(hit.ranks for hit in hybrid.hits if hit.id == stale) == {"bm25": 1, "vector": None}
     vector = search(served, "rent landlord", retriever="vector", embedder=hashing)
     assert stale not in [hit.id for hit in vector.hits] and len(vector.hits) == count - 2
     assert vector.note == (
-        f"the vector index of {KEY} covers {count - 2} of the {count} chunks searched; the rest are left out"
+        f"the vector index of {KEY} covers {count - 2} of the {count} chunks searched; the rest are left out; "
+        f"run: ragnaroq index {embedded} --embed to cover them"
     )
 
 
@@ -485,3 +577,27 @@ def test_cli_search_unindexed_folder_exits_1_with_one_line(tmp_path, capsys):
     assert main(["search", str(tmp_path), "invoice"]) == 1
     [error] = errors(capsys)
     assert error.endswith(f"run: ragnaroq index {tmp_path}")
+
+
+def test_cli_search_into_a_reader_that_stops_early_ends_quietly(tmp_path):
+    import subprocess
+
+    big = tmp_path / "big"
+    big.mkdir()
+    (big / "ragnaroq.toml").write_text(
+        '[chunking]\n"*.md" = { strategy = "single", max_chars = 4000 }\n', encoding="utf8"
+    )
+    for number in range(60):
+        text = f"# Shelf {number}\n\n" + "The ledger archive keeps the records of every year. " * 70 + "\n"
+        (big / f"shelf-{number}.md").write_text(text, encoding="utf8")
+    folder.index(big, Config(), engines=[])
+    command = [sys.executable, "-m", "ragnaroq", "search", str(big), "ledger archive", "--k", "50", "--json"]
+    whole = subprocess.run(command, capture_output=True, timeout=120)
+    assert len(whole.stdout) > 128 * 1024  # more than a pipe holds
+    reader = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert reader.stdout.read(100)  # as `| head -c 100`: read a little, then stop
+    reader.stdout.close()
+    errors = reader.stderr.read().decode()
+    reader.stderr.close()
+    assert reader.wait(timeout=120) == 0
+    assert "Traceback" not in errors and "BrokenPipeError" not in errors, errors

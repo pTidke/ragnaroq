@@ -2,6 +2,7 @@
 against `python -m ragnaroq serve FOLDER` in a subprocess, or against the server object in this process."""
 
 import json
+import shlex
 import subprocess
 import sys
 import threading
@@ -380,6 +381,8 @@ def test_unknown_id_is_a_tool_error_not_a_crash(tmp_path):
                 ("search", {"query": "invoice", "k": "many", "status": "flagged"}),
                 ("search", {"query": "invoice", "k": 2.5}),
                 ("search", {"query": "invoice", "k": True}),
+                ("get_document", {"path": "notes.md", "from_line": True}),
+                ("get_document", {"path": "notes.md", "max_chars": True}),
             )
         ]
         stored.unlink()  # as when the index is half rewritten
@@ -406,6 +409,8 @@ def test_unknown_id_is_a_tool_error_not_a_crash(tmp_path):
         "Error executing tool search: k: Input should be a valid integer, got a number with a fractional "
         "part",
         "Error executing tool search: k: Input should be a valid integer",  # not 1
+        "Error executing tool get_document: from_line: Input should be a valid integer",  # not 1
+        "Error executing tool get_document: max_chars: Input should be a valid integer",  # not 1
     ]
     assert error(after).startswith("Error executing tool get_document: ")
     assert error(after).endswith(f"run: ragnaroq index {root}")
@@ -580,6 +585,16 @@ def test_tool_descriptions_name_the_limits_in_force(root, monkeypatch):
     assert "JSON (at most 8,900)" in words["get_document"]
     assert tools["get_document"].input_schema["properties"]["max_chars"]["default"] == 8_900
     assert "The context holds at most 7 chunks" in words["get_chunk"]
+    # what a reference filter is matched against, and how a page counts its characters
+    assert (
+        "`references` (as `section 80C` or `notification 1/2026`, however the document writes them)"
+        in (words["search"])
+    )
+    assert "matched without regard to case" in words["search"]
+    assert (
+        "counted before escapes (a quote or a backslash counts once, so a page can run a little over)"
+        in (words["get_document"])
+    )
     for text in words.values():  # the numbers of the limits as they were are gone
         assert "2,000 characters is cut" not in text and "500" not in text and "20,000" not in text
 
@@ -639,7 +654,9 @@ def test_search_reports_retriever_and_coverage(tmp_path, monkeypatch):
     assert result(first)["note"] == (
         f"auto chose hybrid: the vector index of hashing-64 covers {count} of the {count} chunks searched"
     )
-    assert result(stale)["note"].endswith("; the rest rank by BM25 only")
+    assert result(stale)["note"].endswith(
+        f"; the rest rank by BM25 only; run: ragnaroq index {root} --embed to cover them"
+    )
     assert result(stale)["hits"][0]["path"] == "zoo.md"
 
 
@@ -723,11 +740,102 @@ def test_serve_gives_the_server_the_model_files_and_never_downloads(root, monkey
     assert [where for where, _ in served] == [root, root, root]
     made = [factory() for _, factory in served]
     assert all(isinstance(embedder, LocalEmbedder) for embedder in made)
+    assert all(str(embedder.serving) == str(root) for embedder in made)  # its messages name index, not serve
     assert [(embedder.model_dir, embedder.download, embedder.pinned) for embedder in made] == [
         ("models", False, CANDIDATES[DEFAULT]),
         (None, False, CANDIDATES[DEFAULT]),
         (None, False, CANDIDATES["multilingual-e5-small"]),
     ]
+
+
+@needs_mcp
+def test_missing_model_files_tell_the_host_how_to_fetch_them_with_index_and_go_to_stderr_once(
+    tmp_path, monkeypatch, capsys
+):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "empty"))
+    monkeypatch.setattr(LocalEmbedder, "_libraries", staticmethod(lambda: (object(), object(), object())))
+    default = LocalEmbedder()
+
+    class AsTheDefaultModel(HashingEmbedder):
+        key, dims = default.key, default.dims
+
+    root = make(tmp_path / "My Docs", {"notes.md": FILES["notes.md"]})
+    update_index(root, AsTheDefaultModel())
+
+    async def run():
+        async with Client(build_server(root)) as client:  # the default embedder, which never downloads
+            return [await client.call_tool("search", {"query": query}) for query in ("invoice", "total")]
+
+    first, second = anyio.run(run)
+    note = result(first)["note"]
+    assert result(first)["retriever"] == "bm25" and note.startswith(
+        "auto chose bm25: Model files are missing"
+    )
+    assert note.endswith(
+        f"or fetch them once with: ragnaroq index {shlex.quote(str(root))} --embed --embed-download "
+        f"({CANDIDATES[DEFAULT].size}); the server never downloads."
+    )
+    assert "or --embed-download" not in note  # serve takes no --embed-download
+    assert result(second)["note"] == note
+    # The host keeps the server's stderr as its log: the reason is said there, once.
+    assert capsys.readouterr().err == f"ragnaroq serve: {note}\n"
+
+
+@needs_mcp
+@pytest.mark.parametrize("stdin", ["terminal", "pipe"])
+def test_ctrl_c_stops_the_server_at_once_with_no_traceback(tmp_path, stdin):
+    import os
+    import pty
+    import select
+    import signal
+
+    root = make(tmp_path / "folder", {"notes.md": FILES["notes.md"]})
+    command = [sys.executable, "-m", "ragnaroq", "serve", str(root)]
+    if stdin == "terminal":  # as a person who tries it at a prompt: a line says what it is
+        leader, follower = pty.openpty()
+        server = subprocess.Popen(command, stdin=follower, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        os.close(follower)
+        ready, _, _ = select.select([server.stderr], [], [], 120)
+        assert ready, "the server said nothing"
+        said = server.stderr.readline().decode()
+        assert said == (
+            f"ragnaroq serve: serving {root} over stdio to an MCP host (start it from the host's settings); "
+            "Ctrl-C stops.\n"
+        )
+    else:  # as a host runs it: up once it answers
+        leader = None
+        server = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        hello = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "t", "version": "0"},
+            },
+        }
+        server.stdin.write((json.dumps(hello) + "\n").encode())
+        server.stdin.flush()
+        ready, _, _ = select.select([server.stdout], [], [], 120)
+        assert ready and json.loads(server.stdout.readline())["id"] == 1
+    try:
+        server.send_signal(signal.SIGINT)
+        server.wait(timeout=10)
+        errors = server.stderr.read().decode()
+    finally:
+        server.kill()
+        if leader is not None:
+            os.close(leader)
+        for stream in (server.stdin, server.stdout, server.stderr):
+            if stream:
+                stream.close()
+    assert server.returncode in (-signal.SIGINT, 130)
+    assert "Traceback" not in errors and "KeyboardInterrupt" not in errors, errors
 
 
 def test_serve_without_the_extra_says_pip_install_ragnaroq_serve(root):

@@ -90,6 +90,7 @@ HEAD = 64 * 1024  # what is read to tell what a file is
 NAMES_LIMIT = 1 << 26  # a names.json larger than this is not one
 RETRY = "retry"  # `FileEntry.names` when the last attempt to name the file was not final, or was interrupted
 TIMEOUT_TRIES = 2  # a file that timed out is tried once more, then left until it or the settings change
+UNSUPPORTED = "ragnaroq index works on Linux and macOS only in this version."
 
 # A failure that may not happen again: the file is read again next run. A refusal (a zip bomb,
 # a truncated file) and a crash or memory failure are the file's own, so they are carried over
@@ -1083,6 +1084,11 @@ def _load_overrides(root: int, config: Config) -> Settings:
         raise FolderError(f"{OVERRIDES}: {error}") from None
 
 
+def supported() -> bool:
+    """Whether `index` runs on this system: it needs os.fwalk and POSIX file locks (Linux and macOS)."""
+    return os.name == "posix" and hasattr(os, "fwalk")
+
+
 def index(
     root: Path | str,
     config: Config,
@@ -1098,8 +1104,8 @@ def index(
     engines installed here; `[]` reads text layers only. `describer` (off by default) writes a
     sentence for each image, kept as a label. `namer` (off by default) names each document's issuer
     and parties from its stored reading. `fresh` reads every file again."""
-    if os.name != "posix" or not hasattr(os, "fwalk"):
-        raise FolderError("ragnaroq index works on Linux and macOS only in this version.")
+    if not supported():
+        raise FolderError(UNSUPPORTED)
     root = Path(root)
     with contextlib.ExitStack() as stack:
         try:

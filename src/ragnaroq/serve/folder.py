@@ -10,6 +10,8 @@ an update has swapped in a new one, which leaves `manifest.json` as it was."""
 
 import hashlib
 import os
+import shlex
+import stat
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -34,12 +36,60 @@ CUT = "[cut: {:,} more characters]"  # ends the text of a line longer than its p
 
 
 class FolderNotIndexed(Exception):
-    """The folder has no index this version can serve. The message is one line, ending with the command
-    that makes one."""
+    """The folder has no index this version can serve. The message is one line: for a folder, it ends with
+    the command that makes one; for a path that is not a folder of documents (missing, a file, or inside an
+    index), it says what to give instead."""
+
+
+def shell_quote(value: str | os.PathLike) -> str:
+    """`value` as one argument of a command typed in this system's shell: quoted where it needs to be, so a
+    folder named "My Drive" stays one argument."""
+    text = os.fspath(value)
+    if os.name == "nt":
+        import subprocess
+
+        return subprocess.list2cmdline([text])
+    return shlex.quote(text)
+
+
+def index_command(root: str | os.PathLike, *flags: str) -> str:
+    """`ragnaroq index` on the folder `root` with `flags` (each quoted already where it needs to be), as one
+    line to type."""
+    return " ".join(["ragnaroq index", shell_quote(root), *flags])
 
 
 def _not_indexed(root: Path, reason: str) -> FolderNotIndexed:
-    return FolderNotIndexed(f"{root}: {' '.join(reason.split())}; run: ragnaroq index {root}")
+    return FolderNotIndexed(f"{root}: {' '.join(reason.split())}; run: {index_command(root)}")
+
+
+def _not_a_folder(root: Path) -> FolderNotIndexed | None:
+    """Why `root` is no folder of documents to serve: it is not there, it is a file, or it is inside the index
+    a folder keeps (`.ragnaroq/`, which `ragnaroq index` would index as documents); None when it is a folder
+    that may simply not be indexed yet."""
+    try:
+        found = root.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return FolderNotIndexed(f"{root}: no such folder")
+    except OSError:
+        return None  # reading the manifest says why
+    if not stat.S_ISDIR(found.st_mode):
+        what = "a file, not a folder" if stat.S_ISREG(found.st_mode) else "not a folder"
+        return FolderNotIndexed(f"{root} is {what}; search the folder that holds it")
+    holder = None
+    for parts in (root.parts, root.absolute().parts):
+        if STATE in parts:
+            at = len(parts) - 1 - parts[::-1].index(STATE)
+            holder = Path(*parts[:at]) if at else Path(".")
+            break
+    else:
+        if (root / "manifest.json").is_file() and (root / "chunks.jsonl").is_file():
+            holder = root.absolute().parent  # an index's own files, whatever its folder is called
+    if holder is None:
+        return None
+    return FolderNotIndexed(
+        f"{root} is inside the index ragnaroq keeps for a folder; give that folder instead: "
+        f"{shell_quote(holder)}"
+    )
 
 
 def _why(error: Exception) -> str:
@@ -93,7 +143,9 @@ class ServedFolder:
         try:
             data = (state / "manifest.json").read_bytes()
         except FileNotFoundError:
-            raise _not_indexed(root, f"no {STATE}/manifest.json") from None
+            raise _not_a_folder(root) or _not_indexed(root, f"no {STATE}/manifest.json") from None
+        except NotADirectoryError:
+            raise _not_a_folder(root) or _not_indexed(root, f"no {STATE}/manifest.json") from None
         except OSError as error:
             raise _not_indexed(root, f"{STATE}/manifest.json cannot be read ({_why(error)})") from None
         try:

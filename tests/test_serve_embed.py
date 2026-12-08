@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -252,6 +253,138 @@ def test_the_files_come_from_the_folder_given_or_the_hub_cache_and_are_fetched_o
     ]
 
 
+@pytest.fixture
+def hub(tiny, monkeypatch, tmp_path):
+    """A fake huggingface_hub whose snapshot_download writes the pinned files asked for, as the Hub would,
+    over any file of that name; `fetched` records each call's arguments."""
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.delenv("HF_HUB_DISABLE_XET", raising=False)
+    fetched = []
+    pinned = {"config.json": b"{}", "model.safetensors": b"w"}
+
+    def snapshot_download(repo, revision, allow_patterns, local_dir=None):
+        fetched.append({"allow_patterns": list(allow_patterns), "local_dir": local_dir})
+        where = Path(local_dir) if local_dir else default_folder(SMALL)
+        where.mkdir(parents=True, exist_ok=True)
+        for name in allow_patterns:
+            (where / name).write_bytes(pinned[name])
+        return str(where)
+
+    monkeypatch.setitem(
+        sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=snapshot_download)
+    )
+    return fetched
+
+
+def test_a_download_into_a_folder_given_fetches_only_the_missing_files(hub, tmp_path):
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "config.json").write_bytes(b"{}")  # the pinned file, already there
+    before = (mine / "config.json").stat().st_mtime_ns
+    LocalEmbedder(model_dir=str(mine), download=True, pin="tiny").check()
+    assert hub == [{"allow_patterns": ["model.safetensors"], "local_dir": str(mine)}]
+    assert (mine / "config.json").read_bytes() == b"{}" and (
+        mine / "config.json"
+    ).stat().st_mtime_ns == before
+    # A file there that differs from the pin is never replaced: the check names it instead.
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "config.json").write_bytes(b'{"mine": true}')
+    with pytest.raises(EngineUnavailable, match=r"config.json in .*other is not the file of Acme/Tiny-Embed"):
+        LocalEmbedder(model_dir=str(other), download=True, pin="tiny").check()
+    assert hub[-1]["allow_patterns"] == ["model.safetensors"]
+    assert (other / "config.json").read_bytes() == b'{"mine": true}'
+
+
+def test_a_download_into_a_folder_of_another_model_is_refused_and_writes_nothing(hub, tmp_path):
+    # The folder of another model, given by mistake: its files would be replaced, and the pin's added.
+    e5 = tmp_path / "e5"
+    e5.mkdir()
+    for name, data in (("config.json", b'{"e5": 1}'), ("sentencepiece.bpe.model", b"spm")):
+        (e5 / name).write_bytes(data)
+    with pytest.raises(EngineUnavailable) as caught:
+        LocalEmbedder(model_dir=str(e5), download=True, pin="tiny").check()
+    message = str(caught.value)
+    assert re.search(r"holds sentencepiece.bpe.model, which the pin does not list.*--embed-models", message)
+    assert hub == []  # nothing fetched
+    assert sorted(p.name for p in e5.iterdir()) == ["config.json", "sentencepiece.bpe.model"]
+    assert (e5 / "config.json").read_bytes() == b'{"e5": 1}'
+
+
+def test_a_download_into_the_cache_fetches_only_the_missing_files(hub, tmp_path):
+    cached = default_folder(SMALL)
+    cached.mkdir(parents=True)
+    (cached / "model.safetensors").write_bytes(b"w")
+    (cached / "notes.txt").write_text("the cache holds no file of the user's")  # not checked before
+    with pytest.raises(EngineUnavailable, match="notes.txt, which the pin does not list"):
+        LocalEmbedder(download=True, pin="tiny").check()
+    assert hub == [{"allow_patterns": ["config.json"], "local_dir": None}]
+    (cached / "notes.txt").unlink()
+    LocalEmbedder(download=True, pin="tiny").check()
+    assert len(hub) == 1  # all there now: nothing fetched
+
+
+def test_a_run_learns_at_its_start_that_the_files_are_not_the_pinned_ones(tiny, tmp_path):
+    clone = place(tmp_path / "clone")
+    (clone / "pytorch_model.bin").write_bytes(b"pickled")  # what a full clone of the repository holds
+    with pytest.raises(EngineUnavailable, match="holds pytorch_model.bin, which the pin does not list"):
+        LocalEmbedder(model_dir=str(clone), pin="tiny").check()
+    (clone / "pytorch_model.bin").unlink()
+    (clone / "model.safetensors").write_bytes(b"changed")
+    embedder = LocalEmbedder(model_dir=str(clone), pin="tiny")
+    with pytest.raises(EngineUnavailable, match="model.safetensors in .* is not the file"):
+        embedder.check()
+    with pytest.raises(EngineUnavailable, match="model.safetensors in .* is not the file"):
+        embedder.embed_query("x")  # the failure is kept
+
+
+def test_files_checked_at_the_start_are_not_hashed_again_by_the_load(fake_model):
+    embedder = LocalEmbedder(model_dir=str(fake_model.folder), pin="tiny")
+    embedder.check()
+    assert [kind for kind, *_ in fake_model.calls] == ["verify"]  # checked at the start, nothing loaded
+    embedder.embed_query("what is due")
+    assert [kind for kind, *_ in fake_model.calls].count("verify") == 1
+
+
+def test_a_servers_embedder_says_how_to_fetch_the_files_with_index_since_it_never_downloads(
+    tiny, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    folder = tmp_path / "My Docs"
+    models = tmp_path / "my models"
+    for pin, model_dir, flags in (
+        ("tiny", None, "--embed --embed-model tiny --embed-download"),
+        (
+            "tiny",
+            models,
+            f"--embed --embed-model tiny --embed-models {shlex.quote(str(models))} --embed-download",
+        ),
+    ):
+        embedder = LocalEmbedder(model_dir=model_dir and str(model_dir), pin=pin, serving=folder)
+        with pytest.raises(EngineUnavailable) as caught:
+            embedder.embed_query("x")
+        message = str(caught.value)
+        assert message.endswith(
+            f"Pass --embed-models with a folder of the model's files, or fetch them once with: ragnaroq index "
+            f"{shlex.quote(str(folder))} {flags} (1.0 GB); the server never downloads."
+        ), message
+        assert "or --embed-download" not in message
+    # A file that is not the pinned one: fetched again the same way.
+    place(models)
+    (models / "config.json").write_bytes(b"{1}")
+    with pytest.raises(EngineUnavailable) as caught:
+        verify(models, SMALL, "ragnaroq index x --embed --embed-download")
+    assert str(caught.value).endswith(
+        "fetch them once with: ragnaroq index x --embed --embed-download (1.0 GB); the server never downloads."
+    )
+
+
+def test_the_embedder_keeps_the_name_it_was_made_with():
+    assert LocalEmbedder().name == DEFAULT
+    assert LocalEmbedder(pin="multilingual-e5-small").name == "multilingual-e5-small"
+    assert embed.candidate_keys() == {LocalEmbedder(pin=name).key: name for name in CANDIDATES}
+
+
 def test_a_missing_library_names_the_extra_before_the_files(monkeypatch, tmp_path):
     monkeypatch.setitem(CANDIDATES, "tiny", SMALL)
     monkeypatch.setitem(sys.modules, "torch", None)  # an import of it fails
@@ -287,22 +420,35 @@ def fake_model(monkeypatch, tmp_path):
             hidden = torch.arange(1, batch * width * 4 + 1, dtype=torch.float32).reshape(batch, width, 4)
             return types.SimpleNamespace(last_hidden_state=hidden)
 
+    bars = {"shown": True}  # transformers' progress bars, on as they are by default
+
     def loader(kind, made):
         def from_pretrained(folder, **kwargs):
-            calls.append((kind, Path(folder), kwargs))
+            calls.append((kind, Path(folder), kwargs, bars["shown"]))
             return made
 
         return types.SimpleNamespace(from_pretrained=from_pretrained)
 
+    logging = types.SimpleNamespace(
+        is_progress_bar_enabled=lambda: bars["shown"],
+        disable_progress_bar=lambda: bars.update(shown=False),
+        enable_progress_bar=lambda: bars.update(shown=True),
+    )
     transformers = types.SimpleNamespace(
-        AutoTokenizer=loader("tokenizer", tokenizer), AutoModel=loader("model", Model())
+        AutoTokenizer=loader("tokenizer", tokenizer),
+        AutoModel=loader("model", Model()),
+        utils=types.SimpleNamespace(logging=logging),
     )
     monkeypatch.setitem(CANDIDATES, "tiny", SMALL)
     monkeypatch.setattr(LocalEmbedder, "_libraries", staticmethod(lambda: (numpy, torch, transformers)))
-    monkeypatch.setattr(embed, "verify", lambda folder, pin: calls.append(("verify", Path(folder))))
+    monkeypatch.setattr(
+        embed, "verify", lambda folder, pin, fetch=None: calls.append(("verify", Path(folder)))
+    )
     threads = torch.get_num_threads()
     torch.set_num_threads(3)
-    yield types.SimpleNamespace(calls=calls, torch=torch, numpy=numpy, folder=place(tmp_path / "files"))
+    yield types.SimpleNamespace(
+        calls=calls, torch=torch, numpy=numpy, folder=place(tmp_path / "files"), bars=bars
+    )
     torch.set_num_threads(threads)
 
 
@@ -314,11 +460,13 @@ def test_the_model_loads_offline_in_float32_and_embeds_in_fixed_batches(fake_mod
     assert rows.shape == (70, 4) and rows.dtype == numpy.float32
     assert numpy.allclose(numpy.linalg.norm(rows, axis=1), 1, atol=1e-6)
     assert [kind for kind, *_ in calls][:4] == ["verify", "tokenizer", "model", "eval"]  # checksums first
-    for kind, folder, kwargs in (c for c in calls if c[0] in ("tokenizer", "model")):
+    for kind, folder, kwargs, bars_shown in (c for c in calls if c[0] in ("tokenizer", "model")):
         assert folder == fake_model.folder
         assert kwargs["trust_remote_code"] is False and kwargs["local_files_only"] is True
         assert kwargs["use_safetensors"] is True
         assert kind == "tokenizer" or kwargs["dtype"] is torch.float32
+        assert bars_shown is False  # no "Loading weights" bar among the notes on stderr
+    assert fake_model.bars["shown"] is True  # and the bars as they were after the load
     encodes = [c for c in calls if c[0] == "encode"]
     assert [len(given) for _, given, _ in encodes] == [32, 32, 6]  # fixed batches, in input order
     assert [text for _, given, _ in encodes for text in given] == [f"passage: {t}" for t in texts]
@@ -336,7 +484,7 @@ def test_the_model_loads_offline_in_float32_and_embeds_in_fixed_batches(fake_mod
 def test_a_failed_load_is_an_unavailable_engine_and_is_remembered(fake_model, monkeypatch):
     tried = []
 
-    def broken(folder, pin):
+    def broken(folder, pin, fetch=None):
         tried.append(folder)
         raise EngineUnavailable("model.safetensors is not the file")
 
@@ -346,7 +494,7 @@ def test_a_failed_load_is_an_unavailable_engine_and_is_remembered(fake_model, mo
         with pytest.raises(EngineUnavailable, match="is not the file"):
             embedder.embed_query("x")
     assert len(tried) == 1  # not hashed again
-    monkeypatch.setattr(embed, "verify", lambda folder, pin: None)
+    monkeypatch.setattr(embed, "verify", lambda folder, pin, fetch=None: None)
 
     def unloadable(folder, **kwargs):
         raise OSError("bad weights")
@@ -498,3 +646,14 @@ def test_a_real_model_embeds_deterministically(name, monkeypatch):
     assert asked.tobytes() == query.tobytes()
     if pin.query_prefix:
         assert bare.embed_query("When must the rent be paid?").tobytes() != query.tobytes()
+
+
+@pytest.mark.model
+def test_loading_a_real_model_draws_no_progress_bar(capfd):
+    folder = model_folder(DEFAULT)
+    from transformers.utils import logging
+
+    shown = logging.is_progress_bar_enabled()
+    LocalEmbedder(model_dir=str(folder)).embed_query("When must the rent be paid?")
+    assert "Loading weights" not in capfd.readouterr().err  # only the notes go to stderr
+    assert logging.is_progress_bar_enabled() == shown

@@ -7,14 +7,17 @@ with an answer key did not score ok; 3 `evaluate` let more critical errors throu
 `evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
 `search` exits 1 when the folder is not indexed, the query, `--k`, a filter or the retriever is not
 valid, or vector or hybrid, asked for, cannot run (no vector index of the embedding model, or the model is
-missing), else 0, with or without hits. `serve` exits 1 when the folder is not indexed or ragnaroq[serve]
-is not installed, else 0 when the host closes the connection.
+missing), else 0, with or without hits (a closed pipe changes no exit code). `serve` exits 1 when the folder
+is not indexed or ragnaroq[serve] is not installed, else 0 when the host closes the connection; Ctrl-C ends
+it at once, as SIGINT does (130 in a shell).
 """
 
 import argparse
 import json
 import math
+import os
 import re
+import signal
 import sys
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -160,7 +163,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="KEY=VALUE",
         help=f"Search only the chunks whose metadata match; the keys are {', '.join(KEYS)}. Repeat a key "
         "for any of its values. status is accepted, flagged, blocked or all (default accepted and flagged); "
-        "path an exact path, a prefix ending in /, or a glob; dates YYYY-MM-DD",
+        "path an exact path, a prefix ending in /, or a glob; references as section 80C or notification "
+        "1/2026, however the document writes them, and terms as the documents define them, both matched "
+        "without regard to case; dates YYYY-MM-DD",
     )
     auto = (
         "auto is hybrid where the folder has a vector index of the embedding model and the model runs, "
@@ -378,6 +383,10 @@ def main(argv: list[str] | None = None) -> int:
         return _search(args)
     if args.command == "serve":
         return _serve(args)
+    if args.command == "index" and not folder.supported():
+        # Said before any model is checked: a check may import torch and download a model for nothing.
+        print(json.dumps({"error": folder.UNSUPPORTED}), file=sys.stderr)
+        return 1
     third_reader = None
     if args.command in ("convert", "evaluate", "index") and args.third_reader:
         from .ocr.paddle_vl import PaddleOcrVl
@@ -627,6 +636,8 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
             )
         except (folder.FolderError, FolderNotIndexed, EngineUnavailable, OSError, ValueError) as error:
             failure = str(error)
+    changed = report.changes.chunks_added or report.changes.chunks_changed
+    behind = _vector_indexes_behind(Path(args.folder)) if embedder is None and changed else []
     # The same hint for many files is said once. Printing is the last thing and best-effort: a
     # closed pipe changes no exit code.
     hints = {e.error.rsplit(": ", 1)[-1] for e in report.manifest.files if e.rule == "reader.unavailable"}
@@ -635,6 +646,8 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
             print(_plain(note), file=sys.stderr)
         for hint in sorted(hints):
             print(f"Some files were not read, because a library is missing: {_plain(hint)}", file=sys.stderr)
+        for line in behind:
+            print(_plain(line), file=sys.stderr)
         if failure is not None:
             print(json.dumps({"error": failure}), file=sys.stderr)
         if update is not None:
@@ -647,6 +660,36 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
     except OSError:
         pass
     return 1 if report.failed or failure is not None else 2 if report.needs_review else 0
+
+
+def _vector_indexes_behind(root: Path) -> list[str]:
+    """A line for each vector index in the folder, after an index run without --embed that added or changed
+    chunks: they rank by BM25 only until the index is brought up to date, and the line says how."""
+    from .serve.embed import candidate_keys
+    from .serve.folder import index_command
+    from .serve.index import INDEX
+
+    names = candidate_keys()
+    try:
+        keys = sorted(
+            path.name for path in (root / folder.STATE / INDEX).iterdir() if (path / "index.json").is_file()
+        )
+    except OSError:
+        return []
+    lines = []
+    for key in keys:
+        name = names.get(key)
+        where = (
+            f"in {folder.STATE}/{INDEX}/ was not brought up to date: new and changed chunks rank by BM25 only"
+        )
+        if name is None:
+            lines.append(f"the vector index {key} {where} until it is updated")
+        else:
+            flags = ["--embed-model", name] if name != EMBED_DEFAULT else []
+            lines.append(
+                f"the vector index of {name} {where} until: {index_command(root, '--embed', *flags)}"
+            )
+    return lines
 
 
 def _summary(report, root, update=None) -> None:
@@ -767,20 +810,25 @@ def _search(args) -> int:
     except (FolderNotIndexed, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
-    if args.json:
-        print(json.dumps(asdict(result)))
-        return 0
-    if result.note:
-        print(_plain(result.note), file=sys.stderr)
-    if not result.hits:
-        print("no hits", file=sys.stderr)
-    blocks = []
-    for rank, hit in enumerate(result.hits, start=1):
-        text = " ".join(hit.text.split())
-        shown = text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 1] + "…"
-        blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
-    if blocks:
-        print("\n\n".join(blocks))
+    try:
+        if args.json:
+            print(json.dumps(asdict(result)))
+        else:
+            if result.note:
+                print(_plain(result.note), file=sys.stderr)
+            if not result.hits:
+                print("no hits", file=sys.stderr)
+            blocks = []
+            for rank, hit in enumerate(result.hits, start=1):
+                text = " ".join(hit.text.split())
+                shown = text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 1] + "…"
+                blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
+            if blocks:
+                print("\n\n".join(blocks))
+        sys.stdout.flush()  # here, so a closed pipe is met here and not at exit
+    except BrokenPipeError:
+        # A reader that stopped early (`| head`) changes no exit code; what is left goes nowhere.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0
 
 
@@ -792,14 +840,28 @@ def _serve(args) -> int:
 
     def embedder():
         return LocalEmbedder(
-            model_dir=args.embed_models, download=False, pin=args.embed_model or EMBED_DEFAULT
+            model_dir=args.embed_models,
+            download=False,
+            pin=args.embed_model or EMBED_DEFAULT,
+            serving=args.folder,  # its messages name `ragnaroq index` to fetch the files, not serve
         )
 
+    # Ctrl-C ends the server at once, with no traceback: it writes nothing, and the system releases what it
+    # holds. Python's own handler would only cancel the task waiting on stdin, which a terminal never closes.
+    try:
+        previous = signal.signal(signal.SIGINT, signal.SIG_DFL)
+    except ValueError:  # not the main thread: the handler stays the caller's
+        previous = None
     try:
         run_stdio(Path(args.folder), embedder_factory=embedder)
     except (EngineUnavailable, FolderNotIndexed) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
     return 0
 
 

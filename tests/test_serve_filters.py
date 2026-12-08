@@ -133,3 +133,87 @@ def test_parse_filters_bad_pairs_are_errors():
         with pytest.raises(ValueError, match=message) as caught:
             parse_filters(pairs)
         assert "\n" not in str(caught.value)
+
+
+def test_references_and_terms_match_without_regard_to_case():
+    # A chunk keeps a reference normalised (the kind word in lower case, `No.` dropped) and a term as the
+    # document defines it; a filter that writes either as the document does, or in another case, finds it.
+    chunk = meta(references=["section 80C", "notification 1/2026"], terms=["Eligible Taxpayer"])
+    for wanted in ("section 80C", "section 80c", "SECTION 80C"):
+        assert Filters(references=(wanted,)).matches(chunk), wanted
+    for wanted in ("eligible taxpayer", "Eligible Taxpayer", "ELIGIBLE TAXPAYER"):
+        assert Filters(terms=(wanted,)).matches(chunk), wanted
+    assert not Filters(references=("section 80D",)).matches(chunk)
+    assert not Filters(terms=("taxpayer",)).matches(chunk)  # a whole value, never a part of one
+    # issuer and parties stay exact: list_documents shows the form they are stored in
+    assert not Filters(issuer=("acme ltd",)).matches(meta(issuer=["Acme Ltd"]))
+
+
+def test_parse_filters_normalises_a_reference_as_the_chunks_keep_it():
+    chunk = meta(references=["section 80C", "notification 1/2026"])
+    for written, kept in (
+        ("Section 80C", "section 80C"),
+        ("s. 80C", "section 80C"),
+        ("Notification No. 1/2026", "notification 1/2026"),
+        ("section 80C", "section 80C"),  # the stored form is kept as it is
+        (
+            "Section 80C of the Income Tax Act, 1961",
+            "Section 80C of the Income Tax Act, 1961",
+        ),  # two: as given
+        ("Art. 5", "article 5"),
+        ("Income Tax Act, 1961", "income tax act, 1961"),
+        ("income tax act, 1961", "income tax act, 1961"),
+    ):
+        assert parse_filters([f"references={written}"]).references == (kept,), written
+    assert parse_filters(["references=Section 80C"]).matches(chunk)
+    assert parse_filters(["references=Notification No. 1/2026"]).matches(chunk)
+    assert parse_filters(["terms=eligible taxpayer"]).terms == ("eligible taxpayer",)  # terms are as given
+
+
+@pytest.mark.parametrize("key", ["status", "file_type", "kind", "issuer", "parties", "references", "terms"])
+def test_a_list_field_given_one_string_is_an_error_not_a_substring_test(key):
+    value = "accepted" if key == "status" else "Acme Ltd"
+    with pytest.raises(ValueError) as caught:
+        Filters(**{key: value})
+    assert str(caught.value) == f"{key} takes a tuple of values, such as ({value!r},), not a str"
+    made = Filters(**{key: [value]})  # a list is kept as a tuple
+    assert getattr(made, key) == (value,) and made == Filters(**{key: (value,)})
+    for wrong in ([3], (None,), 3, {"a": 1}):
+        with pytest.raises(ValueError, match=f"^{key} takes a tuple of str"):
+            Filters(**{key: wrong})
+
+
+def test_a_str_where_a_tuple_goes_never_matches_part_of_a_value():
+    # What a str would have matched before: the letters of a value, not the value.
+    for key, given, stored in (
+        ("issuer", "Acme Ltd", ["Acme"]),
+        ("references", "section 80C of the Act", ["section 80C"]),
+        ("kind", "textual", "text"),
+    ):
+        with pytest.raises(ValueError):
+            Filters(**{key: given}).matches(meta(**{key: stored}))
+
+
+def test_status_is_never_empty_and_holds_only_statuses():
+    with pytest.raises(ValueError) as caught:
+        Filters(status=())
+    assert str(caught.value) == (
+        "status needs at least one of accepted, flagged, blocked; pass STATUSES for every status"
+    )
+    with pytest.raises(ValueError) as caught:
+        Filters(status=("all",))
+    assert str(caught.value) == "unknown status 'all'; the statuses are accepted, flagged, blocked"
+    with pytest.raises(ValueError, match="unknown status 'open'"):
+        Filters(status=["accepted", "open"])
+    assert Filters(status=["blocked"]).status == ("blocked",)
+
+
+def test_path_and_dates_take_one_value_of_their_type():
+    for fields, message in (
+        ({"path": ["a.md"]}, "path takes one str, such as 'notes/', not a list"),
+        ({"date_from": "2026-01-01"}, "date_from takes a whole number YYYYMMDD, such as 20260101, not a str"),
+        ({"date_to": True}, "date_to takes a whole number YYYYMMDD, such as 20260101, not a bool"),
+    ):
+        with pytest.raises(ValueError) as caught:
+            Filters(**fields)
+        assert str(caught.value) == message

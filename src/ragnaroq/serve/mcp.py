@@ -11,11 +11,13 @@ page counts its `max_chars` in that text.
 Search fuses BM25 with the vectors of the folder's vector index where `search` finds one. The embedding model
 is made by the first search, and its files are loaded once, by the first search that embeds a query: searches
 run one at a time, however many a host sends at once. The vector index is read again when `fresh()` gives a
-new load of the folder, or an update has replaced it. The server never downloads a model.
+new load of the folder, or an update has replaced it. The server never downloads a model. Why a search fell
+back to BM25 is in its `note`, and said once on stderr, which hosts keep as the server's log.
 
 Optional: `pip install 'ragnaroq[serve]'`. The `mcp` SDK is imported only when a server is built."""
 
 import json
+import sys
 import threading
 from collections import Counter
 from collections.abc import Callable
@@ -56,9 +58,11 @@ SEARCH = (
     "their text, the two rankings fused. Filters narrow the chunks searched, and each one given must match: "
     "`status` lists accepted, flagged, blocked or all (default accepted and flagged: blocked text only when "
     "asked for); `path` is an exact path, a folder prefix ending in /, or a glob; `file_type` (such as pdf, "
-    "docx, md, csv), `kind` (text, table, image, definition, summary), `issuer`, `parties`, `references` and "
-    "`terms` each match any of the values given; `date_from` and `date_to` (YYYY-MM-DD) keep the chunks "
-    "whose dates overlap the range. Each hit gives the chunk's `id`, `cite`, `status`, `path`, "
+    "docx, md, csv), `kind` (text, table, image, definition, summary), `issuer` and `parties` (the names "
+    "list_documents gives), `references` (as `section 80C` or `notification 1/2026`, however the document "
+    "writes them) and `terms` (the terms the documents define) each match any of the values given, whole, "
+    "references and terms matched without regard to case; `date_from` and `date_to` (YYYY-MM-DD) keep the "
+    "chunks whose dates overlap the range. Each hit gives the chunk's `id`, `cite`, `status`, `path`, "
     "`heading_path` (the headings it stands under), `parent_id` (its section), `kind`, `score` (higher ranks "
     "first) and `text`; a text longer than {hit_chars} characters is cut, ending with a note, and get_chunk "
     "gives it whole. "
@@ -77,8 +81,9 @@ DOCUMENT = (
     "Read a document line by line, a page at a time: the lines its chunks hold, each with its `id`, `cite`, "
     "`text` and `status`. `path` is the document's path, as search and list_documents give it. A page starts "
     "at line `from_line` (0 is the first) and holds the lines that fit in `max_chars` characters of this "
-    "JSON (at most {page_chars}); a line longer than that comes alone, cut, ending with a note. `next_line` "
-    "is the `from_line` of the next page, null after the last line. "
+    "JSON (at most {page_chars}), counted before escapes (a quote or a backslash counts once, so a page can "
+    "run a little over); a line longer than that comes alone, cut, ending with a note. `next_line` is the "
+    "`from_line` of the next page, null after the last line. "
 )
 CHUNK = (
     "Get one chunk, whole, by its `id` (from search), with its `context`: `parent` (the default) gives the "
@@ -233,7 +238,8 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
 
     `embedder_factory` makes the embedder of the queries. It is called once, by the first search, and the
     embedder is kept. Without one, or when it gives None, the embedder is the default embedding model's,
-    its files from the Hugging Face cache, never downloaded. Searches run one at a time, as the SDK runs
+    its files from the Hugging Face cache, never downloaded. Why a search ran BM25 instead of hybrid is
+    said on stderr, once for each reason. Searches run one at a time, as the SDK runs
     each call on a thread of its own: the embedder is made and its model loaded once even when the first
     searches come at once, and the model embeds one query at a time."""
     try:
@@ -261,14 +267,24 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
     read_only = ToolAnnotations(read_only_hint=True)
     embedder: Embedder | None = None
     one_search = threading.Lock()  # held while a search makes the embedder and runs
+    said: set[str] = set()  # each reason for BM25 told on stderr
 
     def query_embedder() -> "Embedder":
         """The embedder of the queries: made by the first search, then kept, so its model loads once."""
         nonlocal embedder
         if embedder is None:
             made = embedder_factory() if embedder_factory else None
-            embedder = LocalEmbedder(download=False) if made is None else made
+            embedder = LocalEmbedder(download=False, serving=root) if made is None else made
         return embedder
+
+    def logged(served: ServedFolder, *arguments) -> dict:
+        """A search, and why auto ran BM25, said once on stderr: the host keeps it as the server's log."""
+        shown = _search(served, *arguments)
+        _, fell_back, why = shown["note"].partition("auto chose bm25: ")
+        if fell_back and why not in said:
+            said.add(why)
+            print(f"ragnaroq serve: auto chose bm25: {why}", file=sys.stderr, flush=True)
+        return shown
 
     def answer(make: Callable[..., dict], *arguments) -> str:
         """`make` run on the folder as it now is, as JSON text; a failure is a tool error of one line."""
@@ -307,7 +323,7 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
             "date_to": date_to,
         }
         with one_search:
-            return answer(_search, query, k, given, query_embedder())
+            return answer(logged, query, k, given, query_embedder())
 
     @server.tool(description=_described(LIST), annotations=read_only, structured_output=False)
     def list_documents(
@@ -319,7 +335,7 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
         return answer(_documents, {"path": path, "issuer": issuer, "parties": parties, "kind": kind})
 
     @server.tool(description=_described(DOCUMENT), annotations=read_only, structured_output=False)
-    def get_document(path: str, from_line: int = 0, max_chars: int = MAX_PAGE_CHARS) -> str:
+    def get_document(path: str, from_line: Count = 0, max_chars: Count = MAX_PAGE_CHARS) -> str:
         return answer(_page, path, from_line, max_chars)
 
     @server.tool(description=_described(CHUNK), annotations=read_only, structured_output=False)
@@ -330,5 +346,14 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
 
 
 def run_stdio(root: Path, embedder_factory: "Callable[[], Embedder | None] | None" = None) -> None:
-    """Serve the indexed folder at `root` over stdin and stdout until the host closes them."""
-    build_server(root, embedder_factory).run("stdio")
+    """Serve the indexed folder at `root` over stdin and stdout until the host closes them. Run at a
+    terminal, where nothing would show that it waits for a host, it says so on stderr once it is built."""
+    server = build_server(root, embedder_factory)
+    if sys.stdin is not None and sys.stdin.isatty():
+        print(
+            f"ragnaroq serve: serving {root} over stdio to an MCP host (start it from the host's settings); "
+            "Ctrl-C stops.",
+            file=sys.stderr,
+            flush=True,
+        )
+    server.run("stdio")
