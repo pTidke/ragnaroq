@@ -2,6 +2,7 @@
 model only for the texts it has not embedded before, and swapped in whole. The tests run on the hashing
 embedder (numpy, no model), and one, marked `model`, on the default model where its files are."""
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -449,6 +450,29 @@ def test_an_update_needs_an_indexed_folder_and_no_index_run_under_way(root, hash
         os.close(held)
     assert not (root / STATE / "index").exists()
     assert update_index(root, hashing).embedded == len(chunks(root))
+
+
+@pytest.mark.parametrize("code", [errno.EWOULDBLOCK, errno.ENOLCK], ids=["held", "refused"])
+def test_an_update_that_cannot_take_the_lock_stops_as_an_index_run_does(root, hashing, monkeypatch, code):
+    import fcntl
+
+    def flock(fd, operation):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(fcntl, "flock", flock)
+    open_before = len(os.listdir("/dev/fd"))
+    with pytest.raises(FolderError) as by_run:
+        index(root)
+    with pytest.raises(FolderError) as by_update:
+        update_index(root, hashing)
+    assert len(os.listdir("/dev/fd")) == open_before  # the lock file is closed again
+    assert str(by_update.value) == str(by_run.value)
+    assert str(by_run.value) == (
+        "Another ragnaroq index is already running on this folder; wait for it to finish."
+        if code == errno.EWOULDBLOCK
+        else f"The folder could not be locked ({os.strerror(code)})."
+    )
+    assert not (root / STATE / "index").exists()
 
 
 # --- the command line --------------------------------------------------------------------------------------

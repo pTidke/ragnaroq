@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import __version__
-from ..folder import STATE, FolderError, _open_dir, _remove_at
+from ..folder import STATE, FolderError, _flock, _open_dir, _remove_at
 from ..ocr import EngineUnavailable
 from .embed import BATCH, NEEDS, Embedder, EmbedPin
 from .folder import ServedFolder, _not_indexed
@@ -179,10 +179,10 @@ def update_index(
     swapped in (see the module's docstring). A pinned model (`pinned`, as LocalEmbedder has) is recorded
     in `index.json` by its pin; another embedder by its key alone.
 
-    Raises FolderNotIndexed when the folder is not indexed, FolderError while an index run holds it,
-    EngineUnavailable when the model cannot run, ValueError when it gives vectors of another shape than one
-    row of `dims` numbers per text, and OSError when the index cannot be written; the last index is then
-    as it was. Each message is one line."""
+    Raises FolderNotIndexed when the folder is not indexed, FolderError while an index run holds it or
+    when its lock cannot be taken, EngineUnavailable when the model cannot run, ValueError when it gives
+    vectors of another shape than one row of `dims` numbers per text, and OSError when the index cannot be
+    written; the last index is then as it was. Each message is one line."""
     started = time.monotonic()
     root, key = Path(root), embedder.key
     if os.name != "posix":
@@ -268,18 +268,7 @@ def _hold_lock(root: Path) -> int:
     except FileNotFoundError:
         ServedFolder.open(root)  # says why the folder is not indexed
         raise _not_indexed(root, f"no {STATE}/lock") from None
-    try:
-        import fcntl
-
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as error:
-        os.close(fd)
-        if error.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-            raise FolderError(
-                "Another ragnaroq index is already running on this folder; wait for it to finish."
-            ) from None
-        raise
-    return fd
+    return _flock(fd)
 
 
 def _write(root: Path, key: str, files: dict[str, bytes]) -> None:

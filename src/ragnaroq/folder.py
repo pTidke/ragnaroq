@@ -265,6 +265,13 @@ def _lock(state: int) -> int:
         _remove_at("lock", state)
     else:
         raise FolderError("The lock file could not be made.")
+    return _flock(fd)
+
+
+def _flock(fd: int) -> int:
+    """Take the folder's lock on `fd`, the open lock file, and give `fd` back; the lock is held until it is
+    closed. Every run that changes `.ragnaroq` takes it here. If the lock cannot be taken, `fd` is closed and
+    FolderError raised."""
     try:
         import fcntl
 
