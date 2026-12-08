@@ -111,7 +111,8 @@ def test_the_split_is_disjoint_and_seeded():
         counts = {kind: sum(kind_of(path) == kind for _, path, _ in rows[name]) for kind in KINDS}
         counts["total"] = len(rows[name])
         assert recorded[name] == counts, name
-        assert len(set(rows[name])) == len(rows[name]), f"{name} repeats a question"
+        n_rows, n_distinct = len(rows[name]), len(set(rows[name]))  # integers only, so a failure shows no row
+        assert n_distinct == n_rows, f"{name} repeats a question"
     for kind in KINDS:  # stratified: each kind is halved
         assert 0 <= recorded["heldout"][kind] - recorded["tuning"][kind] <= 1, kind
     tuning_questions = {question for question, _, _ in rows["tuning"]}
