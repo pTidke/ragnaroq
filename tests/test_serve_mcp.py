@@ -1,5 +1,5 @@
 """The MCP server over stdio: four read-only tools over an indexed folder, driven by the SDK's own client
-against `python -m ragnaroq serve FOLDER` in a subprocess."""
+against `python -m ragnaroq serve FOLDER` in a subprocess, or against the server object in this process."""
 
 import json
 import subprocess
@@ -8,12 +8,17 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from fakes_embed import HashingEmbedder
 
 from ragnaroq import Config, folder, search
+from ragnaroq.cli import main
 from ragnaroq.folder import STATE, file_id
 from ragnaroq.serve import Filters, ServedFolder
+from ragnaroq.serve.embed import LocalEmbedder
 from ragnaroq.serve.folder import CUT
+from ragnaroq.serve.index import update_index
 from ragnaroq.serve.mcp import CONTEXT_LIMIT, HIT_CHARS, LIST_LIMIT, build_server
+from ragnaroq.serve.search import MAX_K, MAX_QUERY_CHARS
 
 try:
     import anyio
@@ -164,6 +169,7 @@ def test_lists_exactly_four_tools_with_descriptions_naming_flagged_and_cite(root
         assert "`flagged`" in words and "did not pass the trust rules" in words and "unverified" in words
         assert "`cite`" in words
         assert "read-only" in words
+        assert tool.annotations.read_only_hint is True  # told to the host as well as to the model
     parameters = {name: tool.input_schema["properties"] for name, tool in tools.items()}
     assert list(parameters["search"]) == [
         "query",
@@ -252,7 +258,9 @@ def test_search_round_trip_returns_cites(root):
     assert [hit["kind"] for hit in result(called["kinds"])["hits"]] == ["table"]
     assert [hit["id"] for hit in result(called["flagged"])["hits"]] == [repairs["id"]]
     assert "blocked" in {hit["status"] for hit in result(called["all"])["hits"]}
-    assert result(called["long query"])["note"] == "the query was cut to its first 2,000 characters, of 2,399"
+    assert result(called["long query"])["note"].startswith(
+        "the query was cut to its first 2,000 characters, of 2,399; auto chose bm25: "
+    )
 
     # A text longer than HIT_CHARS is cut, and ends with a note of how much is left out.
     assert HIT_CHARS == 2_000
@@ -369,6 +377,8 @@ def test_unknown_id_is_a_tool_error_not_a_crash(tmp_path):
                 ("search", {"query": "invoice", "path": ["a", "b"]}),
                 ("get_chunk", {"id": "no-such-chunk", "context": "bogus"}),
                 ("search", {"query": "invoice", "k": "many", "status": "flagged"}),
+                ("search", {"query": "invoice", "k": 2.5}),
+                ("search", {"query": "invoice", "k": True}),
             )
         ]
         stored.unlink()  # as when the index is half rewritten
@@ -392,6 +402,9 @@ def test_unknown_id_is_a_tool_error_not_a_crash(tmp_path):
         "Error executing tool get_chunk: context: Input should be 'parent', 'neighbours' or 'none'",
         "Error executing tool search: k: Input should be a valid integer, unable to parse string as an "
         "integer; status: Input should be a valid list",
+        "Error executing tool search: k: Input should be a valid integer, got a number with a fractional "
+        "part",
+        "Error executing tool search: k: Input should be a valid integer",  # not 1
     ]
     assert error(after).startswith("Error executing tool get_document: ")
     assert error(after).endswith(f"run: ragnaroq index {root}")
@@ -545,6 +558,118 @@ def test_list_documents_says_when_it_cuts_the_list(root, monkeypatch):
     listed = result(anyio.run(run))
     assert [document["path"] for document in listed["documents"]] == ["big.md", "data.csv"]
     assert listed["note"] == "the first 2 documents of 5; narrow the list by path, issuer, parties or kind"
+
+
+@needs_mcp
+def test_tool_descriptions_name_the_limits_in_force(root, monkeypatch):
+    limits = {"HIT_CHARS": 1_234, "LIST_LIMIT": 56, "CONTEXT_LIMIT": 7, "MAX_PAGE_CHARS": 8_900}
+    for name, value in limits.items():
+        monkeypatch.setattr(f"ragnaroq.serve.mcp.{name}", value)
+
+    async def run():
+        async with Client(build_server(root)) as client:  # the server object, in this process
+            return (await client.list_tools()).tools
+
+    tools = {tool.name: tool for tool in anyio.run(run)}
+    words = {name: " ".join(tool.description.split()) for name, tool in tools.items()}
+    assert f"the best `k` (1 to {MAX_K})" in words["search"]
+    assert "a text longer than 1,234 characters is cut" in words["search"]
+    assert f"a query is cut to {MAX_QUERY_CHARS:,} characters" in words["search"]
+    assert "At most 56 are listed" in words["list_documents"]
+    assert "JSON (at most 8,900)" in words["get_document"]
+    assert tools["get_document"].input_schema["properties"]["max_chars"]["default"] == 8_900
+    assert "The context holds at most 7 chunks" in words["get_chunk"]
+    for text in words.values():  # the numbers of the limits as they were are gone
+        assert "2,000 characters is cut" not in text and "500" not in text and "20,000" not in text
+
+
+@needs_mcp
+def test_search_reports_retriever_and_coverage(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    root = make(tmp_path / "folder", {name: FILES[name] for name in ("notes.md", "data.csv", "lease.md")})
+    update_index(root, HashingEmbedder())
+    made = []
+
+    def embedder():
+        made.append(HashingEmbedder())
+        return made[-1]
+
+    def expected(query) -> dict:
+        found = search(root, query, embedder=HashingEmbedder())
+        hits = [{"id": hit.id, "score": hit.score} for hit in found.hits]
+        return {"retriever": found.retriever, "note": found.note, "covered": found.covered, "hits": hits}
+
+    def shown(called) -> dict:
+        given = result(called)
+        hits = [{"id": hit["id"], "score": hit["score"]} for hit in given["hits"]]
+        return {key: given[key] for key in ("retriever", "note", "covered")} | {"hits": hits}
+
+    async def steps(client):
+        asked = [await client.call_tool("list_documents", {})]
+        before = len(made)  # no embedder until a search needs one
+        asked.append(await client.call_tool("search", {"query": "rent landlord"}))
+        wanted = [expected("rent landlord")]
+        (root / "zoo.md").write_text("# Zoo\n\nThe zebra lives by the gate.\n", encoding="utf8")
+        folder.index(root, Config(), engines=[])  # a new chunk, with no vector yet
+        asked.append(await client.call_tool("search", {"query": "zebra"}))
+        wanted.append(expected("zebra"))
+        update_index(root, HashingEmbedder())  # manifest.json is unchanged: only the vector index is new
+        asked.append(await client.call_tool("search", {"query": "zebra"}))
+        wanted.append(expected("zebra"))
+        return before, asked, wanted
+
+    async def run():
+        async with Client(build_server(root, embedder_factory=embedder)) as client:
+            return await steps(client)
+
+    before, (listed, *asked), wanted = anyio.run(run)
+    first, stale, fresh = asked
+    assert not listed.is_error and before == 0
+    assert len(made) == 1 and made[0].queries == ["rent landlord", "zebra", "zebra"]  # made once
+    assert [shown(called) for called in asked] == wanted
+    count = len(of(root, "notes.md") + of(root, "data.csv") + of(root, "lease.md"))
+    coverage = [(result(c)["retriever"], result(c)["covered"], result(c)["total"]) for c in asked]
+    assert coverage == [
+        ("hybrid", count, count),
+        ("hybrid", count, count + 1),
+        ("hybrid", count + 1, count + 1),
+    ]
+    assert result(first)["note"] == (
+        f"auto chose hybrid: the vector index of hashing-64 covers {count} of the {count} chunks searched"
+    )
+    assert result(stale)["note"].endswith("; the rest rank by BM25 only")
+    assert result(stale)["hits"][0]["path"] == "zoo.md"
+
+
+def test_importing_the_main_module_runs_no_command():
+    def run(*argv):
+        return subprocess.run(
+            [sys.executable, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120
+        )
+
+    done = run("-c", "import ragnaroq.__main__")
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    done = run("-m", "ragnaroq", "--version")
+    assert (done.returncode, done.stdout.strip()) == (0, __import__("ragnaroq").__version__)
+
+
+def test_serve_gives_the_server_the_model_files_and_never_downloads(root, monkeypatch):
+    served = []
+
+    def run_stdio(where, embedder_factory=None):
+        served.append((where, embedder_factory))
+
+    monkeypatch.setattr("ragnaroq.serve.mcp.run_stdio", run_stdio)
+    assert main(["serve", str(root), "--embed-models", "models"]) == 0
+    assert main(["serve", str(root)]) == 0
+    assert [where for where, _ in served] == [root, root]
+    made = [factory() for _, factory in served]
+    assert all(isinstance(embedder, LocalEmbedder) for embedder in made)
+    assert [(made[0].model_dir, made[0].download), (made[1].model_dir, made[1].download)] == [
+        ("models", False),
+        (None, False),
+    ]
 
 
 def test_serve_without_the_extra_says_pip_install_ragnaroq_serve(root):

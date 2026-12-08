@@ -162,7 +162,10 @@ def default_folder(pin: EmbedPin) -> Path:
 
 
 def _fetch_hint(pin: EmbedPin) -> str:
-    return f"Pass --embed-download to fetch {pin.repo} at revision {pin.revision[:12]} ({pin.size})."
+    return (
+        f"Pass --embed-models with a folder of the model's files, or --embed-download to fetch {pin.repo} at "
+        f"revision {pin.revision[:12]} ({pin.size})."
+    )
 
 
 # Docs, and the settings sentence-transformers keeps beside a model, which transformers never reads; each

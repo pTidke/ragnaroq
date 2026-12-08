@@ -5,9 +5,10 @@ person; 1 the file (for `index`, any file) could not be processed, or, for `inde
 embedding model is missing or the vector index could not be made, or, for `evaluate`, a file
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
 `evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
-`search` exits 1 when the folder is not indexed or the query, `--k`, a filter or the retriever is not
-valid, else 0. `serve` exits 1 when the folder is not indexed or ragnaroq[serve] is not installed, else 0
-when the host closes the connection.
+`search` exits 1 when the folder is not indexed, the query, `--k`, a filter or the retriever is not
+valid, or vector or hybrid, asked for, cannot run (no vector index of the embedding model, or the model is
+missing), else 0, with or without hits. `serve` exits 1 when the folder is not indexed or ragnaroq[serve]
+is not installed, else 0 when the host closes the connection.
 """
 
 import argparse
@@ -36,7 +37,7 @@ from .serve.embed import DEFAULT as EMBED_DEFAULT
 from .serve.embed import LocalEmbedder
 from .serve.filters import KEYS
 from .serve.index import update_index
-from .serve.search import MAX_K, RETRIEVERS, search
+from .serve.search import HYBRID_DEFAULT, MAX_K, RETRIEVERS, search
 
 _SHOWN_CHARS = 300  # the characters of a hit's text that `search` prints without --json
 
@@ -142,7 +143,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Then bring the vector index in .ragnaroq/index/ up to date: a local embedding model "
         "(ragnaroq[embed]) embeds only the chunk texts it has not embedded before",
     )
-    seek = sub.add_parser("search", help="Search the chunks of an indexed folder by keyword (BM25)")
+    seek = sub.add_parser(
+        "search",
+        help="Search the chunks of an indexed folder by keyword (BM25), and by the vectors of their meaning "
+        "where the folder has a vector index",
+    )
     seek.add_argument("folder")
     seek.add_argument("query")
     seek.add_argument(
@@ -157,11 +162,18 @@ def main(argv: list[str] | None = None) -> int:
         "for any of its values. status is accepted, flagged, blocked or all (default accepted and flagged); "
         "path an exact path, a prefix ending in /, or a glob; dates YYYY-MM-DD",
     )
+    auto = (
+        "auto is hybrid where the folder has a vector index of the embedding model and the model runs, "
+        "else bm25"
+        if HYBRID_DEFAULT
+        else "auto is bm25"
+    )
     seek.add_argument(
         "--retriever",
         choices=RETRIEVERS,
         default="auto",
-        help="auto is bm25; vector and hybrid need ragnaroq[embed]",
+        help=f"{auto}; vector and hybrid need ragnaroq[embed] and a vector index "
+        "(ragnaroq index FOLDER --embed)",
     )
     seek.add_argument(
         "--json", action="store_true", help="Print one JSON object, with each chunk's whole text"
@@ -726,10 +738,18 @@ def _chunking(args, config) -> int:
 
 def _search(args) -> int:
     """Each hit as `rank. cite [status]` and its text, whitespace collapsed and cut to _SHOWN_CHARS, with a
-    blank line between hits, and the note on stderr; or, with --json, the whole result."""
+    blank line between hits, and the note, and "no hits" when there are none, on stderr; or, with --json,
+    the whole result. The embedding model's files come from --embed-models or the Hugging Face cache, and
+    are fetched only with --embed-download, when a vector index needs them."""
+    embedder = LocalEmbedder(model_dir=args.embed_models, download=args.embed_download)
     try:
         result = search(
-            args.folder, args.query, k=args.k, filters=parse_filters(args.filter), retriever=args.retriever
+            args.folder,
+            args.query,
+            k=args.k,
+            filters=parse_filters(args.filter),
+            retriever=args.retriever,
+            embedder=embedder,
         )
     except (FolderNotIndexed, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
@@ -739,6 +759,8 @@ def _search(args) -> int:
         return 0
     if result.note:
         print(_plain(result.note), file=sys.stderr)
+    if not result.hits:
+        print("no hits", file=sys.stderr)
     blocks = []
     for rank, hit in enumerate(result.hits, start=1):
         text = " ".join(hit.text.split())
@@ -751,11 +773,15 @@ def _search(args) -> int:
 
 def _serve(args) -> int:
     """Serve the folder over stdio until the host closes the connection. A folder that is not indexed, or a
-    missing ragnaroq[serve], is one line on stderr before anything is served."""
+    missing ragnaroq[serve], is one line on stderr before anything is served. The embedding model's files
+    come from --embed-models or the Hugging Face cache: the server never downloads."""
     from .serve.mcp import run_stdio
 
+    def embedder():
+        return LocalEmbedder(model_dir=args.embed_models, download=False)
+
     try:
-        run_stdio(Path(args.folder))
+        run_stdio(Path(args.folder), embedder_factory=embedder)
     except (EngineUnavailable, FolderNotIndexed) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1

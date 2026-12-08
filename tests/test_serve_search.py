@@ -1,18 +1,31 @@
-"""Search over an indexed folder: the filters pick the chunks, BM25 ranks them, and every hit is traced by
-its id, cite and status. From Python (`from ragnaroq import search`) and the command line."""
+"""Search over an indexed folder: the filters pick the chunks, BM25 ranks them, fused with the ranking of
+their vectors where a vector index is present, and every hit is traced by its id, cite and status. From
+Python (`from ragnaroq import search`) and the command line. The vector tests run on the hashing embedder
+(numpy, no model)."""
 
 import json
+import math
 import sys
 from dataclasses import asdict, replace
+from typing import TYPE_CHECKING
 
 import pytest
+from fakes_embed import HashingEmbedder
 
-from ragnaroq import Config, folder, search
+from ragnaroq import Config, cli, folder, search
 from ragnaroq.chunkeval.bm25 import BM25, tokens
 from ragnaroq.cli import main
 from ragnaroq.folder import STATE
+from ragnaroq.ocr import EngineUnavailable
 from ragnaroq.serve import Filters, ServedFolder
+from ragnaroq.serve import search as searching
+from ragnaroq.serve.embed import NEEDS, LocalEmbedder, default_folder
+from ragnaroq.serve.fusion import RRF_K, rrf
+from ragnaroq.serve.index import load_index, update_index
 from ragnaroq.serve.search import MAX_K, MAX_QUERY_CHARS, Hit, SearchResult
+
+if TYPE_CHECKING:
+    import numpy as np
 
 if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
@@ -33,9 +46,11 @@ FILES = {
 }
 
 
-@pytest.fixture(scope="module")
-def root(tmp_path_factory):
-    root = tmp_path_factory.mktemp("search") / "folder"
+KEY = "hashing-64"  # the hashing embedder's key
+
+
+def make(root):
+    """FILES in `root`, indexed."""
     for name, text in FILES.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf8")
@@ -43,9 +58,50 @@ def root(tmp_path_factory):
     return root
 
 
+@pytest.fixture(scope="module")
+def root(tmp_path_factory):
+    """An indexed folder with no vector index."""
+    return make(tmp_path_factory.mktemp("search") / "folder")
+
+
+@pytest.fixture
+def hashing():
+    pytest.importorskip("numpy")
+    return HashingEmbedder()
+
+
+@pytest.fixture
+def embedded(tmp_path, hashing):
+    """An indexed folder with a vector index of every chunk, made by the hashing embedder."""
+    root = make(tmp_path / "folder")
+    update_index(root, HashingEmbedder())
+    return root
+
+
 def rows(root) -> list[dict]:
     lines = (root / STATE / "chunks.jsonl").read_text(encoding="utf8").splitlines()
     return [json.loads(line) for line in lines]
+
+
+def auto_note(root, key=None) -> str:
+    """Why an auto search of `root`, which has no vector index of the model `key` (by default the default
+    model's), ran bm25."""
+    if not searching.HYBRID_DEFAULT:
+        return "auto chose bm25: hybrid is not the default"
+    key = key or LocalEmbedder().key
+    return f"auto chose bm25: no vector index of {key}; run: ragnaroq index {root} --embed"
+
+
+def rankings(root, query) -> tuple[list[int], list[int], "np.ndarray"]:
+    """The places of the chunks of `root` by BM25 (those holding a word of the query) and by the cosine of
+    their vectors in the hashing embedder's index (every chunk), best first, and the cosines."""
+    import numpy as np
+
+    chunks = rows(root)
+    bm25 = BM25([chunk["embedding_text"] for chunk in chunks])
+    lexical = [place for place, _ in bm25.top(query, len(chunks))]
+    cosines = load_index(root, KEY).vectors @ HashingEmbedder().embed_query(query)
+    return lexical, np.argsort(-cosines, kind="stable").tolist(), cosines
 
 
 def errors(capsys) -> list[str]:
@@ -60,7 +116,12 @@ def test_search_returns_cites_status_and_ids(root):
     bm25 = BM25([chunk["embedding_text"] for chunk in chunks])
     result = search(root, "invoice total")
     assert isinstance(result, SearchResult)
-    assert (result.retriever, result.note, result.covered, result.total) == ("bm25", "", 0, len(chunks))
+    assert (result.retriever, result.note, result.covered, result.total) == (
+        "bm25",
+        auto_note(root),
+        0,
+        len(chunks),
+    )
     assert [hit.path for hit in result.hits] == ["other/invoice.md", "notes.md"]
     ids = [chunk["id"] for chunk in chunks]
     for rank, hit in enumerate(result.hits, start=1):
@@ -123,17 +184,18 @@ def test_long_query_is_cut_with_a_note(root):
     query = "invoice " * 1_250 + "ink"  # 10,003 characters; "ink" (only in data.csv) comes after the cut
     assert MAX_QUERY_CHARS == 2_000
     result = search(root, query)
-    assert result.note == "the query was cut to its first 2,000 characters, of 10,003"
+    # Both notes, in one line: the cut, and why auto chose bm25.
+    assert result.note == f"the query was cut to its first 2,000 characters, of 10,003; {auto_note(root)}"
     assert [hit.path for hit in result.hits] == ["other/invoice.md", "notes.md"]
     assert result.hits == search(root, query[:MAX_QUERY_CHARS]).hits
-    spaced = search(root, "invoice" + " \n" * 5_000 + "ink")  # whitespace is collapsed before the cut
+    spaced = search(root, "invoice" + " \n" * 5_000 + "ink", retriever="bm25")  # collapsed before the cut
     assert spaced.note == ""
     assert "data.csv" in [hit.path for hit in spaced.hits]
 
 
 def test_devanagari_query_ranks(root):
     assert [hit.path for hit in search(root, "आयकर की अंतिम तिथि").hits] == ["hindi.md"]
-    long = search(root, "आयकर " * 2_000)
+    long = search(root, "आयकर " * 2_000, retriever="bm25")
     assert [hit.path for hit in long.hits] == ["hindi.md"]
     assert long.note == "the query was cut to its first 2,000 characters, of 9,999"
 
@@ -146,12 +208,174 @@ def test_k_above_50_is_an_error(root):
             search(root, "invoice", k=k)
 
 
-def test_vector_and_hybrid_need_ragnaroq_embed(root):
+def test_k_that_is_not_a_whole_number_is_an_error(root):
+    for k in (2.5, 2.0, True, False, "3", None):
+        with pytest.raises(ValueError) as raised:
+            search(root, "invoice", k=k)
+        assert str(raised.value) == f"k must be a whole number from 1 to 50, not {k!r}"
+
+
+def test_vector_and_hybrid_need_a_vector_index(root):
+    key = LocalEmbedder().key  # the default model, whose files come from the cache
     for retriever in ("vector", "hybrid"):
-        with pytest.raises(ValueError, match=r"ragnaroq\[embed\]"):
+        with pytest.raises(ValueError) as raised:
             search(root, "invoice", retriever=retriever)
+        assert str(raised.value) == (
+            f"the {retriever} retriever cannot run: no vector index of {key}; "
+            f"run: ragnaroq index {root} --embed"
+        )
+        with pytest.raises(ValueError, match=f"cannot run: no vector index of {KEY}; run: ragnaroq index "):
+            search(root, "invoice", retriever=retriever, embedder=HashingEmbedder())
     with pytest.raises(ValueError, match="unknown retriever 'dense'"):
         search(root, "invoice", retriever="dense")
+
+
+def test_auto_is_bm25_without_an_index_with_a_note(root, monkeypatch):
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    embedder = HashingEmbedder()
+    result = search(root, "invoice total", embedder=embedder)
+    assert (result.retriever, result.covered, result.total) == ("bm25", 0, len(rows(root)))
+    assert result.note == f"auto chose bm25: no vector index of {KEY}; run: ragnaroq index {root} --embed"
+    assert result.hits == search(root, "invoice total", retriever="bm25").hits
+    assert embedder.queries == []  # no query embedded, and no model loaded
+    # Without an embedder, auto looks for the index of the default model, whose files come from the cache.
+    assert search(root, "invoice total").note == auto_note(root, LocalEmbedder().key)
+
+
+def test_auto_is_hybrid_with_an_index(embedded, hashing, monkeypatch):
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    chunks, query = rows(embedded), "invoice total"
+    count = len(chunks)
+    lexical, semantic, cosines = rankings(embedded, query)
+    result = search(embedded, query, embedder=hashing)
+    assert (result.retriever, result.covered, result.total) == ("hybrid", count, count)
+    covers = f"the vector index of {KEY} covers {count} of the {count} chunks searched"
+    assert result.note == f"auto chose hybrid: {covers}"
+    assert hashing.queries == [query]
+    # BM25's ranking (the chunks holding a word of the query) and the vector ranking (every chunk), fused.
+    assert len(lexical) == 2 < count == len(result.hits) < 10
+    assert [hit.id for hit in result.hits] == [chunks[place]["id"] for place in rrf([lexical, semantic])]
+    for hit in result.hits:
+        place = [chunk["id"] for chunk in chunks].index(hit.id)
+        ranks = {
+            "bm25": lexical.index(place) + 1 if place in lexical else None,
+            "vector": semantic.index(place) + 1,
+        }
+        assert hit.ranks == ranks
+        assert hit.score == math.fsum(1 / (RRF_K + rank) for rank in ranks.values() if rank)
+    assert search(embedded, query, retriever="hybrid", embedder=hashing) == replace(result, note="")
+
+    vector = search(embedded, query, retriever="vector", embedder=hashing, k=3)
+    assert (vector.retriever, vector.note, vector.covered, vector.total) == ("vector", "", count, count)
+    assert [(hit.id, hit.ranks, hit.score) for hit in vector.hits] == [
+        (chunks[place]["id"], {"bm25": None, "vector": rank}, float(cosines[place]))
+        for rank, place in enumerate(semantic[:3], start=1)
+    ]
+
+    # When hybrid is not the default, auto is bm25, and says so; nothing is embedded.
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", False)
+    hashing.queries.clear()
+    off = search(embedded, query, embedder=hashing)
+    assert (off.retriever, off.note, off.covered) == ("bm25", "auto chose bm25: hybrid is not the default", 0)
+    assert off.hits == search(embedded, query, retriever="bm25").hits
+    assert hashing.queries == []
+
+
+def test_a_stale_row_is_not_used_and_coverage_says_so(embedded, hashing, monkeypatch):
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    # A chunk added since the vector index was made has no row; it ranks by BM25 only.
+    (embedded / "zoo.md").write_text("# Zoo\n\nThe zebra lives by the gate.\n", encoding="utf8")
+    folder.index(embedded, Config(), engines=[])
+    count = len(rows(embedded))
+    result = search(embedded, "zebra", embedder=hashing)
+    assert (result.retriever, result.covered, result.total) == ("hybrid", count - 1, count)
+    assert result.note == (
+        f"auto chose hybrid: the vector index of {KEY} covers {count - 1} of the {count} chunks searched; "
+        "the rest rank by BM25 only"
+    )
+    zoo = [hit for hit in result.hits if hit.path == "zoo.md"]
+    assert [hit.ranks for hit in zoo] == [{"bm25": 1, "vector": None}]
+
+    # A chunk whose text changed while its id stayed keeps a row of the old text: the row is not used.
+    served = ServedFolder.open(embedded)
+    rent = next(place for place, chunk in enumerate(served.chunks) if chunk["metadata"]["path"] == "lease.md")
+    served.chunks[rent]["embedding_text"] = "The rent is paid weekly to the landlord in cash."
+    stale = served.chunks[rent]["id"]
+    hybrid = search(served, "rent landlord", retriever="hybrid", embedder=hashing)
+    assert (hybrid.covered, hybrid.total) == (count - 2, count)
+    assert hybrid.note == (
+        f"the vector index of {KEY} covers {count - 2} of the {count} chunks searched; "
+        "the rest rank by BM25 only"
+    )
+    assert next(hit.ranks for hit in hybrid.hits if hit.id == stale) == {"bm25": 1, "vector": None}
+    vector = search(served, "rent landlord", retriever="vector", embedder=hashing)
+    assert stale not in [hit.id for hit in vector.hits] and len(vector.hits) == count - 2
+    assert vector.note == (
+        f"the vector index of {KEY} covers {count - 2} of the {count} chunks searched; the rest are left out"
+    )
+
+
+def test_filters_apply_to_the_vector_scan(embedded, hashing):
+    served = ServedFolder.open(embedded)
+    lease = [chunk["id"] for chunk in served.chunks if chunk["metadata"]["path"] == "lease.md"]
+    assert len(lease) == 2
+    only = Filters(path="lease.md")
+    vector = search(served, "invoice total", retriever="vector", embedder=hashing, filters=only)
+    assert sorted(hit.id for hit in vector.hits) == sorted(lease)
+    assert [hit.ranks["vector"] for hit in vector.hits] == [1, 2]  # ranked among the chunks let through
+    assert (vector.covered, vector.total) == (2, 2)
+    hybrid = search(served, "invoice total", retriever="hybrid", embedder=hashing, filters=only)
+    assert sorted(hit.id for hit in hybrid.hits) == sorted(lease) and (hybrid.covered, hybrid.total) == (2, 2)
+
+    # A blocked chunk is scanned only when asked for.
+    served.chunks[served.by_id[lease[0]]]["metadata"]["status"] = "blocked"
+    count = len(served.chunks)
+    every = search(served, "invoice total", retriever="vector", embedder=hashing, k=MAX_K)
+    assert lease[0] not in [hit.id for hit in every.hits]
+    assert (every.covered, every.total) == (count - 1, count - 1)
+    asked = Filters(status=("blocked",))
+    blocked = search(served, "invoice total", retriever="vector", embedder=hashing, filters=asked)
+    assert [hit.id for hit in blocked.hits] == [lease[0]]
+
+
+def test_missing_model_files_fall_back_to_bm25_with_a_note(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr("ragnaroq.serve.search.HYBRID_DEFAULT", True)
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setattr(LocalEmbedder, "_libraries", staticmethod(lambda: (object(), object(), object())))
+    default = LocalEmbedder()
+
+    class AsTheDefaultModel(HashingEmbedder):
+        """Vectors as long as the default model's, kept under its key."""
+
+        key, dims = default.key, default.dims
+
+    root = make(tmp_path / "folder")
+    update_index(root, AsTheDefaultModel())
+    bm25 = search(root, "invoice total", retriever="bm25").hits
+    given = LocalEmbedder(model_dir=str(tmp_path / "none"))
+    for embedder, where in ((None, default_folder(default.pinned)), (given, tmp_path / "none")):
+        result = search(root, "invoice total", embedder=embedder)
+        assert (result.retriever, result.covered, result.hits) == ("bm25", 0, bm25)
+        assert result.note.startswith(f"auto chose bm25: Model files are missing from {where} (")
+        assert all(words in result.note for words in ("--embed-models", "--embed-download", "134 MB"))
+        assert "\n" not in result.note
+        why = result.note.removeprefix("auto chose bm25: ")
+        for retriever in ("vector", "hybrid"):
+            with pytest.raises(ValueError) as raised:
+                search(root, "invoice total", retriever=retriever, embedder=embedder)
+            assert str(raised.value) == f"the {retriever} retriever cannot run: {why}"
+
+    # Without ragnaroq[embed], the vector index cannot be read: auto says so, and vector and hybrid stop.
+    def no_numpy():
+        raise EngineUnavailable(NEEDS)
+
+    monkeypatch.setattr("ragnaroq.serve.index._numpy", no_numpy)
+    result = search(root, "invoice total")
+    assert (result.retriever, result.note, result.hits) == ("bm25", f"auto chose bm25: {NEEDS}", bm25)
+    with pytest.raises(ValueError) as raised:
+        search(root, "invoice total", retriever="hybrid")
+    assert str(raised.value) == f"the hybrid retriever cannot run: {NEEDS}"
 
 
 def test_a_served_folder_builds_its_bm25_once_on_the_first_search(root, monkeypatch):
@@ -195,7 +419,7 @@ def test_cli_search_filter_and_k(root, capsys):
         (["--filter", "colour=red"], "unknown filter key 'colour'"),
         (["--filter", "date_from=March"], "date_from='March' is not a date"),
         (["--k", "51"], "k must be from 1 to 50, not 51"),
-        (["--retriever", "hybrid"], "ragnaroq[embed]"),
+        (["--retriever", "hybrid"], f"run: ragnaroq index {root} --embed"),
     ):
         assert main(["search", str(root), "invoice", *wrong]) == 1
         [error] = errors(capsys)
@@ -218,8 +442,39 @@ def test_cli_search_prints_rank_cite_status_and_300_characters(root, capsys):
     assert capsys.readouterr().out == "\n\n".join(shown) + "\n"
     assert main(["search", str(root), "invoice " * 300]) == 0
     captured = capsys.readouterr()
-    assert captured.err == "the query was cut to its first 2,000 characters, of 2,399\n"
+    assert captured.err == f"the query was cut to its first 2,000 characters, of 2,399; {auto_note(root)}\n"
     assert captured.out.startswith("1. other/invoice.md")
+
+
+def test_cli_search_says_no_hits_on_stderr(root, capsys):
+    assert main(["search", str(root), "zebra", "--retriever", "bm25"]) == 0
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "no hits\n")
+    assert main(["search", str(root), "zebra"]) == 0
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", f"{auto_note(root)}\nno hits\n")
+    assert main(["search", str(root), "zebra", "--retriever", "bm25", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert (json.loads(captured.out)["hits"], captured.err) == ([], "")
+
+
+def test_cli_search_runs_hybrid_and_vector_with_the_model_files_given(embedded, hashing, monkeypatch, capsys):
+    asked = []
+
+    def local(model_dir=None, download=False):
+        asked.append((model_dir, download))
+        return hashing
+
+    monkeypatch.setattr(cli, "LocalEmbedder", local)
+    argv = ["search", str(embedded), "invoice total", "--json"]
+    assert main([*argv, "--retriever", "hybrid", "--embed-models", "models"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["retriever"] == "hybrid"
+    expected = search(embedded, "invoice total", retriever="hybrid", embedder=HashingEmbedder())
+    assert printed == asdict(expected)
+    assert main([*argv, "--retriever", "vector", "--embed-download"]) == 0
+    assert json.loads(capsys.readouterr().out)["retriever"] == "vector"
+    assert asked == [("models", False), (None, True)]
 
 
 def test_cli_search_unindexed_folder_exits_1_with_one_line(tmp_path, capsys):

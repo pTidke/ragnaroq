@@ -4,12 +4,16 @@ for search and for the server.
 Nothing here writes. `ServedFolder.open` reads `manifest.json` first, then `chunks.jsonl` and
 `metadata.json`, and takes them only when the chunks are the ones the manifest lists, so one load never
 holds two runs. A run writes `manifest.json` last: `fresh` loads again when it changed, and keeps the last
-load while the new one fails, as it does while a run is writing."""
+load while the new one fails, as it does while a run is writing. A vector index beside the chunks
+(`.ragnaroq/index/`, see `index.py`) is read by the first search that asks for it, and read again whenever
+an update has swapped in a new one, which leaves `manifest.json` as it was."""
 
 import hashlib
+import os
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
@@ -19,6 +23,9 @@ from ..folder import MANIFEST_VERSION, STATE, Manifest
 from ..jsonl import read_rows
 from ..model import Document
 from ..semantic.folder import FolderMetadata
+
+if TYPE_CHECKING:
+    from .index import VectorIndex
 
 SHOWN = ("accepted", "flagged")  # the lines a document page shows: those the chunks hold
 LINE_CHARS = len('{"id": "", "cite": "", "text": "", "status": ""}, ')  # a served line beside its values
@@ -61,7 +68,8 @@ class DocumentPage:
 class ServedFolder:
     """`chunks` are the rows of `chunks.jsonl` in file order, `by_id` the place of each chunk id in them,
     `documents` the documents of the folder's `metadata.json`, and `stamp` the SHA-256 of the bytes of
-    the `manifest.json` they were loaded with. `bm25` ranks the chunks."""
+    the `manifest.json` they were loaded with. `bm25` ranks the chunks, and `vector_index` gives the vectors
+    of an embedding model's index beside them."""
 
     def __init__(
         self, root: Path, stamp: str, manifest: Manifest, chunks: list[dict], documents: list[dict]
@@ -74,6 +82,7 @@ class ServedFolder:
         self._file_ids = {
             entry.path: entry.file_id for entry in manifest.files if entry.status in ("ok", "review")
         }
+        self._vectors: dict[str, tuple] = {}  # each key's index, with what its index.json was when read
 
     @classmethod
     def open(cls, root: Path | str) -> "ServedFolder":
@@ -132,6 +141,31 @@ class ServedFolder:
         """BM25 over the chunks' `embedding_text`, in file order: made on the first search, then kept with
         this load."""
         return BM25([chunk["embedding_text"] for chunk in self.chunks])
+
+    @cached_property
+    def text_sha(self) -> list[str]:
+        """The SHA-256 of each chunk's `embedding_text`, in file order, as a vector index records the text of
+        each row: made on the first search that reads vectors, then kept with this load."""
+        from .index import text_sha256
+
+        return [text_sha256(chunk["embedding_text"]) for chunk in self.chunks]
+
+    def vector_index(self, key: str) -> "VectorIndex | None":
+        """The vector index of the embedding model `key` in the folder, None when there is none (see
+        `load_index`). It is read on the first call and kept, and read again when its `index.json` is no
+        longer the file it was, as after an update. A missing numpy raises EngineUnavailable."""
+        from .index import INDEX, load_index
+
+        try:
+            found = os.stat(self.root / STATE / INDEX / key / "index.json")
+            seen = (found.st_dev, found.st_ino, found.st_mtime_ns, found.st_size)
+        except (OSError, ValueError):
+            seen = None
+        kept = self._vectors.get(key)
+        if kept is None or kept[0] != seen:
+            # Looked at before it is read: an update that lands between the two is read again next time.
+            kept = self._vectors[key] = (seen, None if seen is None else load_index(self.root, key))
+        return kept[1]
 
     def document_page(self, path: str, from_line: int = 0, max_chars: int = 20_000) -> DocumentPage:
         """The document's lines from `from_line` (0 is the first) while they fit in `max_chars`. Each line is
