@@ -364,6 +364,11 @@ def test_unknown_id_is_a_tool_error_not_a_crash(tmp_path):
                 ("search", {"query": "?!"}),
                 ("search", {"query": "invoice", "k": 51}),
                 ("search", {"query": "invoice", "issuer": [" "]}),
+                # Arguments of the wrong type, which the SDK rejects before a tool runs.
+                ("search", {"query": "invoice", "status": "flagged"}),
+                ("search", {"query": "invoice", "path": ["a", "b"]}),
+                ("get_chunk", {"id": "no-such-chunk", "context": "bogus"}),
+                ("search", {"query": "invoice", "k": "many", "status": "flagged"}),
             )
         ]
         stored.unlink()  # as when the index is half rewritten
@@ -382,10 +387,32 @@ def test_unknown_id_is_a_tool_error_not_a_crash(tmp_path):
         "Error executing tool search: the query has no words",
         "Error executing tool search: k must be from 1 to 50, not 51",
         "Error executing tool search: filter 'issuer= ' has no value",
+        "Error executing tool search: status: Input should be a valid list",
+        "Error executing tool search: path: Input should be a valid string",
+        "Error executing tool get_chunk: context: Input should be 'parent', 'neighbours' or 'none'",
+        "Error executing tool search: k: Input should be a valid integer, unable to parse string as an "
+        "integer; status: Input should be a valid list",
     ]
     assert error(after).startswith("Error executing tool get_document: ")
     assert error(after).endswith(f"run: ragnaroq index {root}")
     assert [hit["path"] for hit in result(alive)["hits"]] == ["notes.md"]
+
+
+@needs_mcp
+def test_a_crash_stays_a_crash_when_pydantic_raised_it(root):
+    """Only arguments that fail validation are told to the model, field by field; a crash, even one that
+    pydantic raised, still shows the model only the tool's name."""
+    server = build_server(root)
+
+    @server.tool(structured_output=True)
+    def broken() -> int:  # its result fails the output conversion, with a pydantic ValidationError
+        return "not a number"
+
+    async def run():
+        async with Client(server) as client:  # the server object, in this process
+            return await client.call_tool("broken", {})
+
+    assert error(anyio.run(run)) == "Error executing tool broken"
 
 
 @needs_mcp

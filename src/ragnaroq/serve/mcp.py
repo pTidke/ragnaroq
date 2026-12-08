@@ -4,9 +4,9 @@ read-only tools, `search`, `list_documents`, `get_document` and `get_chunk`, eac
 
 The server loads the folder once and calls `fresh()` before each call, so it serves a new index as soon as
 `ragnaroq index` has written one whole, and the last whole one while a run is writing. It writes nothing. A
-call that fails, on a folder that is no longer indexed, an unknown path or id, or a bad filter, is a tool
-error of one line. Each tool returns one JSON object as its text, and a document page counts its
-`max_chars` in that text.
+call that fails, on a folder that is no longer indexed, an unknown path or id, a bad filter or an argument of
+the wrong type, is a tool error of one line. Each tool returns one JSON object as its text, and a document
+page counts its `max_chars` in that text.
 
 Optional: `pip install 'ragnaroq[serve]'`. The `mcp` SDK is imported only when a server is built."""
 
@@ -15,6 +15,8 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+
+from pydantic import ValidationError
 
 from .. import __version__
 from ..ocr import EngineUnavailable
@@ -195,11 +197,25 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
     call needs it yet, and it is not called."""
     try:
         from mcp.server import MCPServer
-        from mcp.server.mcpserver.exceptions import ToolError
+        from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
     except ImportError as error:
         raise EngineUnavailable(NEEDS) from error
+
+    class Server(MCPServer):
+        async def call_tool(self, name: str, arguments: dict, context=None):
+            """As the SDK calls a tool, but arguments that do not fit a tool's parameters, such as a string
+            for a list, are a tool error of one line, naming each argument and what it should be."""
+            try:
+                return await super().call_tool(name, arguments, context)
+            except ToolError as error:
+                cause = error.__cause__
+                if isinstance(error, UnexpectedToolError) or not isinstance(cause, ValidationError):
+                    raise
+                wrong = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in cause.errors())
+                raise ToolError(f"Error executing tool {name}: {wrong}") from cause
+
     served = ServedFolder.open(root)
-    server = MCPServer("ragnaroq", version=__version__)
+    server = Server("ragnaroq", version=__version__)
 
     def answer(make: Callable[..., dict], *arguments) -> str:
         """`make` run on the folder as it now is, as JSON text; a failure is a tool error of one line."""
