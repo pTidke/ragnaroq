@@ -184,10 +184,10 @@ The README gains a section on connecting a local MCP host, with a generic config
 
 ### Measurement
 
-- **Evaluate retrievers.** `ragnaroq evaluate --chunking` gains `--retriever bm25|vector|hybrid`. Its scoring stays as today: MRR and top-1/3/10 by the gold lines a question points to, so scores do not depend on how chunks are cut.
+- **Evaluate retrievers.** `ragnaroq evaluate --chunking` gains `--retriever bm25|vector|hybrid`. Its scoring stays as today: a question names a file and an exact answer span, a chunk is a hit when it is of that file and holds the whole span, and the scores are MRR and top-1/3/10.
 - **A paraphrase question set.** An agent writes it from documents in `references/` that are not closed: the names tuning set's real CUAD, Federal Register and irs.gov documents, and the chunking demo and generated files.
   - Each question is written so that it does not reuse the distinctive words of its answer lines, the case where BM25 is weakest.
-  - Each question records its gold lines.
+  - Each question records its file and an exact answer span from it, in the format the chunking questions already use.
   - The questions are written and split at random into **tuning** (about 80) and **held-out** (about 80) before any retriever is run on them. The held-out file is not opened again until it is scored.
 - **The existing generated set** stays as a regression check: BM25's 0.830 MRR must not drop.
 - **What gets chosen, on tuning only:** the default model, the RRF constant and whether hybrid is the default.
