@@ -126,15 +126,34 @@ def test_key_is_filesystem_safe_and_changes_with_revision(monkeypatch):
     monkeypatch.setitem(CANDIDATES, "tiny", SMALL)
     monkeypatch.setitem(CANDIDATES, "later", replace(SMALL, revision="f" * 40))
     tiny, later = LocalEmbedder(pin="tiny"), LocalEmbedder(pin="later")
-    assert tiny.key == "acme-tiny-embed-0123456789ab-mean-4" and tiny.dims == 4
-    assert later.key == "acme-tiny-embed-ffffffffffff-mean-4"
+    assert tiny.key == "acme-tiny-embed-0123456789ab-mean-4-27253513" and tiny.dims == 4
+    assert later.key == "acme-tiny-embed-ffffffffffff-mean-4-27253513"
     keys = [LocalEmbedder(pin=name).key for name in CANDIDATES]
     assert len(set(keys)) == len(keys)
     for key in keys:
         assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", key), key
-    assert LocalEmbedder().key.endswith(f"-{CANDIDATES[DEFAULT].dims}")
+    assert re.fullmatch(rf".*-{CANDIDATES[DEFAULT].dims}-[0-9a-f]{{8}}", LocalEmbedder().key)
     with pytest.raises(ValueError, match="nothing-like-it"):
         LocalEmbedder(pin="nothing-like-it")
+
+
+def test_key_changes_with_the_prefixes_and_the_token_cap(monkeypatch):
+    # Each changes every vector: a pin edited at the same revision must not share an index with the old one.
+    edits = {
+        "query": replace(SMALL, query_prefix="search: "),
+        "passage": replace(SMALL, passage_prefix=""),
+        "swapped": replace(SMALL, query_prefix=SMALL.passage_prefix, passage_prefix=SMALL.query_prefix),
+        "moved": replace(SMALL, query_prefix=SMALL.query_prefix + SMALL.passage_prefix, passage_prefix=""),
+        "cap": replace(SMALL, max_tokens=512),
+        "same": replace(SMALL, size="2.0 GB"),
+    }
+    monkeypatch.setitem(CANDIDATES, "tiny", SMALL)
+    for name, pin in edits.items():
+        monkeypatch.setitem(CANDIDATES, name, pin)
+    keys = {name: LocalEmbedder(pin=name).key for name in ["tiny", *edits]}
+    assert keys.pop("same") == keys["tiny"]  # the download size is not the vectors' identity
+    assert len(set(keys.values())) == len(keys)
+    assert all(key.startswith("acme-tiny-embed-0123456789ab-mean-4-") for key in keys.values())
 
 
 # --- the files ---------------------------------------------------------------------------------------------
@@ -175,11 +194,27 @@ def test_verify_refuses_a_py_file(tmp_path):
     for extra in ("modeling_tiny.py", "train_script.py", "added_tokens.json", "sub/extra.json"):
         (tmp_path / extra).parent.mkdir(exist_ok=True)
         (tmp_path / extra).write_text("x")
-        with pytest.raises(
-            EngineUnavailable, match=rf"{re.escape(extra)}.*the pin does not list.*--embed-download"
-        ):
+        with pytest.raises(EngineUnavailable) as caught:
             verify(tmp_path, SMALL)
+        message = str(caught.value)
+        # a download adds no file and removes none, so the way out is a folder of the model's own
+        assert re.search(rf"{re.escape(extra)}.*the pin does not list.*--embed-models", message), message
+        assert "--embed-download" not in message and "1.0 GB" in message
         (tmp_path / extra).unlink()
+
+
+def test_verify_passes_a_cache_that_sentence_transformers_filled(tmp_path):
+    # sentence-transformers keeps its settings beside the model's files, and transformers reads none of them
+    place(tmp_path)
+    for kept in (
+        "modules.json",
+        "sentence_bert_config.json",
+        "config_sentence_transformers.json",
+        "1_Pooling/config.json",
+    ):
+        (tmp_path / kept).parent.mkdir(exist_ok=True)
+        (tmp_path / kept).write_text("{}")
+    verify(tmp_path, SMALL)
 
 
 def test_the_files_come_from_the_folder_given_or_the_hub_cache_and_are_fetched_only_when_asked(
@@ -331,14 +366,18 @@ def test_pooling_follows_the_pin():
 # --- the command line --------------------------------------------------------------------------------------
 
 
-def test_the_embed_switches_are_on_index_search_serve_and_evaluate(capsys):
+def test_the_embed_switches_are_on_index_search_and_evaluate_and_serve_never_downloads(capsys, tmp_path):
     for command in ("index", "search", "serve", "evaluate"):
         with pytest.raises(SystemExit) as stopped:
             main([command, "--help"])
         assert stopped.value.code == 0
         text = capsys.readouterr().out
-        for flag in ("--embed-models", "--embed-download"):
-            assert flag in text, (command, flag)
+        assert "--embed-models" in text, command
+        assert ("--embed-download" in text) == (command != "serve"), command
+    with pytest.raises(SystemExit) as stopped:
+        main(["serve", str(tmp_path), "--embed-download"])
+    assert stopped.value.code == 2
+    assert "unrecognized arguments: --embed-download" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         main(["evaluate", "--help"])
     text = capsys.readouterr().out

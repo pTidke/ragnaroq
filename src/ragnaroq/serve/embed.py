@@ -12,6 +12,7 @@ Nothing here imports numpy, torch, transformers or huggingface_hub until a model
 
 import fnmatch
 import hashlib
+import json
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -26,10 +27,10 @@ if TYPE_CHECKING:
 
 
 class Embedder(Protocol):
-    """Turns texts into vectors. `key` names the model's identity (one per model, revision and way of
-    pooling) and is safe as a folder name; `dims` is the length of every vector. Passages and queries are
-    embedded apart, as a model may mark them differently. Every vector is float32 and L2-normalised, so a
-    dot product of two is their cosine."""
+    """Turns texts into vectors. `key` names the model's identity (one per model, revision, way of pooling,
+    dimensions, prefixes and token cap: whatever changes the vectors) and is safe as a folder name; `dims` is
+    the length of every vector. Passages and queries are embedded apart, as a model may mark them differently.
+    Every vector is float32 and L2-normalised, so a dot product of two is their cosine."""
 
     key: str
     dims: int
@@ -196,12 +197,24 @@ def _fetch_hint(pin: EmbedPin) -> str:
     return f"Pass --embed-download to fetch {pin.repo} at revision {pin.revision[:12]} ({pin.size})."
 
 
-_HARMLESS = ("README*", "LICENSE*", "*.md", ".gitattributes")
+# Docs, and the settings sentence-transformers keeps beside a model, which transformers never reads; each
+# pattern is matched against a file's name and its path in the folder.
+_HARMLESS = (
+    "README*",
+    "LICENSE*",
+    "*.md",
+    ".gitattributes",
+    "modules.json",
+    "sentence_bert_config.json",
+    "config_sentence_transformers.json",
+    "1_Pooling/*",
+)
 
 
 def _unpinned(folder: Path, pin: EmbedPin) -> list[str]:
-    """The visible files in `folder` that the pin does not list, other than docs: a `.py` file, an
-    added-tokens file or another tokenizer file would change what is loaded."""
+    """The visible files in `folder` that the pin does not list, other than docs and the settings of
+    sentence-transformers: a `.py` file, an added-tokens file or another tokenizer file would change what is
+    loaded."""
     found = []
     for path in sorted(folder.rglob("*")):
         relative = path.relative_to(folder)
@@ -211,18 +224,20 @@ def _unpinned(folder: Path, pin: EmbedPin) -> list[str]:
             or any(part.startswith(".") for part in relative.parts[:-1])
         ):
             continue
-        if not path.is_file() or relative.as_posix() in pin.files:
+        shown = relative.as_posix()
+        if not path.is_file() or shown in pin.files:
             continue
-        if any(fnmatch.fnmatchcase(relative.name, pattern) for pattern in _HARMLESS):
+        if any(fnmatch.fnmatchcase(relative.name, p) or fnmatch.fnmatchcase(shown, p) for p in _HARMLESS):
             continue
-        found.append(relative.as_posix())
+        found.append(shown)
     return found
 
 
 def verify(folder: Path, pin: EmbedPin) -> None:
     """Raise EngineUnavailable naming the files that are missing, the files the pin does not list, or the
-    first file whose SHA-256 differs from the pin. Each message names `--embed-download` and the download
-    size."""
+    first file whose SHA-256 differs from the pin. Each message names the download size, and the missing and
+    changed files name `--embed-download`; files the pin does not list call for a folder of the model's own
+    (`--embed-models`) instead, as a download adds no file and removes none."""
     missing = [name for name in pin.files if not (folder / name).is_file()]
     if missing:
         raise EngineUnavailable(
@@ -232,7 +247,8 @@ def verify(folder: Path, pin: EmbedPin) -> None:
     if extra:
         raise EngineUnavailable(
             f"{folder} holds {', '.join(extra)}, which the pin does not list, and a model is loaded from the "
-            f"pinned files only. Remove them or use another folder. {_fetch_hint(pin)}"
+            f"pinned files only. Remove them, or pass --embed-models with a folder of its own for {pin.repo} "
+            f"at revision {pin.revision[:12]} ({pin.size})."
         )
     for name, expected in pin.files.items():
         digest = hashlib.sha256()
@@ -281,7 +297,10 @@ class LocalEmbedder(Embedder):
             )
         self.model_dir, self.download = model_dir, download
         self._pin = p = CANDIDATES[pin]
-        self.key = f"{slug(p.repo)}-{p.revision[:12]}-{p.pooling}-{p.dims}"
+        # The prefixes and the token cap change the vectors too: a short digest of them ends the key.
+        shaping = json.dumps([p.query_prefix, p.passage_prefix, p.max_tokens]).encode()
+        digest = hashlib.sha256(shaping).hexdigest()[:8]
+        self.key = f"{slug(p.repo)}-{p.revision[:12]}-{p.pooling}-{p.dims}-{digest}"
         self.dims = p.dims
         self._loaded: tuple | None = None  # numpy, torch, tokenizer, model
         self._found: Path | None = None  # where check() found the files

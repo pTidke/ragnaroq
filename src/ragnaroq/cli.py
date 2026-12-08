@@ -295,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     for command in (idx, seek, serving, check):
         command.add_argument("--embed-models", help="Folder with the embedding model's files")
+    for command in (idx, seek, check):  # the server never downloads
         command.add_argument(
             "--embed-download",
             action="store_true",
