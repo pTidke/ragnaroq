@@ -20,7 +20,9 @@ jobs:
       # The real OCR test runs only when the program is present.
       - name: Install Tesseract with English and Hindi data
         run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-hin
-      - run: pip install -e ".[test]"
+      # The MCP SDK (the serve extra), so the server's tests run, its round trip over stdio among them, and
+      # numpy, for the vector index's tests with a stand-in embedding model.
+      - run: pip install -e ".[test,serve]" numpy
       - run: ruff check .
       - run: python -m pytest -q
   # The second reader for real: CPU PyTorch, EasyOCR and its English models (cached).

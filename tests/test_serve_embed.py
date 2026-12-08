@@ -380,6 +380,8 @@ def test_the_embed_switches_are_on_index_search_and_evaluate_and_serve_never_dow
         text = capsys.readouterr().out
         assert "--embed-models" in text, command
         assert ("--embed-download" in text) == (command != "serve"), command
+        # the model is chosen by name, the same on each command: a vector index is kept for each model
+        assert "--embed-model {" in text and DEFAULT in " ".join(text.split()), command
     with pytest.raises(SystemExit) as stopped:
         main(["serve", str(tmp_path), "--embed-download"])
     assert stopped.value.code == 2

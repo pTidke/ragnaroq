@@ -1,6 +1,6 @@
 # Where RAGnaroq is going
 
-Today ragnaroq reads a folder of PDFs, Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV files, and writes text a language model can read and a vector index can ingest, with every line anchored to its place in its file and a rule-based verdict on whether it can be trusted.
+Today ragnaroq reads a folder of PDFs, Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV files, and writes text a language model can read and a vector index can ingest, with every line anchored to its place in its file and a rule-based verdict on whether it can be trusted. It searches the folder, and serves it to a model on the same machine over MCP ([serving.md](serving.md)).
 
 The goal is wider. The Norse names used below are explained in the [README](../README.md#rag-n-aroq). In three steps:
 
@@ -97,9 +97,10 @@ Chunking is chosen per document from `metadata.json`: fixed rules first, then a 
 
 ### Index and serve: Muninn, Bifröst and the Völva
 
-- **Embeddings:** the provider is configurable.
-- **Store:** a local store by default, with adapters for pgvector, Qdrant and others.
-- **MCP server:** tools to search, list documents, fetch a document or a passage, and cite by anchor. It runs over stdio locally or HTTP on a server, with a container recipe.
+- **Search (0.6.0):** keyword search (BM25) with the core install, filters on the chunk metadata, and hybrid search where the folder has a vector index, from the command line, Python and the server. Every hit carries its citation and status.
+- **Embeddings (0.6.0):** a small local model, pinned and run offline on a CPU (`ragnaroq[embed]`), chosen on a tuning question set and checked once on a held-out one. A hosted provider can be added behind the same interface later.
+- **Store:** a local vector index beside the chunks, `.ragnaroq/index/`, exact and kept up to date incrementally (0.6.0). Adapters for pgvector, Qdrant and others come later; [vector-databases.md](vector-databases.md) shows how to load the chunks into them today.
+- **MCP server:** tools to search, list documents, fetch a document or a passage, and cite by anchor. Over stdio on your machine in 0.6.0; over HTTP on a server, with logins and a container recipe, next.
 
 ### Review UI: Forseti
 
@@ -116,10 +117,10 @@ Decisions are written to `review.json` and become readings by a person. They als
 | **0.3** ✓ | Folders and formats | Done in 0.3.0: `ragnaroq index ./folder` writing `.ragnaroq/`, with incremental runs, on Linux and macOS; readers for Word, Excel, PowerPoint, JSON, XML, CSV, Markdown and HTML, each line anchored to its place in its file (schema 0.3.0, policy 0.6); images saved and described, with an optional model sentence kept as a label; chunks and `changes.json` that load into Qdrant, Chroma, Pinecone and pgvector; a demo folder of awkward files that scores 100% on every exact format. The PDF numbers did not move. Open: charts, PDF images, the old `.doc`, `.xls` and `.ppt`, and Windows. |
 | **0.4** ✓ | Metadata and chunking, by rule | Done in 0.4.0, by rule and with no model: `metadata.json` for each document and for a folder (title, kind, dates, periods, amounts, references, structure, a catalogue, links and a glossary, every value grounded in its lines); eight chunking strategies, chosen for each document by fixed rules and written to `chunking-plan.json` and `chunking-plan.md`; `ragnaroq.toml` overrides; chunks that never cut a word, and a sentence only when one sentence is longer than the limit (then it is cut at whitespace and flagged `chunk.long-sentence`), with parents and list filters (`dates`, `periods`, `references`, `terms`); `ragnaroq evaluate --chunking`. Measured on 64 held-out questions: MRR 0.760 against 0.3's 0.701, top 3 53 against 51. Open: PDF tables are not cut into rows. |
 | 0.4.x | Semantic layer, with a model | Issuer and parties done in 0.4.1: a pinned local model reads the places where a document names them, a rule backs each name's role, and the names reach two filter keys on every chunk (`issuer`, `parties`) with no new embeddings; `[names]`, `[confirm]` and `[reject]` in `ragnaroq.toml`; `ragnaroq evaluate --names`. Held-out set A, scored once, failed the gate (2 wrong parties, 35% of the parties), so the party rules were fixed on a development set of real documents and held-out set B was scored once: no wrong value, parties 23 of 40 (57.5%), issuer 0 of 27. Issuer coverage is low, because many issuers are named only where the rules do not look, such as the Federal Register's `AGENCY:` field or the subject of "the IRS published". Later: the document's own type, its topics, its main date and other entities, and a local model's second opinion on the chunking plan, settled by a questions file or a person. |
-| 0.5 | Review UI | The local review UI, where a person settles the flagged lines; hosted models optional. |
-| 0.6 | Serve | Embeddings and stores; the MCP server, local and remote. |
+| 0.5 | Review UI | The local review UI, where a person settles the flagged lines; hosted models optional. Still to come. |
+| **0.6** ✓ | Serve, local first | Done in 0.6.0, on your machine: `ragnaroq search` with filters, from the command line and Python; an optional local embedding model (bge-small-en-v1.5) and a vector index beside the chunks, kept up to date incrementally; hybrid search; and `ragnaroq serve`, a read-only MCP server over stdio with four tools. Measured on a held-out question set scored once: hybrid MRR 0.513 against BM25's 0.425. 0.6 came before 0.5. Next, as 0.6.x: the remote half, an HTTP transport, logins, several folders behind one server and a container recipe; then store adapters. |
 | Later | Harder PDFs | Scan recovery, tables on scans, very long documents, more languages (see `porting-from-the-lab.md`). |
 
 ## Open questions
 
-- **Defaults** for the embedding model, the local OCR model and the metadata model, chosen by measured accuracy and speed on a CPU. The aim is that the whole pipeline runs free and offline, with hosted models as an option.
+- **Defaults** for the local OCR model and the metadata model, chosen by measured accuracy and speed on a CPU, as the embedding model was in 0.6.0 (`bge-small-en-v1.5`, with `multilingual-e5-small` for text not in English). The aim is that the whole pipeline runs free and offline, with hosted models as an option.

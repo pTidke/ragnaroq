@@ -45,4 +45,4 @@ One JSON object per line, the format of the chunking questions (`references/chun
 ragnaroq evaluate references/names/tuning --chunking references/retrieval/tuning.questions.jsonl --out DIR
 ```
 
-writes `DIR/chunking.md` and `DIR/chunking.json` with the scores and each question's rank. Run it on the tuning file only. The held-out file is run once, by the same command, when it is scored.
+writes `DIR/chunking.md` and `DIR/chunking.json` with the scores and each question's rank. Run it on the tuning file only. The held-out file was run once, by the same command, when it was scored: [the held-out report](../results/2026-12-08-retrieval-heldout.md) has its numbers.

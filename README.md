@@ -2,11 +2,12 @@
 
 **The end of bad RAG.** Point it at your files and get text a language model can trust: every line anchored to its place in the source, and judged before it is used.
 
-It reads PDFs, Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV, and turns a folder of them into chunks any vector database can load. The plan is to serve the folder to any model over MCP ([roadmap](docs/roadmap.md)).
+It reads PDFs, Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV, turns a folder of them into chunks any vector database can load, and searches the folder or serves it to a model on your machine over MCP. Serving from another machine comes next ([roadmap](docs/roadmap.md)).
 
 ```bash
 pip install "ragnaroq[formats]"          # with a Q
 ragnaroq index ./my-folder               # a folder: writes ./my-folder/.ragnaroq/
+ragnaroq search ./my-folder "when are returns due"
 ragnaroq convert notification.pdf --out out/    # one PDF
 ```
 
@@ -47,13 +48,13 @@ PDF ─▶ preflight ─▶ text layer + geometry ─▶ OCR (scan, or cross-che
        chunks.jsonl    for a vector index, with citations
 ```
 
-The core uses no language model and makes no network call. Model stages, such as the names stage of 0.4.1, are optional and local by default.
+The core uses no language model and makes no network call. Model stages, such as the names stage of 0.4.1 and the embeddings of 0.6.0, are optional and local by default.
 
 ## Status
 
-Version 0.4.2: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. `docs/porting-from-the-lab.md` lists what moves across and in what order.
+Version 0.6.0: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. `docs/porting-from-the-lab.md` lists what moves across and in what order.
 
-The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [docs/roadmap.md](docs/roadmap.md) sets out the stages, the principles and the milestones. [docs/chunking.md](docs/chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later.
+The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [docs/roadmap.md](docs/roadmap.md) sets out the stages, the principles and the milestones. [docs/chunking.md](docs/chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later. 0.6.0 searches the folder and serves it over MCP on your machine ([docs/serving.md](docs/serving.md)); the review UI, 0.5 on the roadmap, is still to come.
 
 | Area | State |
 | --- | --- |
@@ -65,6 +66,9 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | `ragnaroq.toml`: a strategy, `max_chars` and `min_chars` for a file or a pattern; `[names]`, `[confirm]` and `[reject]` for the names | Working (0.4; the names tables in 0.4.1) |
 | `ragnaroq evaluate --chunking`: where the passage that answers a question ranks among the chunks, 0.4's against 0.3's | Working (0.4) |
 | `ragnaroq evaluate --names`: the issuer and parties on the chunks against hand-written labels | Working (0.4.1), on Linux and macOS only |
+| `ragnaroq search` and `from ragnaroq import search`: keyword search (BM25) over an indexed folder, with filters on the chunk metadata, every hit with its `cite` and `status` | Working (0.6), with the core install. See [Search and serve](#search-and-serve) |
+| A vector index beside the chunks (`ragnaroq index --embed`), kept up to date incrementally by a pinned local embedding model, and hybrid search | Working (0.6), optional (`ragnaroq[embed]`), vector index on Linux and macOS only. Measured on a held-out question set: hybrid MRR 0.513 against BM25's 0.425 |
+| `ragnaroq serve`: a read-only MCP server over stdio, with `search`, `list_documents`, `get_document` and `get_chunk` | Working (0.6), optional (`ragnaroq[serve]`), local only: no HTTP transport yet |
 | Readers for Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV, each line anchored to its place in the file | Working (0.3); the demo folder scores 100% on every exact format. Not read: charts, `.doc`, `.xls`, `.ppt` |
 | Images in those files: saved, described from the file's own caption or alt text or from OCR | Working (0.3); PDF images are not extracted yet |
 | A model's one-sentence description of an image | Working, optional, off by default (`--describe-images`, `ragnaroq[describe]`) |
@@ -193,6 +197,7 @@ my-folder/
     lock              stops two runs at once
     files/<file-id>/  document.json, document.md, chunks.jsonl, metadata.json, mentions.json, entry.json, images/,
                       and names.json with --semantic
+    index/<key>/      with --embed: the vector index of one embedding model (vectors.f32, rows.jsonl, index.json)
 ```
 
 A file's id is a UUID made from its path, so an edited file keeps its place. The status of a file is `ok`, `review`, `failed` or `skipped`. A file needs `review` when a line, table or image is not accepted, or when a flag on the file or one of its parts says something was not read or not read with certainty (`chart.not-read`, `md.too-deep`, `json.duplicate-key`, `encoding.guessed`, a line limit and the rest). Three flags only inform and do not count: `image.tiny-skipped`, `docx.headers-footers` and `pptx.footers`. A PDF counts as before: any table, and only blocking flags on the file or a page. Skipped files are listed with the reason: hidden files and folders, symbolic links that lead outside the folder, empty files, files over 100 MiB, and files of a type it does not read (`unsupported`). A symbolic link to a file inside the folder is read.
@@ -202,6 +207,13 @@ The exit code is `1` when any file failed, else `2` when anything needs a person
 `.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave one private `ragnaroq-*` folder in `TMPDIR`; it holds nothing the next run needs.
 
 `changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again. [docs/vector-databases.md](docs/vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector.
+
+### Upgrading from 0.4.2
+
+Run `ragnaroq index` on the same folder, or just search or serve it: 0.6.0 uses a 0.4.2 index as it is. No file is read again, no chunk is cut again, and the first run's `changes.json` lists no file and no chunk. The manifest stays `0.4.2`; only its `ragnaroq` field, the version that wrote it, becomes `0.6.0`. The formats did not change, and a format's stamp changes only when its format does.
+
+- **Your vector database.** There is nothing to do: no chunk, id, payload or `embedding_text` changed.
+- **Search.** `ragnaroq search` and `ragnaroq serve` work on the index as it is, by keyword. For vector and hybrid search, run `ragnaroq index ./my-folder --embed` once ([Search and serve](#search-and-serve)); it embeds every chunk the first time and only new texts after, and changes nothing outside `.ragnaroq/index/`.
 
 ### Upgrading from 0.4.1
 
@@ -282,7 +294,60 @@ The sentence is a label, marked "(model)" in the chunk's `embedding_text` and in
 - Two shapes on one slide with the same name share an anchor.
 - **Chunking and metadata (0.4).** Markdown and HTML ordered-list numbers are not kept, so such a document is not detected as numbered. A plain `X means …` sentence is read as a definition. A definition runs on past a full stop after an abbreviation before a figure (`Acme Inc. 2.4`), before a lower-case word, or over a semicolon, and ends at `Mr.` before a capital. A chunk's `scripts` is the scripts of the whole lines it touches. A sentence break is missed after a single capital before the full stop (`plan B. Next`) and after `etc.`, and dotted acronyms (`U.S. Government`) can give a false one. The finders do not read `5th of January 2026` or a day, month and year joined by hyphens, slashes or dots in words, and give no value to `A$` and `C$` amounts or numbers of over 30 digits. A dash range before a figure or a second currency (`Rs 5-10 lakh`, `Rs 5 - 10 lakh`, `$5-$10 million`) gives its first figure no value, and so does a dash, spaced or not, before a figure that is not a range (`Rs 500 - 2 items`, `Rs 500-2 items`), but a `to` range (`Rs 5 to 10 lakh`) reads as Rs 5, without the scale. A dot-grouped number with three digits after the dot and nothing after them is read as a decimal (`Rs 5.000` is 5), and `1.000,50` gets no value. An anchor that leaves only a little room is repeated on later pieces only above 12 characters of room. [CHANGELOG.md](CHANGELOG.md) has each, with its cost.
 - `ragnaroq convert` saves the pictures of a file that is not a PDF but does not OCR or describe them, as `ragnaroq index` does when engines are on.
+- **Search and serve (0.6).** The server is local only, over stdio. Keyword search splits words in Devanagari and similar scripts at their vowel signs, and keeps its index in memory (337 MiB for 50,000 chunks of real text). Vector and hybrid search need `ragnaroq[embed]` and `ragnaroq index --embed`. [docs/serving.md](docs/serving.md#limits) has the rest.
 - **The model-backed readers run in CI against fakes only.** The image describer, the third reader and the names reader are tested there with stand-ins for their models; their tests with the real models run only on a machine that holds the model files, and are skipped in CI. Tesseract and EasyOCR run for real in CI. The names model was measured on the held-out sets with the real pinned model ([Measuring the names](#measuring-the-names)).
+
+## Search and serve
+
+An indexed folder can be searched from the command line and from Python, and served to a model through MCP. Every hit carries its `cite`, its `status` and its ids, so an answer can be traced to its lines. [docs/serving.md](docs/serving.md) has every option, the tools' fields, the filters and the limits.
+
+**Search, with the core install.** Keyword search (BM25) over the chunks' `embedding_text`:
+
+```bash
+ragnaroq search ./my-folder "when are returns due"
+ragnaroq search ./my-folder "penalty for late filing" --k 5 --filter file_type=pdf --filter date_from=2026-01-01
+ragnaroq search ./my-folder "penalty for late filing" --json      # the whole result, each hit's whole text
+```
+
+```python
+from ragnaroq import search
+
+result = search("my-folder", "when are returns due", k=5)
+for hit in result.hits:
+    print(hit.cite, hit.status, hit.text)
+```
+
+`--filter KEY=VALUE` narrows the chunks searched by `status` (accepted and flagged by default; `status=all` adds blocked text), `path` (exact, a folder prefix ending in `/`, or a glob), `file_type`, `kind`, `issuer`, `parties`, `references`, `terms`, and a date range, `date_from` and `date_to`.
+
+**Embeddings, optional.** A local embedding model keeps a vector index of the chunks beside them, in `.ragnaroq/index/`, and search then fuses the keyword ranking with the vectors' (hybrid):
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install "ragnaroq[embed]"
+ragnaroq index ./my-folder --embed --embed-download     # the first time: fetches the model's files (134 MB)
+ragnaroq index ./my-folder --embed                      # later runs embed only the texts that are new
+```
+
+The model runs on the CPU and offline, from files pinned to one revision and checked against their SHA-256; its files are fetched only with `--embed-download`, into `--embed-models` or the Hugging Face cache. The index never changes the chunks or `changes.json`. The default model is `bge-small-en-v1.5`, an English model; for text not in English, use `--embed-model multilingual-e5-small` with `index`, `search` and `serve` alike, since each model keeps its own index.
+
+The default was chosen on a set of paraphrase questions, worded unlike their answers, split at random into a tuning half of 77 questions and a held-out half of 78, scored once after the choices were frozen. On those questions vector alone ranked better than hybrid on the tuning set (0.598 against 0.524 MRR) and on the held-out set (0.574 against 0.513), while hybrid ranked best on the generated set (0.877, against 0.862 for vector and 0.830 for BM25), whose questions share their answers' words. Hybrid stays the default because it ranks above BM25 (0.513 against 0.425 on the held-out set); `--retriever vector` asks for the vectors alone. [CHANGELOG.md](CHANGELOG.md) has every number, with the speed and the memory.
+
+**An MCP server, optional.** `ragnaroq serve` serves the folder, read-only, over stdio to an MCP host on the same machine: a desktop assistant, an editor's agent or any other host. It has four tools: `search` (with the same filters), `list_documents`, `get_document` (a document line by line, a page at a time) and `get_chunk` (a chunk with its section or its neighbours). Their descriptions tell the model that flagged text did not pass the trust rules and that every answer cites its `cite`.
+
+```bash
+pip install "ragnaroq[serve]"
+ragnaroq serve ./my-folder
+```
+
+A host starts the server as a command and its arguments, under a name of your choice in its MCP settings:
+
+```json
+{"command": "ragnaroq", "args": ["serve", "/path/to/folder"]}
+```
+
+The server serves the latest index that `ragnaroq index` has written whole, writes nothing, and never downloads a model: with `--embed`, fetch the model's files once with `ragnaroq index --embed --embed-download`, or pass `--embed-models DIR` among the arguments.
+
+**Local only.** Search, the embedding model and the server run on the machine that holds the folder, and nothing is sent anywhere. Serving from another machine, over HTTP with logins, comes next.
 
 ## What comes out
 
@@ -656,10 +721,11 @@ src/ragnaroq/
   semantic/       metadata.json: finders, rules      chunking/    the eight strategies and what they add
   chunkeval/      evaluate --chunking, BM25, 0.3's chunker as the baseline
   nameeval/       evaluate --names: the issuer and parties on the chunks against hand-written labels
+  serve/          search, filters, embeddings, the vector index and the MCP server
   cli.py
 schemas/                       document.schema.json and metadata.schema.json, generated; a test keeps them in sync
 tests/                         unit tests, generated files of every format, small fixtures and golden files
-docs/                          chunking, evaluating, vector databases, roadmap
+docs/                          chunking, evaluating, serving, vector databases, roadmap
 references/                    reference sets, results and the demo folder
 ```
 
@@ -724,7 +790,7 @@ The tuning half of the reference set is ten generated documents with 61 question
 python -m pytest
 ```
 
-Tests of the Office, HTML and Markdown readers need the `formats` libraries. CI installs them with `pip install -e ".[test]"`; without them those tests are skipped.
+Tests of the Office, HTML and Markdown readers need the `formats` libraries, the server's tests the MCP SDK (`ragnaroq[serve]`), and the vector index's tests numpy. CI installs them with `pip install -e ".[test,serve]" numpy`; without them those tests are skipped. The tests with a real embedding model run only where its files are.
 
 ```bash
 ruff check .

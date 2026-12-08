@@ -1,9 +1,13 @@
-"""Release 0.4.2: the version, and the documents that describe the release, checked against the code and
-the stored reports they quote. The changelog keeps the 0.4.1 and 0.4.0 entries, and their tests stay below."""
+"""Release 0.6.0: the version, and the documents that describe the release, checked against the code and
+the stored reports they quote. The changelog keeps the 0.4.2, 0.4.1 and 0.4.0 entries, and their tests stay
+below."""
 
+import ast
+import dataclasses
 import json
 import math
 import re
+import sys
 import tomllib
 import typing
 from pathlib import Path
@@ -14,20 +18,28 @@ import test_names
 import test_names_stage
 
 import ragnaroq
-from ragnaroq import native
+from ragnaroq import Config, folder, native, pipeline
+from ragnaroq.chunkeval import bm25 as serve_bm25
 from ragnaroq.cli import main
 from ragnaroq.config import NamesSettings
 from ragnaroq.export.chunks import LIST_KEYS, METADATA_KEYS, NAME_KEYS
-from ragnaroq.folder import MANIFEST_VERSION, READABLE_MANIFESTS
+from ragnaroq.folder import MANIFEST_VERSION, READABLE_MANIFESTS, Manifest
 from ragnaroq.model import SCHEMA_VERSION, Document
 from ragnaroq.nameeval import load_labels
-from ragnaroq.readers import READING_VERSIONS
+from ragnaroq.readers import READING_VERSIONS, _build
 from ragnaroq.semantic import namer, names, overrides, places, rules, stage
 from ragnaroq.semantic.model import METADATA_VERSION, PlaceKind
 from ragnaroq.serve import embed, fusion
+from ragnaroq.serve import filters as serve_filters
+from ragnaroq.serve import index as serve_index
+from ragnaroq.serve import mcp as serve_mcp
 from ragnaroq.serve import search as serve_search
 
-VERSION = "0.4.2"
+VERSION = "0.6.0"
+# The stamp of every format: document.json, the chunks, the metadata and the manifest. A format's stamp changes
+# only when the format does, and 0.6.0 changed none, so they stay those of 0.4.2.
+FORMAT = "0.4.2"
+PREVIOUS = "0.4.2"  # the release before, whose changelog entry is kept as history
 NAMES_RELEASE = "0.4.1"  # the release of the names stage, whose changelog entry is kept as history
 ROOT = Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf8")
@@ -71,31 +83,55 @@ def flat(text: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_4_2_everywhere_it_is_pinned():
+def test_the_version_is_0_6_0_everywhere_the_package_version_appears():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
-    assert project["version"] == VERSION
-    assert ragnaroq.__version__ == VERSION
+    assert project["version"] == ragnaroq.__version__ == VERSION
+    # what records the version that wrote it: a document's engine, the manifest, a vector index and the server
+    assert (
+        _build.__version__
+        == pipeline.__version__
+        == serve_index.__version__
+        == serve_mcp.__version__
+        == VERSION
+    )
+    assert Manifest().ragnaroq == VERSION
+    assert f"Version {VERSION}:" in README
+    assert entry(VERSION).startswith(f"## {VERSION} — ")
+
+
+def test_the_format_stamps_stay_0_4_2_because_no_format_changed():
     # the formats: document.json, the chunks (stamped with SCHEMA_VERSION), the metadata and the manifest
-    assert SCHEMA_VERSION == METADATA_VERSION == MANIFEST_VERSION == VERSION
-    # a 0.4.1 or 0.4.0 index is upgraded, not read again from scratch
-    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
-    # the two keys that decide what the upgrade does again: every file is cut again, every PDF read again
+    assert SCHEMA_VERSION == METADATA_VERSION == MANIFEST_VERSION == FORMAT != VERSION
+    assert Manifest().schema_version == FORMAT
+    # a 0.4.2 index is read as it is; a 0.4.1 or 0.4.0 index is upgraded, not read again from scratch
+    assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, FORMAT)
+    # the two keys that decide what an upgrade does again: neither moved, so a 0.4.2 index is read and cut as is
     assert rules.CHUNKING_VERSION == "2"
     assert READING_VERSIONS["pdf"] == "2"
+    # the vector index is a format of its own, with its own stamp
+    assert serve_index.INDEX_VERSION == "1"
+    changed = flat(section(entry(VERSION), "Changed"))
+    assert "A format's stamp changes only when the format does." in changed
+    assert (
+        f"The package version is {VERSION}, and the format stamps stay `{FORMAT}`: the `document.json` schema, "
+        "the chunk format, the metadata format and the manifest" in changed
+    )
+    assert f"The vector index has its own stamp, `index_version` `{serve_index.INDEX_VERSION}`" in changed
 
 
-def test_no_document_or_version_names_a_release_after_0_4_2():
+def test_no_document_or_version_names_a_release_after_0_6_0():
     texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
     for name, text in texts.items():
-        assert "0.4.3" not in text, name
+        for later in ("0.4.3", "0.6.1", "0.7.0"):
+            assert later not in text, (name, later)
 
 
 def test_a_0_4_0_document_still_loads_and_is_restamped():
     field = Document.model_fields["schema_version"]
-    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", NAMES_RELEASE, VERSION)
+    assert typing.get_args(field.annotation) == ("0.1.0", "0.2.0", "0.3.0", "0.4.0", NAMES_RELEASE, FORMAT)
     assert field.description == (
         f'The contract version. A stored "0.1.0" to "{NAMES_RELEASE}" document loads, and is restamped '
-        f'"{VERSION}".'
+        f'"{FORMAT}".'
     )
     stored = json.loads(
         (ROOT / "tests" / "fixtures" / "index_0_4" / "state" / "files")
@@ -103,7 +139,7 @@ def test_a_0_4_0_document_still_loads_and_is_restamped():
         .read_text(encoding="utf8")
     )
     assert stored["schema_version"] == "0.4.0"
-    assert Document.model_validate(stored).schema_version == VERSION
+    assert Document.model_validate(stored).schema_version == FORMAT
 
 
 def test_the_notice_credits_the_third_party_data_and_ships_with_the_licence():
@@ -136,7 +172,469 @@ def test_the_schema_files_are_in_step_with_the_models(capsys, flags, name):
     assert main(["schema", *flags]) == 0
     stored = (ROOT / "schemas" / name).read_text(encoding="utf8")
     assert json.loads(capsys.readouterr().out) == json.loads(stored)
-    assert json.loads(stored)["properties"]["schema_version"]["default"] == VERSION
+    assert json.loads(stored)["properties"]["schema_version"]["default"] == FORMAT
+
+
+# --- the 0.6.0 entry: search, embeddings and a local MCP server ----------------------------------------------
+
+SERVE_SCALE = "2026-12-08-serve-scale"  # the 50,000-chunk timing, the memory and the vector index's size
+SERVING = DOCS.get("serving.md", "")  # the guide to search and the server
+
+
+def _report(name: str) -> dict:
+    return json.loads((RESULTS / f"{name}.json").read_text(encoding="utf8"))
+
+
+def _retrieval_row(retriever: str, shown: str, scores: dict, total: int) -> str:
+    """A row of a retrieval table, as the held-out report writes it."""
+    shares = " | ".join(f"{scores[top]} ({scores[top] / total:.0%})" for top in ("top1", "top3", "top10"))
+    return f"| {retriever} | {shown} | {shares} | {scores['mrr']:.3f} |"
+
+
+def _retrieval_rows() -> list[str]:
+    """The rows of the 0.6.0 entry's retrieval table: the held-out and tuning sets as the held-out report gives
+    them, then the generated set as the tuning report gives it, for the default model."""
+    held, tuning = _report(RETRIEVAL_HELDOUT), _report(RETRIEVAL_TUNING)
+    rows = []
+    for retriever in ("bm25", "vector", "hybrid"):
+        for key, shown in (("heldout", "held-out"), ("tuning", "tuning")):
+            rows.append(
+                _retrieval_row(
+                    retriever, shown, held["scores"][key][retriever], held["sets"][key]["questions"]
+                )
+            )
+    generated = tuning["candidates"][embed.DEFAULT]["generated"]
+    for retriever in ("bm25", "vector", "hybrid"):
+        rows.append(
+            _retrieval_row(
+                retriever, "generated", generated[retriever], tuning["sets"]["generated"]["questions"]
+            )
+        )
+    return rows
+
+
+def _scale_line(row: dict) -> str:
+    """How the 0.6.0 entry gives one row of the 50,000-chunk timing."""
+    return (
+        f"{row['folder'].capitalize()}, {row['retriever']}: load {row['load_seconds']:.2f} s, first search "
+        f"{row['first_search_seconds']:.2f} s, query {row['query_ms_median']:.1f} ms, peak resident memory "
+        f"{row['peak_resident_mib']:,} MiB"
+    )
+
+
+def _bm25_mib(row: dict) -> int:
+    """What the BM25 of a folder of 50,000 chunks added to the resident memory: built by the first search."""
+    return row["resident_after_first_search_mib"] - row["resident_after_load_mib"]
+
+
+def _loaded_mib(row: dict) -> int:
+    """What the loaded chunks of a folder of 50,000 chunks took: the resident memory after the load, less that
+    after the imports."""
+    return row["resident_after_load_mib"] - row["resident_after_imports_mib"]
+
+
+def _multilingual_on_the_tuning_set() -> str:
+    """What the known limits say of multilingual-e5-small: its hybrid MRR on the tuning set at the chosen k = 20,
+    against the default model's, and its download, as the tuning report gives them."""
+    tuning = _report(RETRIEVAL_TUNING)
+    trials, model = tuning["rrf_trials"], "multilingual-e5-small"
+    return (
+        f"(hybrid MRR {trials[model]['20']['mrr']:.3f} at k = 20, against {trials[embed.DEFAULT]['20']['mrr']:.3f}) "
+        f"and is a {tuning['candidates'][model]['speed']['size_mb']} MB download"
+    )
+
+
+def _hybrid_ms() -> str:
+    """The median hybrid query over 50,000 chunks, as the scale report gives it."""
+    (row,) = [row for row in _report(SERVE_SCALE)["timings"] if row["retriever"] == "hybrid"]
+    return f"{row['query_ms_median']:.1f} ms over 50,000 chunks"
+
+
+def test_the_changelog_of_0_6_0_copies_both_retrieval_reports():
+    measured = section(entry(VERSION), "Measured")
+    lines = measured.splitlines()
+    rows = _retrieval_rows()
+    start = lines.index("| Retriever | Set | Top 1 | Top 3 | Top 10 | MRR |")
+    assert lines[start + 2 : start + 2 + len(rows)] == rows
+    assert not lines[start + 2 + len(rows)].startswith("|")
+    held, tuning = _report(RETRIEVAL_HELDOUT), _report(RETRIEVAL_TUNING)
+    sets = held["sets"]
+    text = flat(measured)
+    assert (
+        f"split at random into a tuning half of {sets['tuning']['questions']} questions and a held-out half of "
+        f"{sets['heldout']['questions']}" in text
+    )
+    assert (sets["tuning"]["questions"], sets["heldout"]["questions"]) == (77, 78)
+    assert f"the {sets['heldout']['chunks']} chunks of the 48 documents of the names tuning set" in text
+    assert f"bge-small-en-v1.5 and k = {fusion.RRF_K}" in text and embed.DEFAULT == "bge-small-en-v1.5"
+    # the comparison of hybrid with BM25, in the held-out report's words, with what each row ranks
+    scores, tuned = held["scores"]["heldout"], held["scores"]["tuning"]
+    report = flat((RESULTS / f"{RETRIEVAL_HELDOUT}.md").read_text(encoding="utf8"))
+    for phrase in (
+        f"Hybrid's held-out MRR, {scores['hybrid']['mrr']:.3f}, is above BM25's, {scores['bm25']['mrr']:.3f}.",
+        f"by {scores['hybrid']['mrr'] - scores['bm25']['mrr']:.3f} MRR on the held-out set, against "
+        f"{tuned['hybrid']['mrr'] - tuned['bm25']['mrr']:.3f} on the tuning set",
+        f"Vector alone still ranks better than hybrid** by MRR ({scores['vector']['mrr']:.3f} against "
+        f"{scores['hybrid']['mrr']:.3f}), as on the tuning set ({tuned['vector']['mrr']:.3f} against "
+        f"{tuned['hybrid']['mrr']:.3f}), while hybrid puts the most answers in the top 10 "
+        f"({scores['hybrid']['top10']} of {sets['heldout']['questions']})",
+    ):
+        assert phrase.replace("**", "") in report.replace("**", ""), phrase
+        assert phrase.replace("**", "") in text.replace("**", ""), phrase
+    for phrase in (
+        "the bm25 row ranks every chunk by its BM25 score for the question (`BM25.rank`)",
+        "hybrid fuses BM25's ranking of only the chunks that hold a word of the question (`BM25.top`) with the "
+        "vector ranking of every chunk",
+        "The generated set's rows are those of the tuning report, where hybrid fused at k = 60",
+    ):
+        assert phrase in text, phrase
+    # the regression check: BM25 on the generated set is where it was, and hybrid ranked best there
+    generated = tuning["candidates"][embed.DEFAULT]["generated"]
+    assert f"{generated['bm25']['mrr']:.3f}" == "0.830"
+    assert max(generated, key=lambda name: generated[name]["mrr"]) == "hybrid"
+
+
+def test_the_changelog_of_0_6_0_copies_the_speed_size_and_memory():
+    text = flat(section(entry(VERSION), "Measured"))
+    speed = _report(RETRIEVAL_TUNING)["candidates"][embed.DEFAULT]["speed"]
+    for phrase in (
+        f"{embed.DEFAULT} embeds 1,000 chunks in {speed['seconds_per_1000']:.1f} s",
+        f"a hybrid query over the {speed['chunks']} chunks takes {speed['query_ms_median']:.1f} ms (the median of "
+        f"{speed['queries']}; {speed['embed_query_ms_median']:.1f} ms of it embedding the query)",
+        f"the model loads in {speed['load_seconds']:.1f} s",
+        f"its files are {speed['size_mb']} MB",
+        f"peaked at {speed['peak_rss_mib']:,.0f} MiB",
+        f"batches of {embed.BATCH}, {embed.THREADS} torch threads",
+    ):
+        assert phrase in text, phrase
+    assert embed.CANDIDATES[embed.DEFAULT].size == f"{speed['size_mb']} MB"
+    scale = _report(SERVE_SCALE)
+    index = scale["vector_index"]
+    for size in (index["chunks_911"], index["chunks_50000"]):
+        assert size["bytes"] == sum(size["files"].values())
+        assert size["files"]["vectors.f32"] == size["chunks"] * embed.CANDIDATES[embed.DEFAULT].dims * 4
+        assert size["mb_per_1000_chunks"] == round(size["bytes"] / size["chunks"] * 1000 / 1e6, 2)
+    assert (
+        f"The vector index takes {index['chunks_50000']['mb_per_1000_chunks']} MB per 1,000 chunks: "
+        f"{index['chunks_911']['bytes']:,} bytes for the {index['chunks_911']['chunks']} chunks of the tuning "
+        f"folder and {index['chunks_50000']['bytes']:,} for 50,000" in text
+    )
+
+
+def test_the_50000_chunk_timing_is_in_its_report_and_the_changelog_within_the_targets():
+    scale = _report(SERVE_SCALE)
+    report = (RESULTS / f"{SERVE_SCALE}.md").read_text(encoding="utf8")
+    text = flat(section(entry(VERSION), "Measured"))
+    assert f"Commit: {scale['commit']}" in report and re.fullmatch(r"[0-9a-f]{40}", scale["commit"])
+    assert [(row["folder"], row["retriever"]) for row in scale["timings"]] == [
+        ("demo copies", "bm25"),
+        ("tuning copies", "bm25"),
+        ("tuning copies", "hybrid"),
+    ]
+    keys = ("load_seconds", "first_search_seconds", "query_ms_median", "peak_resident_mib")
+    for row in scale["timings"]:
+        assert row["chunks"] == 50_000 and len(row["runs"]) == 3
+        for key in (*keys, "resident_after_imports_mib", "resident_after_first_search_mib"):
+            assert row[key] == sorted(run[key] for run in row["runs"])[1], (row["folder"], key)  # the median
+        # the targets: a load under 15 s and a query under 1 s
+        assert row["load_seconds"] < scale["targets"]["load_seconds_under"] == 15
+        assert row["query_ms_median"] < scale["targets"]["query_seconds_under"] * 1000 == 1000
+        assert _scale_line(row) in text, row
+        cells = [
+            row["folder"],
+            row["retriever"],
+            f"{row['load_seconds']:.2f}",
+            f"{row['first_search_seconds']:.2f}",
+            f"{row['query_ms_median']:.1f}",
+            "" if row["resident_after_load_mib"] is None else f"{row['resident_after_load_mib']:,}",
+            f"{row['resident_after_first_search_mib']:,}",
+            f"{row['peak_resident_mib']:,}",
+        ]
+        assert any(_cells("| x " + line) == cells for line in report.splitlines() if line.startswith("| ")), (
+            row
+        )
+    bm25 = [row for row in scale["timings"] if row["retriever"] == "bm25"]
+    assert [_bm25_mib(row) for row in bm25] == [93, 337]
+    for where in (report, text):
+        assert all(f"{_bm25_mib(row)} MiB" in flat(where) for row in bm25)
+    assert {row["resident_after_imports_mib"] for row in scale["timings"]} == {37}
+    assert f"keeps its index in memory ({_bm25_mib(bm25[1])} MiB for 50,000 chunks" in flat(README)
+    assert "After the imports, before the load, it was 37 MiB." in flat(report)
+    assert "load under 15 s and a query under 1 s" in text
+
+
+def test_the_changelog_of_0_6_0_says_what_it_adds_and_its_limits():
+    added = flat(section(entry(VERSION), "Added"))
+    for phrase in (
+        "`ragnaroq search FOLDER QUERY`",
+        "`from ragnaroq import search`",
+        "`ragnaroq index FOLDER --embed`",
+        "`ragnaroq serve FOLDER`",
+        *(f"`{name}`" for name in _tools()),
+        "`--embed-model multilingual-e5-small`",
+        "`ragnaroq[serve]`",
+        "`ragnaroq[embed]`",
+        "`--retriever bm25`, `--retriever vector` and `--retriever hybrid`",
+        "references/retrieval/",
+    ):
+        assert phrase in added, phrase
+    assert all(f"`{key}`" in added for key in serve_filters.KEYS)
+    limits = flat(section(entry(VERSION), "Known limits"))
+    scale = _report(SERVE_SCALE)
+    tuned = [
+        row for row in scale["timings"] if row["folder"] == "tuning copies" and row["retriever"] == "bm25"
+    ]
+    for phrase in (
+        "Devanagari",
+        "vowel signs",
+        f"{_bm25_mib(tuned[0])} MiB",
+        f"on top of the {_loaded_mib(tuned[0])} MiB the loaded chunks take",
+        _hybrid_ms(),
+        "need `ragnaroq[embed]` and a vector index made by `ragnaroq index FOLDER --embed`",
+        "Local only.",
+        _multilingual_on_the_tuning_set(),
+    ):
+        assert phrase in limits, phrase
+    # the tokeniser that splits at a vowel sign: a word character class without the combining marks
+    assert serve_bm25.tokens("किताब") == ["क", "त", "ब"]
+    assert "`किताब` is searched as `क`, `त` and `ब`" in limits
+    intro = flat(entry(VERSION).split("\n### ")[0])
+    assert "reads no file and lists no chunk in `changes.json`" in intro
+
+
+def _tools() -> dict[str, list[str]]:
+    """The tools `build_server` registers, in order, each with its parameters: read from the source, so the
+    check needs no MCP SDK."""
+    tree = ast.parse((ROOT / "src" / "ragnaroq" / "serve" / "mcp.py").read_text(encoding="utf8"))
+    build = next(
+        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "build_server"
+    )
+    return {
+        node.name: [argument.arg for argument in node.args.args]
+        for node in build.body
+        if isinstance(node, ast.FunctionDef)
+        and any(
+            isinstance(decorator, ast.Call)
+            and isinstance(decorator.func, ast.Attribute)
+            and decorator.func.attr == "tool"
+            for decorator in node.decorator_list
+        )
+    }
+
+
+def _serving_section(title: str) -> str:
+    found = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", SERVING, re.S | re.M)
+    assert found, title
+    return found.group(1)
+
+
+def test_serving_md_names_the_four_tools_as_the_server_registers_them():
+    tools = _tools()
+    assert list(tools) == ["search", "list_documents", "get_document", "get_chunk"]
+    part = _serving_section("The tools")
+    assert re.findall(r"^### `(\w+)`$", part, re.M) == list(tools)
+    for name, parameters in tools.items():
+        block = flat(section(part, f"`{name}`"))
+        for parameter in parameters:
+            assert f"`{parameter}`" in block, (name, parameter)
+    search_block = flat(section(part, "`search`"))
+    hit = [field.name for field in dataclasses.fields(serve_search.Hit) if field.name != "ranks"]
+    result = [field.name for field in dataclasses.fields(serve_search.SearchResult) if field.name != "hits"]
+    assert all(f"`{name}`" in search_block for name in (*hit, *result))
+    assert f"1 to {serve_search.MAX_K}" in search_block
+    assert f"{serve_mcp.HIT_CHARS:,} characters" in search_block
+    assert f"{serve_search.MAX_QUERY_CHARS:,} characters" in search_block
+    assert f"at most {serve_mcp.LIST_LIMIT}" in flat(section(part, "`list_documents`"))
+    assert f"at most {serve_mcp.MAX_PAGE_CHARS:,}" in flat(section(part, "`get_document`"))
+    assert f"at most {serve_mcp.CONTEXT_LIMIT} chunks" in flat(section(part, "`get_chunk`"))
+    # every tool is read-only, and the server never downloads a model
+    source = (ROOT / "src" / "ragnaroq" / "serve" / "mcp.py").read_text(encoding="utf8")
+    assert source.count("annotations=read_only") == len(tools) == 4
+    assert "LocalEmbedder(download=False)" in source
+
+
+def test_serving_md_gives_the_filters_trust_index_files_determinism_and_limits():
+    filters = flat(_serving_section("Filters"))
+    assert all(f"`{key}`" in filters for key in serve_filters.KEYS)
+    assert "`status=all`" in filters and "blocked" in filters
+    trust = flat(_serving_section("Trust"))
+    assert "so treat it as unverified and say so when you use it" in serve_mcp.TRUST
+    assert "treat it as unverified" in trust and "`cite`" in trust
+    files = flat(_serving_section("The vector index"))
+    assert all(f"`{name}`" in files for name in serve_index.FILES)
+    assert f"`index_version` `{serve_index.INDEX_VERSION}`" in files
+    assert "`.ragnaroq/index/<key>/`" in files
+    same = flat(_serving_section("Determinism"))
+    for phrase in (
+        "a vector's last bits can depend on the other texts in its batch, through the padding",
+        "A vector is reused by the digest of its text",
+        f"batches of {embed.BATCH}",
+        f"{embed.THREADS} torch threads",
+    ):
+        assert phrase in same, phrase
+    limits = flat(_serving_section("Limits"))
+    scale = _report(SERVE_SCALE)
+    tuned = next(
+        row for row in scale["timings"] if row["folder"] == "tuning copies" and row["retriever"] == "bm25"
+    )
+    for phrase in (
+        "Devanagari",
+        "vowel signs",
+        f"{_bm25_mib(tuned)} MiB",
+        f"beside {_loaded_mib(tuned)} MiB for the loaded chunks",
+        f"about {tuned['first_search_seconds']:.0f} s, and a query {tuned['query_ms_median']:.0f} ms",
+        _hybrid_ms(),
+        "`ragnaroq[embed]`",
+        "`ragnaroq index FOLDER --embed`",
+    ):
+        assert phrase in limits, phrase
+
+
+def _models_paragraph_numbers() -> list[str]:
+    """What the README and docs/serving.md say of the models, from the reports: the tuning set's vector and
+    hybrid MRR, the held-out set's, and the generated set's hybrid MRR, the best there."""
+    held, tuning = _report(RETRIEVAL_HELDOUT), _report(RETRIEVAL_TUNING)
+    tuned, scores = held["scores"]["tuning"], held["scores"]["heldout"]
+    generated = tuning["candidates"][embed.DEFAULT]["generated"]
+    return [
+        f"vector alone ranked better than hybrid on the tuning set ({tuned['vector']['mrr']:.3f} against "
+        f"{tuned['hybrid']['mrr']:.3f} MRR) and on the held-out set ({scores['vector']['mrr']:.3f} against "
+        f"{scores['hybrid']['mrr']:.3f})",
+        f"hybrid ranked best on the generated set ({generated['hybrid']['mrr']:.3f}, against "
+        f"{generated['vector']['mrr']:.3f} for vector and {generated['bm25']['mrr']:.3f} for BM25)",
+        f"Hybrid stays the default because it ranks above BM25 ({scores['hybrid']['mrr']:.3f} against "
+        f"{scores['bm25']['mrr']:.3f} on the held-out set)",
+    ]
+
+
+@pytest.mark.parametrize("name", ["README.md", "serving.md"])
+def test_the_docs_name_the_default_model_and_the_one_for_text_not_in_english(name):
+    text = flat(README if name == "README.md" else SERVING)
+    assert f"`{embed.DEFAULT}`" in text and "English" in text
+    assert "`--embed-model multilingual-e5-small`" in text and "multilingual-e5-small" in embed.CANDIDATES
+    for phrase in _models_paragraph_numbers():
+        assert phrase in text, (name, phrase)
+
+
+def _readme_part(title: str) -> str:
+    found = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", README, re.S | re.M)
+    assert found, title
+    return found.group(1)
+
+
+def test_the_readme_says_how_to_search_and_serve(tmp_path, monkeypatch):
+    part = _readme_part("Search and serve")
+    text = flat(part)
+    for phrase in (
+        "ragnaroq search ./my-folder",
+        "ragnaroq index ./my-folder --embed",
+        "ragnaroq serve ./my-folder",
+        'pip install "ragnaroq[serve]"',
+        'pip install "ragnaroq[embed]"',
+        "[docs/serving.md](docs/serving.md)",
+        "Local only.",
+    ):
+        assert phrase in text, phrase
+    # the generic MCP host snippet runs `ragnaroq serve` on a folder
+    [snippet] = re.findall(r"```json\n(.*?)```", part, re.S)
+    config = json.loads(snippet)
+    assert config == {"command": "ragnaroq", "args": ["serve", "/path/to/folder"]}
+    served = []
+    monkeypatch.setattr(serve_mcp, "run_stdio", lambda where, embedder_factory=None: served.append(where))
+    assert main(config["args"]) == 0
+    assert served == [Path("/path/to/folder")]
+
+
+def test_ci_installs_the_serve_extra_and_numpy_and_the_readme_says_so():
+    workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
+    test_job = workflow.split("\n  test:\n")[1].split("\n  easyocr:\n")[0]
+    assert '- run: pip install -e ".[test,serve]" numpy' in test_job
+    assert 'python-version: "3.12"' in test_job
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
+    assert project["optional-dependencies"]["serve"] == ["mcp>=2.3,<3"]
+    assert 'CI installs them with `pip install -e ".[test,serve]" numpy`' in flat(_readme_part("Development"))
+
+
+def test_the_readme_says_how_to_upgrade_from_0_4_2():
+    block = flat(README.split("### Upgrading from 0.4.2")[1].split("\n### ")[0])
+    for phrase in (
+        "No file is read again, no chunk is cut again, and the first run's `changes.json` lists no file and no "
+        "chunk",
+        f"The manifest stays `{FORMAT}`; only its `ragnaroq` field, the version that wrote it, becomes `{VERSION}`",
+        "nothing to do",
+        "`ragnaroq index ./my-folder --embed`",
+    ):
+        assert phrase in block, phrase
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
+def test_upgrade_from_0_4_2_reads_and_lists_nothing(tmp_path, monkeypatch):
+    """A folder indexed with every stamp of 0.4.2, the formats' and the version that wrote it, then indexed by
+    0.6.0: no file is read, no file is cut again, and `changes.json` lists no file and no chunk."""
+    root = tmp_path / "folder"
+    root.mkdir()
+    (root / "notes.md").write_text("# Returns\n\nReturns are due by the end of July.\n", encoding="utf8")
+    (root / "rates.csv").write_text("item,rate\nfood,5%\nfuel,18%\n", encoding="utf8")
+    (root / "notice.json").write_text(
+        '{"title": "Notice", "body": "Offices close on 1 May."}', encoding="utf8"
+    )
+    state = root / ".ragnaroq"
+    # The index as 0.4.2 wrote it: the formats are the same, and the version that wrote it is 0.4.2 where it is
+    # recorded, in the manifest and in each document's engine (files are read in a worker process, so the
+    # stamps are set afterwards).
+    folder.index(root, Config(), engines=[])
+    manifest = Manifest.model_validate_json((state / "manifest.json").read_bytes())
+    (state / "manifest.json").write_text(
+        manifest.model_copy(update={"ragnaroq": PREVIOUS}).model_dump_json(indent=2), encoding="utf8"
+    )
+    documents = sorted(state.glob("files/*/document.json"))
+    assert len(documents) == 3
+    for path in documents:
+        document = json.loads(path.read_text(encoding="utf8"))
+        assert document["engine"]["version"] == VERSION and document["schema_version"] == FORMAT
+        document["engine"]["version"] = PREVIOUS
+        path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf8")
+    stored = json.loads((state / "manifest.json").read_text(encoding="utf8"))
+    assert stored["schema_version"] == stored["ragnaroq"] == FORMAT == PREVIOUS
+    before = {
+        path: path.read_bytes() for path in (state / "chunks.jsonl", state / "metadata.json", *documents)
+    }
+
+    reads, cuts = [], []
+    make, rechunk = folder._make, folder._rechunk
+    monkeypatch.setattr(
+        folder, "_make", lambda *args, **kwargs: reads.append(args[1].path) or make(*args, **kwargs)
+    )
+    monkeypatch.setattr(
+        folder, "_rechunk", lambda *args, **kwargs: cuts.append(args[1].path) or rechunk(*args, **kwargs)
+    )
+    report = folder.index(root, Config(), engines=[])
+    assert (reads, cuts) == ([], [])
+    changes = json.loads((state / "changes.json").read_text(encoding="utf8"))
+    assert {key: value for key, value in changes.items() if value} == {}
+    assert {path: path.read_bytes() for path in before} == before
+    stored = json.loads((state / "manifest.json").read_text(encoding="utf8"))
+    assert (stored["schema_version"], stored["ragnaroq"]) == (FORMAT, VERSION)
+    assert report.manifest.schema_version == FORMAT
+
+
+def test_the_roadmap_marks_0_6_done_locally_with_remote_next_and_0_5_still_to_come():
+    text = DOCS["roadmap.md"]
+    lines = text.splitlines()
+    done = next(line for line in lines if line.startswith("| **0.6** ✓ |"))
+    for phrase in ("Done in 0.6.0", "local", "Next, as 0.6.x", "remote"):
+        assert phrase in done, phrase
+    review = next(line for line in lines if line.startswith("| 0.5 |"))
+    assert "✓" not in review and "review UI" in review
+    assert "0.6 came before 0.5" in flat(text)
+    assert lines.index(review) < lines.index(done)
+    assert f"`{embed.DEFAULT}`" in flat(text.split("## Open questions")[1])
+    assert "(serving.md)" in text
+    # the roadmap's row and the README's status table give the held-out MRR as the held-out report does
+    scores = _report(RETRIEVAL_HELDOUT)["scores"]["heldout"]
+    measured = f"hybrid MRR {scores['hybrid']['mrr']:.3f} against BM25's {scores['bm25']['mrr']:.3f}"
+    assert measured in done
+    assert measured in next(line for line in README.splitlines() if "ragnaroq index --embed" in line)
 
 
 # --- the changelog and the README: the 0.4.2 entry ----------------------------------------------------------
@@ -154,7 +652,7 @@ _NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "
 
 
 def test_the_changelog_of_0_4_2_says_what_was_fixed():
-    fixed = flat(section(entry(VERSION), "Fixed"))
+    fixed = flat(section(entry(PREVIOUS), "Fixed"))
     for phrase in (
         # unique chunk ids
         "No two chunks of a document share an id** (a known limit of 0.4.0 and 0.4.1)",
@@ -190,16 +688,16 @@ def test_the_changelog_of_0_4_2_says_what_was_fixed():
 
 
 def test_the_changelog_of_0_4_2_says_what_changed():
-    changed = flat(section(entry(VERSION), "Changed"))
+    changed = flat(section(entry(PREVIOUS), "Changed"))
     for phrase in (
         f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`.** It is part of every file's chunking key",
         f'The PDF reading is version {READING_VERSIONS["pdf"]}** (`READING_VERSIONS["pdf"]`)',
         "reads every PDF again, once, whether or not its ruled boxes change",
         "that run cross-checks every text-layer PDF page again",
         "No other format is read again",
-        f"Format versions are `{VERSION}`",
+        f"Format versions are `{PREVIOUS}`",
         "the folder's `metadata.json` gains `confirm`",
-        f"A 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{VERSION}`",
+        f"A 0.1 to {NAMES_RELEASE} `document.json` still loads and is restamped `{PREVIOUS}`",
         f"A {NAMES_RELEASE} or 0.4.0 index is upgraded in place",
         '"Upgrading from 0.4.1"',
         "every file is in `changed`",
@@ -209,14 +707,14 @@ def test_the_changelog_of_0_4_2_says_what_changed():
         "On the upgrade, the names model is asked again for every PDF,** when the names stage is on",
         "A file's names key holds its reading key",
         "no longer keeps one chunk for each id",
-        f"every document's `metadata.json` is stamped `{VERSION}`",
+        f"every document's `metadata.json` is stamped `{PREVIOUS}`",
         "`chunking/marks.py`",
     ):
         assert phrase in changed, phrase
 
 
 def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_upgrade():
-    measured = flat(section(entry(VERSION), "Measured"))
+    measured = flat(section(entry(PREVIOUS), "Measured"))
     documents = CHUNKS_0_4_1["documents"]
     moved = set(MOVED) | READ_AGAIN
     assert set(SHORTER) == set(MOVED) and len(READ_AGAIN) == 1
@@ -267,7 +765,7 @@ def test_the_changelog_measured_of_0_4_2_copies_the_golden_and_the_upgrade():
     assert "reads the four PDFs again and neither other file" in upgrade
     assert "Three of the PDFs read again give the same `document.json` but for its stamps" in upgrade
     # the names bullet is checked against its report and the names record below
-    assert "- **Names.**" in section(entry(VERSION), "Measured")
+    assert "- **Names.**" in section(entry(PREVIOUS), "Measured")
 
 
 def _pdf_tables_row(label: str) -> tuple[str, str]:
@@ -278,7 +776,7 @@ def _pdf_tables_row(label: str) -> tuple[str, str]:
 
 
 def test_the_changelog_measured_of_0_4_2_copies_the_pdf_tables_report_and_the_generated_report():
-    measured = flat(section(entry(VERSION), "Measured"))
+    measured = flat(section(entry(PREVIOUS), "Measured"))
     tables = measured[measured.index("**PDF tables.**") : measured.index("**Retrieval.**")]
     contracts = int(re.search(r"^## CUAD contracts \((\d+)\)$", PDF_TABLES, re.M).group(1))
     assert (
@@ -335,7 +833,7 @@ def test_the_changelog_measured_of_0_4_2_copies_the_pdf_tables_report_and_the_ge
 
 
 def test_the_changelog_known_limits_of_0_4_2_are_all_there():
-    limits = flat(section(entry(VERSION), "Known limits"))
+    limits = flat(section(entry(PREVIOUS), "Known limits"))
     for phrase in (
         "A definition still runs on where the finder reads no sentence end",
         "A full stop after an abbreviation before a capital still ends a definition",
@@ -369,13 +867,13 @@ _MOVED_SUMMARY = (
 def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
     for text in (README, CHANGELOG, *DOCS.values(), NAMES_RECORD):
         assert "when the lines it holds changed" not in flat(text)
-    intro = flat(entry(VERSION).split("\n### ")[0])
+    intro = flat(entry(PREVIOUS).split("\n### ")[0])
     assert (
         "Only a definition chunk whose cut changed gets a new id, and, in a PDF whose ruled boxes are now read "
         "as text, a chunk whose lines changed and the summary of a table whose number on its page changed, "
         "which can take the id another table's summary had." in intro
     )
-    changed = flat(section(entry(VERSION), "Changed"))
+    changed = flat(section(entry(PREVIOUS), "Changed"))
     for phrase in (
         *_MOVED_SUMMARY,
         "Such a summary can take the id that another summary of its page had, of a box now read as text or of a "
@@ -412,15 +910,15 @@ def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
 
 
 def test_the_readme_says_how_to_upgrade_from_0_4_1():
-    assert "### Upgrading from 0.4.2" not in README
     assert (
-        README.index("### Upgrading from 0.4.1")
+        README.index("### Upgrading from 0.4.2")
+        < README.index("### Upgrading from 0.4.1")
         < README.index("### Upgrading from 0.4.0")
         < README.index("### Upgrading from 0.3")
     )
     block = flat(README.split("### Upgrading from 0.4.1")[1].split("\n### ")[0])
     for phrase in (
-        f"the manifest becomes `{VERSION}`",
+        f"the manifest becomes `{FORMAT}`",
         "Every PDF is read again, once, because what counts as a PDF table changed",
         f"the PDF reading is version {READING_VERSIONS['pdf']}",
         "No other file is read again",
@@ -432,7 +930,7 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         f"(`BACKING_VERSION` is `{stage.BACKING_VERSION}`)",
         "becomes a proposal",
         "the first later run with it asks for the PDFs and names every other file again from its kept answer",
-        f"Every chunk is stamped `{VERSION}` and listed once",
+        f"Every chunk is stamped `{FORMAT}` and listed once",
         "the old id is in `chunks_removed` and the new chunk in `chunks_added`",
         "Every other chunk keeps its id and is in `chunks_changed`",
         f"Of the {len(CHUNKS_0_4_1['documents'])} documents of the reference sets that are not held out, "
@@ -441,7 +939,7 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
         f"and {READ_OTHERWISE[1]} added",
         f"the manifest stays `{NAMES_RELEASE}` until a run ends",
         "the next run reads the PDFs again and lists every chunk again",
-        f"Every document's `metadata.json`, and the folder's, is made again and stamped `{VERSION}`",
+        f"Every document's `metadata.json`, and the folder's, is made again and stamped `{FORMAT}`",
         "The folder's file gains `confirm` ([What the stage writes](#what-the-stage-writes))",
         "unless its file is a PDF that the new reading reads otherwise",
         "picks none here",
@@ -466,7 +964,7 @@ def test_the_readme_says_how_to_upgrade_from_0_4_1():
     assert "the version of the rules" not in writes
     guide = DOCS["vector-databases.md"]
     assert "(../README.md#upgrading-from-041)" in guide
-    assert f"# the first run of {VERSION} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
+    assert f"# the first run of {PREVIOUS} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
     assert (
         'if by_id[i]["metadata"]["file_type"] != "pdf" or by_id[i]["embedding_text"] == embedded.get(i)'
         in guide
@@ -519,7 +1017,7 @@ def _names_measured() -> str:
     """The names bullet of the 0.4.2 entry's Measured, with the bullets under it, on one line."""
     held = [
         bullet
-        for bullet in _bullets(section(entry(VERSION), "Measured"))
+        for bullet in _bullets(section(entry(PREVIOUS), "Measured"))
         if bullet.startswith("- **Names.**")
     ]
     assert len(held) == 1
@@ -563,7 +1061,7 @@ def test_the_changelog_measured_of_0_4_2_copies_the_names_report():
     assert (repo, dtype, recipe) == (pin.repo, pin.dtype, namer.RECIPE) and pin.revision.startswith(revision)
     # the README and docs/evaluating.md give the same report beside the 0.4.1 one
     timing = f"{seconds['median']}, {seconds['p95']}, {seconds['max']} ({seconds['asked']} documents)"
-    assert _cells(_row(README, f"Tuning set, at the rules of {VERSION}")) == [
+    assert _cells(_row(README, f"Tuning set, at the rules of {PREVIOUS}")) == [
         _score(issuer),
         _score(parties),
         timing,
@@ -571,10 +1069,10 @@ def test_the_changelog_measured_of_0_4_2_copies_the_names_report():
     evaluating = DOCS["evaluating.md"]
     row = next(line for line in evaluating.splitlines() if line.startswith("| ") and cited in line)
     assert _cells(row) == [_score(issuer), _score(parties), str(new["dropped"]), timing, cited]
-    assert row.startswith(f"| The tuning set, at the rules of {VERSION} |")
+    assert row.startswith(f"| The tuning set, at the rules of {PREVIOUS} |")
     assert (
         f"{issuer['proposals_right']} right and {issuer['proposals_wrong']} wrong for issuer and "
-        f"{parties['proposals_right']} right and {parties['proposals_wrong']} wrong for parties at {VERSION}"
+        f"{parties['proposals_right']} right and {parties['proposals_wrong']} wrong for parties at {PREVIOUS}"
         in flat(evaluating)
     )
 
@@ -589,7 +1087,7 @@ def names_0_4_2() -> dict:
 def test_the_development_set_numbers_of_0_4_2_are_copied_from_the_names_record():
     rows = names_0_4_2()
     new, old = names_report(TUNING_0_4_2), names_report("tuning")
-    for label, report in ((f"Tuning set, {NAMES_RELEASE}", old), (f"Tuning set, {VERSION}", new)):
+    for label, report in ((f"Tuning set, {NAMES_RELEASE}", old), (f"Tuning set, {PREVIOUS}", new)):
         assert rows[label] == {"issuer": _score(report["issuer"]), "parties": _score(report["parties"])}, (
             label
         )
@@ -598,8 +1096,8 @@ def test_the_development_set_numbers_of_0_4_2_are_copied_from_the_names_record()
         return {role: _counts(cell.split(" (")[0]) for role, cell in rows[label].items()}
 
     before = counts(f"Development set, {NAMES_RELEASE}")
-    unguarded = counts(f"Development set, {VERSION} reading without the guards")
-    after = counts(f"Development set, {VERSION}")
+    unguarded = counts(f"Development set, {PREVIOUS} reading without the guards")
+    after = counts(f"Development set, {PREVIOUS}")
     # 0.4.1's row is the whole development set of round 6, after its guard
     assert before == development()["halves"]["Whole development set, after the guard"]
     for role in ("issuer", "parties"):
@@ -613,13 +1111,13 @@ def test_the_development_set_numbers_of_0_4_2_are_copied_from_the_names_record()
             assert rows[label]["parties"].endswith(f"({100 * right / labelled:.1f}%)"), label
     bullet = _names_measured()
     assert (
-        f"The whole development set, {VERSION}: parties {_dev(*after['parties'])}, issuer "
+        f"The whole development set, {PREVIOUS}: parties {_dev(*after['parties'])}, issuer "
         f"{_dev(*after['issuer'])}. At {NAMES_RELEASE}: parties {_dev(*before['parties'])}, issuer "
         f"{_dev(*before['issuer'])}." in bullet
     )
     right, wrong, labelled = unguarded["parties"]
     assert (
-        f"Before the guards, the {VERSION} reading gave the whole development set parties {right} / {wrong} / "
+        f"Before the guards, the {PREVIOUS} reading gave the whole development set parties {right} / {wrong} / "
         f"{labelled}: the {_NUMBERS[wrong]} wrong values of the remarketing agreement under Fixed, 'Lehman "
         "Brothers Inc.' and 'Banc of America Securities LLC'." in bullet
     )
@@ -642,7 +1140,7 @@ def test_the_development_set_numbers_of_0_4_2_are_copied_from_the_names_record()
 
 
 def test_the_changelog_of_0_4_2_says_what_the_two_definition_guards_do():
-    fixed = flat(section(entry(VERSION), "Fixed"))
+    fixed = flat(section(entry(PREVIOUS), "Fixed"))
     first = "**A role definition whose term names a document backs no party.**"
     second = "**The buyers in an earlier deal back no party.**"
     document, deal = fixed[fixed.index(first) : fixed.index(second)], fixed[fixed.index(second) :]
@@ -698,7 +1196,7 @@ def test_the_changelog_of_0_4_2_says_what_the_two_definition_guards_do():
         test_names.Reply((), ("Acme Inc.", "Beta LLC")),
     )
     assert [name for name, _ in test_names.party_pairs(kept)] == ["Acme Inc.", "Beta LLC"]
-    changed = flat(section(entry(VERSION), "Changed"))
+    changed = flat(section(entry(PREVIOUS), "Changed"))
     for phrase in (
         f"The rules that back a name have a stamp of their own, `BACKING_VERSION`, now `{stage.BACKING_VERSION}`.",
         f"which holds `NAMES_VERSION`, still `{stage.NAMES_VERSION}`",
@@ -709,7 +1207,7 @@ def test_the_changelog_of_0_4_2_says_what_the_two_definition_guards_do():
         assert phrase in changed, phrase
     assert (
         "With `--semantic`, that run asks the names model again for every PDF and names every other file again "
-        "from the answer it keeps, without the model." in flat(entry(VERSION))
+        "from the answer it keeps, without the model." in flat(entry(PREVIOUS))
     )
 
 
@@ -752,7 +1250,7 @@ _GUARD_LIMITS = [
     ("quoted", "sentence", "name", "backed"), _GUARD_LIMITS, ids=[q[:40] for q, *_ in _GUARD_LIMITS]
 )
 def test_each_known_limit_of_the_two_guards_is_true_of_the_code(quoted, sentence, name, backed):
-    limits = flat(section(entry(VERSION), "Known limits"))
+    limits = flat(section(entry(PREVIOUS), "Known limits"))
     assert quoted in limits
     text = f"LICENSE AGREEMENT\n\n{sentence.format(quoted)}{test_names.EXECUTED}"
     found = test_names.named(text, test_names.Reply((), (name,)))
@@ -781,17 +1279,17 @@ def test_every_doc_gives_the_list_walk_its_window_as_the_code_has_it():
         f"only those {window} characters.",
     ):
         assert phrase in record, phrase
-    limits = flat(section(entry(VERSION), "Known limits"))
+    limits = flat(section(entry(PREVIOUS), "Known limits"))
     assert f"as only those {window} characters are read for the list" in limits
     # no other count of characters stands beside the walk in these passages
-    for text in (row, record, flat(entry(VERSION))):
+    for text in (row, record, flat(entry(PREVIOUS))):
         counts = {int(n) for n in re.findall(r"(\d+) characters (?:before|back|are read|was read)", text)}
         counts |= {int(n) for n in re.findall(r"(?:only|those) (?:the )?(\d+) characters", text)}
         assert counts == {window}, counts
 
 
 def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
-    limits = flat(section(entry(VERSION), "Known limits"))
+    limits = flat(section(entry(PREVIOUS), "Known limits"))
     for phrase in (
         "**A role definition that names a document is caught only in the shape above.**",
         "**The buyers in an earlier deal are caught only as a list in that shape.**",
@@ -823,14 +1321,21 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_4_2_and_keeps_0_4_1_and_0_4_0():
+def test_the_changelog_opens_with_0_6_0_and_keeps_0_4_2_0_4_1_and_0_4_0():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:3] == [
-        f"{VERSION} — 4 December 2026",
+    assert headings[:4] == [
+        f"{VERSION} — 8 December 2026",
+        f"{PREVIOUS} — 4 December 2026",
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Fixed", "Changed", "Measured", "Known limits"]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Added", "Changed", "Measured", "Known limits"]
+    assert re.findall(r"^### (.*)$", entry(PREVIOUS), re.M) == [
+        "Fixed",
+        "Changed",
+        "Measured",
+        "Known limits",
+    ]
     assert re.findall(r"^### (.*)$", entry(NAMES_RELEASE), re.M) == [
         "Added",
         "Changed",
@@ -1367,15 +1872,15 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
     block = README.split("### Upgrading from 0.4.0")[1].split("\n### ")[0]
     flat = " ".join(block.split())
     for phrase in (
-        f"the manifest becomes `{VERSION}`",
+        f"the manifest becomes `{FORMAT}`",
         f"Every PDF is read again, once, and no other file, as in the upgrade from {NAMES_RELEASE}",
         "Every other file is cut again from its stored `document.json`, so every file is in `changed`",
-        f"stamped `{VERSION}`, so the first run lists every chunk of the folder once",
+        f"stamped `{FORMAT}`, so the first run lists every chunk of the folder once",
         "every other chunk keeps its id and is in `chunks_changed`",
         "the next run reads the PDFs again and lists every chunk again: the manifest stays `0.4.0` until a "
         "run ends",
         "Every document's `metadata.json`, its entry in the folder's `documents` and the folder's "
-        f"`metadata.json` are stamped `{VERSION}`, and change as on the upgrade from {NAMES_RELEASE}",
+        f"`metadata.json` are stamped `{FORMAT}`, and change as on the upgrade from {NAMES_RELEASE}",
         "only the new chunks, and the chunks of a PDF read otherwise whose `embedding_text` changed, need "
         "embedding",
         "keep its vector ([Payload-only updates](docs/vector-databases.md#payload-only-updates) shows how for "
@@ -1391,26 +1896,27 @@ def test_the_readme_says_how_to_upgrade_from_0_4_0():
     assert "(../README.md#upgrading-from-040)" in DOCS["vector-databases.md"]
 
 
-def test_the_readme_upgrade_from_0_3_lands_on_0_4_2():
+def test_the_readme_upgrade_from_0_3_lands_on_the_0_4_2_format():
     block = " ".join(README.split("### Upgrading from 0.3")[1].split("\n### ")[0].split())
     golden = sorted((ROOT / "tests" / "golden" / "baseline-0.3").glob("*.jsonl"))[0]
     keys_0_3 = json.loads(golden.read_text(encoding="utf8").splitlines()[0])["metadata"]
     added = [key for key in METADATA_KEYS if key not in keys_0_3]
     assert set(NAME_KEYS) <= set(added)
-    assert f"the manifest becomes `{VERSION}`" in block
+    assert f"the manifest becomes `{FORMAT}`" in block
     assert (
-        f"the format is `{VERSION}` ({len(added)} new metadata keys, `issuer` and `parties` among them)"
+        f"the format is `{FORMAT}` ({len(added)} new metadata keys, `issuer` and `parties` among them)"
         in block
     )
     tables = [_code(f"[{table}]") for table in overrides.TABLES]
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_is_about_0_4_2():
-    assert f"Version {VERSION}:" in README
-    assert f"versioned `{VERSION}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in README
+def test_the_readme_is_about_0_6_0():
+    assert f"Version {VERSION}:" in README and f"Version {PREVIOUS}:" not in README
+    assert f"versioned `{FORMAT}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in README
     assert "versioned `0.4.0`" not in README and f"versioned `{NAMES_RELEASE}`" not in README
-    assert f"lists every limit of {VERSION}, with its cost" in README
+    # the limits of the names, which 0.4.2 was the last to change
+    assert f"lists every limit of {PREVIOUS}, with its cost" in README
     assert "## Names: issuer and parties" in README and "### Measuring the names" in README
     assert "(#names-issuer-and-parties)" in README
 

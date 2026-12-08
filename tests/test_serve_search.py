@@ -19,7 +19,7 @@ from ragnaroq.folder import STATE
 from ragnaroq.ocr import EngineUnavailable
 from ragnaroq.serve import Filters, ServedFolder
 from ragnaroq.serve import search as searching
-from ragnaroq.serve.embed import NEEDS, LocalEmbedder, default_folder
+from ragnaroq.serve.embed import DEFAULT, NEEDS, LocalEmbedder, default_folder
 from ragnaroq.serve.fusion import RRF_K, rrf
 from ragnaroq.serve.index import load_index, update_index
 from ragnaroq.serve.search import MAX_K, MAX_QUERY_CHARS, Hit, SearchResult
@@ -461,8 +461,8 @@ def test_cli_search_says_no_hits_on_stderr(root, capsys):
 def test_cli_search_runs_hybrid_and_vector_with_the_model_files_given(embedded, hashing, monkeypatch, capsys):
     asked = []
 
-    def local(model_dir=None, download=False):
-        asked.append((model_dir, download))
+    def local(model_dir=None, download=False, pin=DEFAULT):
+        asked.append((model_dir, download, pin))
         return hashing
 
     monkeypatch.setattr(cli, "LocalEmbedder", local)
@@ -472,9 +472,12 @@ def test_cli_search_runs_hybrid_and_vector_with_the_model_files_given(embedded, 
     assert printed["retriever"] == "hybrid"
     expected = search(embedded, "invoice total", retriever="hybrid", embedder=HashingEmbedder())
     assert printed == asdict(expected)
-    assert main([*argv, "--retriever", "vector", "--embed-download"]) == 0
+    assert (
+        main([*argv, "--retriever", "vector", "--embed-download", "--embed-model", "multilingual-e5-small"])
+        == 0
+    )
     assert json.loads(capsys.readouterr().out)["retriever"] == "vector"
-    assert asked == [("models", False), (None, True)]
+    assert asked == [("models", False, DEFAULT), (None, True, "multilingual-e5-small")]
 
 
 def test_cli_search_unindexed_folder_exits_1_with_one_line(tmp_path, capsys):

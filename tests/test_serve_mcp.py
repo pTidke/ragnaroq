@@ -15,7 +15,7 @@ from ragnaroq import Config, folder, search
 from ragnaroq.cli import main
 from ragnaroq.folder import STATE, file_id
 from ragnaroq.serve import Filters, ServedFolder
-from ragnaroq.serve.embed import LocalEmbedder
+from ragnaroq.serve.embed import CANDIDATES, DEFAULT, LocalEmbedder
 from ragnaroq.serve.folder import CUT
 from ragnaroq.serve.index import update_index
 from ragnaroq.serve.mcp import CONTEXT_LIMIT, HIT_CHARS, LIST_LIMIT, build_server
@@ -719,12 +719,14 @@ def test_serve_gives_the_server_the_model_files_and_never_downloads(root, monkey
     monkeypatch.setattr("ragnaroq.serve.mcp.run_stdio", run_stdio)
     assert main(["serve", str(root), "--embed-models", "models"]) == 0
     assert main(["serve", str(root)]) == 0
-    assert [where for where, _ in served] == [root, root]
+    assert main(["serve", str(root), "--embed-model", "multilingual-e5-small"]) == 0
+    assert [where for where, _ in served] == [root, root, root]
     made = [factory() for _, factory in served]
     assert all(isinstance(embedder, LocalEmbedder) for embedder in made)
-    assert [(made[0].model_dir, made[0].download), (made[1].model_dir, made[1].download)] == [
-        ("models", False),
-        (None, False),
+    assert [(embedder.model_dir, embedder.download, embedder.pinned) for embedder in made] == [
+        ("models", False, CANDIDATES[DEFAULT]),
+        (None, False, CANDIDATES[DEFAULT]),
+        (None, False, CANDIDATES["multilingual-e5-small"]),
     ]
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ragnaroq"
-version = "0.4.2"
+version = "0.6.0"
 description = "Turn a folder of PDFs and Office, web and data files into checked, chunked, RAG-ready text, with every line anchored to its source and a rule-based trust verdict."
 readme = "README.md"
 requires-python = ">=3.12"

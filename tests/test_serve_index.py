@@ -97,8 +97,8 @@ def as_cli_embedder(monkeypatch, embedder) -> list[tuple]:
     switches it was built with are listed in the list returned."""
     asked = []
 
-    def local(model_dir=None, download=False):
-        asked.append((model_dir, download))
+    def local(model_dir=None, download=False, pin=DEFAULT):
+        asked.append((model_dir, download, pin))
         embedder.check = lambda: None
         return embedder
 
@@ -476,7 +476,7 @@ def test_index_embed_lists_no_chunk_in_changes_json(root, hashing, monkeypatch, 
     captured = capsys.readouterr()
     assert (state / "changes.json").read_bytes() == plain
     assert {name: (state / name).read_bytes() for name in kept} == kept
-    assert asked == [("models", False)]
+    assert asked == [("models", False, DEFAULT)]
     count = len(chunks(root))
     summary = json.loads(captured.out)
     assert summary["changes"]["chunks_added"] == 0
@@ -510,6 +510,18 @@ def test_cli_index_embed_without_model_files_exits_1_before_writing(tmp_path, mo
         assert not (root / STATE).exists()  # said before a file is read or anything is written
 
     # Without --embed, the embedding switches change nothing, and say so.
+    said = "--embed-model, --embed-models and --embed-download have no effect without --embed."
     assert main(["index", str(root), "--ocr", "none", "--embed-models", str(tmp_path / "none")]) == 0
-    assert "--embed-models and --embed-download have no effect without --embed." in capsys.readouterr().err
+    assert said in capsys.readouterr().err
+    assert main(["index", str(root), "--ocr", "none", "--embed-model", "multilingual-e5-small"]) == 0
+    assert said in capsys.readouterr().err
     assert not (root / STATE / "index").exists()
+
+
+def test_index_embed_builds_the_index_of_the_model_asked_for(root, hashing, monkeypatch, capsys):
+    asked = as_cli_embedder(monkeypatch, hashing)
+    assert (
+        main(["index", str(root), "--ocr", "none", "--embed", "--embed-model", "multilingual-e5-small"]) == 0
+    )
+    assert asked == [(None, False, "multilingual-e5-small")]
+    assert json.loads(capsys.readouterr().out)["embed"]["key"] == KEY

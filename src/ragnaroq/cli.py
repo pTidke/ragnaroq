@@ -329,6 +329,12 @@ def main(argv: list[str] | None = None) -> int:
         help="With --chunking: the embedding model of the vector and hybrid retrievers "
         f"(default {EMBED_DEFAULT})",
     )
+    for command in (idx, seek, serving):  # each model has a vector index of its own
+        command.add_argument(
+            "--embed-model",
+            choices=sorted(EMBED_MODELS),
+            help=f"The embedding model whose vector index is kept and searched (default {EMBED_DEFAULT})",
+        )
     for command in (run, listing, check, idx):
         command.add_argument("--easyocr-models", help="Folder with EasyOCR's model files (the second reader)")
         command.add_argument(
@@ -414,14 +420,19 @@ def main(argv: list[str] | None = None) -> int:
 
     embedder = None
     if args.command == "index" and args.embed:
-        embedder = LocalEmbedder(model_dir=args.embed_models, download=args.embed_download)
+        embedder = LocalEmbedder(
+            model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model or EMBED_DEFAULT
+        )
         try:
             embedder.check()  # before any file is read or anything is written
         except (EngineUnavailable, OSError) as error:
             print(json.dumps({"error": str(error)}), file=sys.stderr)
             return 1
-    elif args.command == "index" and (args.embed_models or args.embed_download):
-        print("--embed-models and --embed-download have no effect without --embed.", file=sys.stderr)
+    elif args.command == "index" and (args.embed_model or args.embed_models or args.embed_download):
+        print(
+            "--embed-model, --embed-models and --embed-download have no effect without --embed.",
+            file=sys.stderr,
+        )
 
     def with_budget(config):
         if args.third_reader_budget is None:
@@ -741,7 +752,9 @@ def _search(args) -> int:
     blank line between hits, and the note, and "no hits" when there are none, on stderr; or, with --json,
     the whole result. The embedding model's files come from --embed-models or the Hugging Face cache, and
     are fetched only with --embed-download, when a vector index needs them."""
-    embedder = LocalEmbedder(model_dir=args.embed_models, download=args.embed_download)
+    embedder = LocalEmbedder(
+        model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model or EMBED_DEFAULT
+    )
     try:
         result = search(
             args.folder,
@@ -778,7 +791,9 @@ def _serve(args) -> int:
     from .serve.mcp import run_stdio
 
     def embedder():
-        return LocalEmbedder(model_dir=args.embed_models, download=False)
+        return LocalEmbedder(
+            model_dir=args.embed_models, download=False, pin=args.embed_model or EMBED_DEFAULT
+        )
 
     try:
         run_stdio(Path(args.folder), embedder_factory=embedder)

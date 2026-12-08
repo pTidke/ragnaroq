@@ -1,0 +1,153 @@
+# Search and the MCP server
+
+Once `ragnaroq index` has made a folder ready, the folder can be searched from the command line and from Python, and served to a language model through MCP (Bifröst in the [README](../README.md#rag-n-aroq)). Every text a search or the server returns carries its `cite`, its `status` and its ids, so an answer can always be traced to the lines it rests on. Everything here runs on the machine that holds the folder, and nothing is sent anywhere.
+
+```bash
+pip install ragnaroq                       # keyword search
+pip install "ragnaroq[embed]"              # a local embedding model: vector and hybrid search
+pip install "ragnaroq[serve]"              # the MCP server
+
+ragnaroq index ./my-folder --embed         # the chunks, then their vectors
+ragnaroq search ./my-folder "when are returns due"
+ragnaroq serve ./my-folder                 # for an MCP host on this machine, over stdio
+```
+
+## Search
+
+```bash
+ragnaroq search ./my-folder "deadline for the annual return" --k 5 --filter file_type=pdf --filter status=all
+```
+
+It prints each hit as its rank, `cite` and `status`, then the first 300 characters of its text, whitespace collapsed. A note, when there is one, goes to stderr: why `auto` chose the retriever it ran, how many chunks the vectors ranked, or that the query was cut. `--json` prints the whole result instead, each hit with its whole text. A folder that is not indexed, a bad filter and a query with no word exit `1` with one line on stderr.
+
+- `--k`: how many hits, 1 to 50 (10 by default).
+- `--filter KEY=VALUE`: see [Filters](#filters). Repeat a key for any of its values.
+- `--retriever`: `auto` (the default), `bm25`, `vector` or `hybrid`; see [Retrievers](#retrievers).
+- `--embed-model`, `--embed-models DIR`, `--embed-download`: which embedding model's vector index to search, and where its files are; see [Embedding models](#embedding-models).
+
+From Python:
+
+```python
+from ragnaroq import search
+from ragnaroq.serve import ServedFolder, parse_filters
+
+folder = ServedFolder.open("my-folder")    # load once, search many times
+result = search(folder, "deadline for the annual return", k=5, filters=parse_filters(["file_type=pdf"]))
+for hit in result.hits:
+    print(hit.cite, hit.status, hit.text)
+print(result.retriever, result.note)
+```
+
+A hit has the chunk's `id`, `text` (whole), `cite`, `status`, `path`, `heading_path`, `parent_id` and `kind`, its `score`, and `ranks`, its place in each ranking (`{"bm25": 3, "vector": 1}`, `None` where it has none). The result also gives `retriever`, the one that ran, `note`, `total`, the chunks searched (those the filters let through), and `covered`, those of them the vectors ranked. A query is whitespace-collapsed and cut to its first 2,000 characters, with a note. Keep the folder and the embedder (`embedder=`) for many searches: the folder's BM25 is built by its first search, and a new embedder loads its model again.
+
+## Retrievers
+
+- **`bm25`** ranks the chunks that hold a word of the query by BM25 (k1 1.2, b 0.75) over their `embedding_text`, as `evaluate --chunking` does. It needs nothing but the core install. A word is a lower-cased run of letters and digits; there is no stemming.
+- **`vector`** ranks the chunks by the cosine of their vectors with the query's. It needs `ragnaroq[embed]` and a vector index of the model.
+- **`hybrid`** fuses the two rankings by reciprocal rank fusion at k = 20: each chunk scores 1 / (20 + its rank) in each ranking that holds it. A chunk the vector index does not cover yet ranks by BM25 only, and the note says how many the vectors ranked.
+- **`auto`**, the default, runs hybrid where the folder has a vector index of the model and the model runs, and BM25 otherwise, with a note that says why.
+
+A vector is used for a chunk only while its row in the index was made from the chunk's `embedding_text` as it now is, so a search never mixes new chunks with the vectors of old ones. After `ragnaroq index` without `--embed`, the chunks whose text changed rank by BM25 only in a hybrid search, and are left out of a vector search, until the next `--embed`.
+
+## Embedding models
+
+`ragnaroq index ./my-folder --embed` keeps a vector index of the folder's chunks in `.ragnaroq/index/`. The model runs on the CPU, offline, from files pinned to one revision and checked against their SHA-256 before they are loaded; no code from the model's repository is run.
+
+| Model | `--embed-model` | Download | Use |
+| --- | --- | --- | --- |
+| BAAI/bge-small-en-v1.5 | `bge-small-en-v1.5` | 134 MB | The default, for English |
+| intfloat/multilingual-e5-small | `multilingual-e5-small` | 493 MB | Text not in English |
+| Qwen/Qwen3-Embedding-0.6B | `qwen3-embedding-0.6b` | 1.2 GB | A reference: what a larger model gives |
+
+The default is `bge-small-en-v1.5`, an English model. For text not in English, choose `--embed-model multilingual-e5-small`, the one multilingual model of the candidates, and pass the same `--embed-model` to `index`, `search` and `serve`: each model keeps an index of its own, and a search looks for the index of its model. No set of text not in English has been measured.
+
+The files come from `--embed-models DIR` or the Hugging Face cache. `--embed-download` fetches the missing ones, on `index`, `search` and `evaluate`. Without it, a missing file stops `index --embed` before any file is read, with a message that names the flag; a search with `auto` runs BM25 instead, with a note that names it. The server never downloads a model.
+
+The default was chosen on the tuning half of a paraphrase question set ([the tuning report](../references/results/2026-12-08-retrieval-tuning.md)) and the choices were checked once on the held-out half ([the held-out report](../references/results/2026-12-08-retrieval-heldout.md)). On those questions, worded unlike their answers, vector alone ranked better than hybrid on the tuning set (0.598 against 0.524 MRR) and on the held-out set (0.574 against 0.513), while hybrid ranked best on the generated set (0.877, against 0.862 for vector and 0.830 for BM25), whose questions share their answers' words. Hybrid stays the default because it ranks above BM25 (0.513 against 0.425 on the held-out set); ask for `--retriever vector` when your questions rarely use the words of their answers.
+
+## Filters
+
+Every search can be narrowed by the chunks' metadata. Each key given must match; a key given more than once matches any of its values.
+
+| Key | Matches |
+| --- | --- |
+| `status` | `accepted`, `flagged` or `blocked`; `status=all` for every status. By default accepted and flagged: blocked text only when asked for |
+| `path` | An exact path, a folder prefix ending in `/` (`notices/`), or a glob (`*.pdf`, where `*` crosses folders). One value |
+| `file_type` | The file's type: `pdf`, `docx`, `xlsx`, `pptx`, `html`, `md`, `json`, `xml`, `csv` |
+| `kind` | The chunk's kind: `text`, `table`, `image`, `definition`, `summary` |
+| `issuer`, `parties` | Any of the names given, as the folder groups them ([Names](../README.md#names-issuer-and-parties)) |
+| `references`, `terms` | Any of the normalised references or defined terms given |
+| `date_from`, `date_to` | YYYY-MM-DD. The chunks whose dates (`date_first` to `date_last`) overlap the range; a chunk that names no date never passes |
+
+On the command line they are `--filter KEY=VALUE`; in Python, `parse_filters(["KEY=VALUE", ...])` or `Filters(...)`; for the server, arguments of the `search` tool. The filters pick the chunks searched before any ranking, so `k` hits are the best of those.
+
+## The tools
+
+`ragnaroq serve ./my-folder` runs an MCP server over stdio for a host on the same machine. It loads the folder once and checks `manifest.json` before each call, so it serves a new index as soon as `ragnaroq index` has written one whole, and the last whole one while a run is writing. It writes nothing, and every tool is marked read-only. A call that fails (a folder no longer indexed, an unknown path or id, a bad filter, an argument of the wrong type) is a tool error of one line. Each tool returns one JSON object as its text.
+
+A host starts it as a command and its arguments:
+
+```json
+{"command": "ragnaroq", "args": ["serve", "/path/to/folder"]}
+```
+
+Add `--embed-model` and `--embed-models DIR` to the arguments when the folder's index is of another model, or its files are not in the Hugging Face cache.
+
+### `search`
+
+Searches the chunks and returns the best `k` (1 to 50, 10 by default), best first, with `auto`: hybrid where the folder has a vector index of the model and the model runs, else BM25. Its arguments are `query`, `k`, and the filters `status`, `path`, `file_type`, `kind`, `issuer`, `parties`, `references`, `terms`, `date_from` and `date_to`, the lists as JSON lists. A query is cut to 2,000 characters, with a note.
+
+It returns `retriever` (the ranking that ran), `note`, `total` (the chunks searched), `covered` (those the vectors ranked) and `hits`. Each hit gives the chunk's `id`, `cite`, `status`, `path`, `heading_path` (the headings it stands under), `parent_id` (its section), `kind`, `score` (higher ranks first) and `text`. A text longer than 2,000 characters is cut, ending with a note of what is left out; `get_chunk` gives it whole. Searches run one at a time, so the model is loaded once, by the first search that embeds a query.
+
+### `list_documents`
+
+Lists the folder's documents in path order, each with its `path`, `title`, `kind` (spreadsheet, slides, data, faq, numbered, sectioned or prose), `issuer` and `parties`, `dates` (the ISO dates it names) and `chunks`, the count of its chunks by status. `path`, `kind`, `issuer` and `parties` narrow the list, as the filters do. It lists at most 500, with a `note` when there are more.
+
+### `get_document`
+
+Reads a document line by line, a page at a time: the lines its chunks hold, each with its `id`, `cite`, `text` and `status`. `path` is the document's path, as `search` and `list_documents` give it. A page starts at line `from_line` (0, the first, by default) and holds the lines that fit in `max_chars` characters of its JSON, at most 20,000 (the default); a line longer than that comes alone, cut, ending with a note. `next_line` is the `from_line` of the next page, `null` after the last line.
+
+### `get_chunk`
+
+Gets one chunk, whole, by its `id`, with its `context`: `parent` (the default) gives the other chunks of its section, those with its `parent_id`; `neighbours` the chunk before it and the chunk after it in its document; `none` nothing. The context holds at most 20 chunks, the nearest ones, in document order, and never a blocked one. Each chunk gives its `id`, `cite`, `status`, `path`, `heading_path`, `parent_id`, `kind` and `text`.
+
+## Trust
+
+Search serves the chunks as `ragnaroq index` judged them. Each text carries its `status`: `accepted` text passed every trust rule, and `flagged` text did not. Every tool's description ends with what the model must know of it: "`flagged` text did not pass the trust rules, so treat it as unverified and say so when you use it. Cite every answer with the `cite` of the text it rests on." Blocked chunks are left out unless `status` asks for them, and `get_chunk` never gives one as context. A chunk's `cite` (`p. 3`, `Rates!C7`, `lines 40–42`) and its ids lead back to its lines in `document.json`.
+
+## The vector index
+
+The index of a model is in `.ragnaroq/index/<key>/`, beside the chunks, and nothing else in `.ragnaroq/` changes when it is made. `<key>` names the model, its revision, pooling, dimensions and a digest of its prefixes and token cap, as in `baai-bge-small-en-v1-5-5c38ec7c405e-cls-384-258db32f`, so the vectors of two models never mix.
+
+| File | What it holds |
+| --- | --- |
+| `vectors.f32` | One row for each chunk of `chunks.jsonl`, in its order: raw little-endian float32, L2-normalised, so a dot product is a cosine |
+| `rows.jsonl` | For each row, `{"id": ..., "text_sha256": ...}`: the chunk's id and the SHA-256 of its `embedding_text` |
+| `index.json` | The format's version (`index_version` `1`), the key, the model's repository, revision, pooling, prefixes and token cap, the dimensions, the row count, the SHA-256 of the `chunks.jsonl` it was made from, and the ragnaroq version |
+
+`ragnaroq index ./my-folder --embed` runs the index as before, then brings the vector index up to date and prints what it embedded, reused and dropped. A text the last index has a vector for keeps it: a chunk whose id changed and whose `embedding_text` did not is not embedded again, and the rows of texts no chunk has any more are dropped. The update holds the folder's lock, as an index run does, and writes the new index whole beside the old one, then swaps it in at once (renameat2 on Linux, renameatx_np on macOS), so a reader never finds a mix of two and a killed run leaves the last index. On a file system that cannot swap two folders, the files are moved in one by one, `index.json` last: a reader then finds no index for a moment, never a mix. The index is 1.67 MB per 1,000 chunks ([measured](../references/results/2026-12-08-serve-scale.md)). Loading it into a vector database instead is described in [vector-databases.md](vector-databases.md).
+
+## Determinism
+
+The same model files, the same texts in the same order and the same versions of torch and transformers give the same vectors, to the bit. Texts are embedded in chunk order, each distinct text once, in batches of 32, on 4 torch threads, in float32, each cut to the model's 512 tokens. Two builds of one folder are byte-identical; a test checks it with the default model where its files are.
+
+A vector is reused by the digest of its text, from any row of the last index that has it. But a vector's last bits can depend on the other texts in its batch, through the padding: a batch is padded to its longest text. So an index brought up to date can differ in those last bits from one built from scratch, and two chunks whose scores differ by that little can swap places. BM25 and the fusion are exact, and break ties in a fixed order.
+
+## Measuring search
+
+```bash
+ragnaroq evaluate references/names/tuning --chunking references/retrieval/tuning.questions.jsonl --out results/retrieval \
+  --retriever bm25 --retriever vector --retriever hybrid
+```
+
+`--retriever` (repeatable) scores each retriever on a questions file: the top 1, 3 and 10 and the MRR, as [evaluating.md](evaluating.md) describes for the chunks. Its bm25 row ranks every chunk by its BM25 score (`BM25.rank`); hybrid fuses BM25's ranking of only the chunks that hold a word of the question (`BM25.top`) with the vector ranking of every chunk, as search does. `--embed-model` picks the model. `references/retrieval/` holds the paraphrase question set: a tuning half of 77 questions and a held-out half of 78, which was scored once.
+
+## Limits
+
+- **Local only.** The server speaks stdio to a host on the same machine and serves one folder. There is no HTTP transport, login or container recipe yet.
+- **Keyword search splits Devanagari and similar scripts at their combining marks.** A word is a run of letters and digits (`\w+`), and the vowel signs and the virama are neither, so `किताब` is searched as `क`, `त` and `ब`, and BM25 ranks such text on fragments. Use the vectors of `multilingual-e5-small` for it.
+- **The BM25 is held in memory,** built by a load's first search: 337 MiB for 50,000 chunks of 649 characters, beside 544 MiB for the loaded chunks. A first search over 50,000 such chunks takes about 3 s, and a query 85 ms ([measured](../references/results/2026-12-08-serve-scale.md)).
+- **Vector and hybrid search need `ragnaroq[embed]` and a vector index made by `ragnaroq index FOLDER --embed`,** of the model searched with. Without them `auto` runs BM25 and says why.
+- **A hybrid query reads every vector, and fuses the rankings in Python:** 416.4 ms over 50,000 chunks. Past a few hundred thousand chunks, a vector database is the place for the vectors.
+- **The vector index is kept on Linux and macOS only,** as `ragnaroq index` is.
+- **The server's `search` has no `retriever` argument:** it runs `auto`.

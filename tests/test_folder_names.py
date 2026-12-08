@@ -11,6 +11,7 @@ import pytest
 from conftest import FakeNamer, reply
 from test_folder import changes, chunks_of, count_reads, entries, master, run, small
 
+import ragnaroq
 from ragnaroq import Config, folder, readers
 from ragnaroq.config import NamesSettings
 from ragnaroq.folder import STATE, FileEntry, Manifest
@@ -1500,7 +1501,10 @@ def test_upgrading_a_0_4_0_index_reads_only_its_pdf_again_and_lists_every_chunk(
     assert len(own_chunks) == len(found)
     assert {c["metadata"]["schema_version"] for c in [*found, *own_chunks]} == {"0.4.2"}
     stored = json.loads((root / STATE / "manifest.json").read_text(encoding="utf8"))
-    assert stored["schema_version"] == stored["ragnaroq"] == report.manifest.schema_version == "0.4.2"
+    # the manifest's format is stamped 0.4.2; its `ragnaroq` field is the version that wrote it, which is not a
+    # format's stamp and moves with every release
+    assert stored["schema_version"] == report.manifest.schema_version == "0.4.2"
+    assert stored["ragnaroq"] == report.manifest.ragnaroq == ragnaroq.__version__
     master = json.loads((root / STATE / "metadata.json").read_text(encoding="utf8"))
     assert master["schema_version"] == "0.4.2"
     # each document's own metadata.json, and its entry in the folder's, is made again with its chunks
