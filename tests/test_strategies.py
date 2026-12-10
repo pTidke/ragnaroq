@@ -129,7 +129,7 @@ def test_single_is_the_whole_document_tables_included_in_one_chunk():
         "Rates\n\nInterest applies to late payments.\n\n| Section | Rate |\n| --- | --- |\n| 80C | 5% |"
         "\n\nPay on time."
     )
-    assert meta["cite"] == meta["parent_cite"] == "notes.md, lines 1–1–lines 9–9"
+    assert meta["cite"] == meta["parent_cite"] == "notes.md, lines 1–9"
     assert meta["parent_id"] == str(uuid.uuid5(NAMESPACE, f"{meta['file_id']}|parent|document"))
     assert meta["heading_path"] == "" and meta["heading"] == ""
 

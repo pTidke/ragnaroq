@@ -116,8 +116,9 @@ def test_the_format_stamps_stay_0_4_2_because_no_format_changed():
     assert Manifest().schema_version == FORMAT
     # a 0.4.2 index is read as it is; a 0.4.1 or 0.4.0 index is upgraded, not read again from scratch
     assert READABLE_MANIFESTS == ("0.3.0", "0.4.0", NAMES_RELEASE, FORMAT)
-    # the two keys that decide what an upgrade does again: neither moved, so a 0.4.2 index is read and cut as is
-    assert rules.CHUNKING_VERSION == "2"
+    # the two keys that decide what an upgrade does again: the reading did not move, so no file is read again;
+    # the chunking rules are 3, for a Markdown chunk's cite as one range of lines, so every file is cut again
+    assert rules.CHUNKING_VERSION == "3"
     assert READING_VERSIONS["pdf"] == "2"
     # the vector index is a format of its own, with its own stamp
     assert serve_index.INDEX_VERSION == "1"
@@ -859,7 +860,7 @@ def test_the_changelog_of_0_4_2_says_what_was_fixed():
 def test_the_changelog_of_0_4_2_says_what_changed():
     changed = flat(section(entry(PREVIOUS), "Changed"))
     for phrase in (
-        f"`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`.** It is part of every file's chunking key",
+        "`CHUNKING_VERSION` is `2`.** It is part of every file's chunking key",
         f'The PDF reading is version {READING_VERSIONS["pdf"]}** (`READING_VERSIONS["pdf"]`)',
         "reads every PDF again, once, whether or not its ruled boxes change",
         "that run cross-checks every text-layer PDF page again",
@@ -1091,7 +1092,7 @@ def test_the_docs_say_how_to_upgrade_from_0_4_1():
         "Every PDF is read again, once, because what counts as a PDF table changed",
         f"the PDF reading is version {READING_VERSIONS['pdf']}",
         "No other file is read again",
-        f"The chunking rules are version {rules.CHUNKING_VERSION}",
+        "The chunking rules are version 2",
         "every file is in `changed`",
         "the names model is asked again for each PDF, once",
         "Every other file keeps the answer in its `names.json`",

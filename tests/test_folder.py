@@ -1478,6 +1478,48 @@ def test_changing_chunk_chars_rechunks_without_reading_again(tmp_path, monkeypat
     assert calls() == 0 and changes(root)["chunks_added"]
 
 
+def test_an_index_cut_by_chunking_rules_2_is_cut_again_with_its_markdown_cites_as_one_range(
+    tmp_path, monkeypatch
+):
+    """Chunking rules 3 cite a Markdown chunk as one range of lines, where rules 2 gave `lines 1–1–lines 5–6`.
+    An index cut by rules 2 is cut again from its stored documents, with no file read again: every file is
+    changed, and every chunk keeps its id and is listed as changed, for its payload to be updated."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "notes.md").write_text(
+        "# Rates\n\nInterest applies to late payments.\n\nPay on time,\nby the due date.\n", encoding="utf8"
+    )
+    (root / "rates.csv").write_text("item,rate\nfood,5%\nfuel,18%\n", encoding="utf8")
+    first = run(root)
+    state = root / STATE
+    # The index as rules 2 left it: each file's chunking key made with version "2", and the old cites.
+    with monkeypatch.context() as patched:
+        patched.setattr(folder, "CHUNKING_VERSION", "2")
+        old_key = folder._chunking_key(Config(), None)
+    manifest = Manifest.model_validate_json((state / "manifest.json").read_bytes())
+    for entry in manifest.files:
+        entry.chunking = old_key
+        (state / "files" / entry.file_id / "entry.json").write_text(entry.model_dump_json(), encoding="utf8")
+    (state / "manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf8")
+    for path in [state / "chunks.jsonl", *state.glob("files/*/chunks.jsonl")]:
+        text = path.read_text(encoding="utf8")
+        path.write_text(text.replace("notes.md, lines 1–6", "notes.md, lines 1–1–lines 5–6"), encoding="utf8")
+    assert "lines 1–1–lines 5–6" in (state / "chunks.jsonl").read_text(encoding="utf8")
+    calls, cuts, rechunk = count_reads(monkeypatch), [], folder._rechunk
+    monkeypatch.setattr(
+        folder, "_rechunk", lambda *args, **kwargs: cuts.append(args[1].path) or rechunk(*args, **kwargs)
+    )
+    second = run(root)
+    assert calls() == 0 and sorted(cuts) == ["notes.md", "rates.csv"]
+    moved = changes(root)
+    ids = sorted(c for entry in first.manifest.files for c in entry.chunk_ids)
+    assert sorted(c for entry in second.manifest.files for c in entry.chunk_ids) == ids
+    assert sorted(moved["changed"]) == sorted(entry.file_id for entry in first.manifest.files)
+    assert (moved["chunks_added"], moved["chunks_removed"], moved["chunks_changed"]) == ([], [], ids)
+    [notes] = [c for c in chunks_of(root) if c["metadata"]["path"] == "notes.md"]
+    assert notes["metadata"]["cite"] == notes["metadata"]["parent_cite"] == "notes.md, lines 1–6"
+
+
 def test_an_override_rechunks_only_the_files_it_matches(tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()

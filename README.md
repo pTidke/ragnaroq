@@ -384,7 +384,7 @@ The report, `results/chunking.md`, says where the chunk holding each answer rank
 | JSON | JSON pointer | `/deductions/0/section` |
 | CSV | row and column | `row 12, Amount` |
 
-A PDF chunk names its page (`native.pdf, p. 1`), or its pages when it runs over several (`pp. 2–3`), and a sheet's chunk the range of its cells (`rates.xlsx, Rates!A1:D12`). A Markdown place is itself a range of lines, so a chunk that runs from the block on lines 1–1 to the block on lines 7–7 cites `generated/guidance-filing.md, lines 1–1–lines 7–7`. [Formats and anchors](https://github.com/pTidke/ragnaroq/blob/main/docs/output.md#formats-and-anchors) has every format.
+A PDF chunk names its page (`native.pdf, p. 1`), or its pages when it runs over several (`pp. 2–3`), and a sheet's chunk the range of its cells (`rates.xlsx, Rates!A1:D12`). A Markdown place is itself a range of lines, so a chunk cites the lines it runs over, from the first line of its first block to the last line of its last (`generated/guidance-filing.md, lines 1–7`), and a single line as `line 5`. [Formats and anchors](https://github.com/pTidke/ragnaroq/blob/main/docs/output.md#formats-and-anchors) has every format.
 
 **Exit codes.** `0`: done, and nothing needs a person (for `search`: it ran, with or without hits). `1`: an error, such as a file that failed, a folder not indexed, an empty query, a `--k` outside 1 to 50, or a filter that is not valid. `2`: the output is written, and something needs a person: a line, table or image not accepted, or a flag on a file, as on a folder of PDFs with no OCR engine installed. So `convert` can exit `2` with every line accepted, when the file carries a flag such as `encoding.guessed`.
 
