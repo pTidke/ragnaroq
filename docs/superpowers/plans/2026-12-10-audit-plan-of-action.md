@@ -50,8 +50,19 @@ These come from the repository's own rules and hold for every package.
 - **Version what changes.**
   - What a reader writes: raise that format's number in `READING_VERSIONS` (`src/ragnaroq/readers/__init__.py`).
   - How chunks are cut: raise `CHUNKING_VERSION` (`src/ragnaroq/semantic/rules.py:40`).
-  - A trust rule: raise `Policy.version` (`src/ragnaroq/config.py:22`).
+  - A trust rule: raise `Policy.version` (`src/ragnaroq/config.py:22`); after D4, the version of the part of the policy the rule belongs to.
   - The output contract: raise `SCHEMA_VERSION` (`src/ragnaroq/model.py:13`) and regenerate both schemas.
+- **A new setting says which keys it enters.** Today a new field, even at its default, makes every file of every format be read again:
+  - `Config._reading` (`src/ragnaroq/config.py:157`) hashes every field of `Config` that is not on its ignore list into the reading key of every format.
+  - `Config.sha256()` (`src/ragnaroq/config.py:142`) hashes every field into `engine.config_sha256`, which each `document.json` records.
+  - `_settings` (`src/ragnaroq/folder.py:643`) puts the whole policy into the key of every format.
+
+  So each new field is placed:
+  - A setting that does not change the output (`jobs`, `device`) joins the ignore list of `_reading` and is left out of `sha256()`.
+  - A limit (`ocr_timeout_seconds`, `min_render_dpi`) joins the ignore list of `_reading`, as `file_timeout_seconds` does. The failure it causes records the limit, so a run with a looser limit reads that file again, as `_carry` does for `file.timeout` (`src/ragnaroq/folder.py:832-833`).
+  - A setting that changes how only PDFs are read goes into the PDF part of the key, beside `pages` in `_settings`.
+
+  D4 pins the default key of each format, so a field that is not placed fails a test.
 - **Every release says what an upgrade does.** A section in `docs/upgrading.md`: what is read again, what `changes.json` lists, what to do in a vector database. And an entry in `CHANGELOG.md`.
 - **Tests first.** Each package starts by turning its evidence into a failing test. The full suite and `ruff check .` stay green. The suite today: 3,832 passed, 17 skipped, 93% coverage, 15.5 minutes.
 - **Tune on tuning sets only.** A held-out set is scored once, by the release gate, after the rules are frozen.
@@ -85,7 +96,7 @@ These are yours to make. Each blocks the packages named, and each row gives my r
 | # | Decision | Recommendation | Blocks |
 | --- | --- | --- | --- |
 | 1 | Stay retrieval only, or add answer generation and connectors to other sources? | Stay retrieval only. The README says so, and the MCP server with citations is the product; the host writes the answer. | Scope of phases 5 and 6 |
-| 2 | Default for `--jobs`: all usable CPUs up to 4, or 1? | Up to 4. The output is identical, and `--jobs 1` gives today's behaviour. | S2, S3 |
+| 2 | Default for `--jobs`: all usable CPUs up to 4, or 1? | Up to 4. The output is identical, and `--jobs 1` gives today's behaviour. The cost is memory: each job may use `--page-memory-mb` (2,048 MB by default), so 4 jobs can reach about 8 GB. S3's spec decides whether the default limit is shared among the jobs. | S2, S3 |
 | 3 | When a file is moved, keep path-based chunk ids and report the move, or switch to content-based ids? | Keep path-based ids and add a `moved` list to `changes.json`. Content-based ids collide for two copies of one file. | D1 |
 | 4 | Collapse identical hits in search by default? | Yes, and show the other places under `also_at`. | D2, Q1 |
 | 5 | Leave running headers, footers and page numbers out of chunks by default? | Yes, with `--keep-furniture`. They stay in `document.json`. | L2 |
@@ -94,16 +105,17 @@ These are yours to make. Each blocks the packages named, and each row gives my r
 | 8 | Are source code files and archives in scope? | Source code as plain text, yes. Archives, later. | X7, X8 |
 | 9 | Who writes the new held-out questions? | A person who does not work on the rules, as `references/retrieval/write_questions.md` describes. | P0.1 |
 | 10 | Version numbers: 0.6.2, 0.7.0, 0.7.1, 0.8.0, 0.8.1, 0.9.0, with 0.5 kept for the review UI? | Yes. The second part of Phase 2 takes the next free number when it ships. | Release notes |
+| 11 | `--trust-native` still runs the OCR cross-check when an engine is installed, so it saves no time. Should it skip the cross-check? | No. Keep the cross-check, so a wrong text layer is still caught, and correct the option's description (P0.6). | P0.6, L7 |
 
 ## Order of work
 
 | Release | Phase | Theme | What an upgrade re-reads |
 | --- | --- | --- | --- |
-| 0.6.2 | 0 and 1 | Honest limits; faster reading with the same output | Nothing, except pages that failed before |
-| 0.7.0 | 2, first part | PDF text in the right order | Every PDF, once |
+| 0.6.2 | 0 and 1 | Honest limits; faster reading with the same output; a reading key for each format | Nothing, except files with pages that failed before |
+| 0.7.0 | 2, first part | PDF text in the right order | Every PDF, once. Word, Excel, PowerPoint, HTML and Markdown files are read again too (A2), with no OCR except for their images. Every file is cut again (L3) |
 | When its reference sets are ready | 2, second part | Harder PDFs: turned scans, tables that can be accepted, Hindi, fewer wrong lines, very long files | Every PDF, once more |
 | 0.7.1 | 3 | Files keep their identity; everyday use | Nothing; the manifest is upgraded in place |
-| 0.8.0 | 4 | Chunks and metadata that fit real documents | Word, HTML and Markdown files once; every file is cut again |
+| 0.8.0 | 4 | Chunks and metadata that fit real documents | Word, Excel, PowerPoint, HTML and Markdown files once; every file is cut again |
 | 0.8.1 | 5 | Better first results | Nothing |
 | 0.9.0 | 6 | More kinds of file | Nothing; new files are read |
 | Any time after 0.6.2 | 7 | GPU | Nothing |
@@ -120,6 +132,7 @@ Why this order:
 1. Speed first: phases 2 and 4 each make users read files again, and Phase 1 makes that 3 to 4 times cheaper.
 2. PDF text before chunks: a chunk rule tuned on text in the wrong order is tuned on the wrong thing.
 3. Identity before search: de-duplication in search (Q1) builds on knowing which files are copies (D1, D2).
+4. Keys before reading changes: D4 ships in 0.6.2, so that a rule that concerns only PDFs re-reads only PDFs in Phase 2.
 
 ---
 
@@ -172,7 +185,7 @@ Why this order:
   - `borderless_table`, `table_over_two_pages(repeat_header)`;
   - `sideways_scan`, `upside_down_scan`, `skewed_scan(degrees)`.
 
-  `tests/test_pdf_layout.py` pins today's behaviour for each as `xfail(strict=True)`, so the fix for a case turns its test into a failure that must be resolved by removing the marker.
+  `tests/test_pdf_layout.py` asserts, for each case, the behaviour it should have, marked `xfail(strict=True)`. The test fails today, as expected. The fix for a case makes its test pass, which strict mode reports as a failure until the marker is removed. So no fix goes unnoticed, and no marker outlives its fix.
 - **Done when:** every case in phases 1 and 2 has its generator and its pinned test.
 - **Size:** M.
 
@@ -186,15 +199,29 @@ Why this order:
 ### P0.6 Write today's limits down
 
 - **Problem:** `docs/limits.md` does not mention most of what the audit found, so a user learns it the hard way.
-- **Change:** add to `docs/limits.md`, each until its package ships: columns (L1), headers and footers (L2), hyphenation (L3), scans with a text stamp (L4), footnote marks (L5), headings (L6), `--trust-native` on a wrong character map (L7), tables without ruled lines (T1), tables over two pages (T2), tables that always need review (T3), form values (F1), turned scans (R1), large pages (S5), the 512-token limit (C1), HTML navigation (C3), titles (M1), files tracked by path (D1), the file types skipped (X1 to X8).
-- **Done when:** each finding in this plan is either fixed or listed there.
+- **Change:** add to `docs/limits.md`, each until its package ships: columns (L1), headers and footers (L2), hyphenation (L3), scans with a text stamp (L4), footnote marks (L5), headings (L6), a wrong text layer when no OCR runs (L7), tables without ruled lines (T1), tables over two pages (T2), tables that always need review (T3), form values (F1), turned scans (R1), large pages (S5), the 512-token limit (C1), HTML navigation (C3), titles (M1), files tracked by path (D1), the file types skipped (X1 to X8).
+
+  Also correct what the documentation says `--trust-native` does: `README.md`, `docs/how-it-works.md` and the option's help (`src/ragnaroq/cli.py:294`). They say it accepts text-layer lines with no OCR cross-check. In fact it only sets `Policy.accept_native_without_crosscheck` (`src/ragnaroq/cli.py:563-564`), and the cross-check still runs whenever an OCR engine is available (`src/ragnaroq/pipeline.py:209`). The policy is read only for a line that has no other reading (`src/ragnaroq/policy.py:75-77`). So with an engine installed, the option accepts only the lines where the OCR reading found nothing, and it saves no time. With no engine, nothing checks the text layer (L7). See decision 11.
+- **Done when:** each finding in this plan is either fixed or listed there, and the description of `--trust-native` matches the code.
 - **Size:** S.
 
 ---
 
 ## Phase 1 (0.6.2): faster reading, same output
 
-The gate for the release: `.ragnaroq/` is byte-for-byte the same as 0.6.1 writes for the demo folder and the names tuning folder, apart from pages that failed before; and the speed baseline (P0.3) shows the gains below.
+Phase 1 also takes D4 from Phase 3. It changes no output, and it must come before Phase 2, so that rules that concern only PDFs re-read only PDFs.
+
+The gate for the release, on the demo folder and the names tuning folder:
+
+- An upgrade run over a folder that 0.6.1 indexed reads only the files with pages that failed before. `changes.json` lists nothing else.
+- A fresh run writes the same `document.json` and `chunks.jsonl` for every file as 0.6.1, except for:
+  - pages that failed before;
+  - the version strings (`engine.version`, and the manifest's `ragnaroq`);
+  - `engine.config_sha256`, which hashes every setting and so changes with each new field.
+
+  The manifest's reading keys change with D4, and `index/keyword.sqlite` is new (S7).
+- The state folder is byte-for-byte the same between `--jobs 1` and `--jobs 4` on the same build.
+- The speed baseline (P0.3) shows the gains below.
 
 ### S1 Run Tesseract on one thread
 
@@ -222,8 +249,9 @@ The gate for the release: `.ragnaroq/` is byte-for-byte the same as 0.6.1 writes
   - In `convert()` (`src/ragnaroq/pipeline.py:216-256`), keep reading pages one by one from `PageReader`, and hand each page's OCR work (`_scanned`, or `_others` and `_attach`) to a thread pool of `jobs`. Pages are appended in page order.
   - Hold at most `jobs + 1` page images at a time.
   - An engine says whether it may be called from several threads: `parallel: bool` on the engine, `True` for `TesseractCli`, `False` by default. An engine without it runs under a lock (EasyOCR and every in-process model).
-  - `jobs` is not part of the reading key: it does not change the output.
+  - `jobs` does not change the output, so it is left out of both hashes. It joins the ignore list of `Config._reading` (`src/ragnaroq/config.py:157`) and is left out of `Config.sha256()` (`src/ragnaroq/config.py:142`). Without the first, every file is read again on upgrade. Without the second, `engine.config_sha256` differs between `--jobs 1` and `--jobs 4`, and so does every `document.json`.
 - **Tests:**
+  - `test_jobs_changes_neither_hash` (`folder_reading_sha256()` is the same for `jobs` of 1 and 4, and as 0.6.1 computes it; `sha256()` is the same for both);
   - `test_pages_keep_their_order_with_four_jobs` (a fake engine that sleeps a different time for each page);
   - `test_an_engine_that_is_not_parallel_is_never_called_twice_at_once`;
   - `test_one_failing_page_does_not_lose_the_others_with_four_jobs`.
@@ -256,10 +284,11 @@ The gate for the release: `.ragnaroq/` is byte-for-byte the same as 0.6.1 writes
 - **Evidence (Ran):** on a loaded machine, 4 of 9 pages got `ocr.reader-failed`. The next `ragnaroq index` finished in 0.6 s and changed nothing.
 - **Change:**
   - `FileEntry.retry: str = ""` (`src/ragnaroq/folder.py:112`), set to `"ocr"` when a page carries `ocr.reader-failed`, and to `"page"` when a page failed for a time or memory limit.
-  - `_carry` (`src/ragnaroq/folder.py:809`) returns `None` while `old.retry` is set and `old.attempts < TIMEOUT_TRIES`. After the last try the entry is kept.
+  - `_carry` (`src/ragnaroq/folder.py:809`) returns `None` while `old.retry` is set and `old.attempts < TIMEOUT_TRIES`. After the last try the entry is kept. `attempts` counts these tries too: today only `file.timeout` sets it (`src/ragnaroq/folder.py:1507-1510`).
+  - `retry` joins `names` and `labels` in `_leave_out_empty_keys` (`src/ragnaroq/folder.py:134`), so an entry with nothing to try again is written as before.
   - An entry from 0.6.1 with `counts["pages_failed"] > 0` gets one more try, so S5 reaches the pages that failed before.
   - The run's notes and stderr name the file and the pages, and say what to try: a longer `--page-timeout`, fewer `--jobs`.
-  - The OCR time limit becomes `Config.ocr_timeout_seconds` (default 120, as `TesseractCli` has today).
+  - The OCR time limit becomes `Config.ocr_timeout_seconds` (default 120, as `TesseractCli` has today). It is a limit (see [Ground rules](#ground-rules)). It joins the ignore list of `Config._reading`, and the entry records the limit its pages failed under, so a run with a longer limit reads the file again.
 - **Tests:**
   - `test_a_page_whose_ocr_timed_out_is_read_again_on_the_next_run`;
   - `test_it_is_left_alone_after_two_tries`;
@@ -277,6 +306,7 @@ The gate for the release: `.ragnaroq/` is byte-for-byte the same as 0.6.1 writes
   - Below `Config.min_render_dpi` (new, 100):
     - a page with a text layer keeps its lines. They are not cross-checked, so each is `flagged` with `crosscheck.not-run`, as a line with no second reading is today (`src/ragnaroq/policy.py:77`), and the page gets `render.too-large`;
     - a scanned page gets `render.too-large` as a blocking flag, with the page size and the limit in its message.
+  - `min_render_dpi` is a limit (see [Ground rules](#ground-rules)). It joins the ignore list of `Config._reading`, and a page flagged `render.too-large` records the floor it failed under, so a run with a lower floor reads the file again.
   - A failed page says why. Today the worker sends only the error's type name (`src/ragnaroq/isolation.py:171` and `:187`); send its message as well.
 - **Tests:** `a0_page` (every line is read and the page does not fail); `a3_scan(100)` (read at the reduced resolution); a page too large even for 100 dpi (its text-layer lines are kept and flagged); `test_a_failed_page_says_why`.
 - **Done when:** no P0.4 case ends in `page.failed`.
@@ -305,13 +335,13 @@ The gate for the release: `.ragnaroq/` is byte-for-byte the same as 0.6.1 writes
   A prototype that kept the same numbers in SQLite answered at 50,000 chunks in 0.3 to 0.45 s with 40 to 66 MiB, and its top 10 ids and scores matched the shipped BM25 bit for bit on 6 of 6 queries. Its file was 32 MB.
 - **Change:**
   - `ragnaroq index` writes `.ragnaroq/index/keyword.sqlite` after `chunks.jsonl`: the postings of each term, the document lengths, each chunk's byte offset in `chunks.jsonl`, and the filter keys of each chunk.
-  - It records the SHA-256 of `chunks.jsonl`. A search uses it only when that matches, and otherwise builds the index in memory as today.
+  - It records the SHA-256 of `chunks.jsonl` and its own format version. A search uses it only when both match, and otherwise builds the index in memory as today. The version is needed because a new filter can read a key that every chunk already has (`periods`, M3): `chunks.jsonl` does not change, so its SHA alone would let an old file be used.
   - It is written like the vector index: a temporary file, fsync, rename.
   - `search` reads only the chunks it returns, by offset. Filters run as SQL on the filter keys.
   - The scores must be those of `ragnaroq.chunkeval.bm25`, which stays the one implementation of the formula.
 - **Tests:**
   - `test_the_stored_index_gives_the_scores_of_bm25` (top 50 ids and scores for every tuning question, exact);
-  - `test_a_stale_index_is_not_used`;
+  - `test_a_stale_index_is_not_used` (a changed `chunks.jsonl`, and another format version);
   - `test_a_killed_write_leaves_the_last_index`;
   - `test_filters_give_the_same_hits_as_in_memory`.
 - **Done when:** a cold search at 50,000 chunks takes under 1 s and under 150 MiB, with identical results.
@@ -330,6 +360,33 @@ The gate for the release: `.ragnaroq/` is byte-for-byte the same as 0.6.1 writes
 - **Tests:** one per output, against the demo folder.
 - **Size:** M.
 
+### D4 A reading key for each format
+
+This package belongs to Phase 3's theme and ships in 0.6.2: Phase 2 depends on it.
+
+- **Problem:** one key covers every format. A setting that only PDFs use marks Word and Markdown files as changed too, and so does any new field of `Config` or `Policy`.
+- **Evidence:**
+  - (Ran) As in D3: `--trust-native` re-listed a Word file and a Markdown file.
+  - (Ran, when this plan was checked) A field added to `Config` with a default, or to `Policy`, changed the reading key of Word, Excel, HTML and Markdown files. See [Reproducing the evidence](#reproducing-the-evidence).
+- **Cause:**
+  - `_settings` (`src/ragnaroq/folder.py:629`) puts the whole policy and the OCR engines into every key.
+  - `Config._reading` (`src/ragnaroq/config.py:157`) hashes every field that is not on its ignore list.
+  - `_digest` already leaves out the describer and the page limits where a format does not use them (`src/ragnaroq/folder.py:658-664`).
+- **Change:**
+  - `_digest` keeps only what the format's reading uses.
+  - The policy is split by what each part decides, and each part goes only into the key of the formats that use it:
+    - text layers: PDFs only, `accept_native_without_crosscheck` included;
+    - lines read from images: PDFs and the formats whose images are read by OCR, with the OCR engines;
+    - text read straight from a file: the formats that hold their own text.
+  - `Policy.version` is split the same way, so a new rule about text layers re-reads only PDFs.
+  - An entry's old key is still accepted, as `_hash_0_3` accepts 0.3's (`legacy` in `_carry`). So the upgrade itself lists nothing as changed.
+- **Tests:**
+  - `test_trust_native_lists_only_pdfs`;
+  - `test_an_upgrade_lists_no_file_as_changed`;
+  - `test_the_default_keys_are_pinned`: the reading key of each format under the default settings, written out. A new field that is not placed (see [Ground rules](#ground-rules)) fails it.
+- **Upgrade:** none. Each carried entry takes the new key in the manifest; no file is read.
+- **Size:** M.
+
 ---
 
 ## Phase 2 (0.7.0): PDF text in the right order
@@ -338,7 +395,13 @@ Everything here changes what a PDF reads as. Start from `docs/porting-from-the-l
 
 The phase ships in two parts, so that users read their PDFs again twice and not a dozen times:
 
-- **0.7.0:** L1 to L7, T1, T2, F1 and A2. They change how ordinary PDFs read. The release raises `READING_VERSIONS["pdf"]` to `"3"`, and every PDF is read again once.
+- **0.7.0:** L1 to L7, T1, T2, F1, A2 and the PDF part of M2. They change how ordinary PDFs read. The release raises:
+  - `READING_VERSIONS["pdf"]` to `"3"`, so every PDF is read again once;
+  - `CHUNKING_VERSION` to `"4"`, for L3, so every file is cut again;
+  - the text-layer part of `Policy.version`, for the new flags, which after D4 re-reads only PDFs;
+  - `SCHEMA_VERSION`, for T2 and M2.
+
+  A2 changes the OCR engine's identity, which is part of the key of every format whose images are read by OCR. So Word, Excel, PowerPoint, HTML and Markdown files are read again too, with no OCR except for their images.
 - **A later release, when its reference sets are ready:** R1, T3, I1, A1 and V1. Each needs a reference set or a port from the lab first. Ship them together, under one more version rise.
 
 The gate for 0.7.0: on the layout reference set (E5) the reading order score is at least 0.98, no single-column reference page changes its line order, and the published PDF accuracy numbers do not get worse.
@@ -374,7 +437,7 @@ The gate for 0.7.0: on the layout reference set (E5) the reading order score is 
   - Such a line gets `excluded = "furniture:header"`, `"furniture:footer"` or `"furniture:page-number"`. `Line.excluded` already means "kept as evidence, left out of exports" (`src/ragnaroq/model.py`), so the schema does not change.
   - The document gets one informational flag saying how many lines were left out, as `docx.headers-footers` does for Word.
   - A paragraph whose last line on one page has no closing punctuation, and whose next body line on the following page starts in lower case, is one paragraph.
-  - `Policy.drop_furniture: bool = True`, and `--keep-furniture`.
+  - `Config.drop_furniture: bool = True`, and `--keep-furniture`. It decides what a PDF's reading holds, so it is a reading setting of PDFs, not a trust rule. It joins the ignore list of `Config._reading` and goes into the PDF part of the key, beside `pages` in `_settings` (see [Ground rules](#ground-rules)).
 - **Tests:**
   - `running_headers("same")`: no chunk holds "Page 2 of 3"; the paragraph over the page break is one paragraph; a title that appears once is not furniture;
   - `running_headers("odd_even")` and `running_headers("chapter_titles")`: both kinds are left out (review focus 2);
@@ -391,7 +454,7 @@ The gate for 0.7.0: on the layout reference set (E5) the reading order score is 
 
   Each line's own `raw` and `text` do not change, so anchors and the cross-check are untouched. The paragraph records each join.
 - **Tests:** `hyphenated`: the chunk holds "information", "reconciliation", "well-known" and "Non-refundable", and a keyword search for "information" finds it.
-- **Upgrade:** chunks only; no file is read again for this.
+- **Upgrade:** chunks only. 0.7.0 raises `CHUNKING_VERSION` to `"4"` for it, so every file is cut again; no file is read again for this.
 - **Size:** M.
 
 ### L4 A scan with a thin text layer
@@ -426,14 +489,26 @@ The gate for 0.7.0: on the layout reference set (E5) the reading order score is 
 - **Done when:** on the held-out half of the layout set, at least 95% of the labelled headings are found, and at most 5% of the lines called headings are not headings.
 - **Size:** M.
 
-### L7 `--trust-native` on a text layer that is wrong
+### L7 A wrong text layer when no OCR runs
 
-- **Problem:** `--trust-native` accepts the text layer unseen. A PDF whose fonts carry a wrong character map then gives accepted nonsense, and nothing says so.
-- **Evidence (Saved):** a PDF with a wrong character map was flagged when the cross-check ran, and `accepted` under `--trust-native`.
-- **Change:** under `--trust-native`, when an OCR engine is installed, still cross-check a sample: the first page with text, and one page in `Policy.trust_native_sample` (new, 20; 0 switches the sample off). When fewer than half of the sampled lines agree, the document gets `native.sample-disagrees` (review), which says to index the file without `--trust-native`. The lines stay as the option asks.
-- **Tests:** `wrong_character_map` gets the flag; no reference PDF does; `--ocr none` runs no sample.
-- **Done when:** the wrong-map case is flagged, and the cost of the sample is in the speed table of P0.3.
-- **Size:** S.
+- **Problem:** with no OCR engine (`--ocr none`, or Tesseract not installed), `--trust-native` accepts the text layer unseen. A PDF whose fonts carry a wrong character map then gives accepted nonsense, and nothing says so.
+- **Evidence:**
+  - (Saved) A PDF with a wrong character map was flagged when the cross-check ran, and `accepted` under `--trust-native`.
+  - (Code) That needs a run with no OCR reading. `--trust-native` only sets `Policy.accept_native_without_crosscheck` (`src/ragnaroq/cli.py:563-564`). The cross-check runs whenever an engine is available (`src/ragnaroq/pipeline.py:209`), and the policy is read only for a line with no other reading (`src/ragnaroq/policy.py:75-77`). So with an engine installed, the wrong map is flagged as a disagreement, with or without the option.
+  - (Ran) L5's case shows the same: `accepted` with `--trust-native --ocr none`.
+- **Change:**
+  1. Measure first which cheap signal, needing no OCR, separates `wrong_character_map` from the reference PDFs. Candidates:
+     - `(cid:N)` placeholders;
+     - private-use or replacement characters;
+     - fonts with no `ToUnicode` map;
+     - the share of words in Latin script that hold no vowel.
+  2. Run the chosen check on every PDF page whose lines have no second reading. A page that fails it gets `native.text-implausible`, a review flag (see [How to read this plan](#how-to-read-this-plan): for a PDF, a flag on its lines or a blocking page flag). Its message says to index the file with an OCR engine.
+- **Tests:**
+  - `wrong_character_map` with `--trust-native --ocr none` gets the flag;
+  - no reference PDF does;
+  - `test_trust_native_with_an_engine_still_cross_checks`: with an engine, the wrong map is flagged by the cross-check, as today.
+- **Done when:** the wrong-map case is flagged with no OCR engine, and no reference PDF is.
+- **Size:** M. Needs decision 11.
 
 ### T1 Tables without ruled lines
 
@@ -506,7 +581,9 @@ The gate for 0.7.0: on the layout reference set (E5) the reading order score is 
 
 - **Problem:** the reading key holds Tesseract's version (`src/ragnaroq/ocr/tesseract.py:47`) and not which language data is installed. Two machines with different data files can give different readings under one key (Code).
 - **Change:** item 4 of `docs/porting-from-the-lab.md`: record the SHA-256 of each language data file used in `Engine.components` and in the reading key. Then compare `tessdata_fast` with `tessdata_best` on the reference scans, for accuracy and for seconds a page, and publish both.
-- **Upgrade:** the key changes once, in the same release as the other PDF changes, so no extra read.
+- **Upgrade:** the OCR engine's identity is part of the key of every format whose images are read by OCR (`"ocr"` in `_settings`, `src/ragnaroq/folder.py:649`), and D4 keeps it there. So in 0.7.0:
+  - PDFs are read once, with the other PDF changes;
+  - Word, Excel, PowerPoint, HTML and Markdown files are read again too, with no OCR except for their images.
 - **Size:** S to record, M with the comparison.
 
 ### V1 Very long documents
@@ -559,15 +636,6 @@ The gate for 0.7.0: on the layout reference set (E5) the reading order score is 
 - **Tests:** one for each key; `test_a_changed_setting_is_named_before_any_file_is_read`; one for each kind of dead pattern.
 - **Size:** M.
 
-### D4 A reading key for each format
-
-- **Problem:** one key covers every format, so a setting that only PDFs use marks Word and Markdown files as changed too.
-- **Evidence (Ran):** as in D3: `--trust-native` re-listed a Word file and a Markdown file.
-- **Cause:** `_settings` puts the whole policy and the OCR engines into every key (`src/ragnaroq/folder.py:629`).
-- **Change:** `_digest` keeps only what the format's reading uses. The OCR engines and the cross-check part of the policy go into the key of PDFs, and of formats whose images are read by OCR. An entry's old key is still accepted, as `_hash_0_3` accepts 0.3's, so the upgrade itself lists nothing as changed.
-- **Tests:** `test_trust_native_lists_only_pdfs`; `test_an_upgrade_lists_no_file_as_changed`.
-- **Size:** M.
-
 ### D5 Leave files out, and keep the index elsewhere
 
 - **Problem:** only hidden names are skipped, and the index can only live inside the folder, so a read-only folder cannot be indexed.
@@ -595,7 +663,11 @@ The gate for 0.7.0: on the layout reference set (E5) the reading order score is 
 
 ## Phase 4 (0.8.0): chunks and metadata that fit real documents
 
-The gate uses chunking held-out set 2 and names set C (P0.1). The release raises `CHUNKING_VERSION` to `"4"`, the metadata version, and the reading versions of Word, HTML and Markdown.
+The gate uses chunking held-out set 2 and names set C (P0.1). The release raises:
+
+- `CHUNKING_VERSION` to `"5"` (0.7.0 raised it to `"4"`);
+- the metadata version;
+- the reading versions of Word, Excel, PowerPoint, HTML and Markdown. M2 reads their properties; its PDF part ships in 0.7.0, so PDFs are not read a third time.
 
 ### C1 Chunks that fit the embedding model
 
@@ -694,7 +766,9 @@ The gate uses chunking held-out set 2 and names set C (P0.1). The release raises
   - a Markdown file's YAML front matter, which is then not body text.
 
   They are candidates, labelled as coming from the file's properties, not facts.
-- **Upgrade:** the schema version rises.
+
+  It ships in two parts. The PDF part ships in 0.7.0, with the other PDF changes, so that PDFs are read once. The other formats ship in 0.8.0.
+- **Upgrade:** the schema version rises. What a reader writes changes, so the reading version of each format it covers rises, and those files are read again: PDFs in 0.7.0, the others in 0.8.0.
 - **Size:** M.
 
 ### M3 Document facts on every chunk
@@ -775,7 +849,7 @@ The gate uses retrieval held-out set 2 (P0.1).
 
 - **Problem:** hybrid is the default, though on the held-out paraphrase questions vector search alone scored higher: 0.574 against 0.513 (`docs/measuring.md`).
 - **Change:** on the tuning questions only, compare: hybrid as now; hybrid with a heavier weight on the vector ranking; vector alone, with keyword search only for a query that holds a number, a code or a quoted phrase. Choose, freeze, then score held-out set 2 once.
-- **Not worth doing:** stemming and stop words. Tried on the tuning sets (Saved): MRR 0.830 to 0.890 on the 61 generated questions, and 0.442 to 0.427 on the 77 paraphrase questions. No clear gain.
+- **Not worth doing:** stemming and stop words. Tried on the tuning sets (Saved): MRR 0.830 to 0.890 on the 61 generated questions, and 0.442 to 0.427 on the 77 paraphrase questions. The result is mixed: a gain where questions share their answers' words, and a loss on paraphrases, which are what the gate scores.
 - **Size:** M. Measurement, then a small change.
 
 ### Q3 A reranker, as an optional extra
@@ -834,7 +908,9 @@ The 0.6.0 design records GPU use as parked by the owner (`docs/superpowers/specs
   - the names model (`src/ragnaroq/semantic/namer.py`);
   - the image describer (`src/ragnaroq/ocr/describe.py`);
   - the third reader, which already picks CUDA when it is there (`src/ragnaroq/ocr/paddle_vl.py:130`).
-- **Tests:** with fakes: CI has no GPU. A written checklist for a machine that has one.
+
+  `device` does not change what is read. It joins the ignore list of `Config._reading` and is left out of `Config.sha256()` (see [Ground rules](#ground-rules)). G2 decides whether the device class enters the index key and the names key.
+- **Tests:** with fakes, as CI has no GPU, and `test_device_changes_no_reading_key`. A written checklist for a machine that has one.
 - **Size:** M.
 
 ### G2 Keys and repeatability
@@ -896,6 +972,7 @@ The roadmap rules out a model reading whole pages because it takes minutes a pag
 | Column detection reads a table, a form or a single column in the wrong order | L1, T1 | The rule that no existing single-column reference page may change; candidate tables are routed to T1; the second-opinion flag |
 | Dropping headers and footers drops real content | L2 | Lines stay in `document.json` as excluded; the flag counts them; `--keep-furniture` |
 | Every user must read their PDFs again | Phase 2 | One version rise for the whole phase; Phase 1 first; `docs/upgrading.md` |
+| A new setting or rule makes every file of every format be read again | S2, S4, S5, L2, L7, A2, G1, and any new rule | The ground rule on new settings; D4 first, with its pinned keys; each release's "What an upgrade re-reads" checked by an upgrade run over a folder the last release indexed |
 | A move is mistaken for a copy, or the reverse | D1 | The five tests listed there |
 | A gate is passed on data that has been seen | Phases 4 and 5 | P0.1 and P0.2 |
 | The plan grows while it is worked | All | Each package is a release-sized piece with its own gate; nothing depends on a later phase |
@@ -926,4 +1003,8 @@ The audit's scratch files are gone. Each measurement can be made again in a few 
 - **Search timing (S7):** build an indexed folder of 50,000 chunks; time one `ragnaroq search FOLDER "..." --retriever bm25 --k 10` with `os.wait4`, which also gives peak memory.
 - **Token counts (C1):** load the default model's `tokenizer.json` with `tokenizers.Tokenizer.from_file`, switch truncation off, and count the tokens of every chunk's `embedding_text`.
 - **Damaged files (H4):** change 1 to 16 random bytes of each file of `references/demo`, 60 times, and call `ragnaroq.read_bytes`.
+- **Reading keys (D4, Ground rules):**
+  - Subclass `Config` as a frozen dataclass with one more field at a default, and compare its `folder_reading_sha256()` and `sha256()` with those of `Config()`.
+  - Do the same with `Policy`, and compare `folder._hash(folder._settings(config, [], None), fmt)` for `docx`, `xlsx`, `html` and `md`.
+  - Each comparison differs.
 - **The PDF cases:** P0.4.
