@@ -688,6 +688,40 @@ def test_ci_installs_the_serve_extra_and_numpy_and_the_readme_says_so():
     assert 'CI installs them with `pip install -e ".[test,serve]" numpy`' in flat(_readme_part("Development"))
 
 
+def _commands(job: str) -> list[str]:
+    """The shell commands of a workflow job, one a line, whether `run:` gives them inline or as a block."""
+    commands, block = [], None
+    for line in job.splitlines():
+        text, indent = line.strip(), len(line) - len(line.lstrip())
+        if block is not None and text and indent > block:
+            commands.append(text)
+            continue
+        block = None
+        found = re.match(r"(?:- )?run: (.*)$", text)
+        if found and found.group(1) == "|":
+            block = indent
+        elif found:
+            commands.append(found.group(1))
+    return commands
+
+
+def test_a_release_runs_every_command_of_the_ci_test_job():
+    """A release is tested as a pull request is, with the same OCR program, extras, lint and tests, so the
+    server's tests and the vector index's are not skipped before an upload."""
+    checks = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf8")
+    ci = _commands(checks.split("\n  test:\n")[1].split("\n  easyocr:\n")[0])
+    build = _commands(release.split("\n  build:\n")[1].split("\n  publish:\n")[0])
+    assert ci == [
+        "sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-hin",
+        'pip install -e ".[test,serve]" numpy',
+        "ruff check .",
+        "python -m pytest -q",
+    ]
+    for command in ci:
+        assert command in build, command
+
+
 def test_the_docs_say_how_to_upgrade_from_0_4_2():
     block = flat(_upgrade("0.4.2"))
     for phrase in (

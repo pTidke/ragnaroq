@@ -20,9 +20,13 @@ jobs:
         run: |
           version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+      # The same checks as the test job of checks.yml: the real OCR program, and the serve extra and numpy,
+      # so the OCR, server and vector index tests run before an upload rather than being skipped.
+      - name: Install Tesseract with English and Hindi data
+        run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-hin
       - name: Test
         run: |
-          pip install -e ".[test]"
+          pip install -e ".[test,serve]" numpy
           ruff check .
           python -m pytest -q
       - name: Build and check
