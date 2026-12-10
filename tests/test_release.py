@@ -1,6 +1,6 @@
-"""Release 0.6.0.post1, the code of 0.6.0 with a new page on PyPI: the version, and the documents that describe the release, checked against the code and
-the stored reports they quote. The changelog keeps the 0.4.2, 0.4.1 and 0.4.0 entries, and their tests stay
-below."""
+"""Release 0.6.1, four fixes and the chunking rules version 3: the version, and the documents that describe the
+release, checked against the code and the stored reports they quote. The changelog keeps the 0.6.0.post1, 0.6.0,
+0.4.2, 0.4.1 and 0.4.0 entries, and their tests stay below."""
 
 import ast
 import dataclasses
@@ -36,8 +36,9 @@ from ragnaroq.serve import index as serve_index
 from ragnaroq.serve import mcp as serve_mcp
 from ragnaroq.serve import search as serve_search
 
-VERSION = "0.6.0.post1"  # the package version: the code of 0.6.0, uploaded again with the new README
-RELEASE = "0.6.0"  # the release whose changelog entry describes the code, and the version the docs give
+VERSION = "0.6.1"  # the package version, and the version the README and the status page give
+POST = "0.6.0.post1"  # the code of 0.6.0, uploaded again with the new README; its entry is kept as history
+RELEASE = "0.6.0"  # the release of search, embeddings and the MCP server, whose entry the tests below check
 # The stamp of every format: document.json, the chunks, the metadata and the manifest. A format's stamp changes
 # only when the format does, and 0.6.0 changed none, so they stay those of 0.4.2.
 FORMAT = "0.4.2"
@@ -93,7 +94,7 @@ def flat(text: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_6_0_post1_everywhere_the_package_version_appears():
+def test_the_version_is_0_6_1_everywhere_the_package_version_appears():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == ragnaroq.__version__ == VERSION
     # what records the version that wrote it: a document's engine, the manifest, a vector index and the server
@@ -105,9 +106,9 @@ def test_the_version_is_0_6_0_post1_everywhere_the_package_version_appears():
         == VERSION
     )
     assert Manifest().ragnaroq == VERSION
-    assert f"Version {RELEASE}:" in README
-    assert entry(VERSION).startswith(f"## {VERSION} — ")
-    assert entry(RELEASE).startswith(f"## {RELEASE} — ")
+    assert f"Version {VERSION}:" in README
+    for version in (VERSION, POST, RELEASE):
+        assert entry(version).startswith(f"## {version} — ")
 
 
 def test_the_format_stamps_stay_0_4_2_because_no_format_changed():
@@ -131,10 +132,10 @@ def test_the_format_stamps_stay_0_4_2_because_no_format_changed():
     assert f"The vector index has its own stamp, `index_version` `{serve_index.INDEX_VERSION}`" in changed
 
 
-def test_no_document_or_version_names_a_release_after_0_6_0():
+def test_no_document_or_version_names_a_release_after_0_6_1():
     texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
     for name, text in texts.items():
-        for later in ("0.4.3", "0.6.1", "0.7.0"):
+        for later in ("0.4.3", "0.6.2", "0.7.0"):
             assert later not in text, (name, later)
 
 
@@ -200,15 +201,31 @@ def test_the_pypi_page_summary_is_the_readmes_opening_and_its_links_lead_somewhe
     assert not any(c.startswith("License ::") for c in project["classifiers"])
 
 
-def test_the_post_release_changes_only_the_page_on_pypi():
-    changed = flat(section(entry(VERSION), "Changed"))
-    assert f"Only the manifest's `ragnaroq` field, the version that wrote it, becomes `{VERSION}`" in changed
-    assert f"the code is that of {RELEASE}, file for file" in flat(entry(VERSION))
-    block = flat(_upgrade(RELEASE))
-    assert f"Nothing to do: {VERSION} has the code of {RELEASE}" in block
-    assert UPGRADING.index(f"\n## Upgrading from {RELEASE}\n") < UPGRADING.index(
-        f"\n## Upgrading from {PREVIOUS}\n"
-    )
+def test_the_changelog_of_0_6_1_says_what_it_fixed_and_changed():
+    fixed, changed = (flat(section(entry(VERSION), title)) for title in ("Fixed", "Changed"))
+    # the error of a query that is not UTF-8 text, as the code words it
+    source = (ROOT / "src" / "ragnaroq" / "serve" / "search.py").read_text(encoding="utf8")
+    assert 'f"the query is not UTF-8 text: character {error.start + 1} is an undecodable byte"' in source
+    for phrase in (
+        "(`notes.md, lines 1–7`), and a single line as `line 5`",
+        '("the query is not UTF-8 text: character 2 is an undecodable byte")',
+        "Only a model that fails is dropped now",
+        '`pip install -e ".[test,serve]" numpy`',
+    ):
+        assert phrase in fixed, phrase
+    for phrase in (
+        f"**`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`.** It is part of every file's chunking key",
+        f"The package version is {VERSION}, and the format stamps stay `{FORMAT}`",
+        "5 of the 911 chunks listed, in a run of 3 seconds",
+    ):
+        assert phrase in changed, phrase
+    assert '"chunks_added": 911' in README  # the chunks of the Quick start's sample, which its test pins
+
+
+def test_the_post_release_changed_only_the_page_on_pypi():
+    changed = flat(section(entry(POST), "Changed"))
+    assert f"Only the manifest's `ragnaroq` field, the version that wrote it, becomes `{POST}`" in changed
+    assert f"the code is that of {RELEASE}, file for file" in flat(entry(POST))
 
 
 @pytest.mark.parametrize(
@@ -725,22 +742,52 @@ def test_a_release_runs_every_command_of_the_ci_test_job():
         assert command in build, command
 
 
-def test_the_docs_say_how_to_upgrade_from_0_4_2():
-    block = flat(_upgrade("0.4.2"))
+def test_the_docs_say_how_to_upgrade_from_0_6_0_and_0_4_2():
+    assert (
+        UPGRADING.index(f"\n## Upgrading from {RELEASE} or {POST}\n")
+        < UPGRADING.index(f"\n## Upgrading from {PREVIOUS}\n")
+        < UPGRADING.index(f"\n## Upgrading from {NAMES_RELEASE}\n")
+    )
+    block = flat(_upgrade(f"{RELEASE} or {POST}"))
     for phrase in (
-        "No file is read again, no chunk is cut again, and the first run's `changes.json` lists no file and no "
-        "chunk",
+        f"The chunking rules are version {rules.CHUNKING_VERSION}, for one fix: a Markdown chunk cites the lines "
+        "it runs over as one range, `lines 1–7`, and a single line as `line 5`, where 0.6.0 gave "
+        "`lines 1–1–lines 7–7` and `lines 5–5`",
+        "So the first run cuts every file again from its stored `document.json`, and reads none again",
         f"The manifest stays `{FORMAT}`; only its `ragnaroq` field, the version that wrote it, becomes `{VERSION}`",
-        "nothing to do",
+        "Every file is in `changed`, and every chunk in `chunks_changed`, under the id it had; no chunk is added "
+        "or removed",
+        "Only the chunks of Markdown files (`file_type` `md`) differ, and most of them only in `cite` and "
+        "`parent_cite`",
+        "as do those of a Markdown file that `ragnaroq.toml` cuts with `records`",
+        "leave every chunk that is not a Markdown file's as it is",
+    ):
+        assert phrase in block, phrase
+    block = flat(_upgrade(PREVIOUS))
+    for phrase in (
+        "No file is read again: the first run cuts every file again from its stored `document.json`, as the "
+        f"chunking rules are version {rules.CHUNKING_VERSION}",
+        f"The manifest stays `{FORMAT}`; only its `ragnaroq` field, the version that wrote it, becomes `{VERSION}`",
+        "only the chunks of Markdown files differ",
         "`ragnaroq index ./my-folder --embed`",
     ):
         assert phrase in block, phrase
+    guide = DOCS["vector-databases.md"]
+    assert "(upgrading.md#upgrading-from-060-or-060post1)" in guide
+    assert f"# the first run of {VERSION} on a {RELEASE}, {POST} or {PREVIOUS} folder only" in guide
+    assert (
+        'markdown = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_type"] == "md"]'
+        in guide
+    )
+    assert 'relabelled = [i for i in markdown if by_id[i]["embedding_text"] == embedded.get(i)]' in guide
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
-def test_upgrade_from_0_4_2_reads_and_lists_nothing(tmp_path, monkeypatch):
-    """A folder indexed with every stamp of 0.4.2, the formats' and the version that wrote it, then indexed by
-    0.6.0: no file is read, no file is cut again, and `changes.json` lists no file and no chunk."""
+def test_upgrade_from_0_6_0_or_0_4_2_reads_nothing_and_changes_only_the_markdown_cites(tmp_path, monkeypatch):
+    """A folder indexed as 0.4.2 and 0.6.0 left it, with the stamps of 0.4.2, the chunking key of rules 2 and
+    a Markdown cite as rules 2 gave it, then indexed by 0.6.1: no file is read again, every file is cut again,
+    `changes.json` lists every file and every chunk as changed under the same ids, and only the Markdown
+    chunk differs, in its cites alone."""
     root = tmp_path / "folder"
     root.mkdir()
     (root / "notes.md").write_text("# Returns\n\nReturns are due by the end of July.\n", encoding="utf8")
@@ -749,14 +796,24 @@ def test_upgrade_from_0_4_2_reads_and_lists_nothing(tmp_path, monkeypatch):
         '{"title": "Notice", "body": "Offices close on 1 May."}', encoding="utf8"
     )
     state = root / ".ragnaroq"
-    # The index as 0.4.2 wrote it: the formats are the same, and the version that wrote it is 0.4.2 where it is
-    # recorded, in the manifest and in each document's engine (files are read in a worker process, so the
-    # stamps are set afterwards).
+    # The index as 0.4.2 wrote it and 0.6.0 kept it: the formats are the same; the version that wrote it is
+    # 0.4.2 where it is recorded, in the manifest and in each document's engine (files are read in a worker
+    # process, so the stamps are set afterwards); each file's chunking key is that of rules 2; and the Markdown
+    # chunk cites as rules 2 did.
     folder.index(root, Config(), engines=[])
+    with monkeypatch.context() as as_in_0_6_0:
+        as_in_0_6_0.setattr(folder, "CHUNKING_VERSION", "2")
+        old_key = folder._chunking_key(Config(), None)
     manifest = Manifest.model_validate_json((state / "manifest.json").read_bytes())
-    (state / "manifest.json").write_text(
-        manifest.model_copy(update={"ragnaroq": PREVIOUS}).model_dump_json(indent=2), encoding="utf8"
-    )
+    manifest = manifest.model_copy(update={"ragnaroq": PREVIOUS})
+    for file in manifest.files:
+        file.chunking = old_key
+        (state / "files" / file.file_id / "entry.json").write_text(file.model_dump_json(), encoding="utf8")
+    (state / "manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf8")
+    for path in [state / "chunks.jsonl", *state.glob("files/*/chunks.jsonl")]:
+        text = path.read_text(encoding="utf8")
+        assert text.count("notes.md, lines 1–3") in (0, 2)  # the chunk's cite and parent_cite
+        path.write_text(text.replace("notes.md, lines 1–3", "notes.md, lines 1–1–lines 3–3"), encoding="utf8")
     documents = sorted(state.glob("files/*/document.json"))
     assert len(documents) == 3
     for path in documents:
@@ -766,8 +823,9 @@ def test_upgrade_from_0_4_2_reads_and_lists_nothing(tmp_path, monkeypatch):
         path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf8")
     stored = json.loads((state / "manifest.json").read_text(encoding="utf8"))
     assert stored["schema_version"] == stored["ragnaroq"] == FORMAT == PREVIOUS
-    before = {
-        path: path.read_bytes() for path in (state / "chunks.jsonl", state / "metadata.json", *documents)
+    read_before = {path: path.read_bytes() for path in documents}
+    chunks_before = {
+        c["id"]: c for c in map(json.loads, (state / "chunks.jsonl").read_text("utf8").splitlines())
     }
 
     reads, cuts = [], []
@@ -779,10 +837,35 @@ def test_upgrade_from_0_4_2_reads_and_lists_nothing(tmp_path, monkeypatch):
         folder, "_rechunk", lambda *args, **kwargs: cuts.append(args[1].path) or rechunk(*args, **kwargs)
     )
     report = folder.index(root, Config(), engines=[])
-    assert (reads, cuts) == ([], [])
+    assert (reads, sorted(cuts)) == ([], ["notes.md", "notice.json", "rates.csv"])
+    assert {path: path.read_bytes() for path in documents} == read_before  # no file read again
     changes = json.loads((state / "changes.json").read_text(encoding="utf8"))
-    assert {key: value for key, value in changes.items() if value} == {}
-    assert {path: path.read_bytes() for path in before} == before
+    assert sorted(changes["changed"]) == sorted(file.file_id for file in manifest.files)
+    assert (changes["added"], changes["removed"], changes["chunks_added"], changes["chunks_removed"]) == (
+        [],
+        [],
+        [],
+        [],
+    )
+    assert changes["chunks_changed"] == sorted(chunks_before)
+    chunks_after = {
+        c["id"]: c for c in map(json.loads, (state / "chunks.jsonl").read_text("utf8").splitlines())
+    }
+    assert chunks_after.keys() == chunks_before.keys()
+    differ = {i for i in chunks_after if chunks_after[i] != chunks_before[i]}
+    assert {chunks_after[i]["metadata"]["file_type"] for i in differ} == {"md"}
+    for i in differ:
+        before, after = chunks_before[i], chunks_after[i]
+        assert (before["metadata"]["cite"], after["metadata"]["cite"]) == (
+            "notes.md, lines 1–1–lines 3–3",
+            "notes.md, lines 1–3",
+        )
+        assert after["metadata"]["parent_cite"] == after["metadata"]["cite"]
+        cites = {"cite": None, "parent_cite": None}
+        assert {**before, "metadata": {**before["metadata"], **cites}} == {
+            **after,
+            "metadata": {**after["metadata"], **cites},
+        }
     stored = json.loads((state / "manifest.json").read_text(encoding="utf8"))
     assert (stored["schema_version"], stored["ragnaroq"]) == (FORMAT, VERSION)
     assert report.manifest.schema_version == FORMAT
@@ -1491,16 +1574,18 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_6_0_post1_and_keeps_0_6_0_0_4_2_0_4_1_and_0_4_0():
+def test_the_changelog_opens_with_0_6_1_and_keeps_0_6_0_post1_0_6_0_0_4_2_0_4_1_and_0_4_0():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:5] == [
-        f"{VERSION} — 8 December 2026",
+    assert headings[:6] == [
+        f"{VERSION} — 10 December 2026",
+        f"{POST} — 8 December 2026",
         f"{RELEASE} — 8 December 2026",
         f"{PREVIOUS} — 4 December 2026",
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Changed"]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Fixed", "Changed"]
+    assert re.findall(r"^### (.*)$", entry(POST), re.M) == ["Changed"]
     assert re.findall(r"^### (.*)$", entry(RELEASE), re.M) == ["Added", "Changed", "Measured", "Known limits"]
     assert re.findall(r"^### (.*)$", entry(PREVIOUS), re.M) == [
         "Fixed",
@@ -2085,9 +2170,9 @@ def test_the_upgrade_from_0_3_lands_on_the_0_4_2_format():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_and_the_status_page_are_about_0_6_0():
+def test_the_readme_and_the_status_page_are_about_0_6_1():
     for text in (README, STATUS):
-        assert f"Version {RELEASE}:" in text and f"Version {PREVIOUS}:" not in text
+        assert f"Version {VERSION}:" in text and f"Version {RELEASE}:" not in text
         assert "versioned `0.4.0`" not in text and f"versioned `{NAMES_RELEASE}`" not in text
     assert f"versioned `{FORMAT}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in STATUS
     # the limits of the names, which 0.4.2 was the last to change

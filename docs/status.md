@@ -1,6 +1,6 @@
 # Status
 
-Version 0.6.0: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
+Version 0.6.1: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
 
 The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [roadmap.md](roadmap.md) sets out the stages, the principles and the milestones. [chunking.md](chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later. 0.6.0 searches the folder and serves it over MCP on your machine ([serving.md](serving.md)); the review UI, 0.5 on the roadmap, is still to come.
 
@@ -37,4 +37,4 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | Large documents in page groups | Not built |
 | Accuracy measured on reference pages (PDF) | Synthetic scans of public IRS documents and of two CBDT documents, with 0.2.2: on the IRS set 71.9% of lines accepted, none wrong on a number, date or negation; on five held-out IRS documents and on the CBDT pages, 1 accepted line each is wrong on a number, a small "(Form 1040)" and a list number both readers missed. With the third reader, 45% fewer lines go to a person on both, and none it settled was wrong on a number. The 0.3 release leaves these numbers unchanged. See [references/](../references/README.md) |
 
-**The README on PyPI.** PyPI shows each version with the README it was uploaded with. The page of 0.6.0 has that release's long reference README, whose relative links do not resolve on PyPI; 0.6.0.post1, the same code, carries the current guide. The guide is always [on GitHub](https://github.com/pTidke/ragnaroq#readme).
+**The README on PyPI.** PyPI shows each version with the README it was uploaded with. The page of 0.6.0 has that release's long reference README, whose relative links do not resolve on PyPI; 0.6.0.post1, the same code, and the versions after it carry the current guide. The guide is always [on GitHub](https://github.com/pTidke/ragnaroq#readme).

@@ -424,7 +424,7 @@ Every command also exits `2` when its command line is wrong (an unknown option, 
 
 ## Status and limits
 
-Version 0.6.0: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are one chunk each, not cut into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
+Version 0.6.1: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are one chunk each, not cut into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
 
 ## The name
 

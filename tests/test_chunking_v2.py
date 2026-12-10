@@ -22,7 +22,7 @@ Each document is recorded as:
 - its reading: a digest of every line's page, id, text and status, and one of every table and of the role,
   paragraph, table and flags of every line.
 
-Chunking rules 3 (after 0.6.0) cite Markdown lines as one range, `line 5` or `lines 7–9`, where 0.4.1 gave
+Chunking rules 3 (0.6.1) cite Markdown lines as one range, `line 5` or `lines 7–9`, where 0.4.1 gave
 `lines 5–5` and `lines 7–7–lines 9–9`, so the cites in the metadata of Markdown documents, and the text of the
 summary of a Markdown table, which names the table's range of lines, differ from 0.4.1's in that alone.
 
