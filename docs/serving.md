@@ -21,7 +21,7 @@ ragnaroq serve ./my-folder                            # for an MCP host on this 
 ragnaroq search ./my-folder "deadline for the annual return" --k 5 --filter file_type=pdf --filter status=all
 ```
 
-It prints each hit as its rank, `cite` and `status`, then the first 300 characters of its text, whitespace collapsed. A note, when there is one, goes to stderr: why `auto` chose the retriever it ran, how many chunks the vectors ranked, or that the query was cut. `--json` prints the whole result instead, each hit with its whole text. A folder that is not indexed, a bad filter and a query with no word exit `1` with one line on stderr.
+It prints each hit as its rank, `cite` and `status`, then the first 300 characters of its text, whitespace collapsed. A note, when there is one, goes to stderr: why `auto` chose the retriever it ran, how many chunks the vectors ranked, or that the query was cut. `--json` prints the whole result instead, each hit with its whole text. A folder that is not indexed, a bad filter, a query with no word and a query that is not UTF-8 text (a byte your terminal could not decode) exit `1` with one line on stderr.
 
 - `--k`: how many hits, 1 to 50 (10 by default).
 - `--filter KEY=VALUE`: see [Filters](#filters). Repeat a key for any of its values, except `path`, `date_from` and `date_to`, which take one.

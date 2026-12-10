@@ -170,8 +170,8 @@ def search(
     embedder: "Embedder | None" = None,
 ) -> SearchResult:
     """The `k` (1 to MAX_K) chunks of `folder` that best match `query`, of those `filters` let through
-    (by default the accepted and flagged ones). The query's whitespace is collapsed, a query with no word is
-    an error, and one longer than MAX_QUERY_CHARS is cut to it, with a note.
+    (by default the accepted and flagged ones). The query's whitespace is collapsed, a query with no word or
+    one that is not UTF-8 text is an error, and one longer than MAX_QUERY_CHARS is cut to it, with a note.
 
     `retriever` is bm25, vector, hybrid or auto. bm25 ranks the chunks that hold a word of the query. vector
     ranks the chunks the vector index of `embedder` covers by the cosine of their vectors with the query's.
@@ -188,6 +188,13 @@ def search(
     line."""
     if not isinstance(query, str):
         raise ValueError(f"the query must be a string, not {type(query).__name__}")
+    try:
+        # A command line keeps a byte that is not UTF-8 as a lone surrogate, which no model can embed.
+        query.encode("utf8")
+    except UnicodeEncodeError as error:
+        raise ValueError(
+            f"the query is not UTF-8 text: character {error.start + 1} is an undecodable byte"
+        ) from None
     if filters is not None and not isinstance(filters, Filters):
         raise ValueError('filters must be a Filters; make one with parse_filters(["KEY=VALUE", ...])')
     if retriever not in RETRIEVERS:

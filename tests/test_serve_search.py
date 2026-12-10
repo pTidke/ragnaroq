@@ -214,6 +214,20 @@ def test_a_query_or_filters_of_the_wrong_type_are_an_error_in_one_line(root):
         )
 
 
+# What the command line holds for the bytes b"r\xe9turns due", a Latin-1 "é" in a UTF-8 locale: Python keeps the
+# byte that is not UTF-8 as a lone surrogate, which a real model's tokenizer refuses with a TypeError.
+NOT_UTF8 = "r\udce9turns due"
+NOT_UTF8_ERROR = "the query is not UTF-8 text: character 2 is an undecodable byte"
+
+
+def test_a_query_that_is_not_utf8_is_an_error_in_one_line_before_a_model_sees_it(embedded, hashing):
+    for retriever in searching.RETRIEVERS:
+        with pytest.raises(ValueError) as raised:
+            search(embedded, NOT_UTF8, retriever=retriever, embedder=hashing)
+        assert str(raised.value) == NOT_UTF8_ERROR, retriever
+    assert hashing.queries == []
+
+
 def test_filters_that_let_no_chunk_through_say_so(root):
     nothing = search(root, "invoice total", filters=Filters(path="missing.md"), retriever="bm25")
     assert (nothing.hits, nothing.total, nothing.note) == ([], 0, "no chunk passes the filters")
@@ -516,6 +530,11 @@ def test_cli_search_filter_and_k(root, capsys):
         assert main(["search", str(root), "invoice", *wrong]) == 1
         [error] = errors(capsys)
         assert message in error
+
+
+def test_cli_search_of_a_query_that_is_not_utf8_exits_1_with_the_error(root, capsys):
+    assert main(["search", str(root), NOT_UTF8]) == 1
+    assert errors(capsys) == [NOT_UTF8_ERROR]
 
 
 def test_cli_search_prints_rank_cite_status_and_300_characters(root, capsys):
