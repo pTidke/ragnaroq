@@ -1,0 +1,67 @@
+"""The README's Quick start, run as it is written: its commands on a copy of the 48 sample documents it names,
+on a machine with no OCR engine installed, print the summary, the lines and the search results it shows."""
+
+import re
+import shlex
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+from ragnaroq import cli
+from ragnaroq.cli import main
+
+if sys.platform == "win32":
+    pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
+
+ROOT = Path(__file__).parent.parent
+README = (ROOT / "README.md").read_text(encoding="utf8")
+SAMPLES = ROOT / "references" / "names" / "tuning"  # the folder the Quick start copies to my-docs
+
+
+def _blocks() -> list[str]:
+    """The code blocks of the README's Quick start, in order."""
+    part = README.split("\n## Quick start\n")[1].split("\n## ")[0]
+    return re.findall(r"```[a-z]*\n(.*?)```", part, re.S)
+
+
+def _output_of(command: str) -> str:
+    """The block of output the Quick start shows right after the block that holds `command` alone."""
+    blocks = _blocks()
+    at = [block.strip() for block in blocks].index(command)
+    return blocks[at + 1]
+
+
+def _run(line: str, capfd) -> tuple[int, str, str]:
+    command = shlex.split(line)
+    assert command[0] == "ragnaroq"
+    code = main(command[1:])
+    captured = capfd.readouterr()
+    return code, captured.out, captured.err
+
+
+def test_the_quick_start_prints_what_the_readme_shows(tmp_path, monkeypatch, capfd):
+    shutil.copytree(SAMPLES, tmp_path / "my-docs")  # cp -r ragnaroq/references/names/tuning my-docs
+    assert sum(1 for path in (tmp_path / "my-docs").rglob("*") if path.is_file()) == 48
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "available", lambda *args, **kwargs: [])  # no OCR engine installed
+
+    # 1. Index a folder: some of its lines on stderr, the summary on stdout, and exit code 2 for the review.
+    index = "ragnaroq index ./my-docs"
+    *shown, elided, summary = _output_of(index).strip().splitlines()
+    assert elided == "..."
+    code, out, err = _run(index, capfd)
+    assert code == 2
+    assert out.strip() == summary
+    printed = err.splitlines()
+    for line in shown:
+        assert line in printed, line
+
+    # 2. Search it: the hits as shown, and the note on stderr that keyword search ran, with no vector index.
+    query = 'ragnaroq search ./my-docs "when will the water supply be interrupted" --k 2'
+    code, out, err = _run(query, capfd)
+    assert code == 0
+    assert out.strip() == _output_of(query).strip()
+    assert err.startswith("auto chose bm25: no vector index of ")
+    assert err.endswith("; run: ragnaroq index my-docs --embed\n")
