@@ -205,7 +205,9 @@ def test_the_post_release_changes_only_the_page_on_pypi():
     assert f"the code is that of {RELEASE}, file for file" in flat(entry(VERSION))
     block = flat(_upgrade(RELEASE))
     assert f"Nothing to do: {VERSION} has the code of {RELEASE}" in block
-    assert UPGRADING.index(f"\n## Upgrading from {RELEASE}\n") < UPGRADING.index(f"\n## Upgrading from {PREVIOUS}\n")
+    assert UPGRADING.index(f"\n## Upgrading from {RELEASE}\n") < UPGRADING.index(
+        f"\n## Upgrading from {PREVIOUS}\n"
+    )
 
 
 @pytest.mark.parametrize(
