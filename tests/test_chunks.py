@@ -8,18 +8,20 @@ import pytest
 from conftest import BAD_DATE, BODY
 
 from ragnaroq import Config, Policy, convert
-from ragnaroq.anchors import DocxAnchor, PdfAnchor, XlsxAnchor
+from ragnaroq.anchors import DocxAnchor, MdAnchor, PdfAnchor, XlsxAnchor
 from ragnaroq.export.chunks import (
     LIST_KEYS,
     METADATA_KEYS,
     NAMESPACE,
     chunk_anchors,
+    citation,
     relabel_jsonl,
     to_chunks,
     to_jsonl,
 )
 from ragnaroq.model import SCHEMA_VERSION, Cell, Document, Engine, Figure, Line, Page, Source, Table
 from ragnaroq.policy import decide
+from ragnaroq.readers import read_bytes
 from ragnaroq.semantic.describe import describe
 from ragnaroq.semantic.overrides import Override
 from ragnaroq.semantic.rules import choose
@@ -184,6 +186,26 @@ def test_other_chunks_cite_their_first_and_last_anchor():
     assert chunk["anchors"] == [
         {"from": {"type": "docx", "paragraph": 18}, "to": {"type": "docx", "paragraph": 24}}
     ]
+
+
+def md_line(i, first, last):
+    return Line(
+        id=f"l{i}", page=1, order=i, raw="x", text="x", source="md", anchor=MdAnchor(lines=(first, last))
+    )
+
+
+def test_a_markdown_chunk_cites_the_lines_it_runs_over():
+    """A Markdown place is a block's range of lines, so a chunk cites one range, from the first line of its
+    first block to the last line of its last (not `lines 1–1–lines 6–6`), and a single line as `line 5`, as
+    a PDF chunk cites `p. 1` or `pp. 2–3`."""
+    text = b"# Rates\n\nInterest applies to late payments.\n\nPay on time,\nby the due date.\n"
+    document = read_bytes(text, "notes.md", Config()).document
+    assert [line.anchor.lines for line in document.lines()] == [(1, 1), (3, 3), (5, 6)]
+    (chunk,) = to_chunks(document, Config())
+    assert chunk["metadata"]["cite"] == chunk["metadata"]["parent_cite"] == "notes.md, lines 1–6"
+    assert citation([md_line(1, 5, 5)]) == "line 5"
+    assert citation([md_line(1, 40, 42)]) == "lines 40–42"
+    assert citation([md_line(1, 3, 3), md_line(2, 7, 7)]) == "lines 3–7"
 
 
 def test_to_chunks_works_on_an_exact_document_without_boxes():

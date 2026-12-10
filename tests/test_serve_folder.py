@@ -192,15 +192,15 @@ def test_document_page_pages_by_chars_with_line_ids_and_cites(root):
     assert whole == DocumentPage(
         "notes.md",
         [
-            ("p1-l1", "Notes", "notes.md, lines 1–1", "accepted"),
+            ("p1-l1", "Notes", "notes.md, line 1", "accepted"),
             (
                 "p1-l2",
                 "The invoice total is due on 2026-03-01. Acme Ltd issued it.",
                 "notes.md, lines 3–4",
                 "accepted",
             ),
-            ("p1-l3", "Terms", "notes.md, lines 6–6", "accepted"),
-            ("p1-l4", "Payment within thirty days.", "notes.md, lines 8–8", "flagged"),
+            ("p1-l3", "Terms", "notes.md, line 6", "accepted"),
+            ("p1-l4", "Payment within thirty days.", "notes.md, line 8", "flagged"),
         ],
         None,
     )
@@ -226,7 +226,7 @@ def test_document_page_pages_by_chars_with_line_ids_and_cites(root):
     )
     assert served_chars(narrow) <= 178
     tiny = served.document_page("notes.md", max_chars=10)  # even the cite does not fit: no text
-    assert tiny.lines == [("p1-l1", "[cut: 5 more characters]", "notes.md, lines 1–1", "accepted")]
+    assert tiny.lines == [("p1-l1", "[cut: 5 more characters]", "notes.md, line 1", "accepted")]
     assert tiny.next_line == 1
 
     assert served.document_page("notes.md", from_line=4) == DocumentPage("notes.md", [], None)
@@ -266,7 +266,7 @@ def test_document_page_cuts_a_line_longer_than_the_page(tmp_path):
     page = served.document_page("long.md", from_line=1)
     assert page.next_line is None  # the rest of the line is not served, and paging moves on
     [(line_id, text, cite, status)] = page.lines
-    assert (line_id, cite, status) == ("p1-l2", "long.md, lines 3–3", "accepted")
+    assert (line_id, cite, status) == ("p1-l2", "long.md, line 3", "accepted")
     kept, note = text.split(" [cut: ")
     assert kept == ("word " * 6_000)[: len(kept)] and note == f"{29_999 - len(kept):,} more characters]"
     assert 19_000 < served_chars(page) <= 20_000

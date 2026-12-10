@@ -5,7 +5,7 @@ Kept apart from `export.chunks` so that the chunking package (which needs `citat
 
 import re
 
-from ..anchors import Anchor, PdfAnchor, XlsxAnchor, cite
+from ..anchors import Anchor, MdAnchor, PdfAnchor, XlsxAnchor, cite
 from ..model import Line
 
 CELL = re.compile(r"([A-Z]+)(\d+)")
@@ -115,4 +115,9 @@ def citation(lines: list[Line]) -> str:
     if isinstance(first, PdfAnchor):
         pages = sorted({line.page for group in groups for line in group})
         return f"p. {pages[0]}" if len(pages) == 1 else f"pp. {pages[0]}–{pages[-1]}"
+    if isinstance(first, MdAnchor) and isinstance(last, MdAnchor):
+        # A Markdown place is already a range of lines: one range, from the first line to the last. Not
+        # anchors.cite, which the frozen 0.3 chunker (chunkeval/baseline.py) still uses as it was.
+        start, end = first.lines[0], last.lines[1]
+        return f"line {start}" if start == end else f"lines {start}–{end}"
     return cite(first) if first == last else f"{cite(first)}–{cite(last)}"

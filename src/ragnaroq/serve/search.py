@@ -83,6 +83,10 @@ class _NoVectors(Exception):
     The message says why, and what to do, in one line."""
 
 
+class _ModelFailed(_NoVectors):
+    """The model cannot run, so a kept embedder is dropped; a folder with no index says nothing about it."""
+
+
 def _make_index(served: ServedFolder, embedder: "Embedder") -> str:
     """The command that brings the vector index of `embedder` in the folder up to date, quoted for the shell:
     with the switches that choose its model and files (see `embed_flags`)."""
@@ -122,7 +126,7 @@ def _by_vectors(
             raise _NoVectors(f"no vector index of {key}; {_no_index(served, embedder)}")
         query_vector = embedder.embed_query(query)
     except EngineUnavailable as error:
-        raise _NoVectors(" ".join(str(error).split())) from None
+        raise _ModelFailed(" ".join(str(error).split())) from None
     import numpy as np  # the index could be read, so ragnaroq[embed] is there
 
     query_vector = np.asarray(query_vector, dtype=np.float32)
@@ -170,8 +174,8 @@ def search(
     embedder: "Embedder | None" = None,
 ) -> SearchResult:
     """The `k` (1 to MAX_K) chunks of `folder` that best match `query`, of those `filters` let through
-    (by default the accepted and flagged ones). The query's whitespace is collapsed, a query with no word is
-    an error, and one longer than MAX_QUERY_CHARS is cut to it, with a note.
+    (by default the accepted and flagged ones). The query's whitespace is collapsed, a query with no word or
+    one that is not UTF-8 text is an error, and one longer than MAX_QUERY_CHARS is cut to it, with a note.
 
     `retriever` is bm25, vector, hybrid or auto. bm25 ranks the chunks that hold a word of the query. vector
     ranks the chunks the vector index of `embedder` covers by the cosine of their vectors with the query's.
@@ -188,6 +192,13 @@ def search(
     line."""
     if not isinstance(query, str):
         raise ValueError(f"the query must be a string, not {type(query).__name__}")
+    try:
+        # A command line keeps a byte that is not UTF-8 as a lone surrogate, which no model can embed.
+        query.encode("utf8")
+    except UnicodeEncodeError as error:
+        raise ValueError(
+            f"the query is not UTF-8 text: character {error.start + 1} is an undecodable byte"
+        ) from None
     if filters is not None and not isinstance(filters, Filters):
         raise ValueError('filters must be a Filters; make one with parse_filters(["KEY=VALUE", ...])')
     if retriever not in RETRIEVERS:
@@ -218,7 +229,7 @@ def search(
         try:
             vectors = _by_vectors(served, embedder, query, allowed)
         except _NoVectors as why:
-            if kept is not None:
+            if kept is not None and isinstance(why, _ModelFailed):
                 _drop(kept, embedder)
             if retriever != "auto":
                 raise ValueError(f"the {retriever} retriever cannot run: {why}") from None

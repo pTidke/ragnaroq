@@ -252,7 +252,7 @@ def test_search_round_trip_returns_cites(root):
             ],
         }, name
     rent, repairs = result(called["rent landlord"])["hits"]
-    assert (rent["cite"], rent["status"]) == ("lease.md, lines 1–1–lines 5–5", "accepted")
+    assert (rent["cite"], rent["status"]) == ("lease.md, lines 1–5", "accepted")
     assert (repairs["heading_path"], repairs["status"]) == ("Lease › Repairs", "flagged")
     assert result(called["rent landlord"])["retriever"] == "bm25"
     assert [hit["path"] for hit in result(called["dates"])["hits"]] == ["notes.md"]
@@ -349,7 +349,7 @@ def test_get_document_pages(root):
     lines = [line["id"] for called in pages for line in result(called)["lines"]]
     assert lines == [line["id"] for line in result(whole)["lines"]]
     first = result(whole)["lines"][0]
-    assert (first["cite"], first["status"]) == ("lease.md, lines 1–1", "accepted")
+    assert (first["cite"], first["status"]) == ("lease.md, line 1", "accepted")
 
     # max_chars is capped at 20,000: a larger page is cut there, and next_line says where to go on.
     [block] = big.content
@@ -452,7 +452,7 @@ def test_reloads_after_reindex(tmp_path):
     before, after, listed, chunk, page = session(root, steps)
     assert result(before)["hits"] == []
     [hit] = result(after)["hits"]
-    assert (hit["path"], hit["cite"]) == ("zoo.md", "zoo.md, lines 1–1–lines 3–3")
+    assert (hit["path"], hit["cite"]) == ("zoo.md", "zoo.md, lines 1–3")
     assert [document["path"] for document in result(listed)["documents"]] == ["notes.md", "zoo.md"]
     assert result(chunk)["chunk"] == served(of(root, "zoo.md")[0])
     assert [line["text"] for line in result(page)["lines"]] == ["Zoo", "The zebra lives by the gate."]

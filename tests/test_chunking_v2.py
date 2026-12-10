@@ -22,6 +22,10 @@ Each document is recorded as:
 - its reading: a digest of every line's page, id, text and status, and one of every table and of the role,
   paragraph, table and flags of every line.
 
+Chunking rules 3 (0.6.1) cite Markdown lines as one range, `line 5` or `lines 7–9`, where 0.4.1 gave
+`lines 5–5` and `lines 7–7–lines 9–9`, so the cites in the metadata of Markdown documents, and the text of the
+summary of a Markdown table, which names the table's range of lines, differ from 0.4.1's in that alone.
+
 The sets are the demo folder, the generated chunking set, the gates fixtures and the names tuning set: every
 document the reference sets hold except the held-out ones (`references/chunking/public`,
 `references/names/heldout-*`), which are not read here.
@@ -69,6 +73,22 @@ SHORTER = {
 # pages (SEC EDGAR's page background and rules), which 0.4.1 read as tables and 0.4.2 reads as text. Their
 # lines keep their ids and text; every chunk that is not a definition may change.
 READ_AGAIN = {f"{TUNING}/cuad-supply-11.pdf"}
+# The Markdown documents whose metadata holds a cite of one line or of a run of blocks, which chunking rules 3
+# give as one range ("line 1", where 0.4.1 gave "lines 1–1"), and of them the one with a table, whose summary
+# chunk names the table's range of lines so in its `text` and `embedding_text` (rules 3; not a PDF's).
+RECITED_METADATA = {
+    "demo/readme.md",
+    "gates/faq.md",
+    "gates/notice.md",
+    "generated/essay.md",
+    "generated/manual.md",
+    "names-tuning/generated/circular-clinics.md",
+    "names-tuning/generated/guidance-filing.md",
+    "names-tuning/generated/licence-brandt.md",
+    "names-tuning/generated/mou-port.md",
+    "names-tuning/generated/notice-opening-hours.md",
+}
+RECITED_CHUNKS = {"demo/readme.md"}
 
 
 def _digest(*parts: str) -> str:
@@ -164,11 +184,14 @@ def test_the_pdf_reading_changes_only_which_lines_are_in_a_table(pairs):
 
 
 def test_every_chunk_that_is_not_a_definition_is_as_0_4_1_cut_it(pairs):
-    # the same ids, in the same order, with the same text to show and to embed, but in a PDF read otherwise
+    # the same ids, in the same order, with the same text to show and to embed, but in a PDF read otherwise and
+    # in the Markdown document whose table summary names its range of lines as one range
+    assert RECITED_CHUNKS <= RECITED_METADATA and not RECITED_CHUNKS & READ_AGAIN
     for label, before, now in pairs:
-        if label not in READ_AGAIN:
+        if label not in READ_AGAIN | RECITED_CHUNKS:
             assert now["others"] == before["others"], label
-    assert {label for label, before, now in pairs if now["others"] != before["others"]} == READ_AGAIN
+    differ = {label for label, before, now in pairs if now["others"] != before["others"]}
+    assert differ == READ_AGAIN | RECITED_CHUNKS
 
 
 def test_a_definition_chunk_that_keeps_its_id_keeps_its_text_and_embedding_text(pairs):
@@ -185,8 +208,10 @@ def test_a_definition_chunk_that_keeps_its_id_keeps_its_text_and_embedding_text(
 
 def test_metadata_changes_only_in_the_text_of_definitions_that_ran_on(pairs):
     shorter = {}
+    assert all(label.endswith(".md") for label in RECITED_METADATA)
     for label, before, now in pairs:
-        if label not in READ_AGAIN:  # what is a table is part of a document's structure
+        # what is a table is part of a document's structure; a Markdown cite of one line is now `line N`
+        if label not in READ_AGAIN | RECITED_METADATA:
             assert now["metadata"]["others"] == before["metadata"]["others"], label
         old, new = before["metadata"]["definitions"], now["metadata"]["definitions"]
         assert [term for term, _, _ in new] == [term for term, _, _ in old], label  # the same terms, in order
@@ -195,6 +220,12 @@ def test_metadata_changes_only_in_the_text_of_definitions_that_ran_on(pairs):
         if changed:
             shorter[label] = len(changed)
     assert shorter == SHORTER
+    recited = {
+        label
+        for label, before, now in pairs
+        if label not in READ_AGAIN and now["metadata"]["others"] != before["metadata"]["others"]
+    }
+    assert recited == RECITED_METADATA
 
 
 def test_0_4_1_gave_one_document_two_chunks_with_one_id():

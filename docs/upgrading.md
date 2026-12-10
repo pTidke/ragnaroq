@@ -2,15 +2,20 @@
 
 How to move a folder indexed by an earlier version to this one, newest first. In every case you run `ragnaroq index` on the same folder; the sections say what that run reads again, which chunks it lists in `changes.json`, and what to do in your vector database. [vector-databases.md](vector-databases.md) has the lines for each store, and [CHANGELOG.md](../CHANGELOG.md) every change of each release.
 
-## Upgrading from 0.6.0
+## Upgrading from 0.6.0 or 0.6.0.post1
 
-Nothing to do: 0.6.0.post1 has the code of 0.6.0 and changes only the page on PyPI. The first run reads no file, cuts no chunk and embeds no text, and `changes.json` lists no file and no chunk. Only the manifest's `ragnaroq` field, the version that wrote it, becomes `0.6.0.post1`.
+Run `ragnaroq index` on the same folder, with the options you use. The chunking rules are version 3, for one fix: a Markdown chunk cites the lines it runs over as one range, `lines 1–7`, and a single line as `line 5`, where 0.6.0 gave `lines 1–1–lines 7–7` and `lines 5–5`. So the first run cuts every file again from its stored `document.json`, and reads none again, OCR included; on the 48 sample documents of the README's Quick start it took 3 seconds. The manifest stays `0.4.2`; only its `ragnaroq` field, the version that wrote it, becomes `0.6.1`. Until that run, search and the server show the old cites.
+
+- **What `changes.json` lists.** Every file is in `changed`, and every chunk in `chunks_changed`, under the id it had; no chunk is added or removed.
+- **What changed.** Only the chunks of Markdown files (`file_type` `md`) differ, and most of them only in `cite` and `parent_cite`: on the 48 sample documents, 5 of the 911 chunks listed. The summary chunk of a Markdown table names the table's range of lines in its text, so its `text` and `embedding_text` change too, as do those of a Markdown file that `ragnaroq.toml` cuts with `records`, whose chunks start with a cite. The cites in a Markdown file's `metadata.json` change the same way.
+- **Your vector database.** Set the payload of the Markdown chunks whose `embedding_text` is the one you embedded, embed and upsert the other Markdown chunks, and leave every chunk that is not a Markdown file's as it is ([Payload-only updates](vector-databases.md#payload-only-updates) has the lines). Upserting all of `chunks_changed` is right too, at more cost.
+- **Search.** `ragnaroq index ./my-folder --embed` embeds again only the texts that changed.
 
 ## Upgrading from 0.4.2
 
-Run `ragnaroq index` on the same folder, or just search or serve it: 0.6.0 uses a 0.4.2 index as it is. No file is read again, no chunk is cut again, and the first run's `changes.json` lists no file and no chunk. The manifest stays `0.4.2`; only its `ragnaroq` field, the version that wrote it, becomes `0.6.0.post1`. The formats did not change, and a format's stamp changes only when its format does.
+Run `ragnaroq index` on the same folder. No file is read again: the first run cuts every file again from its stored `document.json`, as the chunking rules are version 3, and lists every file in `changed` and every chunk in `chunks_changed`, under the id it had. The manifest stays `0.4.2`; only its `ragnaroq` field, the version that wrote it, becomes `0.6.1`. The formats did not change, and a format's stamp changes only when its format does.
 
-- **Your vector database.** There is nothing to do: no chunk, id, payload or `embedding_text` changed.
+- **Your vector database.** As from 0.6.0 (above): only the chunks of Markdown files differ, so update those and leave the rest.
 - **Search.** `ragnaroq search` and `ragnaroq serve` work on the index as it is, by keyword. For vector and hybrid search, run `ragnaroq index ./my-folder --embed` once ([Search and serve](serving.md)); it embeds every chunk the first time and only new texts after, and changes nothing outside `.ragnaroq/index/`.
 
 ## Upgrading from 0.4.1

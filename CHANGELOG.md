@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.1 — 10 December 2026
+
+Four fixes. A Markdown chunk cites the lines it runs over as one range, `lines 1–7`, where 0.6.0 gave `lines 1–1–lines 7–7`; a query that is not UTF-8 text is an error in one line instead of a traceback; search from Python keeps its embedding model when a folder has no vector index; and a release is tested as CI tests a change. The chunking rules are version 3, so the first run of 0.6.1 on a 0.6.0 index cuts every file again from its stored `document.json` and reads none again. `changes.json` lists every chunk under the id it had, but only the chunks of Markdown files differ.
+
+### Fixed
+
+- **Markdown cites.** A chunk of a Markdown file cites the lines it runs over as one range, from the first line of its first block to the last line of its last (`notes.md, lines 1–7`), and a single line as `line 5`, as a PDF chunk cites `p. 1` or `pp. 2–3`. 0.6.0 joined the ranges of its first and last blocks (`lines 1–1–lines 7–7`) and gave one line as `lines 5–5`. The same holds for a chunk's `parent_cite`, the cites in a Markdown file's `metadata.json`, the cite of each line that the MCP server's `get_document` returns, the summary chunk of a Markdown table, whose text names the table's range of lines, and the label that starts each chunk of a Markdown file cut with `records`. The frozen 0.3 chunker that `evaluate --chunking` compares with cites as it did.
+- **A query that is not UTF-8 text.** Python keeps a byte of a command line that is not UTF-8 (a Latin-1 `é` in a UTF-8 terminal) as a lone surrogate, which the embedding model's tokenizer refused with a `TypeError` and a traceback, from vector and hybrid search and from `auto` where a vector index was there; keyword search split the word around it. Every retriever now refuses such a query, in one line, before a model sees it ("the query is not UTF-8 text: character 2 is an undecodable byte"), and `ragnaroq search` exits `1`.
+- **The kept embedding model.** `search()` from Python, given no `embedder`, keeps the default model for the next search, but dropped it when a folder had no vector index, though the model had not run; the next search of a folder with one loaded the model again. Only a model that fails is dropped now.
+- **The release workflow** installed only `.[test]`, so the server's tests, the vector index's and the real OCR test were skipped before an upload. Its build job now runs every command of the CI test job: Tesseract with its English and Hindi data, `pip install -e ".[test,serve]" numpy`, `ruff check .` and `python -m pytest -q`, and a test keeps the two in step.
+
+### Changed
+
+- **`CHUNKING_VERSION` is `3`.** It is part of every file's chunking key, so the first run of 0.6.1 on a 0.6.0, 0.6.0.post1 or 0.4.2 index cuts every file again from its stored `document.json`, reads none again, and makes its `metadata.json` and the plan again. Every file is in `changed` and every chunk in `chunks_changed`, under the id it had; none is added or removed. Only the chunks of Markdown files differ, most of them only in `cite` and `parent_cite`: on the 48 sample documents of the README's Quick start, 5 of the 911 chunks listed, in a run of 3 seconds. The summary chunk of a Markdown table, and the chunks of a Markdown file cut with `records`, change their `text` and `embedding_text` too, and want embedding again. docs/upgrading.md and the payload-only lines of docs/vector-databases.md say what to do in a vector database.
+- **The package version is 0.6.1, and the format stamps stay `0.4.2`:** no format changed. Only the manifest's `ragnaroq` field, the version that wrote it, becomes `0.6.1`.
+- **A test runs the README's Quick start as it is written,** on a copy of the 48 sample documents with no OCR engine installed, and checks the summary, the lines and the search results the README shows.
+
 ## 0.6.0.post1 — 8 December 2026
 
 The page on PyPI, and nothing else: the code is that of 0.6.0, file for file. PyPI shows each version with the README it was uploaded with, so the new guide reaches it only with a new version.

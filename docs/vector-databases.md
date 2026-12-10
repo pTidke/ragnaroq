@@ -44,7 +44,7 @@ A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has 
 
 **Upgrading from 0.3.** The first run on a 0.3 folder changes nearly every chunk (format, keys and cuts), so `changes.json` lists almost all of them and the store needs the whole folder embedded again; [Upgrading from 0.3](upgrading.md#upgrading-from-03) says what else changes.
 
-**Upgrading from 0.4.2.** Nothing to load again: the first run of 0.6.0 on a 0.4.2 folder reads no file and lists no chunk in `changes.json`, and the chunk format is unchanged. 0.6.0 can also keep a vector index of the chunks itself, in `.ragnaroq/index/`, for its own search and MCP server ([serving.md](serving.md)); a store of your own is loaded as before.
+**Upgrading from 0.6.0, 0.6.0.post1 or 0.4.2.** The first run of 0.6.1 reads no file and cuts every file again, as the chunking rules are version 3, so every file is in `changed` and every chunk in `chunks_changed`, under the id it had; the chunk format is unchanged. Only the chunks of Markdown files differ: in `cite` and `parent_cite`, and the summary chunk of a Markdown table, and every chunk of a Markdown file that `ragnaroq.toml` cuts with `records`, also in `text` and `embedding_text`. Update those, and leave the rest ([Payload-only updates](#payload-only-updates) has the lines for this upgrade; [Upgrading from 0.6.0](upgrading.md#upgrading-from-060-or-060post1) says what else changes). Since 0.6.0 ragnaroq can also keep a vector index of the chunks itself, in `.ragnaroq/index/`, for its own search and MCP server ([serving.md](serving.md)); a store of your own is loaded as before.
 
 **Upgrading from 0.4.1.** The first run on a 0.4.1 folder reads every PDF again, as the PDF reading is version 2, and cuts every other file again, as the chunking rules are version 2, so every file is in `changed` and `changes.json` lists every chunk once. A definition chunk whose cut changed, and, in a PDF whose ruled boxes are now read as text, a chunk whose lines changed (every chunk, for a PDF read wholly as tables) and the summary chunk of a table whose number on its page changed, as a summary's id is made from its table's number on the page (`p1-t2`) and the tables kept are numbered without gaps, has a new id, in `chunks_removed` and `chunks_added`. Such a summary can take the id that another summary of its page had; that id is then in `chunks_changed`, with the new summary's `text` and `embedding_text`. Every other chunk is in `chunks_changed`, stamped `0.4.2`, with its id unchanged, and its `text` and `embedding_text` too unless its file is a PDF that the new reading reads otherwise: update its payload, and embed it again only when it is such a PDF's chunk whose `embedding_text` changed ([Payload-only updates](#payload-only-updates) has the lines for this upgrade). [Upgrading from 0.4.1](upgrading.md#upgrading-from-041) says what else changes. A 0.4.1 `chunks.jsonl` could hold two chunks with one id; after the upgrade no id is repeated.
 
@@ -198,6 +198,16 @@ relabelled = [
 ```
 
 On the reference sets every chunk that kept its id kept its `embedding_text`, PDFs' included; a store that does not keep what it embedded can take `changes["chunks_changed"]` whole and accept that risk for PDFs.
+
+On the upgrade to 0.6.1, from 0.6.0, 0.6.0.post1 or 0.4.2, every file is cut again and so is in `changed`, and that first line picks no chunk either. Only the chunks of Markdown files differ, under the ids they had, so set the payload of a Markdown chunk whose `embedding_text` is the one you embedded, embed and upsert the other Markdown chunks (the summary of a Markdown table, and the chunks of a Markdown file cut with `records`), and leave every other chunk as it is:
+
+```python
+# the first run of 0.6.1 on a 0.6.0, 0.6.0.post1 or 0.4.2 folder only
+markdown = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_type"] == "md"]
+relabelled = [i for i in markdown if by_id[i]["embedding_text"] == embedded.get(i)]
+```
+
+A store that does not keep what it embedded can embed and upsert every chunk of `markdown`.
 
 Qdrant replaces each point's payload:
 
