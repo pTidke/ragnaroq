@@ -83,6 +83,10 @@ class _NoVectors(Exception):
     The message says why, and what to do, in one line."""
 
 
+class _ModelFailed(_NoVectors):
+    """The model cannot run, so a kept embedder is dropped; a folder with no index says nothing about it."""
+
+
 def _make_index(served: ServedFolder, embedder: "Embedder") -> str:
     """The command that brings the vector index of `embedder` in the folder up to date, quoted for the shell:
     with the switches that choose its model and files (see `embed_flags`)."""
@@ -122,7 +126,7 @@ def _by_vectors(
             raise _NoVectors(f"no vector index of {key}; {_no_index(served, embedder)}")
         query_vector = embedder.embed_query(query)
     except EngineUnavailable as error:
-        raise _NoVectors(" ".join(str(error).split())) from None
+        raise _ModelFailed(" ".join(str(error).split())) from None
     import numpy as np  # the index could be read, so ragnaroq[embed] is there
 
     query_vector = np.asarray(query_vector, dtype=np.float32)
@@ -225,7 +229,7 @@ def search(
         try:
             vectors = _by_vectors(served, embedder, query, allowed)
         except _NoVectors as why:
-            if kept is not None:
+            if kept is not None and isinstance(why, _ModelFailed):
                 _drop(kept, embedder)
             if retriever != "auto":
                 raise ValueError(f"the {retriever} retriever cannot run: {why}") from None
