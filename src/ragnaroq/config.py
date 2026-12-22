@@ -135,13 +135,17 @@ class Config:
     # Most OCR lines copied onto the figures of one document; past it a figure keeps its
     # description and loses its lines (each figure holds its own copy of an image's lines).
     max_figure_ocr_lines: int = 20_000
+    # How many pages of a PDF, and files of a folder, are read at once: 0 is one a processor, up to 4
+    # (see jobs.py). It changes nothing that is written, so it is in no hash and in no key.
+    jobs: int = 0
     policy: Policy = field(default_factory=Policy)
     third_reader: ThirdReaderSettings = field(default_factory=ThirdReaderSettings)
     names: NamesSettings = field(default_factory=NamesSettings)
 
     def sha256(self) -> str:
-        # The names stage reads document.json and never changes it, so its settings are not part of it.
-        settings = {key: value for key, value in asdict(self).items() if key != "names"}
+        # The names stage reads document.json and never changes it, so its settings are not part of it, and
+        # neither is how much is read at once.
+        settings = {key: value for key, value in asdict(self).items() if key not in ("names", "jobs")}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
     def reading_sha256(self) -> str:
@@ -161,8 +165,9 @@ class Config:
         # The limits for JSON, CSV, XML and zip-based files do not change how a PDF is read.
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}
         ignored |= {"max_figure_ocr_lines"}
-        # Names are taken from document.json afterwards; they never decide how a file is read.
-        ignored |= {"names"}
+        # Names are taken from document.json afterwards; they never decide how a file is read. Nor does how
+        # much is read at once.
+        ignored |= {"names", "jobs"}
         ignored |= set(also_ignored)
         settings = {key: value for key, value in asdict(self).items() if key not in ignored}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()

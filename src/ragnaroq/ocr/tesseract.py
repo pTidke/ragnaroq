@@ -41,6 +41,7 @@ def parse_tsv(tsv: str) -> list[OcrLine]:
 
 class TesseractCli:
     name = "tesseract"
+    parallel = True  # each call is a program of its own
 
     def __init__(self, binary: str = "tesseract", psm: int = 3, timeout: int = 120):
         self.binary, self.psm, self.timeout = binary, psm, timeout

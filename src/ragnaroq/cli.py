@@ -26,6 +26,7 @@ from . import __version__, evaluate, folder, isolation, reference
 from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
 from .isolation import BudgetExceeded
+from .jobs import MOST
 from .model import Document
 from .ocr import EngineUnavailable, available
 from .pipeline import ConversionError, convert, name_outputs, write
@@ -71,6 +72,13 @@ def _chunk_chars(text: str) -> int:
     if value is None or not low <= value <= high:
         raise argparse.ArgumentTypeError(f"must be a whole number from {low} to {high}")
     return value
+
+
+def _jobs(text: str) -> int:
+    """`--jobs`: a whole number, 0 for one a processor."""
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError("must be a whole number, 0 or more")
+    return int(text)
 
 
 def _seconds(text: str) -> float:
@@ -241,6 +249,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Exit 3 when the share of accepted lines wrong on a critical token is above this, e.g. 0.001",
     )
     for command in (run, check, idx):
+        command.add_argument(
+            "--jobs",
+            type=_jobs,
+            default=0,
+            metavar="N",
+            help="How many pages of a PDF, and files of a folder, to read at once (default: one a processor, "
+            f"up to {MOST}). The result is the same. Each may use up to --page-memory-mb",
+        )
         command.add_argument(
             "--third-reader",
             action="store_true",
@@ -451,7 +467,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "evaluate":
         config = Config(
-            dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
+            dpi=args.dpi,
+            languages=tuple(args.lang.split("+")),
+            exclude_scripts=tuple(args.exclude_script),
+            jobs=args.jobs,
         )
         if args.min_similarity is not None:
             config = replace(config, policy=replace(config.policy, min_similarity=args.min_similarity))
@@ -558,8 +577,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _output_options(args, config: Config) -> Config:
-    """The options convert and index share: chunk size, the two policy switches, and the page limits."""
-    config = replace(config, chunk_chars=args.chunk_chars)
+    """The options convert and index share: chunk size, how much is read at once, the two policy switches, and
+    the page limits."""
+    config = replace(config, chunk_chars=args.chunk_chars, jobs=args.jobs)
     if args.trust_native:
         config = replace(config, policy=replace(config.policy, accept_native_without_crosscheck=True))
     if args.same_letters:

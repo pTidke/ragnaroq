@@ -8,7 +8,7 @@ import platform
 import stat
 import tempfile
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,7 +18,9 @@ from .config import Config
 from .crosscheck import text_inside, to_points
 from .export.chunks import to_chunks, to_jsonl
 from .export.markdown import to_markdown
-from .isolation import BudgetExceeded, PageReader
+from .isolation import BudgetExceeded, PageRead, PageReader
+from .jobs import Slots
+from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
 from .ocr import LineReader, OcrEngine, OcrLine, available
 from .semantic.overrides import Override
@@ -186,6 +188,64 @@ def _attach(line: Line, readings: list[tuple[str, list[tuple]]], own: OcrLine | 
         )
 
 
+def _read_image(got: PageRead, size, engines: Sequence[OcrEngine], config: Config, slots: Slots) -> Page:
+    """The page once its image is read: a scan's lines, or what the engines say of its text layer. The image
+    is let go here, and its place is free for the next one."""
+    page, image, got.image = got.page, got.image, None
+    try:
+        if page.kind == "scanned":
+            _scanned(page, image, engines, config)
+        else:
+            readings = _others(page.flags, image, engines[: config.native_crosscheck_engines], config)
+            for line in page.lines:
+                _attach(line, readings)
+        return page
+    except Exception as error:  # one bad page must not lose the others
+        return _failed(size, page.number, "page.failed", f"{type(error).__name__} while reading.")
+    finally:
+        del image
+        slots.image_done()
+
+
+def _start_page(
+    number: int,
+    size: tuple[float, float],
+    reader: PageReader,
+    crosscheck: bool,
+    engines: Sequence[OcrEngine],
+    config: Config,
+    slots: Slots,
+    run: Callable,
+) -> Callable[[], Page]:
+    """Read page `number` in the worker, once there is a place for its image, and let `run` read the image.
+    What it returns waits for the page."""
+    if number > config.max_pages:
+        page = _failed(size, number, "budget.page-limit", "Beyond the page budget; not read.")
+        return lambda: page
+    slots.image()
+    try:
+        got = reader.read(number, crosscheck)
+        page = got.page
+    except BudgetExceeded as error:
+        got, page = None, _failed(size, number, error.rule, error.message)
+    except Exception as error:  # one bad page must not lose the others
+        message = str(error) or f"{type(error).__name__} while reading."
+        got, page = None, _failed(size, number, "page.failed", message)
+    if got is not None and got.hidden:
+        page.flags.append(
+            Flag(
+                rule="page.hidden-text",
+                severity="review",
+                message=f"{got.hidden} characters lie outside the visible page area. They "
+                "are not shown by PDF viewers and were left out.",
+            )
+        )
+    if got is None or got.image is None:
+        slots.image_done()
+        return lambda: page
+    return run(_read_image, got, size, engines, config, slots)
+
+
 def convert(
     source: str | Path | bytes,
     *,
@@ -194,11 +254,16 @@ def convert(
     filename: str | None = None,
     third_reader: LineReader | None = None,
     third_cache: str | Path | None = None,
+    slots: Slots | None = None,
 ) -> Document:
     """Convert one PDF. `engines=None` uses whatever OCR engines are installed;
     pass `[]` to read the text layer only. A `third_reader` reads the scanned lines the
-    first two readers disagree on, and the verdict is decided again with its reading."""
+    first two readers disagree on, and the verdict is decided again with its reading.
+
+    `config.jobs` pages are read at once, in threads; the result does not depend on it. `slots` is the
+    share that an `index` run gives each of its files (see jobs.py)."""
     config = config or Config()
+    slots = slots or Slots(jobs_for(config))
     data = source if isinstance(source, bytes) else Path(source).read_bytes()
     name = filename or (Path(source).name if not isinstance(source, bytes) else "document.pdf")
     count, flags, sizes = _preflight(data, config)
@@ -207,52 +272,17 @@ def convert(
     # now; its model is still loaded only when a crop needs it.
     third_version = third_reader.version() if third_reader is not None else None
     crosscheck = bool(engines and config.native_crosscheck_engines)
-    pages: list[Page] = []
     try:
         reader = PageReader(data, config)
     except BudgetExceeded as error:
         raise ConversionError(error.message) from error
-    with reader:
-        for number in range(1, count + 1):
-            size = sizes[number - 1]
-            if number > config.max_pages:
-                pages.append(_failed(size, number, "budget.page-limit", "Beyond the page budget; not read."))
-                continue
-            try:
-                got = reader.read(number, crosscheck)
-            except BudgetExceeded as error:
-                pages.append(_failed(size, number, error.rule, error.message))
-                continue
-            except Exception as error:  # one bad page must not lose the others
-                pages.append(
-                    _failed(
-                        size, number, "page.failed", str(error) or f"{type(error).__name__} while reading."
-                    )
-                )
-                continue
-            page, image, hidden = got.page, got.image, got.hidden
-            try:
-                if hidden:
-                    page.flags.append(
-                        Flag(
-                            rule="page.hidden-text",
-                            severity="review",
-                            message=f"{hidden} characters lie outside the visible page area. They "
-                            "are not shown by PDF viewers and were left out.",
-                        )
-                    )
-                if image is not None:
-                    if page.kind == "scanned":
-                        _scanned(page, image, engines, config)
-                    else:
-                        readings = _others(
-                            page.flags, image, engines[: config.native_crosscheck_engines], config
-                        )
-                        for line in page.lines:
-                            _attach(line, readings)
-                pages.append(page)
-            except Exception as error:  # one bad page must not lose the others
-                pages.append(_failed(size, number, "page.failed", f"{type(error).__name__} while reading."))
+    turns = [slots.share(engine) for engine in engines]
+    with reader, slots.watch(reader), slots.pages() as run:
+        waiting = [
+            _start_page(number, sizes[number - 1], reader, crosscheck, turns, config, slots, run)
+            for number in range(1, count + 1)
+        ]
+        pages = [page() for page in waiting]
         readable = reader.page_count
     components = {
         package: importlib.metadata.version(package)
@@ -285,7 +315,8 @@ def convert(
     structure.apply(document, config)
     policy.decide(document, config.policy)
     if third_reader is not None:
-        third.read_disputed(document, data, config, third_reader, third_cache)
+        with slots.alone(third_reader):  # its time budget starts when its turn has come
+            third.read_disputed(document, data, config, slots.guard(third_reader), third_cache)
         policy.decide(document, config.policy)
     document.title = structure.title(document)  # a settled line may now carry other text
     return document

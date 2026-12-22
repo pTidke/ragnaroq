@@ -2,6 +2,9 @@
 
 An engine reads an image and returns lines with pixel boxes. It never sees another
 engine's output or any expected text.
+
+An engine is called from several threads, but never twice at once, unless it says that it
+may be: `parallel = True`, for an engine whose calls share nothing.
 """
 
 from collections.abc import Sequence

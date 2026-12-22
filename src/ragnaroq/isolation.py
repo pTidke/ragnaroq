@@ -323,6 +323,12 @@ class _Worker:
         self._stop()
         raise BudgetExceeded(self._crash_rule, message)
 
+    def kill(self) -> None:
+        """End the worker's process, from any thread. A read that is waiting for it then fails at once."""
+        process = self._process
+        if process is not None and process.poll() is None:
+            process.kill()
+
     def _stop(self) -> None:
         process, self._process = self._process, None
         if process is None:
@@ -358,7 +364,11 @@ class PageReader(_Worker):
         else:
             # Started now, so a PDF that cannot be opened within the limits fails as
             # a whole, before any page is attempted.
-            self._start()
+            try:
+                self._start()
+            except BaseException:  # Ctrl-C too: nobody has the reader yet, to close it
+                self._stop()
+                raise
 
     def _start(self) -> None:
         self._spawn(_BOOTSTRAP, "pdf.open-failed", "read the pages")

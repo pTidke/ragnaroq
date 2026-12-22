@@ -81,7 +81,7 @@ def convert(..., slots: Slots | None = None) -> Document
 ```
 
 - [ ] The tests the spec lists for pages, and `test_a_container_with_a_quota_of_one_processor_gets_one_job` (a fake `cpu.max` of `100000 100000`, and `max 100000` for none).
-- [ ] `--jobs N` on `convert`, `index` and `evaluate`; `test_jobs_must_not_be_negative` (exit code 1, one line).
+- [ ] `--jobs N` on `convert`, `index` and `evaluate`; `test_jobs_must_not_be_negative` (exit code 2 and one line, like every other option).
 - [ ] Measure the `text` and `scan` files of the bench: at least 3 times as fast as 0.6.1.
 - [ ] Commit.
 
