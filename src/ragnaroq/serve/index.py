@@ -30,7 +30,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -79,11 +79,22 @@ class VectorIndex:
     key: str
     ids: list[str]
     text_sha: list[str]
-    vectors: "np.ndarray"
+    vectors: "np.ndarray | None"
     row_of: dict[str, int] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.row_of = {chunk_id: row for row, chunk_id in enumerate(self.ids)}
+
+    def covered(self, served: ServedFolder, places: Iterable[int]) -> tuple[list[int], list[int]]:
+        """The chunks of `served` at `places` that have a vector here, and the row of each."""
+        covered, rows = [], []
+        ids, text_sha = served.ids, served.text_sha
+        for place in places:
+            row = self.row_of.get(ids[place])
+            if row is not None and self.text_sha[row] == text_sha[place]:
+                covered.append(place)
+                rows.append(row)
+        return covered, rows
 
 
 def text_sha256(text: str) -> str:
@@ -106,16 +117,17 @@ class _Replaced(Exception):
     """An update replaced the index while it was read."""
 
 
-def load_index(root: Path, key: str) -> "VectorIndex | None":
+def load_index(root: Path, key: str, *, vectors: bool = True) -> "VectorIndex | None":
     """The vector index of the model `key` in the indexed folder `root`. None when there is none, when it is
     of another index version or key, or when it is not whole (a file missing, cut, or not what an update
-    writes); never a mix of two updates. A missing numpy raises EngineUnavailable."""
+    writes); never a mix of two updates. A missing numpy raises EngineUnavailable. Without `vectors` it holds
+    none, and needs no numpy: it then says only which chunks have one."""
     if not _KEY.fullmatch(key):
         return None
     where = Path(root) / STATE / INDEX / key
     for _ in range(_READS):
         try:
-            return _read(where, key)
+            return _read(where, key, vectors)
         except (FileNotFoundError, _Replaced):  # missing, or an update went in while it was read
             continue
         except OSError:
@@ -127,7 +139,7 @@ def _count(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _read(where: Path, key: str) -> "VectorIndex | None":
+def _read(where: Path, key: str, vectors: bool) -> "VectorIndex | None":
     """One read of the index in `where`. `index.json` is held open until the end, so a new one cannot take
     its inode: a different file there at the end means an update went in, and raises _Replaced."""
     with open(where / "index.json", "rb") as handle:
@@ -143,7 +155,8 @@ def _read(where: Path, key: str) -> "VectorIndex | None":
         if not (_count(rows) and _count(dims) and dims > 0):
             return None
         lines = (where / "rows.jsonl").read_bytes().splitlines()
-        data = (where / "vectors.f32").read_bytes()
+        data = (where / "vectors.f32").read_bytes() if vectors else None
+        size = len(data) if vectors else (where / "vectors.f32").stat().st_size
         first, last = os.fstat(handle.fileno()), os.stat(where / "index.json")
         if (first.st_dev, first.st_ino) != (last.st_dev, last.st_ino):
             raise _Replaced
@@ -161,8 +174,10 @@ def _read(where: Path, key: str) -> "VectorIndex | None":
             return None
         ids.append(row["id"])
         text_sha.append(row["text_sha256"])
-    if len(ids) != rows or len(data) != rows * dims * 4:
+    if len(ids) != rows or size != rows * dims * 4:
         return None
+    if not vectors:
+        return VectorIndex(key, ids, text_sha, None)
     np = _numpy()
     return VectorIndex(key, ids, text_sha, np.frombuffer(data, dtype="<f4").reshape(rows, dims))
 

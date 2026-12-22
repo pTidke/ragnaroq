@@ -1,0 +1,265 @@
+"""What `ragnaroq index` says of a run: the lines on stderr, `--quiet`, `--verbose` and `--dry-run`. The JSON
+line on stdout stays as it was."""
+
+import json
+import re
+import shutil
+import sys
+
+import pytest
+
+if sys.platform == "win32":
+    pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
+
+from test_folder import DEMO, run
+from test_folder_retry import Late, a_root, register
+from test_folder_steps import everything
+
+from ragnaroq import cli, folder
+from ragnaroq.cli import main
+from ragnaroq.config import Config
+from ragnaroq.folder import CHANGED, NEW, OTHER_SETTINGS, RECUT, STATE
+from ragnaroq.ocr import EngineUnavailable
+
+
+@pytest.fixture
+def demo(tmp_path):
+    """The demo folder, with a hidden file and an empty one."""
+    root = tmp_path / "my demo"
+    shutil.copytree(DEMO, root)
+    (root / ".notes").write_text("x", encoding="utf8")
+    (root / "empty.md").write_bytes(b"")
+    return root
+
+
+def index(root, *options, code=None):
+    """Run `ragnaroq index` with no OCR; its exit code must be `code`, when that is given."""
+    ended = main(["index", str(root), "--ocr", "none", *options])
+    assert code in (None, ended)
+
+
+def said(capsys):
+    """What was printed: the lines on stderr, and the JSON line on stdout."""
+    printed = capsys.readouterr()
+    (line,) = printed.out.splitlines()
+    return printed.err.splitlines(), json.loads(line)
+
+
+def numbers(line):
+    return [int(number.replace(",", "")) for number in re.findall(r"(?<![\d.])[\d,]+(?![\d.])", line)]
+
+
+def test_the_summary_adds_up(demo, capsys):
+    index(demo, code=1)
+    lines, counts = said(capsys)
+    *files, summary, states = lines
+    assert len(files) == sum(counts["files"].values()) == 24
+    assert re.fullmatch(
+        r"24 files in \d+\.\d s: 10 read, 14 skipped \(12 unsupported, 1 hidden, 1 empty\)\.", summary
+    )
+    assert counts["files"] == {"ok": 2, "review": 7, "failed": 1, "skipped": 14}
+    assert states == f"1 failed and 7 need review: ragnaroq status '{demo}' says why."
+    # one file changed, one that is only cut again, and one that is gone
+    (demo / "readme.md").write_text("# Read me\n\nOther words.\n", encoding="utf8")
+    (demo / "rates.csv").unlink()
+    (demo / "ragnaroq.toml").write_text('[chunking]\n"*.html" = "sentences"\n', encoding="utf8")
+    index(demo, code=1)
+    lines, counts = said(capsys)
+    whole = r"24 files in \d+\.\d s: 1 read, 1 cut again, 7 reused, 15 skipped \(13 unsupported, 1 hidden, 1 empty\)\."
+    assert re.fullmatch(whole, lines[-2])
+    assert sum(counts["files"].values()) == 24 and set(counts) == {"files", "changes", "out"}
+
+
+def test_one_file_that_needs_review_is_said_in_the_singular(tmp_path, capsys):
+    (tmp_path / "a.json").write_text('{"a": 1, "a": 2}', encoding="utf8")
+    index(tmp_path, code=2)
+    assert said(capsys)[0][-1] == f"1 needs review: ragnaroq status {tmp_path} says why."
+
+
+def test_a_folder_that_needs_nobody_gets_one_line(tmp_path, capsys):
+    (tmp_path / "a.md").write_text("# A\n\nWords.\n", encoding="utf8")
+    index(tmp_path, code=0)
+    lines, _ = said(capsys)
+    assert lines[0] == "ok       a.md" and re.fullmatch(r"1 file in \d+\.\d s: 1 read\.", lines[1])
+    (tmp_path / "a.md").unlink()
+    index(tmp_path, code=0)
+    assert re.fullmatch(r"0 files in \d+\.\d s: nothing to read\.", said(capsys)[0][0])
+
+
+def test_a_file_that_fails_says_why(demo, capsys):
+    index(demo)
+    lines, _ = said(capsys)
+    why = "bomb.xml declares entities or a DTD, which are not read."
+    assert [line for line in lines if line.startswith("failed")] == [f"failed   bomb.xml: {why}"]
+
+
+def test_quiet_prints_only_problems(demo, capsys):
+    index(demo, "--quiet", code=1)
+    lines, counts = said(capsys)
+    why = "bomb.xml declares entities or a DTD, which are not read."
+    assert lines == [f"failed   bomb.xml: {why}"] and counts["files"]["review"] == 7
+    (demo / "bomb.xml").unlink()
+    index(demo, "--quiet", code=2)
+    assert said(capsys)[0] == []
+
+
+def test_verbose_gives_seconds_a_file(demo, capsys):
+    index(demo)
+    capsys.readouterr()
+    (demo / "readme.md").write_text("# Read me\n\nOther words.\n", encoding="utf8")
+    (demo / "ragnaroq.toml").write_text('[chunking]\n"*.html" = "sentences"\n', encoding="utf8")
+    index(demo, "--verbose", code=1)
+    lines = {line.split()[1]: line for line in said(capsys)[0][:-2]}
+    assert re.fullmatch(rf"ok       readme\.md \(read in \d+\.\d s: {CHANGED}\)", lines["readme.md"])
+    assert re.fullmatch(rf"review   notice\.html \(cut again in \d+\.\d s: {RECUT}\)", lines["notice.html"])
+    assert lines["deck.pptx"] == "review   deck.pptx (reused)"
+    assert lines[".notes"] == "skipped  .notes (hidden)" and lines["empty.md"] == "skipped  empty.md (empty)"
+    assert lines["bomb.xml"].startswith("failed   bomb.xml (reused): bomb.xml declares entities")
+
+
+def test_quiet_and_verbose_do_not_go_together(demo, capsys):
+    with pytest.raises(SystemExit) as stop:
+        index(demo, "--quiet", "--verbose")
+    assert stop.value.code == 2 and "not allowed with" in capsys.readouterr().err
+
+
+def test_pages_that_were_not_cross_checked_are_counted(tmp_path, monkeypatch, capsys):
+    root = a_root(tmp_path, register_pdf=register(3), one_pdf=register(1))
+    monkeypatch.setattr(cli, "available", lambda languages, **options: [Late(2, 3)])
+    assert main(["index", str(root), "--verbose"]) == 2
+    lines, _ = said(capsys)
+    assert "2 pages read were not cross-checked: no second reader read them." in lines
+    (line,) = [line for line in lines if line.startswith("review   register.pdf")]
+    assert re.search(r"\(read in \d+\.\d s: new; 2 pages not cross-checked\)$", line)
+    index(root)  # with no OCR engine at all, no page is
+    assert "4 pages read were not cross-checked: no second reader read them." in said(capsys)[0]
+    index(root)  # nothing is read
+    assert not any("cross-checked" in line for line in said(capsys)[0])
+
+
+def test_a_dry_run_says_what_and_why_and_writes_nothing(demo, capsys):
+    index(demo, "--dry-run", code=0)
+    lines, counts = said(capsys)
+    assert not (demo / STATE).exists() and f"read     deck.pptx ({NEW})" in lines
+    assert counts == {
+        "dry_run": {"read": 10, "cut": 0, "reused": 0, "skipped": 14, "removed": 0},
+        "why": {NEW: 10},
+    }
+    index(demo)
+    capsys.readouterr()
+    (demo / "readme.md").write_text("# Read me\n\nOther words.\n", encoding="utf8")
+    (demo / "rates.csv").unlink()
+    (demo / "ragnaroq.toml").write_text('[chunking]\n"*.html" = "sentences"\n', encoding="utf8")
+    before = everything(demo)
+    index(demo, "--dry-run", code=0)
+    lines, counts = said(capsys)
+    assert everything(demo) == before
+    assert lines == [
+        f"cut      notice.html ({RECUT})",
+        f"read     readme.md ({CHANGED})",
+        "remove   rates.csv",
+        "24 files: 1 would be read, 1 would be cut again, 7 would be reused, 15 skipped (13 unsupported, "
+        "1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.",
+    ]
+    assert counts == {
+        "dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1},
+        "why": {RECUT: 1, CHANGED: 1},
+    }
+    index(demo, "--dry-run", "--quiet", code=0)
+    assert said(capsys) == ([], counts)
+    index(demo, "--dry-run", "--verbose", code=0)
+    lines, _ = said(capsys)
+    assert "reused   deck.pptx" in lines and "skipped  .notes (hidden)" in lines and len(lines) == 26
+
+
+def test_a_dry_run_of_a_folder_that_cannot_be_indexed_fails_as_the_run_would(tmp_path, demo, capsys):
+    assert main(["index", str(tmp_path / "nowhere"), "--dry-run"]) == 1
+    assert "is not a folder" in json.loads(capsys.readouterr().err)["error"]
+    (demo / "ragnaroq.toml").write_text("[chunking\n", encoding="utf8")
+    assert main(["index", str(demo), "--dry-run"]) == 1
+    assert "ragnaroq.toml" in json.loads(capsys.readouterr().err)["error"]
+
+
+def test_a_dry_run_loads_and_fetches_no_model(tmp_path, monkeypatch, capsys):
+    from ragnaroq.ocr.describe import SmolVlm
+    from ragnaroq.ocr.paddle_vl import PaddleOcrVl
+    from ragnaroq.semantic.namer import LocalNamer
+    from ragnaroq.serve.embed import LocalEmbedder
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a dry run needs no model")
+
+    for model in (SmolVlm, PaddleOcrVl, LocalNamer, LocalEmbedder):
+        for name in ("prepare", "check", "_load"):
+            if hasattr(model, name):
+                monkeypatch.setattr(model, name, refuse)
+    for model in (SmolVlm, PaddleOcrVl):
+        monkeypatch.setattr(model, "version", lambda self: "1")
+    asked = []
+
+    def engines(languages, **options):
+        asked.append(options)
+        return [Late()]
+
+    monkeypatch.setattr(cli, "available", engines)
+    monkeypatch.setattr(cli.EasyOcr, "version", lambda self: "1.7")
+    root = a_root(tmp_path, register_pdf=register(1))
+    run(root, Config(), engines=[Late()])
+    index_it = ["index", str(root), "--dry-run"]
+    assert main(index_it) == 0
+    assert said(capsys)[1]["dry_run"]["reused"] == 2
+    models = ["--third-reader", "--vlm-download", "--describe-images", "--describe-download"]
+    models += ["--semantic", "--semantic-download", "--embed", "--embed-download"]
+    assert main([*index_it, *models]) == 0
+    lines, counts = said(capsys)
+    # a Markdown file may show images, which the describer would describe
+    assert lines[:2] == [f"read     {name} ({OTHER_SETTINGS})" for name in ("note.md", "register.pdf")]
+    assert counts["dry_run"] == {"read": 2, "cut": 0, "reused": 0, "skipped": 0, "removed": 0}
+    assert lines[-1] == "What --semantic and --embed would do afterwards is not in this plan."
+    # EasyOCR's models are not here: the run would fetch them, then read again what has pages or images.
+    assert main([*index_it, "--easyocr-download"]) == 0
+    assert said(capsys)[1]["dry_run"]["read"] == 2
+    assert [options["easyocr_download"] for options in asked] == [False, False, False]
+
+    def missing(self):
+        raise EngineUnavailable("The easyocr package is not installed.")
+
+    monkeypatch.setattr(cli.EasyOcr, "version", missing)
+    assert main([*index_it, "--easyocr-download"]) == 0  # as the run, which goes on without it
+    assert said(capsys)[1]["dry_run"]["read"] == 0
+
+
+def test_a_model_that_cannot_run_stops_a_dry_run_too(tmp_path, monkeypatch, capsys):
+    from ragnaroq.ocr.paddle_vl import PaddleOcrVl
+
+    def missing(self):
+        raise EngineUnavailable("Install the third reader.")
+
+    monkeypatch.setattr(PaddleOcrVl, "version", missing)
+    assert main(["index", str(a_root(tmp_path)), "--dry-run", "--third-reader"]) == 1
+    assert json.loads(capsys.readouterr().err) == {"error": "Install the third reader."}
+
+
+def test_a_name_with_control_characters_is_safe_in_every_line(tmp_path, capsys):
+    root = tmp_path / "b\x1b[32m"
+    root.mkdir()
+    (root / "a\x1b[31m.json").write_text("not json", encoding="utf8")
+    for options in (["--dry-run"], [], ["--quiet"], ["--verbose"]):
+        index(root, *options)
+        printed = capsys.readouterr()
+        assert "a\\x1b[31m.json" in printed.err and "\x1b" not in printed.err + printed.out
+
+
+def test_a_closed_stderr_never_stops_a_run(demo, monkeypatch):
+    class Closed:
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(sys, "stderr", Closed())
+    index(demo, "--dry-run", code=0)
+    index(demo, code=1)
+    assert (demo / STATE / "manifest.json").is_file()
+    assert folder.plan(demo, Config(), engines=[]).removed == []

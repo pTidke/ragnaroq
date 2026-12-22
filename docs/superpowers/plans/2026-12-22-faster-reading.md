@@ -170,12 +170,16 @@ ServedFolder.on_disk: bool
 
 ### Task 9: What a run did, and `status` (S8)
 
-**Files:** Modify `folder.py`, `cli.py`. Create `src/ragnaroq/status.py`, `tests/test_status.py`.
+**Files:** Modify `folder.py`, `policy.py`, `cli.py`, `serve/folder.py`, `serve/index.py`. Create `src/ragnaroq/status.py`, `tests/test_folder_steps.py`, `tests/test_run_report.py`, `tests/test_status.py`.
 
-**Interfaces, produced:** `IndexReport.read: list[str]`, `.reused: int`, `.unchecked_pages: int`, `.seconds: float`; `index(..., dry_run: bool = False)`, whose report has `.planned: list[Planned]` (`path`, `action` "read" or "cut", `why`); `status.look(root) -> Status`; `ragnaroq status FOLDER [--json]`; `index --quiet`, `--verbose`, `--dry-run`.
+**Interfaces, produced:** `Step` (`path`, `action`: "read", "cut", "reused" or "skipped", `why`, `seconds`, `unchecked_pages`); `IndexReport.steps: list[Step]` and `.seconds: float`; `index(..., each=None)`, called with the entry and the step of each file; `folder.plan(root, config, ...) -> Plan` (`steps`, `removed`, `notes`), which writes nothing and takes no lock; `policy.review_reasons(document) -> Counter[str]`; `status.look(root) -> Status`; `ragnaroq status FOLDER [--json]`; `index --quiet`, `--verbose`, `--dry-run`.
 
-- [ ] `test_the_summary_adds_up`, `test_quiet_prints_only_problems`, `test_verbose_gives_seconds_a_file`, `test_a_dry_run_writes_nothing_and_says_why`, `test_a_dry_run_plans_what_the_run_does`, `test_status_of_an_indexed_folder`, `test_status_says_when_a_search_index_is_missing_or_old`, `test_status_writes_nothing`.
-- [ ] Commit.
+One place, `_Planner.todo`, decides what is done with a file. The run and `plan` both ask it, so a dry run cannot say something else than what the run does.
+
+- [x] `test_folder_steps.py`: the plan equals the run in every scenario, and writes nothing.
+- [x] `test_run_report.py`: `test_the_summary_adds_up`, `test_quiet_prints_only_problems`, `test_verbose_gives_seconds_a_file`, `test_a_dry_run_says_what_and_why_and_writes_nothing`, `test_a_dry_run_loads_and_fetches_no_model`.
+- [x] `test_status.py`: `test_status_of_an_indexed_folder`, `test_status_says_when_the_keyword_index_is_missing_or_old`, `test_status_says_what_each_vector_index_covers`, `test_status_writes_nothing`.
+- [x] Commit.
 
 ### Task 10: A cheaper image for Tesseract (S6)
 

@@ -231,6 +231,11 @@ class ServedFolder:
     def open(cls, root: Path | str) -> "ServedFolder":
         """Open the folder's index. One that is missing, written by another version, unreadable or
         half-written raises FolderNotIndexed."""
+        return cls.with_manifest(root)[0]
+
+    @classmethod
+    def with_manifest(cls, root: Path | str) -> "tuple[ServedFolder, Manifest]":
+        """The same, with the manifest that was read."""
         root = Path(root)
         state = root / STATE
         try:
@@ -254,7 +259,7 @@ class ServedFolder:
         stored = open_stored(state, ids)
         if stored is not None:
             try:
-                return cls(root, stamp, manifest, stored, open(state / "metadata.json", "rb"))
+                return cls(root, stamp, manifest, stored, open(state / "metadata.json", "rb")), manifest
             except OSError as error:
                 raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
         served = cls(root, stamp, manifest)
@@ -270,7 +275,7 @@ class ServedFolder:
             served.documents = _documents(root, (state / "metadata.json").read_bytes())
         except OSError as error:
             raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
-        return served
+        return served, manifest
 
     def fresh(self) -> "ServedFolder":
         """This folder while its `manifest.json` is unchanged or a new load fails, else the new load."""

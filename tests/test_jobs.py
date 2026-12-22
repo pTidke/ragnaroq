@@ -541,11 +541,17 @@ def temporary(tmp_path, monkeypatch) -> Path:
     return made
 
 
+def untimed(report):
+    """The report of a run, without the seconds that it and each file took."""
+    steps = [step.model_copy(update={"seconds": 0}) for step in report.steps]
+    return report.model_copy(update={"seconds": 0, "steps": steps})
+
+
 def test_four_jobs_write_the_same_state_as_one(tmp_path, temporary):
     one, four = a_folder(tmp_path / "one"), a_folder(tmp_path / "four")
     for change in ({}, {"chunk_chars": 500}):  # read, then cut again
         reports = [index(one, replace(ONE, **change)), index(four, replace(FOUR, **change))]
-        assert reports[0] == reports[1] and len(reports[0].manifest.files) > 25
+        assert untimed(reports[0]) == untimed(reports[1]) and len(reports[0].manifest.files) > 25
         assert state(one) == state(four)
     before = state(four)
     assert (

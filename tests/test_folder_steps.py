@@ -1,0 +1,286 @@
+"""What a run did with each file and why (`IndexReport.steps`), and `plan`, which says what a run would do."""
+
+import contextlib
+import json
+import os
+import shutil
+import sys
+from dataclasses import replace
+
+import pytest
+
+if sys.platform == "win32":
+    pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
+
+from test_folder import an_interrupt_after_installing, entries, file_folder, run
+from test_folder_retry import Late, a_root, as_0_6_1, register
+
+from ragnaroq import Config, folder, isolation
+from ragnaroq.config import Policy
+from ragnaroq.folder import (
+    CHANGED,
+    FAILED,
+    FRESH,
+    LOST,
+    NEW,
+    OTHER_SETTINGS,
+    PARTLY,
+    RECUT,
+    STATE,
+    FolderError,
+    Step,
+    plan,
+)
+from ragnaroq.readers import ReaderUnavailable
+
+ONE = Config(jobs=1)
+PAGES = {"register_pdf": register(2), "second_pdf": register(1)}
+
+
+@pytest.fixture
+def root(tmp_path):
+    """A folder with two PDFs, two Markdown files, a hidden file and an empty one, indexed."""
+    made = a_root(tmp_path, **PAGES, empty_md=b"", _hidden=b"x")
+    (made / "other.md").write_text("# Another\n\nWords of its own.\n", encoding="utf8")
+    run(made, ONE, engines=[Late()])
+    return made
+
+
+def everything(root):
+    """Every file and folder below `root`: its bytes, its inode, its mode and when it changed."""
+    found = {}
+    for path in sorted([root, *root.rglob("*")]):
+        info = path.lstat()
+        data = path.read_bytes() if path.is_file() and not path.is_symlink() else b""
+        found[str(path)] = (data, info.st_ino, info.st_mode, info.st_mtime_ns)
+    return found
+
+
+def told(steps):
+    return {step.path: (step.action, step.why) for step in steps}
+
+
+def steps_of(root, config=ONE, engines=None, **options):
+    """What the plan says, once it is sure that the plan wrote nothing and that the run then does the same."""
+    engines = [Late()] if engines is None else engines
+    before = everything(root)
+    planned = plan(root, config, engines=engines, **options)
+    assert everything(root) == before
+    known = []
+    with contextlib.suppress(OSError, ValueError):  # no manifest, or a broken one
+        known = json.loads((root / STATE / "manifest.json").read_bytes())["files"]
+    report = run(root, config, engines=engines, **options)
+    assert planned.steps == [Step(path=s.path, action=s.action, why=s.why) for s in report.steps]
+    assert {f["file_id"] for f in known if f["path"] in planned.removed} == set(report.changes.removed)
+    assert [step.path for step in report.steps] == [entry.path for entry in report.manifest.files]
+    return told(planned.steps)
+
+
+def test_a_first_run_reads_every_file_because_it_is_new(tmp_path):
+    root = a_root(tmp_path, **PAGES, empty_md=b"")
+    assert steps_of(root) == {
+        "empty.md": ("skipped", "empty"),
+        "note.md": ("read", NEW),
+        "register.pdf": ("read", NEW),
+        "second.pdf": ("read", NEW),
+    }
+
+
+AS_BEFORE = {
+    ".hidden": ("skipped", "hidden"),
+    "empty.md": ("skipped", "empty"),
+    "note.md": ("reused", ""),
+    "other.md": ("reused", ""),
+    "register.pdf": ("reused", ""),
+    "second.pdf": ("reused", ""),
+}
+
+
+def test_a_run_with_nothing_to_do_reuses_every_file(root):
+    assert steps_of(root) == AS_BEFORE
+
+
+def test_new_changed_and_missing_files(root):
+    (root / "note.md").write_text("# A note\n\nOther words.\n", encoding="utf8")
+    (root / "empty.md").write_text("It has words now.\n", encoding="utf8")
+    (root / "other.md").write_bytes(b"")
+    (root / "third.md").write_text("The third.\n", encoding="utf8")
+    (root / "second.pdf").unlink()
+    assert steps_of(root) == {
+        ".hidden": ("skipped", "hidden"),
+        "empty.md": ("read", NEW),
+        "note.md": ("read", CHANGED),
+        "other.md": ("skipped", "empty"),
+        "register.pdf": ("reused", ""),
+        "third.md": ("read", NEW),
+    }
+
+
+def test_a_plan_names_the_files_whose_chunks_would_go(root):
+    (root / "other.md").write_bytes(b"")
+    (root / "second.pdf").unlink()
+    (root / "empty.md").unlink()  # it had none
+    assert plan(root, ONE, engines=[Late()]).removed == ["other.md", "second.pdf"]
+    steps_of(root)
+
+
+def test_a_setting_reads_again_only_what_depends_on_it(root):
+    trusting = replace(ONE, policy=Policy(accept_native_without_crosscheck=True))
+    read = ("read", OTHER_SETTINGS)
+    assert steps_of(root, trusting) == AS_BEFORE | {"register.pdf": read, "second.pdf": read}
+
+
+def test_the_chunk_size_only_cuts_again(root):
+    cut = ("cut", RECUT)
+    assert steps_of(root, replace(ONE, chunk_chars=600)) == AS_BEFORE | {
+        "note.md": cut,
+        "other.md": cut,
+        "register.pdf": cut,
+        "second.pdf": cut,
+    }
+
+
+def test_a_pattern_in_ragnaroq_toml_cuts_the_files_it_matches(root):
+    (root / "ragnaroq.toml").write_text('[chunking]\n"*.md" = "sentences"\n', encoding="utf8")
+    cut = ("cut", RECUT)
+    assert steps_of(root) == AS_BEFORE | {
+        "note.md": cut,
+        "other.md": cut,
+        "ragnaroq.toml": ("skipped", "unsupported"),
+    }
+
+
+def test_fresh_reads_every_file(root):
+    (root / "third.md").write_text("The third.\n", encoding="utf8")
+    read = ("read", FRESH)
+    assert steps_of(root, fresh=True) == AS_BEFORE | {
+        "note.md": read,
+        "other.md": read,
+        "register.pdf": read,
+        "second.pdf": read,
+        "third.md": ("read", NEW),
+    }
+
+
+@pytest.mark.parametrize(
+    "name", ["document.json", "metadata.json", "mentions.json", "entry.json", "chunks.jsonl"]
+)
+@pytest.mark.parametrize("damage", ["missing", "broken"])
+def test_a_lost_output_is_made_again(root, name, damage):
+    stored = file_folder(root, entries(run(root, ONE, engines=[Late()]))["note.md"]) / name
+    if damage == "missing":
+        stored.unlink()
+    else:
+        stored.write_text("{", encoding="utf8")
+    said = steps_of(root)
+    if (name, damage) == ("document.json", "broken"):
+        assert said == AS_BEFORE  # only a cut reads it: see the next test
+    else:
+        assert said == AS_BEFORE | {"note.md": ("read", LOST)}
+
+
+def test_a_damaged_document_is_found_only_when_it_is_cut(root):
+    """The one thing a plan does not foresee."""
+    (file_folder(root, entries(run(root, ONE, engines=[Late()]))["note.md"]) / "document.json").write_text(
+        "{"
+    )
+    smaller = replace(ONE, chunk_chars=600)
+    assert told(plan(root, smaller, engines=[Late()]).steps)["note.md"] == ("cut", RECUT)
+    report = run(root, smaller, engines=[Late()])
+    assert told(report.steps)["note.md"] == ("read", LOST) and report.failed == 0
+
+
+def test_a_failure_that_may_pass_is_tried_again(root, monkeypatch):
+    def missing(data, name, config, **kwargs):
+        raise ReaderUnavailable("The reader needs a library.")
+
+    (root / "note.md").write_text("# A note\n\nChanged.\n", encoding="utf8")
+    with monkeypatch.context() as patched:
+        patched.setattr(isolation, "read_file", missing)
+        assert entries(run(root, ONE, engines=[Late()]))["note.md"].status == "failed"
+    assert steps_of(root) == AS_BEFORE | {"note.md": ("read", FAILED)}
+
+
+def test_what_was_left_unread_is_tried_once_more(root):
+    late = [Late(2)]
+    (root / "register.pdf").write_bytes(register(3))
+    assert entries(run(root, ONE, engines=late))["register.pdf"].retry == "ocr"
+    assert steps_of(root, engines=late) == AS_BEFORE | {"register.pdf": ("read", PARTLY)}
+    assert steps_of(root, engines=late) == AS_BEFORE
+    longer = replace(ONE, ocr_timeout_seconds=300)
+    assert steps_of(root, longer, engines=late) == AS_BEFORE | {"register.pdf": ("read", PARTLY)}
+
+
+def test_the_index_of_0_6_1_is_reused(root):
+    as_0_6_1(root, run(root, ONE, engines=[Late()]))
+    assert steps_of(root) == AS_BEFORE
+
+
+def test_a_folder_with_no_usable_manifest_is_new(root):
+    (root / STATE / "manifest.json").write_text("{", encoding="utf8")
+    planned = plan(root, ONE, engines=[Late()])
+    assert any("reading every file again" in note for note in planned.notes)
+    assert {why for action, why in steps_of(root).values() if action == "read"} == {NEW}
+
+
+def test_after_an_interrupted_run(root, monkeypatch):
+    for name in ("note.md", "other.md"):
+        (root / name).write_text(f"# {name}\n\nEdited.\n", encoding="utf8")
+    real = an_interrupt_after_installing(monkeypatch, {"note.md"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, ONE, engines=[Late()])
+    monkeypatch.setattr(folder, "_install", real)
+    # note.md was read by the run that was interrupted, but the manifest does not know it
+    assert steps_of(root) == AS_BEFORE | {"note.md": ("read", CHANGED), "other.md": ("read", CHANGED)}
+
+
+def test_a_plan_makes_no_state_folder_and_takes_no_lock(tmp_path, root):
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "a.md").write_text("Words.\n", encoding="utf8")
+    assert told(plan(bare, ONE, engines=[]).steps) == {"a.md": ("read", NEW)}
+    assert os.listdir(bare) == ["a.md"]
+    state = os.open(root / STATE, os.O_RDONLY)
+    lock = folder._lock(state)
+    try:
+        with pytest.raises(FolderError, match="already running"):
+            run(root, ONE, engines=[Late()])
+        assert told(plan(root, ONE, engines=[Late()]).steps) == AS_BEFORE
+    finally:
+        os.close(lock)
+        os.close(state)
+
+
+def test_a_plan_of_a_folder_that_cannot_be_indexed_says_why(tmp_path, root):
+    with pytest.raises(FolderError, match="is not a folder"):
+        plan(tmp_path / "nowhere", ONE, engines=[])
+    (root / "ragnaroq.toml").write_text("[chunking\n", encoding="utf8")
+    with pytest.raises(FolderError, match="ragnaroq.toml"):
+        plan(root, ONE, engines=[])
+    (root / "ragnaroq.toml").unlink()
+    shutil.rmtree(root / STATE)
+    (root / STATE).write_text("not a folder", encoding="utf8")
+    with pytest.raises(FolderError, match="is not a folder"):
+        plan(root, ONE, engines=[])
+
+
+def test_a_step_says_how_long_it_took_and_which_pages_nobody_checked(root):
+    (root / "register.pdf").write_bytes(register(3))
+    (root / "second.pdf").write_bytes(register(2))
+    heard = []
+    report = run(
+        root, ONE, engines=[Late(2, 3)], each=lambda entry, step: heard.append((entry.path, step.path, step))
+    )
+    steps = {step.path: step for step in report.steps}
+    assert all((step.seconds > 0) == (step.action == "read") for step in report.steps)
+    assert {path: step.unchecked_pages for path, step in steps.items()} == {
+        ".hidden": 0,
+        "empty.md": 0,
+        "note.md": 0,
+        "other.md": 0,
+        "register.pdf": 2,
+        "second.pdf": 1,
+    }
+    assert report.seconds >= max(step.seconds for step in report.steps)
+    assert [entry_path for entry_path, _, _ in heard] == [step_path for _, step_path, _ in heard]
+    assert {step.path: step for _, _, step in heard} == steps

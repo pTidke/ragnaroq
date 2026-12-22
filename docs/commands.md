@@ -5,6 +5,7 @@
 | Command | What it does |
 | --- | --- |
 | [`ragnaroq index FOLDER`](#ragnaroq-index) | Reads every file of a folder and writes `.ragnaroq/` inside it: the chunks, the metadata and a manifest. Run it again after the folder changes |
+| [`ragnaroq status FOLDER`](#ragnaroq-status) | Says how the files of an indexed folder are, why some need a person, and what its search indexes cover |
 | [`ragnaroq search FOLDER QUERY`](#ragnaroq-search) | Searches an indexed folder |
 | [`ragnaroq serve FOLDER`](#ragnaroq-serve) | Serves an indexed folder to an AI assistant on the same machine, over MCP |
 | [`ragnaroq convert FILE --out DIR`](#ragnaroq-convert) | Reads one file and writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` into `DIR` |
@@ -23,16 +24,61 @@ It reads every file it supports and writes `.ragnaroq/` inside the folder. Your 
 
 `ragnaroq index` works on Linux and macOS only (POSIX). On Windows it exits with code `1`. `ragnaroq convert` works anywhere.
 
-It prints a line for each file on stderr, its status and its path, and a summary as JSON on stdout:
+On stderr it prints a line for each file, its status and its path, then what the run did. On stdout it prints the counts as JSON:
 
 ```
 ok       generated/circular-clinics.md
 review   generated/consultancy-rao.pdf
 ...
+48 files in 8.7 s: 48 read.
+25 need review: ragnaroq status ./my-folder says why.
+192 pages read were not cross-checked: no second reader read them.
 {"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
 ```
 
-[output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds.
+[output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds. Each file of the folder is in exactly one of the counts of the first line:
+
+- **read**: it is new, or it changed, or a setting did.
+- **cut again**: only its chunks were made again, from its stored `document.json`.
+- **reused**: nothing had to be done.
+- **skipped**, by reason, such as `hidden`, `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
+
+The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. That is every page when no OCR engine is installed. With one engine it is each scanned page, and each other page that the engine could not read.
+
+- `--verbose` also says of each file what was done with it, why, and how many seconds that took.
+- `--quiet` names only the files that failed, and what went wrong. The JSON is the same with both.
+
+### What a run would do
+
+```bash
+ragnaroq index ./my-folder --dry-run
+```
+
+It says which files the run would read, or only cut again, and why, and changes nothing:
+
+```
+cut      notice.html (the chunking settings or rules changed)
+read     readme.md (its content changed)
+remove   rates.csv
+24 files: 1 would be read, 1 would be cut again, 7 would be reused, 15 skipped (13 unsupported, 1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.
+{"dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
+```
+
+Give it the options that the run will get: a changed option can be the reason. It reads every file, to compare its content, but runs no OCR, and loads and fetches no model. What `--semantic` and `--embed` do after the files are read is not part of the plan. `--verbose` lists the files that would be reused or skipped too, and `--quiet` prints only the JSON.
+
+A file is read for one of these reasons:
+
+| Reason | Meaning |
+| --- | --- |
+| `new` | The last run did not have it, or skipped it |
+| `its content changed` | |
+| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or of its reader, or an engine that is new or gone |
+| `it failed last time` | And it may not fail again: it ran out of time, or its library was missing |
+| `something in it was left unread last time` | A page or its OCR ran out of time ([below](#what-was-left-unread)) |
+| `its stored output is missing or damaged` | Something changed or removed files in `.ragnaroq/` |
+| `--fresh` | |
+
+### Options
 
 The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
 
@@ -94,6 +140,33 @@ print(document.summary)        # the count of lines accepted, flagged and blocke
 write(document, "out/")
 ```
 
+## `ragnaroq status`
+
+```bash
+ragnaroq status ./my-folder
+```
+
+It says how the last run left the folder. It reads what `index` wrote, not your documents, and changes nothing:
+
+```
+my-folder: indexed 3 days ago (2026-12-22 19:46 UTC) by ragnaroq 0.6.1
+files: 2 ok, 7 review, 1 failed, 13 skipped (12 unsupported, 1 empty)
+chunks: 16 accepted, 4 flagged, 0 blocked
+keyword index: covers every chunk
+vector index of bge-small-en-v1.5: covers 17 of 20 chunks; run: ragnaroq index my-folder --embed
+failed   bomb.xml: bomb.xml declares entities or a DTD, which are not read.
+review   guide.docx: docx.comments 1, docx.tracked-changes 1
+...
+```
+
+- **Every file that failed**, with the error, and **every file that needs a person**, with the rules that hold it back and how many of its lines, tables, images and flags each one concerns. The file's `document.json` has every flag with a message that says what is wrong, beside its line ([how it decides](how-it-works.md#how-it-decides)).
+- **The keyword index.** Without one that fits the chunks, search still works, but each search reads every chunk first ([serving.md](serving.md#limits)).
+- **Each vector index**, with how many of the chunks have a vector. The others rank by keyword only.
+
+`--json` prints one JSON object with the same: `folder`, `indexed_at`, `ragnaroq`, `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` and `review`.
+
+It cannot tell whether files changed since the last run: `ragnaroq index ./my-folder --dry-run` can.
+
 ## `ragnaroq search`
 
 ```bash
@@ -141,6 +214,8 @@ ragnaroq evaluate refs/ --out results/            # how often an accepted line i
 | --- | --- | --- | --- | --- |
 | `convert` | Nothing needs a person: every line, table and image was accepted by rule, and the file carries no flag that needs a person | The files were written, and something needs a person | The file could not be processed | |
 | `index` | Every file is `ok` | The files were written, and something needs a person (a file is `review`) | A file failed; or, with `--embed`, the model is missing or the vector index could not be made; or the folder cannot be indexed (not a folder, Windows, a mistake in `ragnaroq.toml`, the model files of `--semantic` missing) | |
+| `index --dry-run` | It said what the run would do, whatever that is | | The folder cannot be indexed | |
+| `status` | It said how the folder is, whatever that is | | The folder is not indexed, or by another version of the format | |
 | `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
 | `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |
 | `evaluate` | Every file with an answer key scored `ok` | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read | `3`: more critical errors let through than `--max-critical-false-accepts` allows |

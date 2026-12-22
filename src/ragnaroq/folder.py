@@ -64,7 +64,7 @@ from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
 from .pipeline import ConversionError, convert, ran_out_of_time, write
-from .policy import needs_review
+from .policy import needs_review, unchecked_pages
 from .readers import (
     READER_VERSIONS,
     READING_VERSIONS,
@@ -103,6 +103,16 @@ NAMES_LIMIT = 1 << 26  # a names.json larger than this is not one
 RETRY = "retry"  # `FileEntry.names` when the last attempt to name the file was not final, or was interrupted
 TIMEOUT_TRIES = 2  # a file that timed out or was read in part is tried once more, then left as it is
 UNSUPPORTED = "ragnaroq index works on Linux and macOS only in this version."
+
+# Why a file is read, or only cut, again (`Step.why`).
+NEW = "new"
+CHANGED = "its content changed"
+OTHER_SETTINGS = "an option, an OCR engine or a reader changed"
+FRESH = "--fresh"
+LOST = "its stored output is missing or damaged"
+FAILED = "it failed last time"
+PARTLY = "something in it was left unread last time"
+RECUT = "the chunking settings or rules changed"
 
 # A failure that may not happen again: the file is read again next run. A refusal (a zip bomb,
 # a truncated file) and a crash or memory failure are the file's own, so they are carried over
@@ -187,11 +197,34 @@ class Changes(Model):
     reset: bool = False
 
 
+class Step(Model):
+    """What a run did with one file, or what `plan` says it would do."""
+
+    path: str
+    # "read"; "cut", when its metadata and chunks were only made again from its stored reading; "reused", as the
+    # last run left it; or "skipped".
+    action: str
+    why: str = ""  # why it was read or cut, one of the reasons below; for a skipped file, `FileEntry.skipped`
+    seconds: float = 0  # that reading or cutting it took
+    unchecked_pages: int = 0  # of a PDF that was read: the pages of which no second reader read anything
+
+
 class IndexReport(Model):
     manifest: Manifest
     changes: Changes
     failed: int = 0
     needs_review: bool = False
+    notes: list[str] = []
+    steps: list[Step] = []  # one for each file of the manifest, in its order
+    seconds: float = 0  # that the run took
+
+
+class Plan(Model):
+    """What `plan` found: a step for each file that is there, by path, and the files whose chunks would go,
+    because the last run indexed them and now they are not there, or are skipped."""
+
+    steps: list[Step]
+    removed: list[str] = []
     notes: list[str] = []
 
 
@@ -244,11 +277,14 @@ def _open_dir(name: str, parent: int) -> int:
     raise FolderError(f"{name} inside {STATE} keeps changing; run again.")
 
 
-def _open_state(root: int) -> int:
+def _open_state(root: int, *, make: bool = True) -> int | None:
+    """The folder's `.ragnaroq`, made when it is not there; None then without `make`."""
     flags = os.O_RDONLY | _DIRECTORY | _NOFOLLOW
     try:
         return os.open(STATE, flags, dir_fd=root)
     except FileNotFoundError:
+        if not make:
+            return None
         os.mkdir(STATE, _PRIVATE_DIR, dir_fd=root)
         return os.open(STATE, flags, dir_fd=root)
     except OSError as error:
@@ -903,6 +939,7 @@ class _Made:
     chunk_ids: list[str]
     strategy: str
     unread: dict[str, list[int]]  # see `_unread_in`
+    unchecked: int  # pages that no second reader read
 
 
 def _unread_in(document: Document) -> dict[str, list[int]]:
@@ -941,7 +978,8 @@ def _write_document(
     strategy = "" if failed else _strategy_in(out)
     ids = _chunk_ids_in(out)
     review, unread = needs_review(document), _unread_in(document)
-    return _Made(document.source.format, document.summary, review, ids, strategy, unread)
+    unchecked = unchecked_pages(document)
+    return _Made(document.source.format, document.summary, review, ids, strategy, unread, unchecked)
 
 
 def _write_packed(
@@ -1092,9 +1130,17 @@ class _Task:
     override: Override | None
 
 
-def _read_one(context: _Context, task: _Task, out: Path) -> tuple[FileEntry, dict[str, list[int]]]:
-    """Read a file and write its output into `out`, a private folder, or what says why it could not be read.
-    Returns its entry, and what was left unread (see `_unread_in`)."""
+@dataclass
+class _Done:
+    """What a job made of a file."""
+
+    entry: FileEntry
+    made: _Made | None = None  # None when it could not be read, and when it was only cut again
+    cut: bool = False
+
+
+def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
+    """Read a file and write its output into `out`, a private folder, or what says why it could not be read."""
     config, settings = context.config, context.settings
     found, read = task.found, task.read
     if read.failure is not None:
@@ -1120,16 +1166,13 @@ def _read_one(context: _Context, task: _Task, out: Path) -> tuple[FileEntry, dic
     # A file that this try read whole keeps the count: it tells its output from the one of the try before.
     if _waits(entry) or task.tries:
         entry.attempts = task.tries + 1
-    return entry, unread
+    return _Done(entry, made)
 
 
-def _cut_one(
-    context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path
-) -> tuple[FileEntry, dict[str, list[int]] | None]:
-    """Cut a file again from its stored document (`data`), or read it when that fails. Returns its entry, and
-    what was left unread, or None when it was cut."""
+def _cut_one(context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path) -> _Done:
+    """Cut a file again from its stored document (`data`), or read it when that fails."""
     try:
-        return _rechunk(context, carried, data, out, task.override), None
+        return _Done(_rechunk(context, carried, data, out, task.override), cut=True)
     except Exception:
         context.slots.check()
         shutil.rmtree(out, ignore_errors=True)
@@ -1159,7 +1202,88 @@ class _Private:
             shutil.rmtree(made, ignore_errors=True)
 
 
-# ---------------------------------------------------------------- a run
+# ---------------------------------------------------------------- what is to be done with a file
+
+
+@dataclass
+class _Todo:
+    """What a run is to do with a file, and what it needs for that."""
+
+    action: str  # as in `Step`, with why
+    why: str
+    read: Read
+    task: _Task | None = None  # unless the file is skipped
+    carried: FileEntry | None = None  # of a file that is cut again or reused: its entry, with this run's key
+    was: str = ""  # the reading key that entry had
+    loaded: tuple[DocumentMetadata, list[Grounded]] | None = None  # of a reused file, unless it failed
+
+
+@dataclass
+class _Planner:
+    """Says what a run is to do with each file, from the file and from what the last run left. It only reads, so
+    that `plan` can ask it too."""
+
+    held: _State
+    real_root: str
+    config: Config
+    settings: dict  # what the reading keys are made of (`_settings`)
+    chosen: Settings
+    before: dict[str, FileEntry]  # the last run's entries, by file id
+    fresh: bool
+
+    def todo(self, found: Found) -> _Todo:
+        config, settings = self.config, self.settings
+        if found.path == OVERRIDES:  # the settings file is not a document
+            read = Read(skip="unsupported")
+        elif found.skipped:
+            read = Read(skip=found.skipped)
+        else:
+            read = _read_file(found, self.held.root, self.real_root, config)
+        if read.skip:
+            return _Todo("skipped", read.skip, read)
+        override = overrides.match(self.chosen.chunking, found.path)
+        previous = self.before.get(file_id(found.path))
+        # With no bytes, the file changed under every attempt to read it: it has no key and matches nothing.
+        sha = hashlib.sha256(read.data).hexdigest() if read.data is not None else ""
+        task = _Task(found, read, _hash(settings, read.fmt) if sha else "", 0, override)
+
+        def again(why: str) -> _Todo:
+            return _Todo("read", why, read, task)
+
+        if previous is None or previous.status == "skipped":
+            return again(NEW)
+        if not previous.sha256:
+            return again(FAILED)  # it could not even be opened
+        if previous.sha256 != sha:
+            return again(CHANGED)
+        # What was recorded is settled for the format the reader found, which a name may not tell.
+        recorded, older = task.hashed, set()
+        if previous.format:
+            recorded = _hash(settings, previous.format)
+            older = {_key_0_6_1(settings, previous.format)}
+            # a 0.3 entry (no chunking key) keeps its reading if its format's reading is unchanged
+            if not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
+                older.add(_hash_0_3(settings, config, previous.format))
+            older.discard("")
+        if previous.settings not in {recorded, *older}:
+            return again(OTHER_SETTINGS)
+        carried = _stored(self.held, found, sha, recorded, older)
+        task.tries = _tries(carried or previous, config)
+        if self.fresh:
+            return again(FRESH)
+        if carried is None:
+            return again(LOST)
+        if _try_again(carried, config):
+            return again(FAILED if carried.status == "failed" else PARTLY)
+        was, carried.settings = carried.settings, recorded
+        if carried.chunking != _chunking_key(config, override):
+            return _Todo("cut", RECUT, read, task, carried, was)
+        loaded = None
+        if carried.status != "failed":
+            loaded = _load_outputs(self.held, carried)
+            if loaded is None:
+                return again(LOST)
+        return _Todo("reused", "", read, task, carried, was, loaded)
 
 
 def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str]) -> FileEntry | None:
@@ -1227,6 +1351,9 @@ def _tries(entry: FileEntry, config: Config) -> int:
     if not _waits(entry) or _allows_more(entry, config):
         return 0
     return entry.attempts if entry.retry or entry.limit == config.file_timeout_seconds else 0
+
+
+# ---------------------------------------------------------------- a run
 
 
 def _places(pages: Sequence[int]) -> str:
@@ -1644,11 +1771,20 @@ def index(
     namer: NameReader | None = None,
     fresh: bool = False,
     progress: Callable[[str, str], None] | None = None,
+    each: Callable[[FileEntry, Step], None] | None = None,
 ) -> IndexReport:
     """Index the folder `root` (see the module's docstring). `engines=None` uses the OCR
     engines installed here; `[]` reads text layers only. `describer` (off by default) writes a
     sentence for each image, kept as a label. `namer` (off by default) names each document's issuer
-    and parties from its stored reading. `fresh` reads every file again."""
+    and parties from its stored reading. `fresh` reads every file again. When a file is done, `each` is
+    called with its entry and its step, and `progress` with its path and its status."""
+
+    def tell(entry: FileEntry, step: Step) -> None:
+        if progress:
+            progress(entry.path, entry.status)
+        if each:
+            each(entry, step)
+
     if not supported():
         raise FolderError(UNSUPPORTED)
     root = Path(root)
@@ -1676,10 +1812,58 @@ def index(
             third_reader,
             describer,
             fresh,
-            progress,
+            tell,
             chosen,
             namer,
         )
+
+
+def plan(
+    root: Path | str,
+    config: Config,
+    *,
+    engines: Sequence[OcrEngine] | None = None,
+    third_reader: LineReader | None = None,
+    describer=None,
+    fresh: bool = False,
+) -> Plan:
+    """What `index` with the same options would do with each file of the folder `root`, and why. It reads every
+    file, to tell whether it changed, and writes nothing: a folder that was never indexed gets no `.ragnaroq`,
+    and a run that is under way goes on. Two things it cannot tell: that the stored reading of a file to be cut
+    again is damaged, so that the file is read after all, and how much there is to name."""
+    if not supported():
+        raise FolderError(UNSUPPORTED)
+    root, notes = Path(root), []
+    with contextlib.ExitStack() as stack:
+        try:
+            root_fd = os.open(root, os.O_RDONLY | _DIRECTORY)
+        except OSError:
+            raise FolderError(f"{root} is not a folder.") from None
+        stack.callback(os.close, root_fd)
+        chosen = _load_overrides(root_fd, config)
+        held, old = _State(root_fd, -1, -1, -1), None
+        state = _open_state(root_fd, make=False)
+        if state is not None:
+            stack.callback(os.close, state)
+            held.state = state
+            files = _existing_dir("files", state)
+            if files is not None:
+                stack.callback(os.close, files)
+                held.files = files
+            old = _load_manifest(held, notes)
+        if engines is None:
+            engines = available(config.languages, timeout=config.ocr_timeout_seconds)
+        settings = _settings(config, list(engines), third_reader, describer)
+        before = {entry.file_id: entry for entry in old.files} if old else {}
+        planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh)
+        steps = []
+        for found in walk(root_fd):
+            todo = planner.todo(found)
+            steps.append(Step(path=found.path, action=todo.action, why=todo.why))
+        steps.sort(key=lambda step: step.path)
+        indexed = {step.path for step in steps if step.action != "skipped"}
+        was = sorted(entry.path for entry in before.values() if entry.status != "skipped")
+    return Plan(steps=steps, removed=[path for path in was if path not in indexed], notes=notes)
 
 
 def _write_folder_files(
@@ -1999,11 +2183,11 @@ def _run(
     third_reader,
     describer,
     fresh,
-    progress,
+    each,
     chosen: Settings,
     namer: NameReader | None = None,
 ) -> IndexReport:
-    notes: list[str] = []
+    started, notes = time.monotonic(), []
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
@@ -2011,25 +2195,27 @@ def _run(
     leftover = set() if old else _leftover_ids(held)
     before = {entry.file_id: entry for entry in old.files} if old else {}
     settings = _settings(config, engines, third_reader, describer)
+    planner = _Planner(held, real_root, config, settings, chosen, before, fresh)
     entries: list[FileEntry] = []
+    steps: list[Step] = []
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
     kept: set[str] = set()  # files carried from the last run, neither read again nor re-chunked
     altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
     said: dict[str, list[str]] = {}  # by file id, what to note of a file
 
-    def done(entry: FileEntry) -> None:  # in the order of the walk
+    def done(made: tuple[FileEntry, Step]) -> None:  # in the order of the walk
+        entry, step = made
         entries.append(entry)
+        steps.append(step)
         notes.extend(said.pop(entry.file_id, ()))
-        if progress:
-            try:
-                progress(entry.path, entry.status)
-            except OSError:  # a closed pipe, a full disk: reporting is not the work
-                pass
+        if each:
+            with contextlib.suppress(OSError):  # a closed pipe, a full disk: reporting is not the work
+                each(entry, step)
 
     def settled(entry: FileEntry, *, required: bool) -> FileEntry:
-        """Keep the metadata of an ok or review file for the folder's files. A file carried from the last run
-        whose output cannot be read back (`required`) is read again by the caller; one just made is left out
-        of them, with a note."""
+        """Keep the metadata of an ok or review file that was just made for the folder's files. One that was
+        only cut again and cannot be read back (`required`) is read by the caller; one that was read is left
+        out of them, with a note."""
         if entry.status in ("ok", "review"):
             loaded = _load_outputs(held, entry)
             if loaded is not None:
@@ -2067,89 +2253,78 @@ def _run(
             private.drop(out)
             return settled(entry, required=required)
 
-        def install_read(entry: FileEntry, unread: dict[str, list[int]], out: Path) -> FileEntry:
-            if unread:
-                said[entry.file_id] = [_partly_read(entry, unread, config, slots.jobs)]
-            return install(entry, out)
+        def timed(step: Step, work: Callable[[_Context], _Done]) -> Callable[[], _Done]:
+            def timing() -> _Done:
+                began = time.monotonic()
+                with contexts.one() as context:
+                    made = work(context)
+                step.seconds = time.monotonic() - began
+                return made
 
-        def start_reading(task: _Task) -> None:
+            return timing
+
+        def install_read(step: Step, done: _Done, out: Path) -> tuple[FileEntry, Step]:
+            entry, made = done.entry, done.made
+            if made is not None:
+                step.unchecked_pages = made.unchecked
+                if made.unread:
+                    said[entry.file_id] = [_partly_read(entry, made.unread, config, slots.jobs)]
+            return install(entry, out), step
+
+        def start_reading(task: _Task, step: Step) -> None:
             out = private.new()
+            work = timed(step, lambda context: _read_one(context, task, out))
+            line.add(work, lambda made: install_read(step, made, out))
 
-            def work() -> tuple:
-                with contexts.one() as context:
-                    return _read_one(context, task, out)
+        def start_cutting(task: _Task, step: Step, carried: FileEntry, data: bytes, out: Path) -> None:
+            def finish(made: _Done) -> tuple[FileEntry, Step]:
+                if made.cut:
+                    try:
+                        return install(made.entry, out, required=True), step
+                    except Exception:  # what was just written cannot be used: read the file, here and now
+                        again = private.new()
+                        made = timed(step, lambda context: _read_one(context, task, again))()
+                else:  # the stored document was not valid
+                    again = out
+                step.action, step.why = "read", LOST
+                return install_read(step, made, again)
 
-            line.add(work, lambda made: install_read(*made, out))
-
-        def start_cutting(task: _Task, carried: FileEntry, data: bytes, out: Path) -> None:
-            def work() -> tuple:
-                with contexts.one() as context:
-                    return _cut_one(context, task, carried, data, out)
-
-            def finish(made: tuple) -> FileEntry:
-                entry, unread = made
-                if unread is not None:  # it was read, not cut
-                    return install_read(entry, unread, out)
-                try:
-                    return install(entry, out, required=True)
-                except Exception:  # what was just written cannot be used: read the file, here and now
-                    again = private.new()
-                    with contexts.one() as context:
-                        return install_read(*_read_one(context, task, again), again)
-
-            line.add(work, finish)
+            line.add(timed(step, lambda context: _cut_one(context, task, carried, data, out)), finish)
 
         def start(found: Found) -> None:
-            identity = file_id(found.path)
-            if found.path == OVERRIDES:  # the settings file is not a document
-                read = Read(skip="unsupported")
-            elif found.skipped:
-                read = Read(skip=found.skipped)
-            else:
-                read = _read_file(found, held.root, real_root, config)
-            if read.skip:
-                skipped = FileEntry(path=found.path, file_id=identity, bytes=read.size, status="skipped")
-                skipped.skipped = read.skip
-                return line.put(skipped)
-            override = overrides.match(chosen.chunking, found.path)
-            if read.data is None:  # it changed under every attempt
-                return start_reading(_Task(found, read, "", 0, override))
-            sha = hashlib.sha256(read.data).hexdigest()
-            task = _Task(found, read, _hash(settings, read.fmt), 0, override)
-            previous = before.get(identity)
-            # What was recorded is settled for the format the reader found, which a name may not tell.
-            recorded, older = task.hashed, set()
-            if previous and previous.format:
-                recorded = _hash(settings, previous.format)
-                older = {_key_0_6_1(settings, previous.format)}
-                # a 0.3 entry (no chunking key) keeps its reading if its format's reading is unchanged
-                if not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
-                    older.add(_hash_0_3(settings, config, previous.format))
-                older.discard("")
-            if previous is None or previous.sha256 != sha or previous.settings not in {recorded, *older}:
-                return start_reading(task)
-            carried = _stored(held, found, sha, recorded, older)
-            task.tries = _tries(carried or previous, config)
-            if fresh or carried is None or _try_again(carried, config):
-                return start_reading(task)
-            was, carried.settings = carried.settings, recorded
-            again = carried.chunking != _chunking_key(config, override)
+            todo = planner.todo(found)
+            identity, task, carried = file_id(found.path), todo.task, todo.carried
+            step = Step(path=found.path, action=todo.action, why=todo.why)
+            if todo.action == "skipped":
+                size = todo.read.size
+                return line.put(
+                    (
+                        FileEntry(
+                            path=found.path, file_id=identity, bytes=size, status="skipped", skipped=todo.why
+                        ),
+                        step,
+                    )
+                )
+            if todo.action == "read":
+                return start_reading(task, step)
             try:
-                if again:
+                if todo.action == "cut":
                     out = private.new()
                     data = _copy_stored(held, carried, out)
                 else:
-                    settled(carried, required=True)
+                    if todo.loaded is not None:
+                        outputs[identity] = todo.loaded
                     kept.add(identity)
-                    if carried.chunk_ids and not _one_reading(previous, carried):
+                    if carried.chunk_ids and not _one_reading(before[identity], carried):
                         altered.add(identity)  # by a run that was interrupted before it could list it
-                    if was != recorded:
-                        _rekey(held, carried, was, namer, chosen)
+                    if todo.was != carried.settings:
+                        _rekey(held, carried, todo.was, namer, chosen)
             except Exception:  # its stored output cannot be used: the file is read again
-                return start_reading(task)
-            if again:
-                return start_cutting(task, carried, data, out)
-            line.put(carried)
+                step.action, step.why = "read", LOST
+                return start_reading(task, step)
+            if todo.action == "cut":
+                return start_cutting(task, step, carried, data, out)
+            line.put((carried, step))
 
         for found in walk(held.root):
             line.room()  # before its bytes are read, so no more files are held than are worked on
@@ -2159,6 +2334,7 @@ def _run(
     if described_failed:
         notes.append(f"{described_failed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
+    steps.sort(key=lambda step: step.path)
     former = {entry.file_id: _key_0_6_1(settings, entry.format) for entry in entries if entry.format}
     _name_files(held, entries, outputs, chosen, namer, config, notes, former)
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
@@ -2180,7 +2356,15 @@ def _run(
     _remove_at("tmp", held.state)
     failed = sum(entry.status == "failed" for entry in entries)
     review = any(entry.status == "review" for entry in entries)
-    return IndexReport(manifest=manifest, changes=changes, failed=failed, needs_review=review, notes=notes)
+    return IndexReport(
+        manifest=manifest,
+        changes=changes,
+        failed=failed,
+        needs_review=review,
+        notes=notes,
+        steps=steps,
+        seconds=time.monotonic() - started,
+    )
 
 
 __all__ = [
@@ -2189,7 +2373,10 @@ __all__ = [
     "FolderError",
     "IndexReport",
     "Manifest",
+    "Plan",
+    "Step",
     "compare",
     "file_id",
     "index",
+    "plan",
 ]

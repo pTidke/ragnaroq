@@ -48,12 +48,15 @@ pip install "ragnaroq[formats]"          # ragnaroq, spelt with a q; [formats] a
 ragnaroq index ./my-docs
 ```
 
-It prints one line for each file on stderr, then a summary as JSON on stdout. Here it ran on a copy of the 48 sample documents in this repository's [`references/names/tuning`](https://github.com/pTidke/ragnaroq/tree/main/references/names/tuning) folder, with no OCR engine installed; to try the same, run `git clone https://github.com/pTidke/ragnaroq.git` and `cp -r ragnaroq/references/names/tuning my-docs`. The search results, the chunk and the question below come from those documents too.
+On stderr it prints one line for each file, then what the run did; on stdout, the counts as JSON. Here it ran on a copy of the 48 sample documents in this repository's [`references/names/tuning`](https://github.com/pTidke/ragnaroq/tree/main/references/names/tuning) folder, with no OCR engine installed; to try the same, run `git clone https://github.com/pTidke/ragnaroq.git` and `cp -r ragnaroq/references/names/tuning my-docs`. The search results, the chunk and the question below come from those documents too.
 
 ```
 ok       generated/circular-clinics.md
 review   generated/consultancy-rao.pdf
 ...
+48 files in 8.7 s: 48 read.
+25 need review: ragnaroq status ./my-docs says why.
+192 pages read were not cross-checked: no second reader read them.
 {"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-docs/.ragnaroq"}
 ```
 
@@ -143,7 +146,7 @@ Every line gets one of three verdicts, by fixed rules, never by an engine's conf
 | `flagged` | Kept, but a rule wants a person to look; `rules` names it. Without an OCR engine every text-layer PDF line gets `crosscheck.not-run` (nothing to check it against); `crosscheck.disagreement` means an OCR reading differed | Use it with care, review it, or leave it out with `--filter status=accepted` |
 | `blocked` | Not usable as it stands, such as a scanned page with no OCR engine to read it | Blocked lines are in no text chunk; a table or image judged blocked keeps its chunk, which search leaves out unless you give `--filter status=all`. Fix the cause (often: [install Tesseract](#install)) and index again |
 
-**Lines and files have different statuses.** Each line, and each chunk, gets a verdict: `accepted`, `flagged` or `blocked`; a chunk takes the lowest status of its lines. Each file gets a status, on screen and in the manifest: `ok` (everything in it passed), `review` (a line, table or image is not accepted, or something was not read with certainty), `failed` (it could not be read; the manifest says why) or `skipped` (hidden, empty, over 100 MiB, a link that leads outside the folder, or of a type it does not read).
+**Lines and files have different statuses.** Each line, and each chunk, gets a verdict: `accepted`, `flagged` or `blocked`; a chunk takes the lowest status of its lines. Each file gets a status, on screen and in the manifest: `ok` (everything in it passed), `review` (a line, table or image is not accepted, or something was not read with certainty), `failed` (it could not be read; the manifest says why) or `skipped` (hidden, empty, over 100 MiB, a link that leads outside the folder, or of a type it does not read). `ragnaroq status ./my-docs` lists each file that is `review` or `failed`, with the reason.
 
 **Each format is judged its own way.** Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV hold their own text, so their lines are `accepted` unless a rule flags something (hidden HTML text, a number format Excel does not know). A PDF's text layer can be wrong, so a PDF line is `accepted` only when an independent OCR reading of the page agrees with it: similar overall, and identical on every number and negation. A scanned line needs two OCR readers that agree; with Tesseract alone it is `flagged` (`ocr.single-reading`). If you trust your PDFs' text layers, `--trust-native` accepts their clean lines without a cross-check.
 

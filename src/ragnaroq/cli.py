@@ -13,22 +13,25 @@ it at once, as SIGINT does (130 in a shell).
 """
 
 import argparse
+import contextlib
 import json
 import math
 import os
 import re
 import signal
 import sys
+from collections import Counter
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from . import __version__, evaluate, folder, isolation, reference
+from . import __version__, evaluate, folder, isolation, reference, status
 from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
 from .isolation import BudgetExceeded
 from .jobs import MOST
 from .model import Document
 from .ocr import EngineUnavailable, available
+from .ocr.easyocr import EasyOcr
 from .pipeline import ConversionError, convert, name_outputs, write
 from .policy import needs_review
 from .readers import ReaderRefused, ReaderUnavailable, detect
@@ -132,6 +135,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     idx.add_argument("folder")
     idx.add_argument("--fresh", action="store_true", help="Read every file again")
+    idx.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Only say which files the run would read, or cut again from their last reading, and why. It writes "
+        "nothing and fetches no model",
+    )
+    told = idx.add_mutually_exclusive_group()
+    told.add_argument("--quiet", action="store_true", help="Say on stderr only what went wrong")
+    told.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Say of each file what was done with it, why, and how many seconds that took",
+    )
     idx.add_argument("--ocr", choices=["auto", "none"], default="auto")
     idx.add_argument("--lang", default="eng", help="OCR languages joined by +, for example eng+hin")
     idx.add_argument("--dpi", type=int, default=200)
@@ -154,6 +170,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Then bring the vector index in .ragnaroq/index/ up to date: a local embedding model "
         "(ragnaroq[embed]) embeds only the chunk texts it has not embedded before",
     )
+    state = sub.add_parser(
+        "status",
+        help="Say how the files of an indexed folder are, why some need a person, and what its search indexes "
+        "cover",
+    )
+    state.add_argument("folder")
+    state.add_argument("--json", action="store_true", help="Print one JSON object")
     seek = sub.add_parser(
         "search",
         help="Search the chunks of an indexed folder by keyword (BM25), and by the vectors of their meaning "
@@ -370,15 +393,22 @@ def main(argv: list[str] | None = None) -> int:
             help="Fetch missing EasyOCR model files into --easyocr-models",
         )
     args = parser.parse_args(argv)
+    dry = args.command == "index" and args.dry_run
 
     def engines_here(config=None):
         config = config or Config()
-        return available(
+        found = available(
             config.languages,
             easyocr_models=args.easyocr_models,
-            easyocr_download=args.easyocr_download,
+            easyocr_download=args.easyocr_download and not dry,
             timeout=config.ocr_timeout_seconds,
         )
+        if dry and args.easyocr_download and not any(engine.name == EasyOcr.name for engine in found):
+            engine = EasyOcr(args.easyocr_models)
+            with contextlib.suppress(EngineUnavailable):  # else the run fetches its models and reads with it
+                engine.version()
+                found.append(engine)
+        return found
 
     if args.command == "schema":
         if args.metadata:
@@ -405,6 +435,8 @@ def main(argv: list[str] | None = None) -> int:
                 made.append({"pdf": str(pdf_path), "truth": str(truth_path)})
         print(json.dumps({"references": made}))
         return 0
+    if args.command == "status":
+        return _status(args)
     if args.command == "search":
         return _search(args)
     if args.command == "serve":
@@ -419,13 +451,13 @@ def main(argv: list[str] | None = None) -> int:
 
         third_reader = PaddleOcrVl(model_dir=args.vlm_models, download=args.vlm_download)
         try:
-            third_reader.prepare()
+            third_reader.version() if dry else third_reader.prepare()
         except (EngineUnavailable, OSError) as error:
             print(json.dumps({"error": str(error)}), file=sys.stderr)
             return 1
 
     namer = None
-    if (args.command in ("convert", "index") and args.semantic) or (
+    if (args.command in ("convert", "index") and args.semantic and not dry) or (
         args.command == "evaluate" and args.names
     ):
         from .semantic.namer import LocalNamer
@@ -445,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
 
         describer = SmolVlm(model_dir=args.describe_models, download=args.describe_download)
         try:
-            describer.check()
+            describer.version() if dry else describer.check()
         except (EngineUnavailable, OSError) as error:
             print(json.dumps({"error": str(error)}), file=sys.stderr)
             return 1
@@ -454,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
         print("--describe-images has no effect on a PDF: its pages have no figures yet.", file=sys.stderr)
 
     embedder = None
-    if args.command == "index" and args.embed:
+    if args.command == "index" and args.embed and not dry:
         embedder = LocalEmbedder(
             model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model or EMBED_DEFAULT
         )
@@ -463,7 +495,11 @@ def main(argv: list[str] | None = None) -> int:
         except (EngineUnavailable, OSError) as error:
             print(json.dumps({"error": str(error)}), file=sys.stderr)
             return 1
-    elif args.command == "index" and (args.embed_model or args.embed_models or args.embed_download):
+    elif (
+        args.command == "index"
+        and not args.embed
+        and (args.embed_model or args.embed_models or args.embed_download)
+    ):
         print(
             "--embed-model, --embed-models and --embed-download have no effect without --embed.",
             file=sys.stderr,
@@ -646,16 +682,20 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
         config = replace(config, max_cells=args.max_cells)
     config = with_budget(config)
     try:
-        engines = engines_here(config) if args.ocr == "auto" else []
+        reading = {
+            "engines": engines_here(config) if args.ocr == "auto" else [],
+            "third_reader": third_reader,
+            "describer": describer,
+            "fresh": args.fresh,
+        }
+        if args.dry_run:
+            return _planned(folder.plan(args.folder, config, **reading), args)
         report = folder.index(
             args.folder,
             config,
-            engines=engines,
-            third_reader=third_reader,
-            describer=describer,
+            **reading,
             namer=namer,
-            fresh=args.fresh,
-            progress=lambda path, status: print(f"{status:8} {_plain(path)}", file=sys.stderr, flush=True),
+            each=lambda entry, step: _file_done(entry, step, args),
         )
     except (folder.FolderError, EngineUnavailable, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
@@ -682,16 +722,138 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
             print(_plain(line), file=sys.stderr)
         if failure is not None:
             print(json.dumps({"error": failure}), file=sys.stderr)
-        if update is not None:
+        if update is not None and not args.quiet:
             print(
                 f"embedded {update.embedded:,}, reused {update.reused:,}, dropped {update.dropped:,} "
                 f"in {update.seconds:.1f} s",
                 file=sys.stderr,
             )
+        if not args.quiet:
+            for line in _run_lines(report, args.folder):
+                print(_plain(line), file=sys.stderr)
         _summary(report, args.folder, update)
     except OSError:
         pass
     return 1 if report.failed or failure is not None else 2 if report.needs_review else 0
+
+
+@contextlib.contextmanager
+def _stdout_may_close():
+    """Print here what a reader may stop reading early (`| head`): that changes no exit code, and what is left
+    goes nowhere."""
+    try:
+        yield
+        sys.stdout.flush()  # here, so a closed pipe is met here and not at exit
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def _status(args) -> int:
+    try:
+        found = status.look(args.folder)
+    except (FolderNotIndexed, OSError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    with _stdout_may_close():
+        if args.json:
+            print(found.model_dump_json())
+        else:
+            for line in status.lines(found):
+                print(_plain(line))
+    return 0
+
+
+def _file_done(entry, step, args) -> None:
+    """Say of a file that is done its status and path, why it failed, and with --verbose what was done with it.
+    With --quiet only a file that failed is named."""
+    if args.quiet and entry.status != "failed":
+        return
+    line = f"{entry.status:8} {entry.path}"
+    if args.verbose:
+        did = {"read": "read in", "cut": "cut again in"}.get(step.action)
+        said = f"{did} {step.seconds:.1f} s: {step.why}" if did else step.why or step.action
+        if step.unchecked_pages:
+            said += f"; {_pages(step.unchecked_pages)} not cross-checked"
+        line += f" ({said})"
+    if entry.status == "failed" and entry.rule != "reader.unavailable":  # said once for all, at the end
+        line += f": {entry.error}"
+    print(_plain(line), file=sys.stderr, flush=True)
+
+
+def _pages(count: int) -> str:
+    return f"{count:,} page{'' if count == 1 else 's'}"
+
+
+def _files(count: int) -> str:
+    return f"{count:,} file{'' if count == 1 else 's'}"
+
+
+def _skipped(steps) -> str:
+    """How many files are skipped, by reason: "3 skipped (2 hidden, 1 empty)"."""
+    why = Counter(step.why for step in steps if step.action == "skipped")
+    reasons = ", ".join(f"{count:,} {reason}" for reason, count in why.most_common())
+    return f"{why.total():,} skipped ({reasons})"
+
+
+def _run_lines(report, root) -> list[str]:
+    """What a run did, in a few lines."""
+    did = Counter(step.action for step in report.steps)
+    parts = [
+        f"{did[action]:,} {said}"
+        for action, said in (("read", "read"), ("cut", "cut again"), ("reused", "reused"))
+        if did[action]
+    ]
+    if did["skipped"]:
+        parts.append(_skipped(report.steps))
+    lines = [
+        f"{_files(len(report.steps))} in {report.seconds:.1f} s: {', '.join(parts) or 'nothing to read'}."
+    ]
+    states = Counter(entry.status for entry in report.manifest.files)
+    parts = [f"{states['failed']:,} failed"] if states["failed"] else []
+    if review := states["review"]:
+        parts.append(f"{review:,} need{'s' if review == 1 else ''} review")
+    if parts:
+        lines.append(f"{' and '.join(parts)}: {status.status_command(root)} says why.")
+    if unchecked := sum(step.unchecked_pages for step in report.steps):
+        verb = "was" if unchecked == 1 else "were"
+        lines.append(f"{_pages(unchecked)} read {verb} not cross-checked: no second reader read them.")
+    return lines
+
+
+def _planned(plan, args) -> int:
+    """Say what a run would do (`--dry-run`): a line on stderr for each file that would be read, cut again or
+    removed, then how many there are, as JSON on stdout too."""
+    did = Counter(step.action for step in plan.steps)
+    why = Counter(step.why for step in plan.steps if step.action in ("read", "cut"))
+    lines = [*plan.notes]
+    if not args.quiet:
+        for step in plan.steps:
+            if step.action in ("read", "cut") or args.verbose:
+                lines.append(f"{step.action:8} {step.path}{f' ({step.why})' if step.why else ''}")
+        lines += [f"{'remove':8} {path}" for path in plan.removed]
+        parts = [
+            f"{count:,} would be {said}"
+            for count, said in ((did["read"], "read"), (did["cut"], "cut again"), (did["reused"], "reused"))
+            if count
+        ]
+        if did["skipped"]:
+            parts.append(_skipped(plan.steps))
+        if plan.removed:
+            parts.append(f"the chunks of {_files(len(plan.removed))} would be removed")
+        lines.append(
+            f"{_files(len(plan.steps))}: {', '.join(parts) or 'nothing to do'}. Nothing was written."
+        )
+        later = [flag for flag, given in (("--semantic", args.semantic), ("--embed", args.embed)) if given]
+        if later:
+            lines.append(f"What {' and '.join(later)} would do afterwards is not in this plan.")
+    counts = {action: did[action] for action in ("read", "cut", "reused", "skipped")}
+    try:
+        for line in lines:
+            print(_plain(line), file=sys.stderr)
+        print(json.dumps({"dry_run": {**counts, "removed": len(plan.removed)}, "why": dict(why)}))
+    except OSError:  # a closed pipe
+        pass
+    return 0
 
 
 def _vector_indexes_behind(root: Path) -> list[str]:
@@ -842,7 +1004,7 @@ def _search(args) -> int:
     except (FolderNotIndexed, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
-    try:
+    with _stdout_may_close():
         if args.json:
             print(json.dumps(asdict(result)))
         else:
@@ -857,10 +1019,6 @@ def _search(args) -> int:
                 blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
             if blocks:
                 print("\n\n".join(blocks))
-        sys.stdout.flush()  # here, so a closed pipe is met here and not at exit
-    except BrokenPipeError:
-        # A reader that stopped early (`| head`) changes no exit code; what is left goes nowhere.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 0
 
 

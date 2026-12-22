@@ -1,0 +1,152 @@
+"""What `ragnaroq status` says of an indexed folder: how its files are, which of them need a person and why,
+and what its search indexes cover. It reads what `ragnaroq index` wrote, never the documents, and writes
+nothing."""
+
+import os
+import time
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from .folder import STATE, FileEntry
+from .keyword import INDEX, NAME
+from .model import Document, Model
+from .policy import review_reasons
+from .serve.embed import DEFAULT, candidate_keys
+from .serve.folder import ServedFolder, index_command, shell_quote
+from .serve.index import load_index
+
+
+class VectorIndexStatus(Model):
+    key: str  # the name of its folder
+    model: str = ""  # as --embed-model takes it; "" for a model that this version does not have
+    covered: int | None = None  # the chunks it has a vector of; None when it cannot be read
+
+
+class Status(Model):
+    folder: str
+    indexed_at: str  # when the last run ended, in ISO 8601 and UTC
+    ragnaroq: str  # the version that made the index
+    files: dict[str, int]  # by status
+    skipped: dict[str, int]  # by reason
+    chunks: dict[str, int]  # by status
+    # "whole" covers every chunk. "stale" is not of these chunks, or was made by another version of ragnaroq or
+    # Python. Without a whole one, a search reads every chunk.
+    keyword_index: Literal["whole", "stale", "missing"]
+    vector_indexes: list[VectorIndexStatus] = []
+    failed: dict[str, str] = {}  # by path: why the file could not be read
+    # By path, of a file that needs a person: how many of its lines, tables, images and flags each rule holds
+    # back. Empty when its document.json cannot be read.
+    review: dict[str, dict[str, int]] = {}
+
+
+def look(root: Path | str) -> Status:
+    """The status of the indexed folder `root`. Raises FolderNotIndexed when it has no index that this version
+    can read."""
+    root = Path(root)
+    served, manifest = ServedFolder.with_manifest(root)
+    state = root / STATE
+    ended = datetime.fromtimestamp((state / "manifest.json").stat().st_mtime, UTC)
+    states = Counter(entry.status for entry in manifest.files)
+    chunks = Counter()
+    for (_, status), count in served.counts().items():
+        chunks[status] += count
+    if served.on_disk:
+        keyword_index = "whole"
+    else:
+        keyword_index = "stale" if (state / INDEX / NAME).exists() else "missing"
+    return Status(
+        folder=str(root),
+        indexed_at=ended.isoformat(timespec="seconds").replace("+00:00", "Z"),
+        ragnaroq=manifest.ragnaroq,
+        files={status: states[status] for status in ("ok", "review", "failed", "skipped")},
+        skipped=dict(Counter(entry.skipped for entry in manifest.files if entry.skipped).most_common()),
+        chunks={status: chunks[status] for status in ("accepted", "flagged", "blocked")},
+        keyword_index=keyword_index,
+        vector_indexes=_vector_indexes(served),
+        failed={entry.path: entry.error for entry in manifest.files if entry.status == "failed"},
+        review={entry.path: _reasons(state, entry) for entry in manifest.files if entry.status == "review"},
+    )
+
+
+def _vector_indexes(served: ServedFolder) -> list[VectorIndexStatus]:
+    names, found = candidate_keys(), []
+    try:
+        keys = sorted(path.name for path in (served.root / STATE / INDEX).iterdir() if path.is_dir())
+    except OSError:
+        return []
+    for key in keys:
+        if key.startswith("."):  # what an update is writing, or left
+            continue
+        index = load_index(served.root, key, vectors=False)
+        covered = None if index is None else len(index.covered(served, range(len(served.ids)))[0])
+        found.append(VectorIndexStatus(key=key, model=names.get(key, ""), covered=covered))
+    return found
+
+
+def _reasons(state: Path, entry: FileEntry) -> dict[str, int]:
+    try:
+        stored = (state / "files" / entry.file_id / "document.json").read_bytes()
+        rules = review_reasons(Document.model_validate_json(stored))
+    except (OSError, ValueError):
+        return {}
+    return dict(sorted(rules.items(), key=lambda item: (-item[1], item[0])))
+
+
+def status_command(root: str | os.PathLike) -> str:
+    """`ragnaroq status` on the folder `root`, as one line to type."""
+    return f"ragnaroq status {shell_quote(root)}"
+
+
+def lines(status: Status, now: float | None = None) -> list[str]:
+    """The status in words. `now` is the time, in seconds since 1970, that its age is told from."""
+    root, again = status.folder, index_command(status.folder)
+    ended = datetime.fromisoformat(status.indexed_at)
+    age = _ago((time.time() if now is None else now) - ended.timestamp())
+    skipped = f" ({_counted(status.skipped)})" if status.skipped else ""
+    keyword = {
+        "whole": "covers every chunk",
+        "stale": f"is not of these chunks, so each search reads them all; run: {again}",
+        "missing": f"none, so each search reads every chunk; run: {again}",
+    }
+    said = [
+        f"{root}: indexed {age} ({ended:%Y-%m-%d %H:%M} UTC) by ragnaroq {status.ragnaroq}",
+        f"files: {_counted(status.files)}{skipped}",
+        f"chunks: {_counted(status.chunks)}",
+        f"keyword index: {keyword[status.keyword_index]}",
+    ]
+    said += [_vectors_said(status, index) for index in status.vector_indexes] or ["vector index: none"]
+    said += [f"{'failed':8} {path}: {why}" for path, why in status.failed.items()]
+    for path, rules in status.review.items():
+        why = ", ".join(f"{rule} {count:,}" for rule, count in rules.items())
+        said.append(f"{'review':8} {path}: {why or 'its document.json cannot be read'}")
+    return said
+
+
+def _vectors_said(status: Status, index: VectorIndexStatus) -> str:
+    total = sum(status.chunks.values())
+    flags = ["--embed-model", index.model] if index.model != DEFAULT else []
+    run = f"; run: {index_command(status.folder, '--embed', *flags)}" if index.model else ""
+    if index.covered is None:
+        covers = f"cannot be read{run}"
+    elif index.covered == total:
+        covers = "covers every chunk"
+    else:
+        covers = f"covers {index.covered:,} of {total:,} chunks{run}"
+    return f"vector index of {index.model or index.key}: {covers}"
+
+
+def _counted(counts: dict[str, int]) -> str:
+    return ", ".join(f"{count:,} {what}" for what, count in counts.items())
+
+
+def _ago(seconds: float) -> str:
+    for size, unit in ((86_400, "day"), (3_600, "hour"), (60, "minute")):
+        if seconds >= size:
+            count = int(seconds // size)
+            return f"{count:,} {unit}{'' if count == 1 else 's'} ago"
+    return "just now"
+
+
+__all__ = ["Status", "VectorIndexStatus", "lines", "look", "status_command"]

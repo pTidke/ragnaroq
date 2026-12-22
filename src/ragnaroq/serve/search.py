@@ -135,13 +135,7 @@ def _by_vectors(
             f"the embedding model {key} gave a query vector of shape {query_vector.shape}, not "
             f"({index.vectors.shape[1]},)"
         )
-    places, rows = [], []
-    ids, text_sha = served.ids, served.text_sha
-    for place in allowed:
-        row = index.row_of.get(ids[place])
-        if row is not None and index.text_sha[row] == text_sha[place]:
-            places.append(place)
-            rows.append(row)
+    places, rows = index.covered(served, allowed)
     cosines = (index.vectors @ query_vector)[np.asarray(rows, dtype=np.intp)]
     return [(places[at], float(cosines[at])) for at in np.argsort(-cosines, kind="stable")]
 
