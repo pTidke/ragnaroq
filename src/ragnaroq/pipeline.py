@@ -18,8 +18,8 @@ from .config import Config
 from .crosscheck import text_inside, to_points
 from .export.chunks import to_chunks, to_jsonl
 from .export.markdown import to_markdown
-from .isolation import BudgetExceeded, PageRead, PageReader, say
-from .jobs import Slots
+from .isolation import KILLED, NOT_STARTED, BudgetExceeded, PageRead, PageReader, say
+from .jobs import Pages, Slots
 from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
 from .ocr import EngineTimeout, LineReader, OcrEngine, OcrLine, available
@@ -28,7 +28,13 @@ from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identi
 
 
 class ConversionError(Exception):
-    """The file could not be processed at all."""
+    """The file could not be processed at all. `rule` names a failure that was not the file's own."""
+
+    rule = "pdf.unreadable"
+
+
+# Why a PDF could not be opened, when another try may open it.
+_NOT_ITS_FAULT = frozenset({"budget.open-time", NOT_STARTED, KILLED})
 
 
 def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple[float, float]]]:
@@ -197,9 +203,11 @@ def _attach(line: Line, readings: list[tuple[str, list[tuple]]], own: OcrLine | 
         )
 
 
-def _read_image(got: PageRead, size, engines: Sequence[OcrEngine], config: Config, slots: Slots) -> Page:
+def _read_image(
+    got: PageRead, size, engines: Sequence[OcrEngine], config: Config, done: Callable[[], None]
+) -> Page:
     """The page once its image is read: a scan's lines, or what the engines say of its text layer. The image
-    is let go here, and its place is free for the next one."""
+    is let go here, and `done` frees its place for the next one."""
     page, image, got.image = got.page, got.image, None
     try:
         if page.kind == "scanned":
@@ -217,7 +225,7 @@ def _read_image(got: PageRead, size, engines: Sequence[OcrEngine], config: Confi
         return _failed(size, page.number, flag.rule, flag.message)
     finally:
         del image
-        slots.image_done()
+        done()
 
 
 def _start_page(
@@ -227,15 +235,14 @@ def _start_page(
     crosscheck: bool,
     engines: Sequence[OcrEngine],
     config: Config,
-    slots: Slots,
-    run: Callable,
+    pages: Pages,
 ) -> Callable[[], Page]:
-    """Read page `number` in the worker, once there is a place for its image, and let `run` read the image.
+    """Read page `number` in the worker, once there is a place for its image, and start reading the image.
     What it returns waits for the page."""
     if number > config.max_pages:
         page = _failed(size, number, "budget.page-limit", "Beyond the page budget; not read.")
         return lambda: page
-    slots.image()
+    done = pages.image()
     try:
         got = reader.read(number, crosscheck)
         page = got.page
@@ -253,9 +260,9 @@ def _start_page(
             )
         )
     if got is None or got.image is None:
-        slots.image_done()
+        done()
         return lambda: page
-    return run(_read_image, got, size, engines, config, slots)
+    return pages.run(_read_image, got, size, engines, config, done)
 
 
 def convert(
@@ -275,25 +282,28 @@ def convert(
     `config.jobs` pages are read at once, in threads; the result does not depend on it. `slots` is the
     share that an `index` run gives each of its files (see jobs.py)."""
     config = config or Config()
-    slots = slots or Slots(jobs_for(config))
     data = source if isinstance(source, bytes) else Path(source).read_bytes()
     name = filename or (Path(source).name if not isinstance(source, bytes) else "document.pdf")
     count, flags, sizes = _preflight(data, config)
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
+    slots = slots or Slots(jobs_for(config, [*engines, *filter(None, [third_reader])]))
     # Asked before any page is read, so a third reader that cannot run (no torch) fails
     # now; its model is still loaded only when a crop needs it.
-    third_version = third_reader.version() if third_reader is not None else None
+    third_version = slots.version(third_reader) if third_reader is not None else None
     crosscheck = bool(engines and config.native_crosscheck_engines)
     try:
         reader = PageReader(data, config)
     except BudgetExceeded as error:
-        raise ConversionError(error.message) from error
+        failure = ConversionError(error.message)
+        if error.rule in _NOT_ITS_FAULT:
+            failure.rule = error.rule
+        raise failure from error
     turns = [slots.share(engine) for engine in engines]
-    with reader, slots.watch(reader), slots.pages() as run:
+    with reader, slots.watch(reader), slots.pages() as at_once:
         waiting = [
-            _start_page(number, sizes[number - 1], reader, crosscheck, turns, config, slots, run)
+            _start_page(number, sizes[number - 1], reader, crosscheck, turns, config, at_once)
             for number in range(1, count + 1)
         ]
         pages = [page() for page in waiting]
@@ -304,7 +314,7 @@ def convert(
     }
     components["python"] = platform.python_version()
     for engine in engines:
-        components[f"ocr:{engine.name}"] = engine.version()
+        components[f"ocr:{engine.name}"] = slots.version(engine)
     if third_reader is not None:
         components[f"vlm:{third_reader.name}"] = third_version
     document = Document(

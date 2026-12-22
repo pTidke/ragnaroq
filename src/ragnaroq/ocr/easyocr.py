@@ -20,6 +20,7 @@ CODES = {"eng": "en", "hin": "hi"}
 
 class EasyOcr:
     name = "easyocr"
+    parallel = False  # any thread may use the model, one at a time
 
     def __init__(
         self,

@@ -109,6 +109,7 @@ def _cpu_flags() -> frozenset[str]:
 
 class PaddleOcrVl:
     name = "paddleocr-vl"
+    parallel = False  # any thread may use the model, one at a time
 
     def __init__(self, model_dir: str | None = None, download: bool = False):
         self.model_dir, self.download = model_dir, download

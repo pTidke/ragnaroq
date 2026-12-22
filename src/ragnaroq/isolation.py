@@ -24,7 +24,8 @@ import subprocess
 import sys
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,6 +57,9 @@ _CALLS_BOOTSTRAP = (
 # Messages both ways are pickles, each after its length as 8 bytes, big-endian.
 _HEADER = struct.Struct("!Q")
 _GONE = object()  # the worker's replies ended
+# What ended a worker when it was not the file it read: the system had no process or thread left for it, or
+# killed it. A crash of its own is `page.crashed` or `file.crashed`.
+NOT_STARTED, KILLED = "reader.not-started", "reader.killed"
 
 
 def _send(stream, message) -> None:
@@ -115,7 +119,11 @@ class Packed:
 def say(error: Exception, where: str = "") -> str:
     """An error for a flag: its type and its message, on one line, without what cannot be shown and without
     memory addresses, which are others in every run."""
-    text = re.sub(r"\b0x[0-9a-fA-F]{4,}", "0x…", " ".join(str(error).split()))[:200]
+    try:
+        message = str(error)
+    except Exception:  # some errors need for it what they did not get
+        message = ""
+    text = re.sub(r"\b0x[0-9a-fA-F]{4,}", "0x…", " ".join(message.split()))[:200]
     text = "".join(char if char.isprintable() else "\ufffd" for char in text)
     return type(error).__name__ + where + (f": {text}" if text else "")
 
@@ -388,30 +396,44 @@ class _Worker:
         path = [os.fspath(entry) for entry in sys.path if isinstance(entry, (str, os.PathLike))]
         # The caller's -O, -X and -W options, passed on as multiprocessing does.
         flags = getattr(subprocess, "_args_from_interpreter_flags", list)()
-        try:
+        with self._whole():
             self._process = subprocess.Popen(
                 [sys.executable, *flags, "-c", bootstrap, json.dumps(path)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-        except OSError as error:
-            raise BudgetExceeded(rule, f"The reader could not be started ({error}).") from None
-        if self._killed:  # while it was being started
-            self._process.kill()
-        self._replies: queue.Queue = queue.Queue()
-        self._last: deque = deque(maxlen=5)
-        threading.Thread(target=_collect, args=(self._process.stdout, self._replies), daemon=True).start()
-        self._relay = threading.Thread(target=_relay, args=(self._process.stderr, self._last), daemon=True)
-        self._relay.start()
+            if self._killed:  # while it was being started
+                self._process.kill()
+            self._replies: queue.Queue = queue.Queue()
+            self._last: deque = deque(maxlen=5)
+            self._thread(_collect, self._process.stdout, self._replies)
+            self._relay = self._thread(_relay, self._process.stderr, self._last)
 
     def _send(self, message) -> None:
         # In a thread, so the time limit holds even if the worker never reads it.
-        threading.Thread(target=_feed, args=(self._process.stdin, message), daemon=True).start()
+        with self._whole():
+            self._thread(_feed, self._process.stdin, message)
+
+    @contextmanager
+    def _whole(self) -> Iterator[None]:
+        """What is started in it, or nothing: a process without its threads is stopped, because it would be
+        waited for in vain."""
+        try:
+            yield
+        except (OSError, RuntimeError) as error:  # no more processes or threads, or no memory for one
+            self._stop()
+            raise BudgetExceeded(NOT_STARTED, f"{self._who} could not be started ({error}).") from None
+
+    @staticmethod
+    def _thread(function: Callable, *args) -> threading.Thread:
+        thread = threading.Thread(target=function, args=args, daemon=True)
+        thread.start()
+        return thread
 
     def _wait(self, seconds: float | None, late: tuple[str, str], when: str):
         """The worker's next reply. Raises BudgetExceeded, with `late` after `seconds` (None waits
-        as long as it takes), or with page.crashed, saying how and `when`, if the worker stopped."""
+        as long as it takes), or with page.crashed or `KILLED`, saying how and `when`, if the worker stopped."""
         try:
             reply = self._replies.get(timeout=seconds)
         except queue.Empty:
@@ -429,7 +451,7 @@ class _Worker:
         if self._last:
             message += f" It last wrote: {self._last[-1][:300]}"
         self._stop()
-        raise BudgetExceeded(self._crash_rule, message)
+        raise BudgetExceeded(KILLED if code == -signal.SIGKILL else self._crash_rule, message)
 
     def kill(self) -> None:
         """End the worker's process for good, from any thread. What waits for it then fails at once."""

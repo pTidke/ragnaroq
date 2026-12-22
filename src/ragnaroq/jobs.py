@@ -13,7 +13,7 @@ import queue
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -59,10 +59,28 @@ def processors() -> int:
     return max(1, usable if quota is None else min(usable, math.ceil(quota)))
 
 
-def count(config: Config) -> int:
-    """How many pages or files to read at once: `config.jobs`, or for 0 one a processor, up to 4."""
+_CALLS = ("read", "read_line", "describe")  # of an OCR engine, a third reader and an image describer
+
+
+def says_parallel(reader) -> bool | None:
+    """What an engine or a model reader says of being called from several threads (`parallel`): True, also
+    several times at once; False, once at a time; None, when it says nothing. A class that writes its own `read`
+    has to say it again, because what its parent says is of the parent's `read`."""
+    for said in (getattr(reader, "__dict__", {}), *map(vars, type(reader).__mro__)):
+        if "parallel" in said:
+            return bool(reader.parallel)
+        if any(call in said for call in _CALLS):
+            return None
+    return None
+
+
+def count(config: Config, readers: Iterable = ()) -> int:
+    """How many pages or files to read at once: `config.jobs`, or for 0 one a processor, up to 4. It is one when
+    one of `readers` says nothing of threads: it may go by the order of its calls, or belong to one thread."""
     if config.jobs < 0:
         raise ValueError(f"jobs must be 0 (one a processor, up to {MOST}) or more, not {config.jobs}")
+    if any(says_parallel(reader) is None for reader in readers):
+        return 1
     return config.jobs or min(MOST, processors())
 
 
@@ -85,8 +103,20 @@ class Pool(Executor):
             name = f"{self._name}-{len(self._threads) + 1}"
             thread = threading.Thread(target=self._serve, name=name, daemon=True)
             self._threads.append(thread)
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError:  # the system gives no more of them: those that run do the work
+                self._threads.remove(thread)
+                if not self._threads:
+                    self._do_here(future)
         return future
+
+    def _do_here(self, future: Future) -> None:
+        """Do the work that waits, as no thread will. What ends a program (Ctrl-C) is raised at once."""
+        _do(*self._work.get_nowait())
+        error = future.exception()
+        if error is not None and not isinstance(error, Exception):
+            raise error
 
     def _serve(self) -> None:
         while True:
@@ -97,13 +127,8 @@ class Pool(Executor):
                 item = self._work.get()
             if item is None:
                 return
-            future, function, args, named = item
-            if future.set_running_or_notify_cancel():
-                try:
-                    future.set_result(function(*args, **named))
-                except BaseException as error:  # whoever waits for the result gets it
-                    future.set_exception(error)
-            del item, future, function, args, named  # nothing is held while the thread waits
+            _do(*item)
+            del item  # nothing is held while the thread waits
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         while cancel_futures:
@@ -115,6 +140,14 @@ class Pool(Executor):
             self._work.put(None)
         for thread in self._threads if wait else ():
             _join(thread)
+
+
+def _do(future: Future, function: Callable, args: tuple, named: dict) -> None:
+    if future.set_running_or_notify_cancel():
+        try:
+            future.set_result(function(*args, **named))
+        except BaseException as error:  # whoever waits for the result gets it
+            future.set_exception(error)
 
 
 def _join(thread: threading.Thread) -> None:
@@ -153,7 +186,7 @@ class _Shared(_Guarded):
 
     def read(self, image, languages: Sequence[str]) -> list[OcrLine]:
         with self._slots.turn(self._thing):
-            return self._thing.read(image, languages)
+            return list(self._thing.read(image, languages))  # a generator would do its work after the turn
 
 
 class Slots:
@@ -168,6 +201,7 @@ class Slots:
         self._ocr = threading.BoundedSemaphore(jobs)
         self._images = threading.BoundedSemaphore(jobs + 1)
         self._locks: dict[int, tuple[object, threading.Lock]] = {}  # by id(); the thing itself keeps it valid
+        self._versions: dict[int, tuple[object, str]] = {}  # the same
         self._watched: list = []
         self._guard = threading.Lock()
         self._stopping = threading.Event()
@@ -186,7 +220,7 @@ class Slots:
     def _locks_of(self, things) -> list[threading.Lock]:
         """The locks of those of `things` that may not be called twice at once, always in the order in which
         the run first met them."""
-        alone = {id(thing): thing for thing in things if not getattr(thing, "parallel", False)}
+        alone = {id(thing): thing for thing in things if not says_parallel(thing)}
         with self._guard:
             for key, thing in alone.items():
                 self._locks.setdefault(key, (thing, threading.Lock()))
@@ -221,12 +255,23 @@ class Slots:
         """`thing`, for a thread that already has its turn: its next call raises `Stopped` if the run stops."""
         return _Guarded(thing, self)
 
-    def image(self) -> None:
-        """Wait for a place for one drawn page. Give it back with `image_done`."""
-        self._wait_for(self._images)
+    def version(self, thing) -> str:
+        """What `thing.version()` says, asked once a run, and never while another thread has its turn."""
+        if id(thing) not in self._versions:
+            with self.alone(thing):
+                self._versions[id(thing)] = (thing, thing.version())
+        return self._versions[id(thing)][1]
 
-    def image_done(self) -> None:
-        self._images.release()
+    def image(self) -> Callable[[], None]:
+        """See `Pages.image`."""
+        self._wait_for(self._images)
+        held = threading.Lock()  # whoever gets it is the one that gives the place back
+
+        def done() -> None:
+            if held.acquire(blocking=False):
+                self._images.release()
+
+        return done
 
     # ---- stopping
 
@@ -264,28 +309,51 @@ class Slots:
     # ---- pages
 
     @contextmanager
-    def pages(self) -> Iterator[Callable[..., Callable]]:
-        """Gives `run(function, *args)`, which starts the work of one page and returns a function that waits
-        for its result. With one job the page is done at once, in this thread. Leaving waits for the pages
-        that are running, and drops those that have not started."""
-        if self.jobs == 1:
-
-            def here(function, *args):
-                result = function(*args)
-                return lambda: result
-
-            yield here
-            return
-        pool = Pool(self.jobs, "ragnaroq-page")
+    def pages(self) -> "Iterator[Pages]":
+        """The pages of one document. Leaving waits for those that are being read, drops those that have not
+        started, and gives back every place that they held."""
+        pages = Pages(self)
         try:
-            yield lambda function, *args: pool.submit(function, *args).result
+            yield pages
         except Exception:
             raise
         except BaseException as error:  # Ctrl-C: the pages that wait for a turn must not wait any more
             self.stop(error)
             raise
         finally:
-            pool.shutdown(wait=True, cancel_futures=True)
+            pages.end()
+
+
+class Pages:
+    """How the pages of one document are read at once: `image`, then `run`, for each of them in turn."""
+
+    def __init__(self, slots: Slots):
+        self._slots = slots
+        self._pool = Pool(slots.jobs, "ragnaroq-page") if slots.jobs > 1 else None
+        self._places: list[Callable[[], None]] = []
+
+    def image(self) -> Callable[[], None]:
+        """Wait for a place for one drawn page. What it returns gives the place back: once, however often it is
+        called."""
+        done = self._slots.image()
+        self._places.append(done)
+        return done
+
+    def run(self, function: Callable, *args) -> Callable:
+        """Start the work on one page, and return a function that waits for its result. With one job the page is
+        done at once, in this thread."""
+        if self._pool is None:
+            result = function(*args)
+            return lambda: result
+        return self._pool.submit(function, *args).result
+
+    def end(self) -> None:
+        try:
+            if self._pool is not None:
+                self._pool.shutdown(wait=True, cancel_futures=True)
+        finally:
+            for done in self._places:  # nobody reads the pages that were dropped
+                done()
 
 
 @dataclass

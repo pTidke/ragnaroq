@@ -58,11 +58,9 @@ class Bars:
 
     name = "bars"
 
-    def __init__(self, before=lambda number: None, parallel: bool | None = None):
+    def __init__(self, before=lambda number: None, parallel: bool = False):
         self.before, self.inside, self.most, self.calls = before, 0, 0, 0
-        self._lock = threading.Lock()
-        if parallel is not None:
-            self.parallel = parallel
+        self._lock, self.parallel = threading.Lock(), parallel
 
     def version(self) -> str:
         return "1"

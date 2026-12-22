@@ -206,6 +206,7 @@ def _package_version(name: str) -> str | None:
 
 class SmolVlm:
     name = "smolvlm"
+    parallel = False  # any thread may use the model, one at a time
 
     def __init__(self, model_dir: str | None = None, download: bool = False):
         self.model_dir, self.download = model_dir, download

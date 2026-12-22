@@ -58,7 +58,7 @@ from pydantic import TypeAdapter, ValidationError, model_serializer
 from . import __version__, figures, isolation, keyword, structure
 from .config import RULE_VERSIONS, Config
 from .export.chunks import NAME_KEYS, NAMESPACE, relabel_jsonl
-from .isolation import BudgetExceeded, FileReader, Packed, Writer, WriterFailed
+from .isolation import KILLED, NOT_STARTED, BudgetExceeded, FileReader, Packed, Writer, WriterFailed
 from .jobs import Line, Slots
 from .jobs import count as jobs_for
 from .model import Document, Flag, Model
@@ -117,13 +117,17 @@ RECUT = "the chunking settings or rules changed"
 # A failure that may not happen again: the file is read again next run. A refusal (a zip bomb,
 # a truncated file) and a crash or memory failure are the file's own, so they are carried over
 # like any result; so, after TIMEOUT_TRIES, is a timeout.
-TRANSIENT = frozenset({"file.unreadable", "file.changed", "reader.unavailable"})
+TRANSIENT = frozenset({"file.unreadable", "file.changed", "reader.unavailable", NOT_STARTED})
+# A failure that may have come from how busy the machine was. The file is tried once more, like a timeout.
+BUSY = frozenset({"file.timeout", "budget.open-time", KILLED})
 # The flags of a page or an image that another try may read, and what they say stopped this one. A page that
 # breaks a limit by what it holds (`budget.page-glyphs`), or that crashes its reader, would do so again.
 UNREAD = {
     "budget.page-time": "page time",
     "budget.open-time": "page time",
     "budget.page-memory": "page memory",
+    NOT_STARTED: "page",
+    KILLED: "page",
     "ocr.timeout": "ocr time",
     "ocr.reader-failed": "ocr",  # "ocr time" when it ran out of time
 }
@@ -1102,7 +1106,7 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
     except BudgetExceeded as error:
         return None, (error.rule, error.message)
     except ConversionError as error:
-        return None, ("pdf.unreadable", str(error))
+        return None, (error.rule, str(error))
     except MemoryError:
         return None, ("file.memory", "Reading the file ran out of memory.")
     except OSError as error:
@@ -1410,7 +1414,7 @@ def _recall(entry: FileEntry, data: bytes) -> None:
 
 def _waits(entry: FileEntry) -> bool:
     """Whether something of a file was left unread that another try may read."""
-    return bool(entry.retry) or (entry.status == "failed" and entry.rule == "file.timeout")
+    return bool(entry.retry) or (entry.status == "failed" and entry.rule in BUSY)
 
 
 def _allows_more(entry: FileEntry, config: Config) -> bool:
@@ -2345,7 +2349,8 @@ def _run(
                 said.setdefault(entry.file_id, []).append(note)
         return entry
 
-    slots = Slots(jobs_for(config))
+    readers = [reader for reader in (*engines, third_reader, describer) if reader is not None]
+    slots = Slots(jobs_for(config, readers))
     # With isolation off, PDFs are read in this process, by a library that takes one thread at a time.
     jobs = slots.jobs if config.isolate_pages else 1
 

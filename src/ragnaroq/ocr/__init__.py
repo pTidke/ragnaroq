@@ -3,8 +3,16 @@
 An engine reads an image and returns lines with pixel boxes. It never sees another
 engine's output or any expected text.
 
-An engine is called from several threads, but never twice at once, unless it says that it
-may be: `parallel = True`, for an engine whose calls share nothing.
+Pages and files can be read at once, in threads, when every engine says how it may be called
+then, with an attribute `parallel`:
+
+- `True`: from any thread, and several times at once. Its calls share nothing.
+- `False`: from any thread and in any order, but once at a time.
+
+An engine that says nothing is called page after page, in their order, in the thread that
+called `convert` or `index`, so everything is read one after another. What a parent class says
+is about the `read` of that class: one that writes its own says it again. The same holds for a
+third reader (`LineReader`) and an image describer.
 """
 
 from collections.abc import Sequence
