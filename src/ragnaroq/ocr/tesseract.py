@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
+from PIL import ImageChops
+
 from . import EngineTimeout, EngineUnavailable, OcrLine
 
 
@@ -39,6 +41,20 @@ def parse_tsv(tsv: str) -> list[OcrLine]:
     return lines
 
 
+def _encoded(image) -> bytes:
+    """The image as Tesseract gets it: raw pixels, which take far less time to write than a PNG and give the same
+    text. One that is drawn in colour but has none is sent as grey, a third of the size. Any other keeps its
+    colours: Tesseract looks for ink in each of them by itself, so it would read something else in the grey."""
+    form = "PPM" if image.mode in ("L", "RGB") else "PNG"
+    if image.mode == "RGB":
+        red, green, blue = image.split()
+        if not (ImageChops.difference(red, green).getbbox() or ImageChops.difference(green, blue).getbbox()):
+            image = red
+    buffer = io.BytesIO()
+    image.save(buffer, format=form)
+    return buffer.getvalue()
+
+
 class TesseractCli:
     name = "tesseract"
     parallel = True  # each call is a program of its own
@@ -57,14 +73,12 @@ class TesseractCli:
     def read(self, image, languages: Sequence[str]) -> list[OcrLine]:
         if not shutil.which(self.binary):
             raise EngineUnavailable("The tesseract program is not installed.")
-        buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
         command = [self.binary, "stdin", "stdout", "-l", "+".join(languages), "--psm", str(self.psm)]
         command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0])), "tsv"]
         try:
             result = subprocess.run(
                 command,
-                input=buffer.getvalue(),
+                input=_encoded(image),
                 capture_output=True,
                 timeout=self.timeout,
                 # Its own threads wait for each other more than they work: one gives the same text as fast,

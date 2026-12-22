@@ -12,18 +12,20 @@ The reference PDFs themselves are not stored here, since they are large images. 
 
 ## IRS forms and publications
 
-These are born-digital and dense with numbers, dates and form layouts. As works of the US federal government, they are in the public domain. The IRS revises them, so the checksums record the exact versions measured.
+These are born-digital and dense with numbers, dates and form layouts. As works of the US federal government, they are in the public domain. The IRS revises them, so the checksums record the exact versions measured, and the links are to its prior-year folder, which has all five: `irs-pdf/`, where they first came from, had newer revisions of the first three by December 2026.
 
 | File | Source | Pages used | SHA-256 |
 | --- | --- | --- | --- |
-| `f1040.pdf` | https://www.irs.gov/pub/irs-pdf/f1040.pdf | 1–2 | `3d31c226df0d189ced80e039d01cf0f8820c1019681a0f0ca6264de277b7e982` |
-| `fw4.pdf` | https://www.irs.gov/pub/irs-pdf/fw4.pdf | 1–2 | `92444d8856ce55d9e25dca8b6d1420634fc68b11e1ab1f760916ea29ddd312b2` |
-| `p15.pdf` | https://www.irs.gov/pub/irs-pdf/p15.pdf | 5, 30 | `b46c3622439d8521e3a0faca4cd5b5ece3451b526f65f06a5e38d5c9f804c88b` |
-| `p501.pdf` | https://www.irs.gov/pub/irs-pdf/p501.pdf | 2, 9 | `288b62a4917f3bc3df0bade7a22c23a8ae648ba9eb5086df5b8b50e881148ff6` |
-| `p505.pdf` | https://www.irs.gov/pub/irs-pdf/p505.pdf | 3, 20 | `c69e87caa93cdefa4493f0ec1d8478b1ff9ec1329ee18c7b9d442f2dcb79c621` |
+| `f1040.pdf` | https://www.irs.gov/pub/irs-prior/f1040--2025.pdf | 1–2 | `3d31c226df0d189ced80e039d01cf0f8820c1019681a0f0ca6264de277b7e982` |
+| `fw4.pdf` | https://www.irs.gov/pub/irs-prior/fw4--2026.pdf | 1–2 | `92444d8856ce55d9e25dca8b6d1420634fc68b11e1ab1f760916ea29ddd312b2` |
+| `p15.pdf` | https://www.irs.gov/pub/irs-prior/p15--2026.pdf | 5, 30 | `b46c3622439d8521e3a0faca4cd5b5ece3451b526f65f06a5e38d5c9f804c88b` |
+| `p501.pdf` | https://www.irs.gov/pub/irs-prior/p501--2025.pdf | 2, 9 | `288b62a4917f3bc3df0bade7a22c23a8ae648ba9eb5086df5b8b50e881148ff6` |
+| `p505.pdf` | https://www.irs.gov/pub/irs-prior/p505--2026.pdf | 3, 20 | `c69e87caa93cdefa4493f0ec1d8478b1ff9ec1329ee18c7b9d442f2dcb79c621` |
 
 ```bash
-for f in f1040 fw4 p15 p501 p505; do curl -sO "https://www.irs.gov/pub/irs-pdf/$f.pdf"; done
+for f in f1040--2025 fw4--2026 p15--2026 p501--2025 p505--2026; do
+  curl -s "https://www.irs.gov/pub/irs-prior/$f.pdf" -o "${f%--*}.pdf"
+done
 sha256sum f1040.pdf fw4.pdf p15.pdf p501.pdf p505.pdf   # compare with the table
 ragnaroq reference make f1040.pdf --out refs/irs
 ragnaroq reference make fw4.pdf --pages 1-2 --out refs/irs

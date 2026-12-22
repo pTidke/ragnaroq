@@ -183,8 +183,8 @@ One place, `_Planner.todo`, decides what is done with a file. The run and `plan`
 
 ### Task 10: A cheaper image for Tesseract (S6)
 
-- [ ] Compare the TSV of a grey PGM with that of today's PNG on every page of the reference scans (`f1040`, `fw4`, `p15`, `p501`, `p505` and the code table, in their four profiles) and of the bench. Record the result in `references/results/`.
-- [ ] Only if every page is byte-identical: switch, and commit. Otherwise leave the code and say so in the results file.
+- [x] Compare the TSV of a grey PGM with that of today's PNG on every page of the reference scans (`f1040`, `fw4`, `p15`, `p501`, `p505` and the code table, in their four profiles) and of the bench. Record the result in `references/results/`. Every page of both is grey, and every one is identical. The IRS documents themselves and the sample folders have pages with colour: identical as raw colour pixels (PPM), and none identical when made grey.
+- [x] Only if every page is byte-identical: switch, and commit. Otherwise leave the code and say so in the results file. So a page with no colour goes as PGM, and a page with any colour as PPM (`tests/test_tesseract.py`).
 
 ### Task 11: Today's limits, and what `--trust-native` does (P0.6)
 

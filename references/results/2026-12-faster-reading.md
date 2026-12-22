@@ -20,3 +20,16 @@ All three printed the same bytes for the five questions: the same hits, order an
 In one process, opening the folder takes 0.16 s with the keyword index. From memory it takes 2.5 s, and the first search 3.0 s more to count the words. After that a search takes 67 ms from the keyword index and 144 ms from memory (medians of 15).
 
 Making the keyword index of these chunks takes 5.0 s and 74 MiB. The file is 40 MB.
+
+## How a page is handed to Tesseract
+
+0.6.1 gave Tesseract every page as a PNG in colour, whatever was on it. It now gives raw pixels: in grey when the three colours of every pixel are the same, and otherwise in colour. Whether that changes what is read was checked before the change, on every image that these files send to the engine, by comparing Tesseract's output (the words, their boxes and their confidence) byte for byte with its output for the PNG:
+
+| Images | Without colour | Same output as grey | With colour | Same output as raw colour | Same output if made grey |
+| --- | --- | --- | --- | --- | --- |
+| The 24 reference scans (five IRS documents and the code table, in four profiles) | 48 | 48 | 0 | | |
+| The five IRS documents themselves, every page | 5 | 5 | 140 | 140 | 0 |
+| The text PDF and the scan of the speed set | 80 | 80 | 0 | | |
+| The names tuning folder and the demo folder | 135 | 135 | 58 | 58 | 0 |
+
+That is 466 images and 305,351 words. So a page is made grey only when nothing is lost. Tesseract looks for ink in each colour by itself, and every page with any colour in it reads otherwise in grey: of four such pages, with 654 to 1,434 words each, between 1 and 173 words came out otherwise.
