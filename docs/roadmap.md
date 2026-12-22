@@ -53,7 +53,7 @@ my-folder/
     metadata.json      the master metadata file for the whole folder         (0.4)
     chunking-plan.json, chunking-plan.md   each document's strategy and why   (0.4)
     review.json        decisions made by people in the review UI             (0.5)
-    index/             the vector index                                      (0.6)
+    index/             the keyword index and the vector index                (0.6)
 ```
 
 ## The stages

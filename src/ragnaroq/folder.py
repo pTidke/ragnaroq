@@ -6,7 +6,7 @@ the folder's files: `chunks.jsonl` (every file's chunks, by path), `changes.json
 from the last run, for a vector database to follow), `metadata.json` (the catalogue, every
 document's entry, the links between documents and the glossary), `chunking-plan.json` and
 `chunking-plan.md`, and last `manifest.json` (so a run that is interrupted only costs the next
-run some reading).
+run some reading). `index/keyword.sqlite` is made from `chunks.jsonl`, for search (keyword.py).
 
 One file's failure never stops the run. A file that is unchanged since the last run, read
 with the same reading key, is not read again; when only its chunking key changed (the chunk
@@ -55,7 +55,7 @@ from types import MappingProxyType
 
 from pydantic import TypeAdapter, ValidationError, model_serializer
 
-from . import __version__, figures, isolation, structure
+from . import __version__, figures, isolation, keyword, structure
 from .config import RULE_VERSIONS, Config
 from .export.chunks import NAME_KEYS, NAMESPACE, relabel_jsonl
 from .isolation import BudgetExceeded, FileReader, Packed, Writer, WriterFailed
@@ -315,13 +315,18 @@ def _flock(fd: int) -> int:
 
 def _write_file(held: _State, name: str, write_to: Callable) -> None:
     """Write `.ragnaroq/<name>` through a temporary file, so it is whole or not there."""
+    os.replace(_write_part(held, name, write_to), name, src_dir_fd=held.tmp, dst_dir_fd=held.state)
+
+
+def _write_part(held: _State, name: str, write_to: Callable) -> str:
+    """Write a file whole in `tmp/`, synced to disk, and give the name it has there."""
     part = f"{name}.part"
     fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, _PRIVATE_FILE, dir_fd=held.tmp)
     with os.fdopen(fd, "wb") as handle:
         write_to(handle)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(part, name, src_dir_fd=held.tmp, dst_dir_fd=held.state)
+    return part
 
 
 def _rewrite_at(held: _State, file_id: str, name: str, data: bytes) -> None:
@@ -1495,6 +1500,90 @@ def compare(
     )
 
 
+class _Hashed:
+    """What is written to `handle`, with its SHA-256."""
+
+    def __init__(self, handle):
+        self._handle = handle
+        self.sha256 = hashlib.sha256()
+
+    def write(self, data: bytes) -> int:
+        self.sha256.update(data)
+        return self._handle.write(data)
+
+
+def _write_chunks(held: _State, entries: list[FileEntry], notes: list[str]) -> None:
+    """Write the folder's `chunks.jsonl`, and bring its keyword index up to date.
+
+    The index is made while the chunks are still a part file. From when they are in place until the manifest is,
+    the folder cannot be opened, and making the index of many chunks takes seconds."""
+    copy, part = _copy_chunks(held, entries), None
+
+    def write_to(handle) -> None:
+        nonlocal part
+        hashed = _Hashed(handle)
+        copy(hashed)
+        handle.flush()
+        with _no_index_is_a_note(notes):
+            part = _index_words(held, "chunks.jsonl.part", hashed.sha256.hexdigest())
+
+    _write_file(held, "chunks.jsonl", write_to)
+    if part is not None:
+        with _no_index_is_a_note(notes):
+            folder = _open_dir(keyword.INDEX, held.state)
+            try:
+                os.replace(part, keyword.NAME, src_dir_fd=held.tmp, dst_dir_fd=folder)
+            finally:
+                os.close(folder)
+
+
+@contextlib.contextmanager
+def _no_index_is_a_note(notes: list[str]) -> Iterator[None]:
+    """A search does without the keyword index, so the run goes on when it cannot be written."""
+    try:
+        yield
+    except Exception as error:
+        why = (error.strerror if isinstance(error, OSError) else str(error)) or type(error).__name__
+        notes.append(
+            f"The keyword index could not be written ({why}), so each search reads every chunk. "
+            "The next run tries again."
+        )
+
+
+def _index_words(held: _State, chunks: str, chunks_sha256: str) -> str | None:
+    """The name in `tmp/` of a keyword index made of the file `chunks` there, which has this SHA-256; None when
+    the folder's index is of these chunks already. SQLite works by path, so the index is made in a private folder
+    and copied in."""
+    if _has_index_of(held, chunks_sha256):
+        return None
+    with tempfile.TemporaryDirectory(prefix="ragnaroq-") as made:
+        target = Path(made) / keyword.NAME
+        with os.fdopen(_open_file(chunks, held.tmp), "rb") as source:
+            keyword.write(source, target)
+        with open(target, "rb") as source:
+            return _write_part(held, keyword.NAME, lambda handle: shutil.copyfileobj(source, handle))
+
+
+def _has_index_of(held: _State, chunks_sha256: str) -> bool:
+    """Whether the folder's keyword index is of the `chunks.jsonl` with this SHA-256. Anything but a plain file in
+    its place is removed."""
+    folder = _open_dir(keyword.INDEX, held.state)
+    try:
+        fd = _open_file(keyword.NAME, folder)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        _remove_at(keyword.NAME, folder)
+        return False
+    else:
+        try:
+            return keyword.is_of(Path(f"/dev/fd/{fd}"), chunks_sha256)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(folder)
+
+
 def _copy_chunks(held: _State, entries: list[FileEntry]):
     def write_to(handle) -> None:
         for entry in entries:
@@ -2083,7 +2172,7 @@ def _run(
         relabelled |= {chunk_id for entry in entries for chunk_id in entry.chunk_ids}
     manifest = Manifest(files=entries)
     changes = compare(old, manifest, leftover, relabelled, former, altered)
-    _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))
+    _write_chunks(held, entries, notes)
     _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
     _write_folder_files(held, entries, outputs, groups)
     _write_file(held, "manifest.json", lambda h: h.write(manifest.model_dump_json(indent=2).encode()))

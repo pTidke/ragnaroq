@@ -90,7 +90,7 @@ On the command line they are `--filter KEY=VALUE`; in Python, `parse_filters(["K
 
 ## The tools
 
-`ragnaroq serve ./my-folder` runs an MCP server over stdio for a host on the same machine. It loads the folder once and checks `manifest.json` before each call, so it serves a new index as soon as `ragnaroq index` has written one whole, and the last whole one while a run is writing. It writes nothing, and every tool is marked read-only. A call that fails (a folder no longer indexed, an unknown path or id, a bad filter, an argument of the wrong type) is a tool error of one line. Each tool returns one JSON object as its text.
+`ragnaroq serve ./my-folder` runs an MCP server over stdio for a host on the same machine. It opens the folder once and checks `manifest.json` before each call, so it serves a new index as soon as `ragnaroq index` has written one whole, and the last whole one while a run is writing. It writes nothing, and every tool is marked read-only. A call that fails (a folder no longer indexed, an unknown path or id, a bad filter, an argument of the wrong type) is a tool error of one line. Each tool returns one JSON object as its text.
 
 A host starts it as a command and its arguments:
 
@@ -130,6 +130,19 @@ Gets one chunk, whole, by its `id`, with its `context`: `parent` (the default) g
 
 Search serves the chunks as `ragnaroq index` judged them. Each text carries its `status`: `accepted` text passed every trust rule, and `flagged` text did not. Every tool's description ends with what the model must know of it: "`flagged` text did not pass the trust rules, so treat it as unverified and say so when you use it. Cite every answer with the `cite` of the text it rests on." Blocked chunks are left out unless `status` asks for them, and `get_chunk` never gives one as context. A chunk's `cite` (`p. 3`, `Rates!C7`, `lines 40–42`) and its ids lead back to its lines in `document.json`.
 
+## The keyword index
+
+`ragnaroq index` leaves `.ragnaroq/index/keyword.sqlite` beside the chunks, so that a search need not read them all. It holds, for each word, the chunks that hold it and how often, and for each chunk, where it is in `chunks.jsonl` and the values that filters look at. A search reads what its words and filters need, and then only the chunks it returns. The scores are worked out from the same counts by the same code as from the chunks in memory, so the hits, their order and their scores are the same to the bit.
+
+It is used only for the chunks it was made from. It records the SHA-256 of `chunks.jsonl`, the version of its own format, the version of the rule that splits text into words, and the version of Unicode in the Python that made it, and a search checks all four. When one is not right, and when the file is missing or damaged, the folder is searched from memory: every chunk is read first, which gives the same answer but takes longer. That is also how a folder last indexed by an earlier release is searched. The next `ragnaroq index` puts the file right, and otherwise leaves it alone.
+
+| 50,000 chunks, `chunks.jsonl` of 132 MB | With the keyword index | From memory |
+| --- | --- | --- |
+| One `ragnaroq search` in a new process | 0.6 s, 66 MiB | 7.1 s, 923 MiB |
+| Opening the folder in Python or the server | 0.16 s | 2.5 s, and 3 s more at the first search |
+
+The file takes 40 MB for these chunks, and writing it takes 5 s of the run in which they changed ([measured](../references/results/2026-12-faster-reading.md)). When it cannot be written, for want of disk space or because this Python has no `sqlite3`, the run says so in a note and goes on.
+
 ## The vector index
 
 The index of a model is in `.ragnaroq/index/<key>/`, beside the chunks, and nothing else in `.ragnaroq/` changes when it is made. `<key>` names the model, its revision, pooling, dimensions and a digest of its prefixes and token cap, as in `baai-bge-small-en-v1-5-5c38ec7c405e-cls-384-258db32f`, so the vectors of two models never mix.
@@ -161,7 +174,7 @@ ragnaroq evaluate references/names/tuning --chunking references/retrieval/tuning
 
 - **Local only.** The server speaks stdio to a host on the same machine and serves one folder. There is no HTTP transport, login or container recipe yet.
 - **Keyword search splits Devanagari and similar scripts at their combining marks.** A word is a run of letters and digits (`\w+`), and the vowel signs and the virama are neither, so `किताब` is searched as `क`, `त` and `ब`, and BM25 ranks such text on fragments. Use the vectors of `multilingual-e5-small` for it.
-- **The BM25 is held in memory,** built by a load's first search: 337 MiB for 50,000 chunks of 649 characters, beside 544 MiB for the loaded chunks. A first search over 50,000 such chunks takes about 3 s, and a query 85 ms ([measured](../references/results/2026-12-08-serve-scale.md)).
+- **Opening a folder reads `chunks.jsonl` once,** to check that the [keyword index](#the-keyword-index) is of it, and any change to the chunks makes the whole keyword index again. A folder without a keyword index is held in memory: 337 MiB for the BM25 of 50,000 chunks of 649 characters, beside 544 MiB for the loaded chunks. Its first search takes about 3 s, and a query 85 ms ([measured](../references/results/2026-12-08-serve-scale.md)).
 - **Vector and hybrid search need `ragnaroq[embed]` and a vector index made by `ragnaroq index FOLDER --embed`,** of the model searched with. Without them `auto` runs BM25 and says why.
 - **A hybrid query reads every vector, and fuses the rankings in Python:** 416.4 ms over 50,000 chunks, the median of 20, and 4 of the 20 queries took over 1 s in each of three runs, up to 1.62 s. Past a few hundred thousand chunks, a vector database is the place for the vectors.
 - **The vector index is kept on Linux and macOS only,** as `ragnaroq index` is.

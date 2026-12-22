@@ -16,6 +16,7 @@ my-folder/
     lock              stops two runs at once
     files/<file-id>/  document.json, document.md, chunks.jsonl, metadata.json, mentions.json, entry.json, images/,
                       and names.json with --semantic
+    index/keyword.sqlite  the keyword index of chunks.jsonl, which ragnaroq search and ragnaroq serve read
     index/<key>/      with --embed: the vector index of one embedding model (vectors.f32, rows.jsonl, index.json)
 ```
 
@@ -27,7 +28,7 @@ When a limit or OCR left something of a file unread, the next run [tries again](
 
 `.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave private `ragnaroq-*` folders in `TMPDIR`, one for each file it was working on; they hold nothing the next run needs.
 
-`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again, or that was read again and now says something else. [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. The vector index in `index/<key>/` is described in [serving.md](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
+`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again, or that was read again and now says something else. [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. `index/keyword.sqlite` is described in [serving.md](serving.md#the-keyword-index), the vector index in `index/<key>/` [below it](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
 
 ## Formats and anchors
 

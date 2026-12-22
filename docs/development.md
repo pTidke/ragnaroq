@@ -45,6 +45,7 @@ src/ragnaroq/
   expected.py     answer keys for exact formats      isolation.py workers with time and memory limits
   semantic/       metadata.json: finders, rules      chunking/    the eight strategies and what they add
   chunkeval/      evaluate --chunking, BM25, 0.3's chunker as the baseline
+  keyword.py      the keyword index: made by ragnaroq index, read by search
   nameeval/       evaluate --names: the issuer and parties on the chunks against hand-written labels
   serve/          search, filters, embeddings, the vector index and the MCP server
   cli.py

@@ -8,7 +8,7 @@
 - `search/`: an indexed folder of 50,000 chunks. It is made as the 0.6.0 timing made its own
   (`references/results/2026-12-08-serve-scale.md`): the chunk rows of a real index, that of
   `references/names/tuning` read with no OCR, copied under new ids. Only search uses it, so it holds the
-  folder's files and no `files/`.
+  folder's files, the keyword index among them, and no `files/`.
 
 `run.py` times them. Needs `pip install -e ".[test]"`.
 """
@@ -26,7 +26,7 @@ from openpyxl import Workbook
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
-from ragnaroq import Config, folder, reference
+from ragnaroq import Config, folder, keyword, reference
 
 TUNING = Path(__file__).parents[1] / "names" / "tuning"
 PAGES, SCANS, FILES, CHUNKS = 60, 20, 200, 50_000
@@ -170,6 +170,9 @@ def searchable(out: Path, chunks: int) -> None:
             for path, _, new, line in sorted(lines, key=lambda each: (order[each[0]], each[1])):
                 manifest.files[order[path]].chunk_ids.append(new)
                 handle.write(line + "\n")
+        (held / keyword.INDEX).mkdir()
+        with open(held / "chunks.jsonl", "rb") as handle:
+            keyword.write(handle, held / keyword.INDEX / keyword.NAME)
         (held / "manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf8")
 
 

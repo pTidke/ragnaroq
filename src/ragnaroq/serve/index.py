@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 
 from .. import __version__
 from ..folder import STATE, FolderError, _flock, _open_dir, _remove_at
+from ..keyword import INDEX
 from ..ocr import EngineUnavailable
 from .embed import BATCH, NEEDS, Embedder, EmbedPin
 from .folder import ServedFolder, _not_indexed
@@ -45,7 +46,6 @@ if TYPE_CHECKING:
     import numpy as np
 
 INDEX_VERSION = "1"
-INDEX = "index"  # in .ragnaroq/: a folder for each model's index
 # The files of an index, in the order they are moved in where folders cannot be exchanged.
 FILES = ("rows.jsonl", "vectors.f32", "index.json")
 STEP = 32 * BATCH  # texts per call to the embedder: whole batches, so the batches are those of one call

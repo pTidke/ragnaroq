@@ -97,7 +97,7 @@ my-docs/
     chunking-plan.md    how each document was cut into chunks, and why
     chunking-plan.json  the same plan, as JSON
     files/<file-id>/    one folder a file: document.json (everything, line by line), document.md, and more
-    index/              the vector index, after ragnaroq index --embed
+    index/              for search: the keyword index, and the vector index after ragnaroq index --embed
 ```
 
 One chunk, trimmed to its main keys (a chunk has 33 metadata keys in all; this PDF line is `flagged` because no OCR engine was installed):
@@ -170,7 +170,7 @@ ragnaroq engines                         # lists the OCR engines found, such as:
 
 **Where it runs.** `ragnaroq index` runs on Linux and macOS only; on Windows it exits with code `1`, so use [WSL](https://learn.microsoft.com/windows/wsl/install) and install RAGnaroq inside it. `ragnaroq convert` (one file) works anywhere. The extras `embed`, `semantic`, `describe` and `vlm` need PyTorch 2.15 or newer, which installs on Linux and on Apple-silicon Macs with macOS 14 or newer, not on Intel Macs.
 
-**What it needs.** No GPU. The core install fetches no model. The optional models run on the CPU, offline: the names model peaked at 4.50 GiB of memory on a 4-CPU machine with 15.7 GiB of RAM ([docs/names.md](https://github.com/pTidke/ragnaroq/blob/main/docs/names.md)), and keyword search over 50,000 chunks holds about 337 MiB for its index beside 544 MiB for the chunks ([docs/serving.md](https://github.com/pTidke/ragnaroq/blob/main/docs/serving.md#limits)).
+**What it needs.** No GPU. The core install fetches no model. The optional models run on the CPU, offline: the names model peaked at 4.50 GiB of memory on a 4-CPU machine with 15.7 GiB of RAM ([docs/names.md](https://github.com/pTidke/ragnaroq/blob/main/docs/names.md)), and a keyword search over 50,000 chunks takes about 66 MiB ([docs/serving.md](https://github.com/pTidke/ragnaroq/blob/main/docs/serving.md#the-keyword-index)).
 
 | Extra | What it adds | Notes |
 | --- | --- | --- |
@@ -309,13 +309,13 @@ for hit in result.hits:
     print(hit.cite, hit.status, hit.text)
 ```
 
-Each call given a path loads the folder from disk again. For many searches, load the folder and the embedding model once and pass them in:
+Each call given a path opens the folder again. For many searches, open the folder and load the embedding model once and pass them in:
 
 ```python
 from ragnaroq import search
 from ragnaroq.serve import LocalEmbedder, ServedFolder, parse_filters
 
-folder = ServedFolder.open("my-docs")      # load the index once
+folder = ServedFolder.open("my-docs")      # open the index once
 embedder = LocalEmbedder()                 # vectors need ragnaroq[embed]; the model loads on the first search
 result = search(folder, "when are returns due", k=5, filters=parse_filters(["file_type=pdf"]), embedder=embedder)
 print(result.retriever, result.note)       # the ranking that ran, and why: hybrid where the folder has a vector index and the model's files are found

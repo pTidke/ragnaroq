@@ -136,9 +136,10 @@ def _by_vectors(
             f"({index.vectors.shape[1]},)"
         )
     places, rows = [], []
+    ids, text_sha = served.ids, served.text_sha
     for place in allowed:
-        row = index.row_of.get(served.chunks[place]["id"])
-        if row is not None and index.text_sha[row] == served.text_sha[place]:
+        row = index.row_of.get(ids[place])
+        if row is not None and index.text_sha[row] == text_sha[place]:
             places.append(place)
             rows.append(row)
     cosines = (index.vectors @ query_vector)[np.asarray(rows, dtype=np.intp)]
@@ -216,7 +217,7 @@ def search(
         query = query[:MAX_QUERY_CHARS]
     served = folder if isinstance(folder, ServedFolder) else ServedFolder.open(folder)
     picked = Filters() if filters is None else filters
-    allowed = [place for place, chunk in enumerate(served.chunks) if picked.matches(chunk["metadata"])]
+    allowed = served.allowed(picked)
     if filters is not None and not allowed:
         notes.append("no chunk passes the filters")
     ran, vectors = "bm25", None
@@ -248,24 +249,24 @@ def search(
             elif len(vectors) < len(allowed):
                 notes.append(covers)
     if ran == "bm25":
-        ranked = served.bm25.top(query, k, allowed)
+        ranked = served.top(query, k, allowed)
         hits = [
-            _hit(served.chunks[place], score, {"bm25": rank, "vector": None})
+            _hit(served.row(place), score, {"bm25": rank, "vector": None})
             for rank, (place, score) in enumerate(ranked, start=1)
         ]
     elif ran == "vector":
         hits = [
-            _hit(served.chunks[place], cosine, {"bm25": None, "vector": rank})
+            _hit(served.row(place), cosine, {"bm25": None, "vector": rank})
             for rank, (place, cosine) in enumerate(vectors[:k], start=1)
         ]
     else:
-        lexical = served.bm25.top(query, len(allowed), allowed)
+        lexical = served.top(query, len(allowed), allowed)
         bm25_rank = {place: rank for rank, (place, _) in enumerate(lexical, start=1)}
         vector_rank = {place: rank for rank, (place, _) in enumerate(vectors, start=1)}
         hits = []
         for place in rrf([list(bm25_rank), list(vector_rank)], RRF_K)[:k]:
             ranks = {"bm25": bm25_rank.get(place), "vector": vector_rank.get(place)}
             score = math.fsum(1 / (RRF_K + rank) for rank in ranks.values() if rank is not None)
-            hits.append(_hit(served.chunks[place], score, ranks))
+            hits.append(_hit(served.row(place), score, ranks))
     covered = 0 if vectors is None else len(vectors)
     return SearchResult(hits, ran, "; ".join(notes), covered=covered, total=len(allowed))

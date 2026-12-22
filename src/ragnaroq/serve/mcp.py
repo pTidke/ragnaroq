@@ -19,7 +19,6 @@ Optional: `pip install 'ragnaroq[serve]'`. The `mcp` SDK is imported only when a
 import json
 import sys
 import threading
-from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -170,7 +169,7 @@ def _search(
 
 def _documents(served: ServedFolder, given: dict[str, str | list[str] | None]) -> dict:
     filters = _filters(given)
-    counts = Counter((chunk["metadata"]["path"], chunk["metadata"]["status"]) for chunk in served.chunks)
+    counts = served.counts()
     listed = []
     for document in served.documents:
         row = {
@@ -207,28 +206,20 @@ def _page(served: ServedFolder, path: str, from_line: int, max_chars: int) -> di
 def _chunk(served: ServedFolder, chunk_id: str, context: str) -> dict:
     """The chunk and its context: the other chunks of its parent, or the chunk before and after it in its
     document, blocked ones left out. Of a parent's, the CONTEXT_LIMIT nearest, in file order."""
-    place = served.by_id.get(chunk_id)
+    place = served.place_of(chunk_id)
     if place is None:
         raise ValueError(f"{chunk_id!r} is not a chunk of this folder")
     near = []
     if context != "none":
-        key = "parent_id" if context == "parent" else "path"
-        wanted = served.chunks[place]["metadata"][key]
-        near = [
-            other
-            for other, chunk in enumerate(served.chunks)
-            if other != place
-            and chunk["metadata"][key] == wanted
-            and chunk["metadata"]["status"] != "blocked"
-        ]
+        near = served.near(place, "parent_id" if context == "parent" else "path")
     if context == "parent":
         near = sorted(sorted(near, key=lambda other: (abs(other - place), other))[:CONTEXT_LIMIT])
     elif context == "neighbours":
         before, after = [other for other in near if other < place], [other for other in near if other > place]
         near = before[-1:] + after[:1]
     return {
-        "chunk": _shown(served.chunks[place]),
-        "context": [_shown(served.chunks[other]) for other in near],
+        "chunk": _shown(served.row(place)),
+        "context": [_shown(served.row(other)) for other in near],
     }
 
 

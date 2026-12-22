@@ -153,17 +153,20 @@ class _Files   # .room(), .add(run, finish), .put(entry), .drain()
 ```python
 # chunkeval/bm25.py
 TOKENS_VERSION = "1"
-def idf(chunks: int, holding: int) -> float; def norm(length: int, average: float) -> float
-def weight(tf: int, idf: float, norm: float) -> float
-def best(scores: dict[int, float], k: int) -> list[tuple[int, float]]
+def idf(docs: int, holding: int) -> float; def norms(lengths: Sequence[int], b: float = B) -> list[float]
+def weight(tf: int, idf: float, norm: float, k1: float = K1) -> float
+def best(query: str, k: int, weights: Callable[[str], Iterable[tuple[int, float]]], allowed=None) -> list[tuple[int, float]]
 # keyword.py
-def write(chunks: IO[bytes], chunks_sha256: str, target: Path) -> None
-def open_stored(state: Path, manifest_ids: Iterable[str]) -> Stored | None
+def write(chunks: IO[bytes], target: Path) -> None  # it hashes what it reads
+def is_of(where: Path, chunks_sha256: str) -> bool
+def open_stored(state: Path, ids: Iterable[str]) -> Stored | None
+# serve/folder.py
+ServedFolder.on_disk: bool
 ```
 
-- [ ] The tests the spec lists, `test_a_folder_name_with_uri_characters` and `test_a_run_stopped_before_the_manifest_is_searched_as_before`.
-- [ ] Measure the `search` folder of the bench: under 1 s and under 150 MiB.
-- [ ] Commit.
+- [x] The tests the spec lists, `test_a_folder_name_with_uri_characters` and `test_a_run_stopped_before_the_manifest_is_searched_as_before`.
+- [x] Measure the `search` folder of the bench: under 1 s and under 150 MiB.
+- [x] Commit.
 
 ### Task 9: What a run did, and `status` (S8)
 

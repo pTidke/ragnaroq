@@ -27,15 +27,15 @@ Target: one cold `ragnaroq search` at 50,000 chunks in under 1 s and under 150 M
 | `chunk` | for each chunk: its place in the file from 0, its `id`, the byte offset and size of its row in `chunks.jsonl`, the SHA-256 of its `embedding_text`, and `path`, `file_type`, `status`, `kind`, `parent_id`, `date_first`, `date_last` |
 | `label` | one row for each value of `issuer`, `parties`, `references` and `terms` of a chunk; the last two casefolded, as `Filters` compares them |
 
-At 50,000 chunks the file is about 60 MB, half the size of `chunks.jsonl` **(call)**: plain 4-byte numbers are read in one step and need no decoder of their own.
+At 50,000 chunks the file is 40 MB, a third of the size of `chunks.jsonl` **(call)**: plain 4-byte numbers are read in one step and need no decoder of their own.
 
 ## Writing it
 
-`_run` writes the index after `chunks.jsonl` and before the folder's other files, so `manifest.json` is still the last file written.
+`_run` puts the index in place after `chunks.jsonl` and before the folder's other files, so `manifest.json` is still the last file written. It makes the index earlier, while the new `chunks.jsonl` is still a part file: from when the new chunks are in place until the manifest is, the folder cannot be opened, and making the index of many chunks takes seconds.
 
 - `chunks.jsonl` is hashed as it is written. When `about` already names that hash and this build's three versions, nothing is done. So a run that changed nothing costs one hash.
-- Otherwise the whole index is made again **(call)**: an update in place would save about 5 s at 50,000 chunks and would need a second way to be right. The rows are read back from the file just written, one at a time.
-- The database is built in a private temporary folder, then copied through the folder's descriptors into `tmp/`, synced, and renamed into `index/`. A killed write leaves the last file.
+- Otherwise the whole index is made again **(call)**: an update in place would save about 5 s at 50,000 chunks and would need a second way to be right. The rows are read back from the file just written, one at a time, and hashed as they are read, so the index can only name the chunks it was made from.
+- The database is built in a private temporary folder, then copied through the folder's descriptors into `tmp/`, synced, and renamed into `index/`. The counts are written in parts of 4 million, so that a very large folder does not need all of them in memory. A killed write leaves the last file.
 - If anything fails (no space, no `sqlite3`), the run goes on, and a note says that searches will build the index in memory.
 
 `index --embed` does not touch it. `ragnaroq index` removes nothing else from `index/`.
@@ -44,13 +44,13 @@ At 50,000 chunks the file is about 60 MB, half the size of `chunks.jsonl` **(cal
 
 `ServedFolder.open` reads `manifest.json` as today. Then it asks `keyword.open_stored(...)`, which gives a stored index only when all of these hold, and otherwise `None`:
 
-1. `keyword.sqlite` opens read-only, and its `format`, `tokens` and `unicode` are this build's;
+1. `keyword.sqlite` opens read-only, it holds the tables this build writes and no others, and its `format`, `tokens` and `unicode` are this build's;
 2. the SHA-256 of the open `chunks.jsonl` is `chunks_sha256`;
 3. the manifest's chunk ids, in order, hash to `ids_sha256`.
 
 With `None` the folder is loaded as in 0.6.1, with the same errors.
 
-Both files are held open for as long as the `ServedFolder` lives. An index run replaces files by renaming, so an open folder keeps the two files it checked, whatever is written meanwhile. `fresh()` works as today.
+Both files are held open for as long as the `ServedFolder` lives. An index run replaces files by renaming, so an open folder keeps the two files it checked, whatever is written meanwhile. Something else may write into `chunks.jsonl` in place. Its size and time are therefore looked at before each row is read, and its hash when all are, and a folder whose chunks were changed in place says so instead of serving them. `fresh()` works as today.
 
 `search`, the MCP server and `update_index` see one class. `ServedFolder` gets six methods that search and the server use, each with two bodies, one over SQL and one over the rows in memory:
 
@@ -71,7 +71,7 @@ If SQLite reports an error while a stored index is in use, the folder reads the 
 
 ## The scores
 
-`chunkeval/bm25.py` stays the one place with the formula. Its parts become functions that both callers use: `idf`, `norm`, `weight`, and `best`, which adds the weights of the query's words in the query's order and picks the top `k`. The stored index gives `best` the same numbers in the same order, so the sums are the same to the bit.
+`chunkeval/bm25.py` stays the one place with the formula. Its parts become functions that both callers use: `idf`, `norms`, `weight`, and `best`, which adds the weights of the query's words in the query's order and picks the top `k`. The stored index gives `best` the same numbers in the same order, so the sums are the same to the bit.
 
 ## Filters
 
@@ -82,7 +82,7 @@ If SQLite reports an error while a stored index is in use, the folder reads the 
 - `issuer`, `parties`, `references`, `terms`: a chunk that has one of the values in `label`.
 - dates: as `matches` compares them; 0 means that a chunk names no date.
 
-A test runs each filter, and pairs of them, both ways over the names tuning folder and compares the lists.
+A test runs each filter, and pairs of them, both ways over the generated files, with names and statuses added, and compares the lists.
 
 ## Safety
 
@@ -103,7 +103,7 @@ The database is opened with `mode=ro` and `immutable=1`, so SQLite writes no jou
 - `test_the_server_answers_the_same_from_disk_and_from_memory`: each tool's JSON, over both.
 - `test_search_reads_only_the_chunks_it_returns`: `chunks` is never built.
 
-The tests of `test_serve_search.py`, `test_serve_folder.py` and `test_serve_mcp.py` run as they are, apart from the one that expects a damaged `metadata.json` to stop `open`.
+The tests of `test_serve_search.py`, `test_serve_folder.py`, `test_serve_index.py` and `test_serve_mcp.py` run as they are, apart from the one that expects a damaged `metadata.json` to stop `open`, the one that expects a search to build BM25, the one that writes into `chunks.jsonl` in place, and those that expect nothing in `index/` but vector indexes.
 
 ## Upgrade
 

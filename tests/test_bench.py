@@ -44,6 +44,7 @@ def test_the_corpus_holds_what_the_script_says(corpus):
     assert not scan.pages[0].extract_text().strip()
     assert sorted(path.suffix for path in (corpus / "mixed").iterdir()) == [".docx", ".html", ".md", ".xlsx"]
     served = ServedFolder.open(corpus / "search")
+    assert served.on_disk  # as a folder that ragnaroq index left is
     assert len(served.chunks) == 25 and len({chunk["id"] for chunk in served.chunks}) == 25
 
 
