@@ -40,13 +40,13 @@ review   generated/consultancy-rao.pdf
 
 - **read**: it is new, or it changed, or a setting did.
 - **cut again**: only its chunks were made again, from its stored `document.json`.
-- **reused**: nothing had to be done.
+- **reused**: neither, because what the last run made of it still holds.
 - **skipped**, by reason, such as `hidden`, `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
 
 The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. That is every page when no OCR engine is installed. With one engine it is each scanned page, and each other page that the engine could not read.
 
 - `--verbose` also says of each file what was done with it, why, and how many seconds that took.
-- `--quiet` names only the files that failed, and what went wrong. The JSON is the same with both.
+- `--quiet` names only the files that failed, those that could not be opened, and what else went wrong. The JSON is the same with both.
 
 ### What a run would do
 
@@ -64,7 +64,7 @@ remove   rates.csv
 {"dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
 ```
 
-Give it the options that the run will get: a changed option can be the reason. It reads every file, to compare its content, but runs no OCR, and loads and fetches no model. What `--semantic` and `--embed` do after the files are read is not part of the plan. `--verbose` lists the files that would be reused or skipped too, and `--quiet` prints only the JSON.
+Give it the options that the run will get: a changed option can be the reason. It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` prints only the JSON.
 
 A file is read for one of these reasons:
 

@@ -581,6 +581,27 @@ def test_index_embed_lists_no_chunk_in_changes_json(root, hashing, monkeypatch, 
     assert outside_the_index(root) == before
 
 
+def test_quiet_leaves_out_the_progress_of_the_embedding(root, hashing, monkeypatch, capsys):
+    as_cli_embedder(monkeypatch, hashing)
+    assert main(["index", str(root), "--ocr", "none", "--embed", "--quiet"]) == 0
+    printed = capsys.readouterr()
+    assert printed.err == "" and json.loads(printed.out)["embed"]["embedded"] == len(chunks(root))
+
+
+def test_a_closed_stderr_does_not_stop_the_embedding(root, hashing, monkeypatch, capsys):
+    class Closed:
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            pass
+
+    as_cli_embedder(monkeypatch, hashing)
+    monkeypatch.setattr(sys, "stderr", Closed())
+    assert main(["index", str(root), "--ocr", "none", "--embed"]) == 0
+    assert json.loads(capsys.readouterr().out)["embed"]["embedded"] == len(chunks(root))
+
+
 def test_cli_index_embed_without_model_files_exits_1_before_writing(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     monkeypatch.setattr(LocalEmbedder, "_libraries", staticmethod(lambda: (object(), object(), object())))

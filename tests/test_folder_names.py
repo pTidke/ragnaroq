@@ -500,6 +500,35 @@ def test_the_name_tables_with_the_stage_off_are_a_note(root):
     assert run(root).notes == []  # [chunking] is applied with the stage off, so nothing is said
 
 
+def test_a_plan_says_when_the_names_would_go(root):
+    """Such a run reads and cuts nothing, and yet changes chunks."""
+
+    def notes(namer=None):
+        return folder.plan(root, Config(), engines=[], namer=namer).notes
+
+    assert notes() == []
+    run(root, namer=FakeNamer(EVERY))
+    labelled = [path for path in FILES if entry_of(root, path).labels]
+    assert labelled == ["contract.md", "notice.md"] and notes(FakeNamer(EVERY)) == []
+    taken = "have an issuer or parties on their chunks, which a run without --semantic takes off."
+    assert notes() == [f"2 files {taken}"]
+    (root / "notice.md").unlink()  # its chunks go altogether
+    assert notes() == [
+        "1 file has an issuer or parties on its chunks, which a run without --semantic takes off."
+    ]
+    table = '[confirm]\n"gone.md" = { parties = ["Acme Ltd"] }\n'
+    (root / "ragnaroq.toml").write_text(table, encoding="utf8")
+    assert (
+        notes()[0]
+        == f"{OFF_NOTE.replace('[names], [confirm] and [reject] are', '[confirm] is')} (pass --semantic)."
+    )
+    assert notes(FakeNamer(EVERY)) == [
+        "ragnaroq.toml line 2: gone.md is not a file of the folder that was read; its [confirm] is not applied."
+    ]
+    run(root)
+    assert len(notes()) == 1  # the names are gone
+
+
 def test_the_name_tables_with_the_stage_on_are_not_a_note(root):
     (root / "ragnaroq.toml").write_text('[names]\n"Acme Limited" = ["Acme Ltd"]\n', encoding="utf8")
     assert run(root, namer=FakeNamer(EVERY)).notes == []

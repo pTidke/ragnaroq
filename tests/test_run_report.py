@@ -2,9 +2,12 @@
 line on stdout stays as it was."""
 
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
+import types
 
 import pytest
 
@@ -103,6 +106,32 @@ def test_quiet_prints_only_problems(demo, capsys):
     assert said(capsys)[0] == []
 
 
+def test_what_could_not_be_opened_is_named_with_quiet_too(tmp_path, monkeypatch, capsys):
+    """Its chunks leave the index, and nothing else says so."""
+    (tmp_path / "a.md").write_text("# A\n\nWords.\n", encoding="utf8")
+    (tmp_path / "alias.md").symlink_to("a.md")
+    (tmp_path / ".notes").write_text("x", encoding="utf8")
+    listed, resolved = os.fwalk, os.path.realpath
+
+    def walk(top, *args, onerror=None, **options):
+        yield from listed(top, *args, onerror=onerror, **options)
+        onerror(PermissionError(13, "Permission denied", "./locked"))
+
+    def realpath(path, *args, **options):
+        if str(path).endswith("alias.md"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return resolved(path, *args, **options)
+
+    monkeypatch.setattr(folder.os, "fwalk", walk)
+    monkeypatch.setattr(folder.os.path, "realpath", realpath)
+    unopened = ["skipped  alias.md (unreadable)", "skipped  locked (unreadable folder)"]
+    index(tmp_path, "--quiet", code=0)
+    assert said(capsys)[0] == unopened
+    index(tmp_path, code=0)
+    lines, _ = said(capsys)
+    assert [line for line in lines if line.startswith("skipped")] == ["skipped  .notes", *unopened]
+
+
 def test_verbose_gives_seconds_a_file(demo, capsys):
     index(demo)
     capsys.readouterr()
@@ -133,6 +162,9 @@ def test_pages_that_were_not_cross_checked_are_counted(tmp_path, monkeypatch, ca
     assert re.search(r"\(read in \d+\.\d s: new; 2 pages not cross-checked\)$", line)
     index(root)  # with no OCR engine at all, no page is
     assert "4 pages read were not cross-checked: no second reader read them." in said(capsys)[0]
+    (root / "one.pdf").write_bytes(register(1) + b"\n% changed\n")
+    index(root)
+    assert "1 page read was not cross-checked: no second reader read it." in said(capsys)[0]
     index(root)  # nothing is read
     assert not any("cross-checked" in line for line in said(capsys)[0])
 
@@ -190,11 +222,13 @@ def test_a_dry_run_loads_and_fetches_no_model(tmp_path, monkeypatch, capsys):
         raise AssertionError("a dry run needs no model")
 
     for model in (SmolVlm, PaddleOcrVl, LocalNamer, LocalEmbedder):
-        for name in ("prepare", "check", "_load"):
+        for name in ("prepare", "_load", "_locate"):
             if hasattr(model, name):
                 monkeypatch.setattr(model, name, refuse)
-    for model in (SmolVlm, PaddleOcrVl):
+    for model in (SmolVlm, PaddleOcrVl, LocalNamer):
         monkeypatch.setattr(model, "version", lambda self: "1")
+    monkeypatch.setattr(LocalEmbedder, "_libraries", staticmethod(lambda: None))
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "no models here"))
     asked = []
 
     def engines(languages, **options):
@@ -229,6 +263,45 @@ def test_a_dry_run_loads_and_fetches_no_model(tmp_path, monkeypatch, capsys):
     assert said(capsys)[1]["dry_run"]["read"] == 0
 
 
+MODELS = ["--third-reader", "--describe-images", "--semantic", "--embed"]
+FOLDERS = ["--vlm-models", "--describe-models", "--semantic-models", "--embed-models"]
+
+
+@pytest.mark.parametrize(("stage", "models"), zip(MODELS, FOLDERS, strict=True))
+def test_a_dry_run_stops_where_the_run_does_for_want_of_a_models_files(
+    tmp_path, monkeypatch, capsys, stage, models
+):
+    from ragnaroq.serve.embed import LocalEmbedder
+
+    monkeypatch.setattr(LocalEmbedder, "_libraries", staticmethod(lambda: None))
+    root, why = a_root(tmp_path), []
+    for options in ([], ["--dry-run"]):
+        index(root, stage, models, str(tmp_path / "none"), *options, code=1)
+        printed = capsys.readouterr()
+        assert printed.out == "" and not (root / STATE).exists()
+        why.append(json.loads(printed.err)["error"])
+    assert why[0] == why[1] and f"missing from {tmp_path / 'none'}" in why[0]
+
+
+def test_a_dry_run_with_a_models_files_in_place_loads_nothing(tmp_path, monkeypatch, capsys):
+    from ragnaroq.ocr import describe, paddle_vl
+    from ragnaroq.semantic import namer
+
+    kept = tmp_path / "models"
+    for name in {*describe.FILES, *paddle_vl.FILES, *namer.LocalNamer()._pin.files}:
+        (kept / name).parent.mkdir(parents=True, exist_ok=True)
+        (kept / name).write_text("x", encoding="utf8")
+    for model in (describe.SmolVlm, paddle_vl.PaddleOcrVl, namer.LocalNamer):
+        monkeypatch.setattr(model, "version", lambda self: "1")
+        monkeypatch.setattr(model, "prepare", lambda self: pytest.fail("a dry run loads no model"))
+    for library in ("torch", "transformers"):
+        monkeypatch.setitem(sys.modules, library, types.ModuleType(library))
+    root = a_root(tmp_path)
+    here = [option for models in FOLDERS[:3] for option in (models, str(kept))]
+    index(root, "--dry-run", *MODELS[:3], *here, code=0)
+    assert said(capsys)[1]["dry_run"]["read"] == 1 and not (root / STATE).exists()
+
+
 def test_a_model_that_cannot_run_stops_a_dry_run_too(tmp_path, monkeypatch, capsys):
     from ragnaroq.ocr.paddle_vl import PaddleOcrVl
 
@@ -236,7 +309,8 @@ def test_a_model_that_cannot_run_stops_a_dry_run_too(tmp_path, monkeypatch, caps
         raise EngineUnavailable("Install the third reader.")
 
     monkeypatch.setattr(PaddleOcrVl, "version", missing)
-    assert main(["index", str(a_root(tmp_path)), "--dry-run", "--third-reader"]) == 1
+    options = ["--dry-run", "--third-reader", "--vlm-download"]
+    assert main(["index", str(a_root(tmp_path)), *options]) == 1
     assert json.loads(capsys.readouterr().err) == {"error": "Install the third reader."}
 
 
@@ -250,7 +324,7 @@ def test_a_name_with_control_characters_is_safe_in_every_line(tmp_path, capsys):
         assert "a\\x1b[31m.json" in printed.err and "\x1b" not in printed.err + printed.out
 
 
-def test_a_closed_stderr_never_stops_a_run(demo, monkeypatch):
+def test_a_closed_stderr_never_stops_a_run(demo, monkeypatch, capsys):
     class Closed:
         def write(self, text):
             raise BrokenPipeError(32, "Broken pipe")
@@ -260,6 +334,23 @@ def test_a_closed_stderr_never_stops_a_run(demo, monkeypatch):
 
     monkeypatch.setattr(sys, "stderr", Closed())
     index(demo, "--dry-run", code=0)
+    assert said(capsys)[1]["dry_run"]["read"] == 10
     index(demo, code=1)
+    assert said(capsys)[1]["files"]["failed"] == 1
     assert (demo / STATE / "manifest.json").is_file()
     assert folder.plan(demo, Config(), engines=[]).removed == []
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_a_closed_stdout_changes_no_exit_code(tmp_path, options):
+    """As in `ragnaroq index my-folder | head -0`."""
+    (tmp_path / "a.md").write_text("# A\n\nWords.\n", encoding="utf8")
+    reader, writer = os.pipe()
+    os.close(reader)
+    command = [sys.executable, "-m", "ragnaroq", "index", str(tmp_path), "--ocr", "none", *options]
+    buffered = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
+    ended = subprocess.run(
+        command, stdout=writer, stderr=subprocess.PIPE, text=True, timeout=120, env=buffered
+    )
+    os.close(writer)
+    assert ended.returncode == 0 and "BrokenPipeError" not in ended.stderr, ended.stderr

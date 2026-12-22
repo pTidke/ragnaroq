@@ -150,16 +150,26 @@ class PaddleOcrVl:
             )
         return self._version
 
-    def prepare(self) -> None:
-        if self._loaded:
-            return
-        folder = self._folder()
+    def _missing(self, folder: Path) -> list[str]:
+        """The files not in `folder`; without `download`, any missing file is an error."""
         missing = [name for name in FILES if not (folder / name).is_file()]
         if missing and not self.download:
             raise EngineUnavailable(
                 f"PaddleOCR-VL files are missing from {folder} ({', '.join(missing)}). Pass "
                 f"--vlm-download to fetch {REPO} at revision {REVISION[:12]} (1.9 GB)."
             )
+        return missing
+
+    def check(self) -> None:
+        """What a dry run asks for: the files are there and the libraries are installed. Nothing is loaded."""
+        self._missing(self._folder())
+        self.version()
+
+    def prepare(self) -> None:
+        if self._loaded:
+            return
+        folder = self._folder()
+        missing = self._missing(folder)
         torch = self._torch()
         try:
             import transformers

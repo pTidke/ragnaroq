@@ -76,12 +76,14 @@ class TesseractCli:
             raise EngineUnavailable("The tesseract program is not installed.")
         command = [self.binary, "stdin", "stdout", "-l", "+".join(languages), "--psm", str(self.psm)]
         command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0])), "tsv"]
+        # subprocess cannot wait longer than 2,147,483 seconds, so more than that is as good as no limit.
+        limit = self.timeout if self.timeout < 2_000_000 else None
         try:
             result = subprocess.run(
                 command,
                 input=_encoded(image),
                 capture_output=True,
-                timeout=self.timeout,
+                timeout=limit,
                 # Its own threads wait for each other more than they work: one gives the same text as fast,
                 # and leaves the other processors to other pages.
                 env={**os.environ, "OMP_THREAD_LIMIT": "1"},

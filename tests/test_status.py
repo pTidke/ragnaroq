@@ -201,6 +201,21 @@ def test_a_folder_that_is_not_indexed(tmp_path, capsys, options):
         status.look(tmp_path / "nowhere")
 
 
+def test_a_folder_whose_name_is_not_utf8(tmp_path, capsys):
+    """As an old disk or archive has them: a name in Latin-1."""
+    root = tmp_path / os.fsdecode(b"dossi\xe9")
+    try:
+        root.mkdir()
+    except OSError:
+        pytest.skip("this file system takes only names in UTF-8")
+    (root / "a.md").write_text("# A\n\nWords.\n", encoding="utf8")
+    run(root, Config())
+    assert main(["status", str(root), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["folder"] == str(root)
+    assert main(["status", str(root)]) == 0
+    assert f"{tmp_path}/dossi\\xe9: indexed" in capsys.readouterr().out
+
+
 def test_names_are_printed_without_control_characters(tmp_path, capsys):
     root = tmp_path / "root"
     root.mkdir()

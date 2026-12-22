@@ -1825,6 +1825,7 @@ def plan(
     engines: Sequence[OcrEngine] | None = None,
     third_reader: LineReader | None = None,
     describer=None,
+    namer: NameReader | None = None,
     fresh: bool = False,
 ) -> Plan:
     """What `index` with the same options would do with each file of the folder `root`, and why. It reads every
@@ -1863,6 +1864,16 @@ def plan(
         steps.sort(key=lambda step: step.path)
         indexed = {step.path for step in steps if step.action != "skipped"}
         was = sorted(entry.path for entry in before.values() if entry.status != "skipped")
+        if namer is not None:
+            _unapplied_notes(chosen, indexed, notes)
+        else:
+            _stage_off_note(chosen, notes)
+            named = sum(bool(entry.labels) for entry in before.values() if entry.path in indexed)
+            if named:
+                have = "1 file has an issuer or parties on its chunks"
+                if named > 1:
+                    have = f"{named:,} files have an issuer or parties on their chunks"
+                notes.append(f"{have}, which a run without --semantic takes off.")
     return Plan(steps=steps, removed=[path for path in was if path not in indexed], notes=notes)
 
 
