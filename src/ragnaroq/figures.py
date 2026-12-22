@@ -292,6 +292,9 @@ def _read(data: bytes, engines: Sequence[OcrEngine], config: Config) -> _Read:
     read = _Read()
     try:
         image = _for_ocr(data, config)
+    except MemoryError as error:  # not the image's fault
+        read.flags.append(reader_failed(engines[0], "image", error))
+        return read
     except Exception:
         read.flags.append(
             Flag(rule="image.not-viewable", severity="review", message="The image could not be decoded.")
@@ -491,13 +494,21 @@ def _payload(
     return payload, "png", flags, size
 
 
-def save(result: "ReadResult", out: str | Path, config: Config, deadline: float | None = None) -> None:
+def save(
+    result: "ReadResult",
+    out: str | Path,
+    config: Config,
+    deadline: float | None = None,
+    *,
+    parents: bool = True,
+) -> None:
     """Write each distinct image once to `out/images/` and set `Figure.path` to
     `images/<name>.<ext>`, then decide the document again. Figures with no bytes keep the path
     their reader set. An image under 32x32 pixels is not saved: it is dropped, and counted in
     the document flag `image.tiny-skipped`, unless its description is the file's own, when it
     stays without a file. An image not looked at or converted before `deadline` is written
-    as it came, with `image.not-viewable`."""
+    as it came, with `image.not-viewable`. `out` is made when it is needed, and so are the folders
+    above it, unless `parents` is off."""
     out = Path(out)
     index = _index(result, config)
     placed: dict[str, tuple[str, list[Flag], tuple[int, int] | None]] = {}
@@ -524,7 +535,9 @@ def save(result: "ReadResult", out: str | Path, config: Config, deadline: float 
                 late = deadline is not None and time.monotonic() >= deadline
                 payload, ext, flags, size = _payload(data, info, late)
                 path = f"images/{_unique(_base(figure), taken)}.{ext}"
-                (out / "images").mkdir(parents=True, exist_ok=True)
+                if not placed:
+                    out.mkdir(parents=parents, exist_ok=True)
+                (out / "images").mkdir(exist_ok=True)
                 (out / path).write_bytes(payload)
                 placed[sha] = (path, flags, size)
             path, flags, size = placed[sha]

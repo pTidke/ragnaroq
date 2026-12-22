@@ -3,13 +3,14 @@
 import io
 import os
 import shutil
+import signal
 import subprocess
 from collections.abc import Sequence
 
 from PIL import ImageChops
 
 from ..isolation import how_it_stopped
-from . import EngineTimeout, EngineUnavailable, OcrLine
+from . import EngineKilled, EngineTimeout, EngineUnavailable, OcrLine
 
 
 def parse_tsv(tsv: str) -> list[OcrLine]:
@@ -94,5 +95,6 @@ class TesseractCli:
         if result.returncode:
             said = result.stderr.decode(errors="replace").strip()[:300]
             how = f"failed: {said}" if said else how_it_stopped(result.returncode, "it")
-            raise RuntimeError(f"Tesseract {how}")
+            kind = EngineKilled if result.returncode == -signal.SIGKILL else RuntimeError
+            raise kind(f"Tesseract {how}")
         return parse_tsv(result.stdout.decode("utf8", errors="replace"))

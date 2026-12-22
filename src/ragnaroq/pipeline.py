@@ -18,7 +18,7 @@ from .config import Config
 from .crosscheck import text_inside, to_points
 from .export.chunks import to_chunks, to_jsonl
 from .export.markdown import to_markdown
-from .isolation import KILLED, NOT_STARTED, BudgetExceeded, PageRead, PageReader, say
+from .isolation import KILLED, NO_ROOM, NOT_STARTED, BudgetExceeded, PageRead, PageReader, no_room, say
 from .jobs import Pages, Slots
 from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
@@ -33,6 +33,8 @@ class ConversionError(Exception):
     rule = "pdf.unreadable"
 
 
+# The flags of what was not read because the system had no room for its reader or for an OCR engine.
+CROWDED_OUT = frozenset({NOT_STARTED, KILLED, "ocr.no-room"})
 # Why a PDF could not be opened, when another try may open it.
 _NOT_ITS_FAULT = frozenset({"budget.open-time", NOT_STARTED, KILLED})
 
@@ -98,11 +100,13 @@ def _ocr(engine: OcrEngine, image, config: Config, points: bool = True) -> list[
 
 def reader_failed(engine: OcrEngine, what: str, error: Exception) -> Flag:
     """The flag of a page or an image (`what`) that `engine` could not read."""
-    return Flag(
-        rule="ocr.reader-failed",
-        severity="review",
-        message=f"ocr:{engine.name} could not read this {what} ({say(error)}).",
-    )
+    rule, message = "ocr.reader-failed", f"ocr:{engine.name} could not read this {what} ({say(error)})."
+    if no_room(error):
+        rule = "ocr.no-room"
+        message = (
+            f"The system had no room for ocr:{engine.name} to read this {what}: {NO_ROOM} ({say(error)})."
+        )
+    return Flag(rule=rule, severity="review", message=message)
 
 
 def ran_out_of_time(flag: Flag) -> bool:
@@ -301,12 +305,19 @@ def convert(
             failure.rule = error.rule
         raise failure from error
     turns = [slots.share(engine) for engine in engines]
-    with reader, slots.watch(reader), slots.pages() as at_once:
-        waiting = [
-            _start_page(number, sizes[number - 1], reader, crosscheck, turns, config, at_once)
-            for number in range(1, count + 1)
-        ]
-        pages = [page() for page in waiting]
+
+    def start(number: int, at_once: Pages) -> Callable[[], Page]:
+        return _start_page(number, sizes[number - 1], reader, crosscheck, turns, config, at_once)
+
+    with reader, slots.watch(reader):
+        with slots.pages() as at_once:
+            waiting = [start(number, at_once) for number in range(1, count + 1)]
+            pages = [page() for page in waiting]
+        if slots.jobs > 1:  # what found no room beside the other pages may find it when they are done
+            with slots.pages(1) as one_by_one:
+                for at, page in enumerate(pages):
+                    if any(flag.rule in CROWDED_OUT for flag in page.flags):
+                        pages[at] = start(page.number, one_by_one)()
         readable = reader.page_count
     components = {
         package: importlib.metadata.version(package)
@@ -364,12 +375,14 @@ def write(
     *,
     override: Override | None = None,
     path: str | None = None,
+    parents: bool = True,
 ) -> dict[str, Path]:
     """Write the four output files and return their paths. With `images` (a reader's
     figure id to bytes), each distinct image is saved under `images/` first, so the files
     carry the saved paths. `metadata.json` holds what `describe` found and the chunking the
     rules chose (or `override` made); the chunks are cut by exactly that choice. `path` is
-    the file's path for matching overrides and naming chunks (default: the document's filename)."""
+    the file's path for matching overrides and naming chunks (default: the document's filename).
+    `out` is made when it is missing, and so are the folders above it, unless `parents` is off."""
     from . import figures
     from .readers import ReadResult
     from .semantic.describe import describe
@@ -377,7 +390,7 @@ def write(
 
     config = config or Config()
     out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=parents, exist_ok=True)
     if images is not None:
         figures.save(ReadResult(document, images), out, config)
     path = path or document.source.filename

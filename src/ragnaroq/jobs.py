@@ -23,7 +23,11 @@ from .config import Config
 from .ocr import OcrEngine, OcrLine
 
 MOST = 4  # jobs at once when nobody says how many: what the time limits and the memory are measured with
+# A job has pipes to three processes (its file reader, its writer and a page reader), 3 each, and 8 while a
+# Tesseract is started. The spare ones are for the run's own files.
+_FILES_A_JOB, _FILES_SPARE = 20, 20
 _CGROUP = Path("/sys/fs/cgroup")
+PATIENCE = 3.0  # seconds that a run waits for its threads once Ctrl-C was pressed a second time
 _POLL = 0.1  # seconds between two looks at whether the run is stopping, while a thread waits for its turn
 
 
@@ -74,14 +78,59 @@ def says_parallel(reader) -> bool | None:
     return None
 
 
+def _open_now() -> int:
+    """How many files, pipes among them, this process has open."""
+    return len(os.listdir("/dev/fd"))
+
+
+def _room_for_files() -> int | None:
+    """How many jobs can have all their files and pipes open at once, or None when nothing says it."""
+    try:
+        import resource
+
+        limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        return (
+            None if limit == resource.RLIM_INFINITY else (limit - _open_now() - _FILES_SPARE) // _FILES_A_JOB
+        )
+    except (ImportError, OSError):  # not on every platform
+        return None
+
+
 def count(config: Config, readers: Iterable = ()) -> int:
-    """How many pages or files to read at once: `config.jobs`, or for 0 one a processor, up to 4. It is one when
-    one of `readers` says nothing of threads: it may go by the order of its calls, or belong to one thread."""
+    """How many pages or files to read at once: `config.jobs`, or for 0 one a processor, up to 4, and no more
+    than the limit on open files has room for. It is one when one of `readers` says nothing of threads: it may go
+    by the order of its calls, or belong to one thread."""
     if config.jobs < 0:
         raise ValueError(f"jobs must be 0 (one a processor, up to {MOST}) or more, not {config.jobs}")
     if any(says_parallel(reader) is None for reader in readers):
         return 1
-    return config.jobs or min(MOST, processors())
+    wanted, room = config.jobs or min(MOST, processors()), _room_for_files()
+    return wanted if room is None else max(1, min(wanted, room))
+
+
+class _Thread(threading.Thread):
+    """A thread that says itself when it has done its work, for `wait`."""
+
+    def __init__(self, work: Callable, name: str):
+        super().__init__(target=work, name=name, daemon=True)
+        self._done = threading.Event()
+
+    def run(self) -> None:
+        try:
+            super().run()
+        finally:
+            self._done.set()
+
+    def wait(self, until: float) -> None:
+        """Wait for its end, but not longer than `until`. `join` alone cannot do it a second time: in Python 3.12
+        one that Ctrl-C interrupts takes the thread for ended. When Ctrl-C came while the thread was being
+        started, it may only be about to run, or never run."""
+        tries = 100
+        while self.ident is None and tries:
+            time.sleep(0.01)
+            tries -= 1
+        if tries and self._done.wait(None if until == math.inf else max(0.0, until - time.monotonic())):
+            self.join()
 
 
 class Pool(Executor):
@@ -94,14 +143,13 @@ class Pool(Executor):
         self._jobs, self._name = jobs, name
         self._work: queue.SimpleQueue = queue.SimpleQueue()
         self._idle = threading.Semaphore(0)
-        self._threads: list[threading.Thread] = []
+        self._threads: list[_Thread] = []
 
     def submit(self, function, /, *args, **named) -> Future:
         future: Future = Future()
         self._work.put((future, function, args, named))
         if not self._idle.acquire(blocking=False) and len(self._threads) < self._jobs:
-            name = f"{self._name}-{len(self._threads) + 1}"
-            thread = threading.Thread(target=self._serve, name=name, daemon=True)
+            thread = _Thread(self._serve, f"{self._name}-{len(self._threads) + 1}")
             self._threads.append(thread)
             try:
                 thread.start()
@@ -130,16 +178,20 @@ class Pool(Executor):
             _do(*item)
             del item  # nothing is held while the thread waits
 
-    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False, seconds: float = math.inf) -> None:
+        """End the threads, and with `wait` wait for them, but not longer than `seconds`."""
+        until = time.monotonic() + seconds
         while cancel_futures:
             try:
-                self._work.get_nowait()[0].cancel()
+                item = self._work.get_nowait()
             except queue.Empty:
                 break
+            if item is not None:  # None ends a thread, and was put there by an earlier call
+                item[0].cancel()
         for _ in self._threads:
             self._work.put(None)
         for thread in self._threads if wait else ():
-            _join(thread)
+            thread.wait(until)
 
 
 def _do(future: Future, function: Callable, args: tuple, named: dict) -> None:
@@ -148,15 +200,6 @@ def _do(future: Future, function: Callable, args: tuple, named: dict) -> None:
             future.set_result(function(*args, **named))
         except BaseException as error:  # whoever waits for the result gets it
             future.set_exception(error)
-
-
-def _join(thread: threading.Thread) -> None:
-    """Wait for `thread` to end. When Ctrl-C came while it was being started, it may only be about to run."""
-    for _ in range(100):
-        try:
-            return thread.join()
-        except RuntimeError:  # it has not started: soon, or never
-            time.sleep(0.01)
 
 
 class _Guarded:
@@ -197,15 +240,22 @@ class Slots:
     can wait for each other. An engine's own time limit starts once it has its slot."""
 
     def __init__(self, jobs: int):
-        self.jobs = jobs
-        self._ocr = threading.BoundedSemaphore(jobs)
-        self._images = threading.BoundedSemaphore(jobs + 1)
+        self._allow(jobs)
         self._locks: dict[int, tuple[object, threading.Lock]] = {}  # by id(); the thing itself keeps it valid
         self._versions: dict[int, tuple[object, str]] = {}  # the same
         self._watched: list = []
         self._guard = threading.Lock()
         self._stopping = threading.Event()
         self.cause: BaseException | None = None  # what stopped the run, when that is known
+
+    def _allow(self, jobs: int) -> None:
+        self.jobs = jobs
+        self._ocr = threading.BoundedSemaphore(jobs)
+        self._images = threading.BoundedSemaphore(jobs + 1)
+
+    def narrow(self) -> None:
+        """Go on with half as many jobs, when the system has no room for more. For a moment at which none runs."""
+        self._allow(max(1, self.jobs // 2))
 
     # ---- turns
 
@@ -309,10 +359,10 @@ class Slots:
     # ---- pages
 
     @contextmanager
-    def pages(self) -> "Iterator[Pages]":
-        """The pages of one document. Leaving waits for those that are being read, drops those that have not
-        started, and gives back every place that they held."""
-        pages = Pages(self)
+    def pages(self, jobs: int | None = None) -> "Iterator[Pages]":
+        """The pages of one document, `jobs` at once instead of the run's number. Leaving waits for those that are
+        being read, drops those that have not started, and gives back every place that they held."""
+        pages = Pages(self, jobs or self.jobs)
         try:
             yield pages
         except Exception:
@@ -327,9 +377,9 @@ class Slots:
 class Pages:
     """How the pages of one document are read at once: `image`, then `run`, for each of them in turn."""
 
-    def __init__(self, slots: Slots):
+    def __init__(self, slots: Slots, jobs: int):
         self._slots = slots
-        self._pool = Pool(slots.jobs, "ragnaroq-page") if slots.jobs > 1 else None
+        self._pool = Pool(jobs, "ragnaroq-page") if jobs > 1 else None
         self._places: list[Callable[[], None]] = []
 
     def image(self) -> Callable[[], None]:
@@ -373,10 +423,12 @@ class Line:
     job no thread is started: `add` does it all.
 
     It is a context. Leaving waits for all the work. Leaving with an error, Ctrl-C too, stops the run, drops
-    the work that has not started and waits for the threads."""
+    the work that has not started and waits for the threads. A second Ctrl-C ends that wait, but not at once:
+    the processes that the threads wait for are dead, so nearly all of them end in a moment, and what they were
+    writing can then be removed."""
 
     def __init__(self, jobs: int, slots: Slots, name: str, deliver: Callable):
-        self.jobs, self._slots, self._deliver = jobs, slots, deliver
+        self.jobs, self._slots, self._name, self._deliver = jobs, slots, name, deliver
         self._pool = Pool(jobs, name) if jobs > 1 else None
         self._places: deque[_Place] = deque()
         self._running: dict[Future, _Place] = {}
@@ -403,9 +455,24 @@ class Line:
         self._places.append(_Place(result=result, ready=True))
         self._hand_out()
 
+    def narrow(self, jobs: int) -> None:
+        """Wait for all the work that runs, and from then on do less than `jobs` pieces at once. For a `finish`
+        that is told that the system had no room for its work: it can do it again now, with nothing beside it."""
+        while self._running:
+            self._finish(wait(self._running, return_when=FIRST_COMPLETED).done)
+        if self._slots.jobs < jobs:
+            return  # for the work of another file, while this one waited or before
+        self._slots.narrow()
+        if self._pool is not None:
+            self._pool.shutdown()
+            self.jobs = min(self.jobs, self._slots.jobs)
+            self._pool = Pool(self.jobs, self._name) if self.jobs > 1 else None
+
     def _finish(self, ended) -> None:
         for future in ended:
-            place = self._running.pop(future)
+            place = self._running.pop(future, None)
+            if place is None:
+                continue  # finished by `narrow`, for one before it
             try:
                 made = future.result()
             except Stopped as stopped:  # by an error in another thread: that is what the caller must see
@@ -429,7 +496,14 @@ class Line:
             error = late
             raise
         finally:
-            if error is not None:
-                self._slots.stop(error)
-            if self._pool is not None:
-                self._pool.shutdown(wait=True, cancel_futures=True)
+            try:
+                self._end(error)
+            except BaseException as again:
+                self._end(again, PATIENCE)
+                raise
+
+    def _end(self, error: BaseException | None, seconds: float = math.inf) -> None:
+        if error is not None:
+            self._slots.stop(error)
+        if self._pool is not None:
+            self._pool.shutdown(cancel_futures=True, seconds=seconds)

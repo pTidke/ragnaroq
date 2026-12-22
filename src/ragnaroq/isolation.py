@@ -12,6 +12,7 @@ OCR itself runs in the calling process: the page image it reads is already bound
 time limit.
 """
 
+import errno
 import io
 import json
 import os
@@ -32,6 +33,7 @@ from pathlib import Path
 from . import native
 from .config import Config
 from .model import Flag, Page
+from .ocr import EngineKilled
 
 # The worker is a new interpreter running this line, never the caller's script. (The
 # `spawn` start method of multiprocessing runs the caller's `__main__` again in the
@@ -60,6 +62,18 @@ _GONE = object()  # the worker's replies ended
 # What ended a worker when it was not the file it read: the system had no process or thread left for it, or
 # killed it. A crash of its own is `page.crashed` or `file.crashed`.
 NOT_STARTED, KILLED = "reader.not-started", "reader.killed"
+NO_ROOM = "a limit on processes, open files or memory was reached"
+_NO_ROOM = frozenset({errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE})
+
+
+def no_room(error: BaseException) -> bool:
+    """Whether an error says that the system had no process, thread, open file or memory left to give. With less
+    beside it, another try may go well."""
+    if isinstance(error, OSError):
+        return error.errno in _NO_ROOM
+    if isinstance(error, (MemoryError, EngineKilled)):
+        return True
+    return isinstance(error, RuntimeError) and error.args[:1] == ("can't start new thread",)
 
 
 def _send(stream, message) -> None:
@@ -423,7 +437,8 @@ class _Worker:
             yield
         except (OSError, RuntimeError) as error:  # no more processes or threads, or no memory for one
             self._stop()
-            raise BudgetExceeded(NOT_STARTED, f"{self._who} could not be started ({error}).") from None
+            why = f": {NO_ROOM}" if no_room(error) else ""
+            raise BudgetExceeded(NOT_STARTED, f"{self._who} could not be started{why} ({error}).") from None
 
     @staticmethod
     def _thread(function: Callable, *args) -> threading.Thread:

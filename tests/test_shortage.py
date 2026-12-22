@@ -1,18 +1,37 @@
 """A system that gives no more threads or processes, as under `ulimit -u` or the limit of a container: the work
 goes on with those there are, and nothing waits for what never comes."""
 
+import errno
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_jobs import FOUR, ONE, SERVE, Bars, bars, children, index, ours, state, texts
+from PIL import Image
+from test_jobs import (
+    FOUR,
+    ONE,
+    SERVE,
+    Bars,
+    a_program,
+    bars,
+    children,
+    expected,
+    index,
+    ours,
+    pages_with_images,
+    state,
+    texts,
+)
 
 from ragnaroq import Config, convert, folder, isolation, jobs, pipeline
 from ragnaroq.jobs import Slots
+from ragnaroq.ocr.tesseract import TesseractCli
 
 
 def allow(patched, threads: int) -> None:
@@ -168,7 +187,8 @@ def test_a_file_whose_reader_was_not_started_is_read_by_the_next_run(tmp_path, m
         allow(patched, 0)
         entries = index(root, ONE).manifest.files
     assert [(entry.status, entry.rule) for entry in entries] == [("failed", "reader.not-started")] * 2
-    assert all("could not be started (can't start new thread)" in entry.error for entry in entries)
+    limit = "could not be started: a limit on processes, open files or memory was reached (can't start new thread)."
+    assert all(limit in entry.error for entry in entries)
     assert index(root, ONE).failed == index(whole, ONE).failed == 0
     states = [{**state(one), ".ragnaroq/changes.json": b""} for one in (root, whole)]
     assert states[0] == states[1]
@@ -237,3 +257,240 @@ def test_what_the_system_killed_is_not_called_a_crash(jobs, tmp_path, monkeypatc
         ("read", folder.PARTLY),
     ]
     assert report.failed == 0 and report.manifest.files[1].counts["pages_failed"] == 0
+
+
+# ---- a run whose jobs find no room beside each other
+
+
+def allow_programs(patched, most: int) -> None:
+    """Let the system run only this many programs at once."""
+    real, lock, alive = subprocess.Popen, threading.Lock(), []
+
+    class Limited(real):
+        def __init__(self, *args, **named):
+            with lock:
+                alive[:] = [one for one in alive if one.returncode is None]
+                if len(alive) >= most:
+                    raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+                super().__init__(*args, **named)
+                alive.append(self)
+
+    patched.setattr(subprocess, "Popen", Limited)
+
+
+def a_mixed_folder(root: Path) -> Path:
+    root.mkdir()
+    for number in range(6):
+        (root / f"{number}.pdf").write_bytes(bars(3))
+        (root / f"{number}.md").write_text(f"# Note {number}\n\nThe harbour.\n", encoding="utf8")
+    pages_with_images(root, 2)
+    return root
+
+
+def a_program_engine() -> Bars:
+    """Reads each page with a program of its own, as Tesseract does."""
+    return Bars(lambda number: subprocess.run(["sleep", "0.05"], check=True), parallel=True)
+
+
+@pytest.mark.parametrize(
+    "threads, programs",
+    [(6, 99), (8, 99), (12, 99), (20, 99), (99, 3), (99, 4), (99, 6), (99, 9), (99, 13), (9, 5)],
+)
+def test_a_run_reads_everything_where_one_job_has_room(threads, programs, tmp_path, monkeypatch):
+    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
+    index(whole, ONE, [a_program_engine()])
+    with monkeypatch.context() as patched:
+        allow(patched, threads)
+        allow_programs(patched, programs)
+        report = index(root, FOUR, [a_program_engine()])
+    assert report.failed == 0
+    assert state(root) == state(whole)
+    assert not ours() and not children()
+
+
+def test_a_run_says_that_it_went_on_with_fewer_jobs(tmp_path, monkeypatch):
+    root = a_mixed_folder(tmp_path / "root")
+    with monkeypatch.context() as patched:
+        allow_programs(patched, 3)
+        few = index(root, FOUR, [a_program_engine()])
+    (note,) = few.notes
+    assert note.startswith("The system had no room for 4 jobs at once (")
+    assert "Resource temporarily unavailable" in note
+    assert note.endswith("The run went on with 1, which gives the same result, only later.")
+    assert index(root, replace(FOUR, chunk_chars=500), [a_program_engine()]).notes == []
+
+
+class Crowded(Bars):
+    """An engine for which the system has room only when nothing else is in it."""
+
+    def __init__(self, error):
+        super().__init__(self._read, parallel=True)
+        self.error = error
+
+    def _read(self, number):
+        time.sleep(0.05)
+        if self.inside > 1:
+            raise self.error
+
+
+NO_ROOM = {
+    "processes": BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable"),
+    "open files": OSError(errno.EMFILE, "Too many open files"),
+    "memory": MemoryError(),
+    "threads": RuntimeError("can't start new thread"),
+}
+
+
+@pytest.mark.parametrize("error", NO_ROOM.values(), ids=NO_ROOM)
+def test_pages_that_found_no_room_are_read_again_one_by_one(error):
+    document = convert(bars(6), config=FOUR, engines=[Crowded(error)])
+    assert texts(document) == expected(6)
+    assert not [flag for page in document.pages for flag in page.flags]
+
+
+def test_another_error_of_an_engine_is_no_want_of_room():
+    engine = Crowded(OSError(errno.ENOSPC, "No space left on device"))
+    pages = convert(bars(6), config=FOUR, engines=[engine]).pages
+    assert {flag.rule for page in pages for flag in page.flags} == {"ocr.reader-failed"}
+    assert engine.calls == 6
+
+
+def test_a_page_with_no_room_at_all_says_so():
+    def full(number):
+        if number == 2:
+            raise NO_ROOM["processes"]
+
+    for config in (ONE, FOUR):
+        pages = convert(bars(3), config=config, engines=[Bars(full, parallel=True)]).pages
+        (flag,) = pages[1].flags
+        assert (pages[1].kind, flag.rule) == ("failed", "ocr.no-room")
+        assert flag.message == (
+            "The system had no room for ocr:bars to read this page: a limit on processes, open files or "
+            "memory was reached (BlockingIOError: [Errno 11] Resource temporarily unavailable)."
+        )
+
+
+def test_a_tesseract_that_the_system_killed_found_no_room(tmp_path):
+    killed = a_program(tmp_path, "tesseract", "import os; os.kill(os.getpid(), 9)")
+    with pytest.raises(RuntimeError, match="Tesseract was killed by SIGKILL") as caught:
+        TesseractCli(killed).read(Image.new("L", (20, 20)), ("eng",))
+    assert isolation.no_room(caught.value)
+    broken = a_program(tmp_path, "broken", "import os; os.kill(os.getpid(), 11)")
+    with pytest.raises(RuntimeError, match="Tesseract was killed by SIGSEGV") as caught:
+        TesseractCli(broken).read(Image.new("L", (20, 20)), ("eng",))
+    assert not isolation.no_room(caught.value)
+
+
+def test_a_file_with_no_room_is_tried_once_more_by_the_next_run(tmp_path):
+    root, engine = a_note_and_a_scan(tmp_path / "root"), Crowded(NO_ROOM["processes"])
+    engine.before = lambda number: (_ for _ in ()).throw(engine.error)
+    for attempts in (1, 2):
+        report = index(root, FOUR, [engine])
+        entry = report.manifest.files[1]
+        assert (entry.retry, entry.attempts) == ("ocr", attempts)
+    assert "the system had no room for the OCR of pages 1-4" in report.notes[0]
+    engine.before = lambda number: None
+    assert index(root, FOUR, [engine]).manifest.files[1].retry == "ocr"  # as after a time-out
+
+
+def test_a_file_for_which_memory_ran_out_beside_others_is_read_alone(tmp_path, monkeypatch):
+    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
+    index(whole, ONE)
+    real, inside = isolation.read_file, []
+
+    def read(*args, **named):
+        inside.append(1)
+        try:
+            time.sleep(0.1)
+            if len(inside) > 1:
+                raise MemoryError
+            return real(*args, **named)
+        finally:
+            inside.pop()
+
+    monkeypatch.setattr(isolation, "read_file", read)
+    assert index(root, FOUR).failed == 0
+    assert state(root) == state(whole)
+
+
+def test_a_file_that_cannot_be_opened_for_want_of_descriptors_is_not_left_out(tmp_path, monkeypatch):
+    """The main thread opens it, while the jobs hold the pipes of their processes."""
+    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
+    index(whole, ONE)
+    real, full = os.open, {"3.md": 1, "4.pdf": 1}
+
+    def open_(name, *args, **named):
+        if full.get(name):
+            full[name] -= 1
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(name, *args, **named)
+
+    monkeypatch.setattr(os, "open", open_)
+    report = index(root, FOUR)
+    assert not any(full.values())
+    assert [step.action for step in report.steps if step.path in ("3.md", "4.pdf")] == ["read", "read"]
+    assert state(root) == state(whole)
+
+
+def test_a_folder_that_cannot_be_listed_for_want_of_descriptors_stops_the_run(tmp_path, monkeypatch):
+    """Left out, all its chunks would leave the index."""
+    root = a_mixed_folder(tmp_path / "root")
+    (root / "sub").mkdir()
+    (root / "sub" / "note.md").write_text("# Below", encoding="utf8")
+    index(root, FOUR)
+    before, real = state(root), os.open
+
+    def open_(name, *args, **named):
+        if name == "sub":
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(name, *args, **named)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "open", open_)
+        with pytest.raises(OSError, match="Too many open files"):
+            index(root, FOUR)
+    assert state(root) == before
+
+
+@pytest.mark.parametrize(
+    "limit, used, asked, given",
+    [
+        (1024, 10, 0, 4),
+        (1024, 10, 40, 40),
+        (256, 10, 40, 11),
+        (70, 5, 8, 2),
+        (40, 5, 4, 1),
+        (20, 19, 4, 1),
+        (-1, 10, 40, 40),
+    ],
+)
+def test_there_are_no_more_jobs_than_the_open_files_allow(limit, used, asked, given, monkeypatch):
+    resource = pytest.importorskip("resource")
+    monkeypatch.setattr(resource, "getrlimit", lambda what: (limit, limit))
+    monkeypatch.setattr(jobs, "processors", lambda: 8)
+    monkeypatch.setattr(jobs, "_open_now", lambda: used)
+    assert jobs.count(replace(Config(), jobs=asked)) == given
+
+
+FEW_FILES = """
+import resource, sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[3])
+from test_jobs import index
+from test_shortage import a_program_engine
+from ragnaroq import Config
+
+resource.setrlimit(resource.RLIMIT_NOFILE, (int(sys.argv[2]), int(sys.argv[2])))
+index(Path(sys.argv[1]), Config(jobs=8), [a_program_engine()])
+"""
+
+
+@pytest.mark.parametrize("limit", [40, 70, 110])
+def test_a_low_limit_on_open_files_changes_nothing(limit, tmp_path):
+    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
+    index(whole, ONE, [a_program_engine()])
+    command = [sys.executable, "-c", FEW_FILES, root, str(limit), Path(__file__).parent]
+    ran = subprocess.run(command, capture_output=True, timeout=100)
+    assert ran.returncode == 0, ran.stderr.decode()
+    assert state(root) == state(whole)

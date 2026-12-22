@@ -28,6 +28,10 @@ class EngineTimeout(RuntimeError):
     """The engine was stopped at its time limit. Another try, or a longer limit, may read the image."""
 
 
+class EngineKilled(RuntimeError):
+    """The system stopped the engine, as it does when memory runs out. Another try may read the image."""
+
+
 @dataclass(frozen=True)
 class OcrLine:
     text: str

@@ -58,12 +58,22 @@ from pydantic import TypeAdapter, ValidationError, model_serializer
 from . import __version__, figures, isolation, keyword, structure
 from .config import RULE_VERSIONS, Config
 from .export.chunks import NAME_KEYS, NAMESPACE, relabel_jsonl
-from .isolation import KILLED, NOT_STARTED, BudgetExceeded, FileReader, Packed, Writer, WriterFailed
+from .isolation import (
+    KILLED,
+    NOT_STARTED,
+    BudgetExceeded,
+    FileReader,
+    Packed,
+    Writer,
+    WriterFailed,
+    no_room,
+    say,
+)
 from .jobs import Line, Slots
 from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
-from .pipeline import ConversionError, convert, ran_out_of_time, write
+from .pipeline import CROWDED_OUT, ConversionError, convert, ran_out_of_time, write
 from .policy import VLM, needs_review, unchecked_pages
 from .readers import (
     READER_VERSIONS,
@@ -126,11 +136,14 @@ UNREAD = {
     "budget.page-time": "page time",
     "budget.open-time": "page time",
     "budget.page-memory": "page memory",
-    NOT_STARTED: "page",
-    KILLED: "page",
+    NOT_STARTED: "page room",
+    KILLED: "page room",
+    "ocr.no-room": "ocr room",
     "ocr.timeout": "ocr time",
     "ocr.reader-failed": "ocr",  # "ocr time" when it ran out of time
 }
+# How a file fails for which this process has no memory. Beside other files, that may be theirs.
+_NO_MEMORY = ("file.memory", "Reading the file ran out of memory.")
 # Up to 0.6.1 Tesseract had this many seconds for a page, always, and a flag said only that they were over.
 _OCR_LIMIT_IN_0_6_1, _LATE_IN_0_6_1 = 120.0, "TimeoutExpired"
 # Extensions whose files, when they are not what they say, fail instead of being "unsupported".
@@ -536,6 +549,14 @@ def _is_link(name: str, dirfd: int) -> bool:
         return False
 
 
+def _unless_full(error: OSError) -> OSError:
+    """`error`, unless it says that this process can open no more files now. That is no fault of the file or folder
+    it was to open: left out for it, their chunks would leave the index. So it is raised."""
+    if error.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM):
+        raise error
+    return error
+
+
 def walk(root: int) -> Iterator[Found]:
     """Every file under the folder `root` (a descriptor), or the reason it is left out. Links to
     folders are not followed; hidden things and `.ragnaroq` are not entered."""
@@ -547,7 +568,10 @@ def walk(root: int) -> Iterator[Found]:
             yield Found(_shown(relative), skipped="unreadable folder")
 
     for here, names, files, dirfd in os.fwalk(
-        ".", dir_fd=root, follow_symlinks=False, onerror=lambda e: unreadable.append(e.filename)
+        ".",
+        dir_fd=root,
+        follow_symlinks=False,
+        onerror=lambda error: unreadable.append(_unless_full(error).filename),
     ):
         yield from lost()
         relative = os.path.relpath(here, ".")
@@ -596,7 +620,8 @@ def _open_found(found: Found, root: int, real_root: str) -> tuple[int | None, st
     if stat.S_ISREG(info.st_mode):
         try:
             fd = os.open(found.name, flags, dir_fd=found.dirfd)
-        except OSError:
+        except OSError as error:
+            _unless_full(error)
             return None, "unreadable", ()
         return (*_checked(fd), found.parts)
     if not stat.S_ISLNK(info.st_mode):  # a fifo, a socket or a device is never opened
@@ -622,7 +647,8 @@ def _open_found(found: Found, root: int, real_root: str) -> tuple[int | None, st
         fd = os.open(below[-1], flags, dir_fd=held[-1])
     except FileNotFoundError:
         return None, "broken symbolic link", ()
-    except OSError:
+    except OSError as error:
+        _unless_full(error)
         return None, "unreadable", ()
     finally:
         for descriptor in held:
@@ -908,6 +934,7 @@ class _Context:
         if self.writer is not None and (self.written > 1 or lines > WRITER_LINES):
             with contextlib.suppress(WriterFailed), self.slots.watch(self.writer):
                 return self.writer.call(function, source, out, self.config, *args)
+        self.slots.check()
         return function(source, out, self.config, *args)
 
     def close(self) -> None:
@@ -936,6 +963,11 @@ class _Contexts:
         finally:
             self._free.put(context)
 
+    def restart(self) -> None:
+        """Let go of every process, at a moment at which no job runs. The next job gets a new context."""
+        self.close()
+        self._free = queue.LifoQueue()
+
     def close(self) -> None:
         for context in self.all:
             context.close()
@@ -958,6 +990,16 @@ class _Made:
     strategy: str
     unread: dict[str, list[int]]  # see `_unread_in`
     unchecked: int  # pages that no second reader read
+    crowded: str = ""  # the first flag that says that the system had no room to read something of it
+
+
+def _crowded_out(document: Document) -> str:
+    """What the first flag of a document says for which the system had no room (`CROWDED_OUT`), or ""."""
+    for page in document.pages:
+        for flag in (*page.flags, *(flag for figure in page.figures for flag in figure.flags)):
+            if flag.rule in CROWDED_OUT:
+                return flag.message
+    return ""
 
 
 def _unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]:
@@ -1020,16 +1062,23 @@ def _write_document(
 ) -> _Made:
     """Write what is made from a document into `out`, chunked as `override` (the one that matches its path, or
     None) says."""
-    write(document, out, config, override=override, path=path)
+    write(document, out, config, override=override, path=path, parents=False)
     if failed:
         (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
     _write_mentions(document, out)
     (out / "images").mkdir(exist_ok=True)
     strategy = "" if failed else _strategy_in(out)
     ids = _chunk_ids_in(out)
-    review, unread = needs_review(document), _unread_in(document)
-    unchecked = unchecked_pages(document)
-    return _Made(document.source.format, document.summary, review, ids, strategy, unread, unchecked)
+    return _Made(
+        format=document.source.format,
+        counts=document.summary,
+        review=needs_review(document),
+        chunk_ids=ids,
+        strategy=strategy,
+        unread=_unread_in(document),
+        unchecked=unchecked_pages(document),
+        crowded=_crowded_out(document),
+    )
 
 
 def _write_packed(
@@ -1041,7 +1090,7 @@ def _write_packed(
     if packed.figures:  # else both would only judge again what the reader has judged
         deadline = time.monotonic() + seconds
         figures.describe(result, [], config, deadline=deadline)
-        figures.save(result, out, config, deadline=deadline)
+        figures.save(result, out, config, deadline=deadline, parents=False)
     return _write_document(result.document, out, config, override, path)
 
 
@@ -1065,7 +1114,8 @@ def _read_images(context: _Context, result, out: Path, started: float) -> None:
         describer = None if context.describer is None else slots.guard(context.describer)
         figures.describe(result, engines, config, deadline=deadline, describer=describer)
     context.described_failed += result.cache.get(figures.DESCRIBE_FAILED, 0)
-    figures.save(result, out, config, deadline=deadline)
+    slots.check()
+    figures.save(result, out, config, deadline=deadline, parents=False)
 
 
 def _make(context: _Context, found: Found, read: Read, out: Path, override: Override | None = None) -> tuple:
@@ -1108,7 +1158,7 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
     except ConversionError as error:
         return None, (error.rule, str(error))
     except MemoryError:
-        return None, ("file.memory", "Reading the file ran out of memory.")
+        return None, _NO_MEMORY
     except OSError as error:
         return None, ("file.unreadable", f"The file could not be read ({error.strerror or error}).")
     except Exception as error:  # one file must not stop the run
@@ -1186,10 +1236,13 @@ class _Task:
 class _Done:
     """What a job made of a file."""
 
-    entry: FileEntry
+    entry: FileEntry | None  # None: nothing, as there was no room
     cut: bool = False  # whether it was only cut again
     note: str = ""  # what the run says of it
     unchecked: int = 0  # pages that no second reader read
+    # What the system had no room for, perhaps only because of the other jobs: the run then does the file again,
+    # by itself.
+    crowded: str = ""
 
 
 def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
@@ -1200,7 +1253,13 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
         made, failure = None, read.failure
     else:
         made, failure = _make(context, found, read, out, task.override)
+    crowded = made.crowded if made is not None else ""
     if failure is not None:
+        if failure[0] in CROWDED_OUT or failure == _NO_MEMORY:
+            crowded = failure[1]
+            if context.slots.jobs > 1:
+                return _Done(None, crowded=crowded)
+        context.slots.check()
         _fail_output(found, read.data or b"", read.fmt, failure, config, out)
     chunking = _chunking_key(config, task.override)
     entry = _entry_of(found, read.data or b"", read.fmt, task.hashed, made, failure, chunking)
@@ -1220,7 +1279,7 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     if _waits(entry) or task.tries:
         entry.attempts = task.tries + 1
     note = _partly_read(entry, unread, config, context.slots.jobs) if unread else ""
-    return _Done(entry, note=note, unchecked=made.unchecked if made is not None else 0)
+    return _Done(entry, note=note, unchecked=made.unchecked if made is not None else 0, crowded=crowded)
 
 
 def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Done:
@@ -1229,6 +1288,8 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
     none of the file, the last reading stays, cut as this run cuts it, and counts as tried once more."""
     config, last = context.config, task.last
     done, aside = _read_one(context, task, out), out.with_name("last")
+    if done.crowded and context.slots.jobs > 1:
+        return done  # it is not the last word
     try:
         data = _copy_stored(held, last, aside)
         document = Document.model_validate_json(data)
@@ -1258,14 +1319,18 @@ def _cut_one(context: _Context, task: _Task, carried: FileEntry, data: bytes, ou
     """Cut a file again from its stored document (`data`), or read it when that fails."""
     try:
         return _Done(_rechunk(context, carried, data, out, task.override), cut=True)
-    except Exception:
+    except Exception as error:
         context.slots.check()
+        if no_room(error) and context.slots.jobs > 1:
+            raise
         shutil.rmtree(out, ignore_errors=True)
         return _read_one(context, task, out)
 
 
 class _Private:
-    """The private folders of a run, one for each file that is worked on. Leaving removes what is left."""
+    """The private folders of a run, one for each file that is worked on. Leaving removes what is left. A job that
+    a second Ctrl-C left running must not make its folder again: it would be open to every user, and nobody would
+    remove it. So whatever writes into one makes no `parents`."""
 
     def __init__(self):
         self._made: set[Path] = set()
@@ -1279,12 +1344,20 @@ class _Private:
         shutil.rmtree(out.parent, ignore_errors=True)
         self._made.discard(out.parent)
 
+    def clear(self) -> None:
+        for made in list(self._made):
+            shutil.rmtree(made, ignore_errors=True)
+            self._made.discard(made)
+
     def __enter__(self) -> "_Private":
         return self
 
     def __exit__(self, *exc) -> None:
-        for made in self._made:
-            shutil.rmtree(made, ignore_errors=True)
+        try:
+            self.clear()
+        except BaseException:  # Ctrl-C once more
+            self.clear()
+            raise
 
 
 # ---------------------------------------------------------------- what is to be done with a file
@@ -1495,6 +1568,8 @@ def _partly_read(
         helps.append("a larger --page-memory-mb (it reads every PDF again)")
     if pages := unread.get("page"):
         said.append(f"{_places(pages)} failed (the flags in its document.json say why)")
+    if pages := unread.get("page room"):
+        said.append(f"the system had no room for the reader of {_places(pages)}, or killed it")
     if pages := unread.get("ocr time"):
         limit = ocr_limit or config.ocr_timeout_seconds
         is_ = "is" if limit == config.ocr_timeout_seconds else "was"
@@ -1502,12 +1577,16 @@ def _partly_read(
         helps.append("a longer --ocr-timeout")
     if pages := unread.get("ocr"):
         said.append(f"OCR failed on {_places(pages)} (the flags in its document.json say why)")
+    if pages := unread.get("ocr room"):
+        said.append(f"the system had no room for the OCR of {_places(pages)}")
     what = f"{entry.path}: {'; '.join(said)}."
     if kept:
         what = f"{what} {kept}"
     if entry.attempts >= TIMEOUT_TRIES:
         only = _listed([*helps, "--fresh (it reads every file again)"], "or")
         return f"{what} After {entry.attempts} tries it is left as it is; only {only} tries again."
+    if any(cause.endswith("room") for cause in unread):
+        helps.append("a higher limit on processes, open files or memory")
     if jobs > 1 and any(cause.endswith("time") for cause in unread):
         helps.append("fewer --jobs")
     can_help = f"; {_listed(helps, 'or')} can help" if helps else ""
@@ -2324,6 +2403,7 @@ def _run(
     kept: set[str] = set()  # files carried from the last run, neither read again nor re-chunked
     altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
     said: dict[str, list[str]] = {}  # by file id, what to note of a file
+    crowded: list[tuple[int, str]] = []  # how many jobs the system had no room for, and what it said
 
     def done(made: tuple[FileEntry, Step]) -> None:  # in the order of the walk
         entry, step = made
@@ -2355,8 +2435,8 @@ def _run(
     jobs = slots.jobs if config.isolate_pages else 1
 
     def context() -> _Context:
-        writer = Writer() if jobs > 1 else None
-        worker = FileReader(config, packed=jobs > 1)
+        writer = Writer() if line.jobs > 1 else None
+        worker = FileReader(config, packed=line.jobs > 1)
         return _Context(config, engines, third_reader, worker, settings, describer, slots, writer)
 
     contexts = _Contexts(context)
@@ -2379,14 +2459,28 @@ def _run(
             return settled(entry, required=required)
 
         def timed(step: Step, work: Callable[[_Context], _Done]) -> Callable[[], _Done]:
+            jobs = slots.jobs
+
             def timing() -> _Done:
                 began = time.monotonic()
-                with contexts.one() as context:
-                    made = work(context)
+                try:
+                    with contexts.one() as context:
+                        made = work(context)
+                except Exception as error:
+                    if jobs == 1 or not no_room(error):
+                        raise
+                    made = _Done(None, crowded=say(error))
                 step.seconds = time.monotonic() - began
                 return made
 
             return timing
+
+        def make_room(jobs: int, why: str) -> None:
+            """Wait for the other jobs, let go of their processes, and go on with fewer than `jobs`."""
+            crowded.append((jobs, why.rstrip(".")))
+            line.narrow(jobs)
+            contexts.restart()
+            private.clear()
 
         def install_read(step: Step, done: _Done, out: Path) -> tuple[FileEntry, Step]:
             step.unchecked_pages = done.unchecked
@@ -2394,7 +2488,9 @@ def _run(
                 said[done.entry.file_id] = [done.note]
             return install(done.entry, out), step
 
-        def start_reading(task: _Task, step: Step) -> None:
+        # The three below give the work that a job does for a file, and what finishes it in this thread.
+
+        def reading(task: _Task, step: Step) -> tuple[Callable[[], _Done], Callable]:
             out = private.new()
 
             def work(context: _Context) -> _Done:
@@ -2402,9 +2498,11 @@ def _run(
                     return _read_one(context, task, out)
                 return _read_again(context, held, task, out)
 
-            line.add(timed(step, work), lambda made: install_read(step, made, out))
+            return timed(step, work), lambda made: install_read(step, made, out)
 
-        def start_cutting(task: _Task, step: Step, carried: FileEntry, data: bytes, out: Path) -> None:
+        def cutting(
+            task: _Task, step: Step, carried: FileEntry, data: bytes, out: Path
+        ) -> tuple[Callable[[], _Done], Callable]:
             def finish(made: _Done) -> tuple[FileEntry, Step]:
                 if made.cut:
                     try:
@@ -2417,24 +2515,18 @@ def _run(
                 step.action, step.why = "read", LOST
                 return install_read(step, made, again)
 
-            line.add(timed(step, lambda context: _cut_one(context, task, carried, data, out)), finish)
+            return timed(step, lambda context: _cut_one(context, task, carried, data, out)), finish
 
-        def start(found: Found) -> None:
-            todo = planner.todo(found)
-            identity, task, carried = file_id(found.path), todo.task, todo.carried
-            step = Step(path=found.path, action=todo.action, why=todo.why)
+        def begun(path: str, todo: _Todo) -> tuple[Callable[[], _Done] | None, object]:
+            """Or None and the result, when the file needs no work."""
+            identity, task, carried = file_id(path), todo.task, todo.carried
+            step = Step(path=path, action=todo.action, why=todo.why)
             if todo.action == "skipped":
                 size = todo.read.size
-                return line.put(
-                    (
-                        FileEntry(
-                            path=found.path, file_id=identity, bytes=size, status="skipped", skipped=todo.why
-                        ),
-                        step,
-                    )
-                )
+                left = FileEntry(path=path, file_id=identity, bytes=size, status="skipped", skipped=todo.why)
+                return None, (left, step)
             if todo.action == "read":
-                return start_reading(task, step)
+                return reading(task, step)
             try:
                 if todo.action == "cut":
                     out = private.new()
@@ -2449,15 +2541,53 @@ def _run(
                         _rekey(held, carried, todo.was, namer, chosen)
             except Exception:  # its stored output cannot be used: the file is read again
                 step.action, step.why = "read", LOST
-                return start_reading(task, step)
+                return reading(task, step)
             if todo.action == "cut":
-                return start_cutting(task, step, carried, data, out)
-            line.put((carried, step))
+                return cutting(task, step, carried, data, out)
+            return None, (carried, step)
+
+        def begin(path: str, todo: _Todo) -> tuple[Callable[[], _Done] | None, object]:
+            """The same, for a run whose jobs may leave each other no room. When the system had none for this
+            file, it is begun again once the other jobs have ended, and done by itself in this thread."""
+            jobs, (work, finish) = slots.jobs, begun(path, todo)
+            if work is None or jobs == 1:
+                return work, finish
+
+            def finish_or_again(made: _Done) -> tuple[FileEntry, Step]:
+                if not made.crowded:
+                    return finish(made)
+                make_room(jobs, made.crowded)
+                work, again = begin(path, todo)
+                return again(work()) if work else again
+
+            return work, finish_or_again
+
+        def look_at(found: Found) -> _Todo:
+            while True:
+                try:
+                    return planner.todo(found)
+                except (MemoryError, OSError) as error:
+                    if slots.jobs == 1 or not no_room(error):
+                        raise
+                    make_room(slots.jobs, say(error))
+
+        def start(found: Found) -> None:
+            work, finish = begin(found.path, look_at(found))
+            if work is None:
+                line.put(finish)
+            else:
+                line.add(work, finish)
 
         for found in walk(held.root):
             line.room()  # before its bytes are read, so no more files are held than are worked on
             start(found)
 
+    if crowded:
+        most, why = crowded[0]
+        notes.append(
+            f"The system had no room for {most} jobs at once ({why}). The run went on with {slots.jobs}, which "
+            "gives the same result, only later."
+        )
     described_failed = sum(context.described_failed for context in contexts.all)
     if described_failed:
         notes.append(f"{described_failed} images could not be described by the model.")

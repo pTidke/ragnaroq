@@ -773,6 +773,73 @@ def test_an_interrupt_ends_the_run_and_its_jobs(tmp_path, temporary):
     assert index(root, FOUR).failed == 0  # the lock is free
 
 
+def twice(gap: float) -> None:
+    """Ctrl-C, and again `gap` seconds later."""
+
+    def press():
+        os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(gap)
+        os.kill(os.getpid(), signal.SIGINT)
+
+    threading.Thread(target=press, daemon=True).start()
+
+
+def all_ended(seconds: float) -> bool:
+    """Whether the threads of a run end within `seconds`, after the run left them behind."""
+    until = time.monotonic() + seconds
+    while ours() and time.monotonic() < until:
+        time.sleep(0.05)
+    return not ours()
+
+
+@pytest.mark.parametrize("gap", [0.05, 0.3])
+def test_a_second_interrupt_leaves_no_document_behind(gap, tmp_path, temporary, monkeypatch):
+    """The jobs are writing when it comes. What they write is private, and is removed with the run."""
+    root, writing, real = tmp_path / "root", threading.Event(), folder.write
+    root.mkdir()
+    for number in range(8):
+        (root / f"{number}.pdf").write_bytes(bars(2))
+
+    def write(*args, **named):
+        if not writing.is_set():
+            writing.set()
+            twice(gap)
+        time.sleep(0.6)
+        return real(*args, **named)
+
+    monkeypatch.setattr(folder, "write", write)
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        index(root, FOUR)
+    assert time.monotonic() - started < 8
+    assert not list(temporary.iterdir())
+    assert all_ended(5) and not list(temporary.iterdir()) and not children()
+
+
+def test_a_job_that_outlives_its_run_writes_nothing(tmp_path, temporary, monkeypatch):
+    """One that is still writing when the run no longer waits, and one that comes back from a slow page."""
+    monkeypatch.setattr(jobs, "PATIENCE", 0.2)
+    root, writing, real, wrote = tmp_path / "root", threading.Event(), folder.write, []
+    root.mkdir()
+    for number in range(8):
+        (root / f"{number}.pdf").write_bytes(bars(2))
+
+    def write(document, out, *args, **named):
+        if not writing.is_set():
+            writing.set()
+            twice(0.1)
+        time.sleep(1.5)
+        wrote.append(out)
+        return real(document, out, *args, **named)
+
+    monkeypatch.setattr(folder, "write", write)
+    with pytest.raises(KeyboardInterrupt):
+        index(root, FOUR, [Bars(lambda number: writing.is_set() and time.sleep(1), parallel=True)])
+    assert ours() and not list(temporary.iterdir())
+    assert all_ended(10) and wrote
+    assert not list(temporary.iterdir()) and not children()
+
+
 def test_a_worker_killed_while_it_starts_does_not_go_on():
     """`stop` may come between a job's look at whether the run stops and the start of its process."""
     reader, writer = isolation.FileReader(Config()), isolation.Writer()
