@@ -59,6 +59,8 @@ The gate passes: 0.4's MRR is 0.760 against 0.3's 0.701, and its top 3 is 53 aga
 
 # Held-out half: public documents
 
+> **Note of 10 December 2026: this half is a development set now.** The audit of release 0.6.1 opened it. Two of the audit's reviews had copied held-out files into their scratch folders. The five documents were indexed, statistics of their chunks were computed (token counts, tiny chunks, sentence boundaries) and a few chunk texts were printed. The 64 questions were run as search queries to count repeated hits, and up to three of them were printed with the cites of their hits. No answer was scored. The [score above](#the-held-out-score) was made before that, on 27 November 2026, so it stands. From now on rules may be tuned on this half, and no score on it may be called held-out. The next chunking gate needs a new held-out set ([plan of action](../../docs/superpowers/plans/2026-12-10-audit-plan-of-action.md#held-out-data-the-audit-opened)).
+
 Real public documents with hand-written questions, used to judge the chunking strategies of release 0.4 with `ragnaroq evaluate FOLDER --chunking QUESTIONS`. The questions in `public.questions.jsonl` were committed before any of the new chunking strategies were written, so the chunker could not be fitted to them. The release gate scores this set once.
 
 Each question names a document (`path`, relative to `public/`), and its `answer` is a phrase or sentence copied verbatim from the text of that document as `ragnaroq convert` reads it (PDF text layer, no OCR), occurring exactly once in it. A test checks this. There are 64 questions: 23 for the sectioned publication, 23 for the numbered revenue procedure and 18 for the FAQ pages.

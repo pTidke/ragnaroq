@@ -20,6 +20,8 @@ The rules:
 
 ## Held-out sets A and B
 
+> **Note of 10 December 2026: both sets are development sets now.** The audit of release 0.6.1 opened them. Set A was spent already, as told below; set B had only been scored. Two of the audit's reviews had copied held-out files into their scratch folders. Both sets were indexed, and their defined terms were run as search queries. The labels were used to work out what a perfect model would score, and to see where the labelled issuers stand in their documents. The scores below were made before that, set A's on 30 November 2026 and set B's on 3 December 2026, so they stand. From now on rules may be tuned on both sets, and no score on them may be called held-out. The next change to how names are found needs a new held-out set, built from sources that `chosen.txt` lists as `unused` ([plan of action](../../docs/superpowers/plans/2026-12-10-audit-plan-of-action.md#held-out-data-the-audit-opened)).
+
 Two disjoint sets of documents, labelled before any rule for finding issuers or parties existed.
 
 | Set | Documents | With parties | With an issuer | Distinct issuer ids |
