@@ -757,7 +757,7 @@ def test_index_takes_a_namer_and_a_context_carries_it():
     assert inspect.signature(folder.index).parameters["namer"].default is None
     assert "namer" in {f.name for f in folder._Context.__dataclass_fields__.values()}
     assert list(inspect.signature(folder._name_files).parameters) == [
-        "held", "entries", "outputs", "chosen", "namer", "config", "notes"
+        "held", "entries", "outputs", "chosen", "namer", "config", "notes", "former"
     ]  # fmt: skip
 
 
@@ -1445,7 +1445,8 @@ def index_0_4(tmp_path, monkeypatch):
     old_ids, embedded = set(), {}
     with monkeypatch.context() as as_in_0_4_0:
         as_in_0_4_0.setitem(readers.READING_VERSIONS, "pdf", "1")
-        stored = {item["file_id"]: folder._hash(settings, item["format"]) for item in manifest["files"]}
+        # 0.4.0 made its keys the way 0.6.1 did
+        stored = {item["file_id"]: folder._key_0_6_1(settings, item["format"]) for item in manifest["files"]}
     for item in manifest["files"]:  # the readers installed here, not the ones that made the fixture
         item["settings"] = stored[item["file_id"]]
         old_ids.update(item["chunk_ids"])

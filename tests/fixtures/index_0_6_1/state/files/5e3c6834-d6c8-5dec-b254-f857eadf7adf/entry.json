@@ -1,0 +1,19 @@
+{
+  "path": "late.xlsx",
+  "file_id": "5e3c6834-d6c8-5dec-b254-f857eadf7adf",
+  "sha256": "4846f673657742a742ef9e8f48248e9842089211a0ade6d936aeed625311171e",
+  "bytes": 4852,
+  "format": "xlsx",
+  "reader": "openpyxl 3.1.5",
+  "settings": "c8ee6802c33e997fb44f06c9f15114e24bf7fb6ec2d796cf8e9fb930f6bb4ae5",
+  "chunking": "79c9ee9d55fcfe4a899faf013969e6b694060e395b655ad47c4e35da4394cbbc",
+  "strategy": "",
+  "status": "failed",
+  "counts": {},
+  "chunk_ids": [],
+  "error": "Reading this file needs openpyxl, which is not installed.",
+  "skipped": "",
+  "rule": "reader.unavailable",
+  "attempts": 0,
+  "limit": 0.0
+}

@@ -608,7 +608,7 @@ def test_the_settings_decide_whether_a_file_is_read_again(demo):
     assert read["rates.csv"].settings != entries(first)["rates.csv"].settings  # a format limit counts
     assert run(demo, replace(Config(), max_cells=1_000), fresh=True).changes.changed == []  # same output
 
-    # The OCR engines count, and so does the timeout not.
+    # The OCR engines count for a file that may hold images, and the timeout does not.
     class Engine:
         name = "fake"
 
@@ -616,9 +616,10 @@ def test_the_settings_decide_whether_a_file_is_read_again(demo):
             return "1"
 
     other = run(demo, replace(Config(), max_cells=1_000), engines=[Engine()])
-    assert entries(other)["rates.csv"].settings != read["rates.csv"].settings
+    assert entries(other)["rates.xlsx"].settings != read["rates.xlsx"].settings
+    assert entries(other)["rates.csv"].settings == read["rates.csv"].settings
     same = run(demo, replace(Config(), max_cells=1_000, file_timeout_seconds=5), engines=[Engine()])
-    assert entries(same)["rates.csv"].settings == entries(other)["rates.csv"].settings
+    assert entries(same)["rates.xlsx"].settings == entries(other)["rates.xlsx"].settings
 
 
 def test_progress_is_called_once_for_every_file(demo):
@@ -1343,28 +1344,6 @@ def test_index_passes_convert_options_and_max_cells_to_the_run(tmp_path, monkeyp
     assert config.policy.accept_native_without_crosscheck and config.policy.same_letters
 
 
-def test_every_option_that_changes_output_changes_the_settings_hash():
-    def digest(fmt, **changes):
-        config = replace(Config(), **changes)
-        return folder._hash(folder._settings(config, [], None), fmt)
-
-    base = {fmt: digest(fmt) for fmt in ("pdf", "csv", "docx")}
-    # chunk_chars moved to the chunking key: changing it never reads a file again.
-    assert all(digest(fmt, chunk_chars=300) == base[fmt] for fmt in base)
-    for change in (
-        {"max_cells": 5000},
-        {"policy": replace(Config().policy, accept_native_without_crosscheck=True)},
-        {"policy": replace(Config().policy, same_letters=True)},
-    ):
-        assert all(digest(fmt, **change) != base[fmt] for fmt in base), change
-    # A PDF's pages are read under the page limits, so they change its output; other files are
-    # read whole under file_timeout_seconds and page_memory_mb, and a failure records its limit.
-    for change in ({"page_timeout_seconds": 30.0}, {"page_memory_mb": 4096}):
-        assert digest("pdf", **change) != base["pdf"], change
-        assert digest("csv", **change) == base["csv"] and digest("docx", **change) == base["docx"], change
-    assert digest("csv", file_timeout_seconds=9.0) == base["csv"]
-
-
 # --- Task 16: the chunking key, re-chunking, the 0.3 upgrade and the folder's files ---------------
 
 GENERATED = Path(__file__).parents[1] / "references" / "chunking" / "generated"
@@ -1680,7 +1659,7 @@ def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_re
     assert replace(config, chunk_chars=300).reading_sha256() != config.reading_sha256()  # evaluate's key
     assert replace(config, dpi=300).folder_reading_sha256() != config.folder_reading_sha256()
     settings = folder._settings(config, [], None)
-    assert "ragnaroq" not in settings and settings["reading"] == config.folder_reading_sha256()
+    assert "ragnaroq" not in folder._body(settings, "docx")
     assert {fmt: readers.READING_VERSIONS[fmt] for fmt in ("pdf", "xlsx", "csv")} == {
         "pdf": "2",
         "xlsx": "1",
@@ -1850,7 +1829,7 @@ def test_upgrading_a_0_4_0_index_reads_its_pdf_again_and_carries_every_other_fil
     with monkeypatch.context() as as_in_0_4_0:  # the keys 0.4.0 stored, for the readers installed here
         as_in_0_4_0.setitem(readers.READING_VERSIONS, "pdf", "1")
         for item in manifest["files"]:
-            item["settings"] = folder._hash(settings, item["format"])
+            item["settings"] = folder._key_0_6_1(settings, item["format"])  # 0.4.0 made its keys the same way
             own = root / STATE / "files" / item["file_id"] / "entry.json"
             kept = json.loads(own.read_text(encoding="utf8"))
             kept["settings"] = item["settings"]

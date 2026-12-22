@@ -1,0 +1,297 @@
+{
+  "schema_version": "0.4.2",
+  "source": {
+    "sha256": "f81b1b2ae28a5a0bac729e676a86370d4090c4652c8a9e46683c28e67bc0ad56",
+    "bytes": 28,
+    "filename": "rates.csv",
+    "pages": 1,
+    "format": "csv"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.6.1",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "python": "3.12.3",
+      "reader:csv": "python 3.12.3"
+    }
+  },
+  "created_at": "2026-01-01T00:00:00+00:00",
+  "title": null,
+  "pages": [
+    {
+      "number": 1,
+      "width": null,
+      "height": null,
+      "rotation": 0,
+      "kind": "body",
+      "name": "rates.csv",
+      "lines": [
+        {
+          "id": "p1-l1",
+          "page": 1,
+          "order": 0,
+          "box": null,
+          "anchor": {
+            "type": "csv",
+            "row": 1,
+            "column": "Year"
+          },
+          "value": null,
+          "raw": "Year",
+          "text": "Year",
+          "source": "csv",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "table",
+          "level": 0,
+          "paragraph": 1,
+          "table_id": "p1-t1",
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l2",
+          "page": 1,
+          "order": 1,
+          "box": null,
+          "anchor": {
+            "type": "csv",
+            "row": 1,
+            "column": "Rate"
+          },
+          "value": null,
+          "raw": "Rate",
+          "text": "Rate",
+          "source": "csv",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "table",
+          "level": 0,
+          "paragraph": 1,
+          "table_id": "p1-t1",
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l3",
+          "page": 1,
+          "order": 2,
+          "box": null,
+          "anchor": {
+            "type": "csv",
+            "row": 2,
+            "column": "Year"
+          },
+          "value": null,
+          "raw": "2025",
+          "text": "2025",
+          "source": "csv",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [],
+          "role": "table",
+          "level": 0,
+          "paragraph": 2,
+          "table_id": "p1-t1",
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l4",
+          "page": 1,
+          "order": 3,
+          "box": null,
+          "anchor": {
+            "type": "csv",
+            "row": 2,
+            "column": "Rate"
+          },
+          "value": null,
+          "raw": "7.5",
+          "text": "7.5",
+          "source": "csv",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [],
+          "role": "table",
+          "level": 0,
+          "paragraph": 2,
+          "table_id": "p1-t1",
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l5",
+          "page": 1,
+          "order": 4,
+          "box": null,
+          "anchor": {
+            "type": "csv",
+            "row": 3,
+            "column": "Year"
+          },
+          "value": null,
+          "raw": "2026",
+          "text": "2026",
+          "source": "csv",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [],
+          "role": "table",
+          "level": 0,
+          "paragraph": 3,
+          "table_id": "p1-t1",
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l6",
+          "page": 1,
+          "order": 5,
+          "box": null,
+          "anchor": {
+            "type": "csv",
+            "row": 3,
+            "column": "Rate"
+          },
+          "value": null,
+          "raw": "8.0",
+          "text": "8.0",
+          "source": "csv",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [],
+          "role": "table",
+          "level": 0,
+          "paragraph": 3,
+          "table_id": "p1-t1",
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        }
+      ],
+      "tables": [
+        {
+          "id": "p1-t1",
+          "page": 1,
+          "box": null,
+          "rows": 3,
+          "columns": 2,
+          "cells": [
+            {
+              "row": 0,
+              "column": 0,
+              "text": "Year",
+              "box": null,
+              "anchor": {
+                "type": "csv",
+                "row": 1,
+                "column": "Year"
+              }
+            },
+            {
+              "row": 0,
+              "column": 1,
+              "text": "Rate",
+              "box": null,
+              "anchor": {
+                "type": "csv",
+                "row": 1,
+                "column": "Rate"
+              }
+            },
+            {
+              "row": 1,
+              "column": 0,
+              "text": "2025",
+              "box": null,
+              "anchor": {
+                "type": "csv",
+                "row": 2,
+                "column": "Year"
+              }
+            },
+            {
+              "row": 1,
+              "column": 1,
+              "text": "7.5",
+              "box": null,
+              "anchor": {
+                "type": "csv",
+                "row": 2,
+                "column": "Rate"
+              }
+            },
+            {
+              "row": 2,
+              "column": 0,
+              "text": "2026",
+              "box": null,
+              "anchor": {
+                "type": "csv",
+                "row": 3,
+                "column": "Year"
+              }
+            },
+            {
+              "row": 2,
+              "column": 1,
+              "text": "8.0",
+              "box": null,
+              "anchor": {
+                "type": "csv",
+                "row": 3,
+                "column": "Rate"
+              }
+            }
+          ],
+          "status": "accepted",
+          "flags": []
+        }
+      ],
+      "figures": [],
+      "flags": [],
+      "metrics": {}
+    }
+  ],
+  "flags": [],
+  "summary": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 6,
+    "accepted": 6,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 1,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0
+  }
+}

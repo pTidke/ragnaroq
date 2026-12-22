@@ -1,0 +1,119 @@
+{
+ "readers": {
+  "pdf": "pdfplumber 0.11.11, pypdf 6.21.4, pypdfium2 5.15.2",
+  "docx": "python-docx 1.2.0",
+  "xlsx": "openpyxl 3.1.5",
+  "pptx": "python-pptx 1.0.2",
+  "html": "lxml 6.2.1",
+  "md": "markdown-it-py 4.3.0",
+  "json": "python 3.12.3",
+  "xml": "defusedxml 0.7.1",
+  "csv": "python 3.12.3"
+ },
+ "cases": [
+  {
+   "keys": {
+    "pdf": "b79902e9009a1993efaf8f7f7a83b5167e7cadedfcd6b26d1b36194de515f529",
+    "docx": "8ca164aad692d0b8022e0da600666361a0bcacffb0d2b764e5e936e7d8ffea78",
+    "xlsx": "c8ee6802c33e997fb44f06c9f15114e24bf7fb6ec2d796cf8e9fb930f6bb4ae5",
+    "pptx": "97bd7358506af48dcf997b89989e9f9dfb0ef0bd6757db748576371980132b2f",
+    "html": "d3e92c99a97c380b700c979507cc65fa528f5cea1ed37f153e22862e3ab2f716",
+    "md": "fa255e0a749933b39a1a88113d1014b6a49b338f53033faac829db765044590f",
+    "json": "ea05c0af6defe4f50a6b50fab84d60c0af279c4c7b7290237c5bdb52d9244847",
+    "xml": "3dd2bb87cff4b4a02dc8ce2abd3e949de7d242cd1921ac18eed25636e35273ec",
+    "csv": "f150484a5187432d9a7b6c4bc8807dc8c197e01d4359111b13512abfbdc50c92"
+   }
+  },
+  {
+   "engines": [
+    [
+     "tesseract",
+     "5.3.4"
+    ]
+   ],
+   "keys": {
+    "pdf": "7154d758754f6c25781009ddbe731627cb7470f706625f8536ca4528f176839b",
+    "docx": "55c8aea8820a884a0b2ee65025657beaa7a52882ccf300898fcf669c6bae0716",
+    "xlsx": "b52ca5c44ae476bae330a514b35377f424755f0f92c0f3ec55d81de26c9b4aed",
+    "pptx": "ed23c9bb44e9b0381310eb49e1c81873468f391ad5df02c111f93b8ad85a02bb",
+    "html": "c46bd3c113f8ecdad49b7b0c1cb38edce0d88ae8df83ba36cb97978f8c82c6a7",
+    "md": "1b56885bf6efa794e0aedaa1f23c58d309b91dcadeaafa79a2ac9b4d7123969a",
+    "json": "eb1f5a16dc878fbefee75747ae67a194f60a795016ddcfc3c2136f358611a7e2",
+    "xml": "99de83b1e98a6d8ce6e95b7cc0eca8bd2cf6bf2c569438fd5041161746fdff54",
+    "csv": "30214a02809e02a33ab3e9dd52db625491b7ecaf32b589f0c34588a8e72d940f"
+   }
+  },
+  {
+   "config": {
+    "dpi": 300,
+    "languages": [
+     "eng",
+     "hin"
+    ],
+    "exclude_scripts": [
+     "Deva"
+    ],
+    "max_bytes": 5000000,
+    "max_pages": 20,
+    "chunk_chars": 900,
+    "low_res_render_dpi": 400,
+    "page_timeout_seconds": 30.0,
+    "page_memory_mb": 1024,
+    "file_timeout_seconds": 60.0,
+    "max_cells": 5000,
+    "max_image_bytes": 1000000
+   },
+   "policy": {
+    "min_similarity": 0.95,
+    "same_letters": true,
+    "third_reader_neighbour_words": 5
+   },
+   "engines": [
+    [
+     "tesseract",
+     "5.3.4"
+    ],
+    [
+     "easyocr",
+     "1.7.2"
+    ]
+   ],
+   "third": [
+    "paddle-vl",
+    "1"
+   ],
+   "describe": [
+    "smol",
+    "2"
+   ],
+   "keys": {
+    "pdf": "8dbf47d198c9a31ed451cc005a79d2d6f6bedd3afcccd421a993d63a7cc83f20",
+    "docx": "340c99058a34d4a103013e98c9e3284712205f92785cdc3037a67c62f79c1794",
+    "xlsx": "0364cbe3e0e5e496af415a893732a616292b3867bf80d189c738bb8cbc9ee813",
+    "pptx": "10287ea111e37358f84c95d84497b7c27c546815fded8cd355b4169612a8f5fd",
+    "html": "8231e4a2e56ac2a9522333a195efbfe080ae3c0b9743a9c95c7cabf52208fc53",
+    "md": "02ac6990e5fd6a462b466c0a700585c3ffc1eaa9a6cc9fdec8ce243ddcda6404",
+    "json": "0c7b32e08b7d63aa3ac65c847f3d64e4288a7c9fc8482b602a1cf1d3341f1307",
+    "xml": "8e3a99840e64e2dbadb2db9f4088eceaf65d91a62aeebdf5af0a2e39b099a1a7",
+    "csv": "2d49ba6b932f359102e7f60bb7810d24fdd16b3ab3a17d7a2400aa1394421985"
+   }
+  },
+  {
+   "policy": {
+    "accept_native_without_crosscheck": true,
+    "accept_single_ocr_reading": true
+   },
+   "keys": {
+    "pdf": "ddcf968b17402cc87e1bb2a76e248d4a4fbb922897d128e99a1ade8d556c6405",
+    "docx": "c59a181cb5c60a25ef1f8d516a42e7356d096a708623f74464047f180bc2b61c",
+    "xlsx": "cdbcba1dfcd60d5e207c4c62470d6b2e50ba4c356ab8e4e8abb37ad8c8009f60",
+    "pptx": "a044159bf3168b4b0b1f1ca45ba83b15ac2b2889fe5c1ef16391ec417d4028ee",
+    "html": "60b93bc1fe6a0de915e19b8eb17f96d9f5010e8af796a0e87c9f605f2c85cb87",
+    "md": "4f16c248a92dcbed6542aa0566b5b457b1edaed47161b0286783422bf1a2a5b7",
+    "json": "1abcc6d74e29b121c715f4436fe50aac4e12fdc00168d6406a9b001c98874bc6",
+    "xml": "3ba294d5eb5dffe098a086e848eb6d5748dc3e4cd140d970d5bec4bf517bb1b2",
+    "csv": "f3a3ccf9d1e893ddc3e520f9247ae4f4e1927570eac50ff0a03ab0a75a96c86c"
+   }
+  }
+ ]
+}

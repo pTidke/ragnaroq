@@ -39,14 +39,15 @@ import stat
 import tempfile
 import time
 import uuid
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 
 from pydantic import TypeAdapter, ValidationError, model_serializer
 
 from . import __version__, figures, isolation, structure
-from .config import Config
+from .config import RULE_VERSIONS, Config
 from .export.chunks import NAMESPACE, relabel_jsonl
 from .isolation import BudgetExceeded, FileReader
 from .model import Document, Flag, Model
@@ -626,56 +627,156 @@ def _identity(thing) -> list[str]:
         return [getattr(thing, "name", "?"), "unknown"]
 
 
+# Where each setting goes in a reading key (see `_body`). One that none of these names is in every key, so a new
+# setting that nobody placed makes every file be read again; left out, a change of it would go unseen.
+_IN_NO_KEY = (
+    "chunk_chars",  # in the chunking key
+    "file_timeout_seconds",  # a failure records the limit it broke (FileEntry.limit)
+    "isolate_pages",
+    "jobs",
+    "names",
+    "policy",  # its fields are placed below, all but its version, which each document.json records
+    "third_reader",
+    "version",
+)
+_OF_PDFS = (
+    "dpi",
+    "max_pages",
+    "min_native_chars",
+    "blank_dark_fraction",
+    "native_crosscheck_engines",
+    "low_res_source_dpi",
+    "low_res_render_dpi",
+    "max_page_chars",
+    # A PDF's pages are read under these, so a page may fail under one and not another. Any other file is read
+    # whole under file_timeout_seconds and page_memory_mb, and a failure records the limit it broke.
+    "page_timeout_seconds",
+    "page_memory_mb",
+    "accept_native_without_crosscheck",
+)
+_OF_OTHER_FILES = (
+    "max_depth",
+    "max_cells",
+    "max_unzipped_bytes",
+    "max_zip_entries",
+    "max_image_bytes",
+    "max_figure_ocr_lines",
+)
+_OF_IMAGES = ("languages", "max_render_pixels")
+_OF_OCR = ("min_similarity", "same_letters", "accept_single_ocr_reading")
+_OF_THIRD_READINGS = ("third_reader_letter_ratio", "third_reader_neighbour_words")
+_PLACED = frozenset((*_IN_NO_KEY, *_OF_PDFS, *_OF_OTHER_FILES, *_OF_IMAGES, *_OF_OCR, *_OF_THIRD_READINGS))
+_WITHOUT_IMAGES = {"csv", "json", "xml"}
+
+
 def _settings(
     config: Config, engines: Sequence[OcrEngine], third_reader: LineReader | None, describer=None
 ) -> dict:
-    limits = (
-        "max_depth",
-        "max_cells",
-        "max_unzipped_bytes",
-        "max_zip_entries",
-        "max_image_bytes",
-        "max_figure_ocr_lines",
-        "max_render_pixels",
-    )
+    """What the reading keys of a run are made from: the settings that are in one, and what reads images."""
+    given = {**asdict(config), **asdict(config.policy)}
     return {
-        "reading": config.folder_reading_sha256(),
-        "policy": asdict(config.policy),
-        "limits": {name: getattr(config, name) for name in limits},
-        # A PDF's pages are read under these, so a page may fail under one and not another. Any
-        # other file is read whole under file_timeout_seconds and page_memory_mb, and a failure
-        # records the limit it broke (FileEntry.limit): those files leave them out.
-        "pages": {name: getattr(config, name) for name in ("page_timeout_seconds", "page_memory_mb")},
+        "given": {name: value for name, value in given.items() if name not in _IN_NO_KEY},
         "ocr": [_identity(engine) for engine in engines],
         "third": _identity(third_reader) if third_reader is not None else None,
         "describe": _identity(describer) if describer is not None else None,
     }
 
 
-NO_FIGURES = {"pdf", "csv", "json", "xml"}
+def _body(settings: dict, fmt: str) -> dict:
+    """What the reading of a file of format `fmt` depends on: the settings its reader and its trust rules use,
+    the versions of both, and what reads its images. The settings and the rules for OCR, and for a third
+    reader, are in it only when there is one."""
+    given = settings["given"]
+
+    def of(names: Sequence[str]) -> dict:
+        return {name: given[name] for name in names}
+
+    body = {
+        "format": fmt,
+        "reader": _reader_name(fmt),
+        "reading_version": READING_VERSIONS.get(fmt, ""),
+        "every": {name: value for name, value in given.items() if name not in _PLACED},
+    }
+    if fmt == "pdf":
+        body["pdf"] = {**of(_OF_PDFS), "rules": RULE_VERSIONS["text layer"]}
+        body["third"] = None
+        if settings["third"] is not None:
+            rules = RULE_VERSIONS["third reader"]
+            body["third"] = {"reader": settings["third"], **of(_OF_THIRD_READINGS), "rules": rules}
+    else:
+        body["files"] = {**of(_OF_OTHER_FILES), "rules": RULE_VERSIONS["exact"]}
+    if fmt not in _WITHOUT_IMAGES:
+        body["images"] = of(_OF_IMAGES)
+        body["ocr"] = None
+        if settings["ocr"]:
+            body["ocr"] = {"engines": settings["ocr"], **of(_OF_OCR), "rules": RULE_VERSIONS["image"]}
+        if fmt != "pdf":
+            body["describe"] = settings["describe"]
+    return body
 
 
-def _digest(settings: dict, fmt: str, extra: dict) -> str:
-    if fmt in NO_FIGURES:  # nothing to describe: the describer is not part of how they are read
-        settings = {key: value for key, value in settings.items() if key != "describe"}
-    if fmt != "pdf":
-        settings = {key: value for key, value in settings.items() if key != "pages"}
-    body = json.dumps({**settings, "reader": _reader_name(fmt), "format": fmt, **extra}, sort_keys=True)
-    return hashlib.sha256(body.encode()).hexdigest()
+def _sha(body: dict) -> str:
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
 def _hash(settings: dict, fmt: str) -> str:
-    """The reading key of a file of format `fmt`: the settings that change how it is read, and the
-    reading version of its format, which a release raises only when that format's reading changes."""
-    return _digest(settings, fmt, {"reading_version": READING_VERSIONS.get(fmt, "")})
+    """The reading key of a file of format `fmt`: when it changes, the file is read again."""
+    return _sha(_body(settings, fmt))
+
+
+def _form_0_6_1(settings: dict, fmt: str, **also_read) -> dict:
+    """What 0.6.1 hashed into the reading key of a file of format `fmt`, written out with the fields it had,
+    so that a setting added since does not change it."""
+    given = settings["given"]
+
+    def of(*names: str) -> dict:
+        return {name: given[name] for name in names}
+
+    reading = of("dpi", "languages", "max_bytes", "max_pages", "max_render_pixels", "min_native_chars")
+    reading |= of("blank_dark_fraction", "exclude_scripts", "native_crosscheck_engines")
+    reading |= of("low_res_source_dpi", "low_res_render_dpi", "max_page_chars")
+    policy = of("min_similarity", "accept_native_without_crosscheck", "accept_single_ocr_reading")
+    policy |= of("same_letters", "third_reader_letter_ratio", "third_reader_neighbour_words")
+    limits = of("max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes")
+    limits |= of("max_figure_ocr_lines", "max_render_pixels")
+    form = {
+        "reading": _sha({**reading, **also_read}),
+        "policy": {**policy, "version": "0.6"},
+        "limits": limits,
+        "ocr": settings["ocr"],
+        "third": settings["third"],
+        "reader": _reader_name(fmt),
+        "format": fmt,
+        "reading_version": READING_VERSIONS.get(fmt, ""),
+    }
+    if fmt == "pdf":
+        form["pages"] = of("page_timeout_seconds", "page_memory_mb")
+    elif fmt not in _WITHOUT_IMAGES:
+        form["describe"] = settings["describe"]
+    return form
+
+
+def _judged_as_in_0_6_1(settings: dict, fmt: str) -> bool:
+    """Whether no trust rule that a file of format `fmt` was decided by has changed since 0.6.1."""
+    parts = [part for part in _body(settings, fmt).values() if isinstance(part, dict)]
+    return all(part.get("rules", "0.6") == "0.6" for part in parts)
+
+
+def _key_0_6_1(settings: dict, fmt: str) -> str:
+    """The reading key 0.6.1 made of the same settings, which stands for this release's: a file that an older
+    release read is not read again because its key is written another way. "", which matches nothing, once a
+    trust rule of the format has changed: then the reading is out of date."""
+    return _sha(_form_0_6_1(settings, fmt)) if _judged_as_in_0_6_1(settings, fmt) else ""
 
 
 def _hash_0_3(settings: dict, config: Config, fmt: str) -> str:
-    """The key 0.3.0 stored for the same settings (its `_hash`: the package version and
-    `reading_sha256()`, which holds `chunk_chars`, and no reading version). Used only to recognise
-    a 0.3 entry whose reading 0.4 keeps."""
-    legacy = {**settings, "reading": config.reading_sha256(), "ragnaroq": LEGACY_VERSION}
-    return _digest(legacy, fmt, {})
+    """The key 0.3.0 stored for the same settings: the package version and `chunk_chars` were in it, and no
+    reading version. Used only to recognise a 0.3 entry whose reading later releases keep."""
+    if not _judged_as_in_0_6_1(settings, fmt):
+        return ""
+    form = {**_form_0_6_1(settings, fmt, chunk_chars=config.chunk_chars), "ragnaroq": LEGACY_VERSION}
+    del form["reading_version"]
+    return _sha(form)
 
 
 def _chunking_key(config: Config, override: Override | None) -> str:
@@ -813,15 +914,15 @@ def _carry(
     sha: str,
     settings: str,
     config: Config,
-    legacy: str = "",
+    former: Sequence[str] = (),
 ) -> FileEntry | None:
     """The last run's entry, if this file need not be read again: same bytes, same reading key
-    (or, for a 0.3 entry, the key 0.3 made of the same settings: `legacy`), and its output is still
-    there, is the output of those bytes, and is what the manifest says. The entry returned holds the
-    reading key of this run; its chunking key is the last run's, for the caller to compare. A folder
-    that an interrupted run re-chunked (its `entry.json` agrees with its own chunks, whatever the
+    (or one of `former`, the keys that older releases made of the same settings), and its output is
+    still there, is the output of those bytes, and is what the manifest says. The entry returned is as
+    it is stored: both its keys are for the caller to compare. A folder that an interrupted run
+    re-chunked or gave its new key (its `entry.json` agrees with its own chunks, whatever the
     chunking key) is carried as it stands, to be re-chunked again if need be: the file is not read again."""
-    keys = {settings, legacy} - {""}
+    keys = {settings, *former} - {""}
     if old is None or old.status == "skipped" or old.sha256 != sha or old.settings not in keys:
         return None
     if old.status == "failed" and (
@@ -860,8 +961,21 @@ def _carry(
         carried = stored.model_copy(deep=True)
     else:
         return None
-    carried.settings = settings
     return carried
+
+
+def _rekey(held: _State, entry: FileEntry, was: str, namer: NameReader | None, chosen: Settings) -> None:
+    """Write the entry of a carried file whose stored reading key, `was`, an older release made: `entry` has
+    this release's. The stamp of its names holds that key, so it gets its new form too, when it says that the
+    names were made from what this run would make them from: they are not made again. When the entry cannot be
+    written the run goes on, as the next one accepts the old key too."""
+    if namer is not None and entry.names:
+        reader = reader_identity(namer)
+        tables = chosen.confirm.get(entry.path), chosen.reject.get(entry.path)
+        if entry.names == result_key(names_key(entry.sha256, was, reader), *tables):
+            entry.names = result_key(names_key(entry.sha256, entry.settings, reader), *tables)
+    with contextlib.suppress(OSError):
+        _rewrite_at(held, entry.file_id, "entry.json", entry.model_dump_json(indent=2).encode("utf8"))
 
 
 def _copy_down(source: int, target: Path) -> None:
@@ -1003,27 +1117,21 @@ def compare(
     new: Manifest,
     leftover: set[str] = frozenset(),
     relabelled: set[str] = frozenset(),
+    same: Mapping[str, str] = MappingProxyType({}),
 ) -> Changes:
     """What differs. Without a last manifest everything is added, and `leftover` (ids found in
     the folders of an earlier run) that are not in the new set are the chunks removed. `relabelled`
     holds the chunks whose `issuer` or `parties` differ from the last run's: they are in
-    `chunks_changed` unless they are new, though their file's content did not change."""
+    `chunks_changed` unless they are new, though their file's content did not change. `same` gives, by
+    file id, the reading key that an older release made of this run's settings: it counts as the new one."""
     before, after = _present(old), _present(new)
-    changed = [
-        key
-        for key, entry in after.items()
-        if key in before
-        and (
-            (
-                before[key].sha256,
-                before[key].settings,
-                before[key].chunking,
-                before[key].status,
-                before[key].chunk_ids,
-            )
-            != (entry.sha256, entry.settings, entry.chunking, entry.status, entry.chunk_ids)
-        )
-    ]
+
+    def differs(was: FileEntry, now: FileEntry) -> bool:
+        same_key = was.settings == now.settings or was.settings == (same.get(now.file_id) or None)
+        rest = (was.sha256, was.chunking, was.status, was.chunk_ids)
+        return not same_key or rest != (now.sha256, now.chunking, now.status, now.chunk_ids)
+
+    changed = [key for key, entry in after.items() if key in before and differs(before[key], entry)]
     old_ids = {c for e in before.values() for c in e.chunk_ids} if old else set(leftover)
     new_ids = {c for e in after.values() for c in e.chunk_ids}
     kept = {c for key in changed for c in set(before[key].chunk_ids) & set(after[key].chunk_ids)}
@@ -1205,6 +1313,7 @@ def _name_files(
     namer: NameReader | None,
     config: Config,
     notes: list[str],
+    former: Mapping[str, str] = MappingProxyType({}),
 ) -> None:
     """The names pass: after the files are read and before the folder's files are written, each ok or
     review file whose `names` is not what it should be is named again from its stored `document.json`
@@ -1215,7 +1324,9 @@ def _name_files(
     made, an interrupted run) leaves `RETRY`, so the next run acts on the file with or without a namer.
     Three tiers, path order within each: files not RETRY; RETRY files the budget skipped (their
     metadata holds only `names.budget`); every other RETRY file. A document that fails every run then
-    alternates between the last two tiers and cannot spend the budget before the rest have been tried."""
+    alternates between the last two tiers and cannot spend the budget before the rest have been tried.
+    `former` gives, by file id, the reading key an older release made of the same settings: an answer kept
+    under it still counts."""
     named = {entry.path for entry in entries if entry.status in ("ok", "review")}
     if namer is None:
         _stage_off_note(chosen, notes)
@@ -1243,7 +1354,10 @@ def _name_files(
         if entry.names == expected:
             continue
         try:
-            flags = _name_one(held, entry, outputs, chosen, namer, identity, expected, config, budget, notes)
+            was = former.get(entry.file_id, "")
+            flags = _name_one(
+                held, entry, outputs, chosen, namer, identity, expected, config, budget, notes, was
+            )
         except OSError as error:  # one file's names never stop the run
             notes.append(
                 f"the names of {entry.path} could not be written ({error.strerror or error}); "
@@ -1375,7 +1489,9 @@ def _mark_failed(held, entry, outputs, error: Exception) -> bool:
     return True
 
 
-def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, budget, notes) -> list:
+def _name_one(
+    held, entry, outputs, chosen, namer, identity, expected, config, budget, notes, former=""
+) -> list:
     """Name one file (see `_name_files`); returns the flags its metadata now carries. The writes go in
     this order: `entry.json` with `RETRY`, then `names.json` and `metadata.json` (each only if it
     changed), then `entry.json` with the final value, so an interruption anywhere leaves `RETRY`."""
@@ -1384,7 +1500,7 @@ def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, b
     keep = [flag for flag in meta.flags if not flag.rule.startswith("names.")]
     _stamp(held, entry, RETRY)
     final = True
-    written = cached = None
+    written = cached = stored = None
     if namer is None:  # the stage is off: the names go, `names.json` stays for when it is on again
         update = {"issuers": [], "parties": [], "proposed": [], "aliases": [], "places": [], "flags": keep}
     else:
@@ -1400,6 +1516,9 @@ def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, b
         finally:
             os.close(folder)
         key = names_key(entry.sha256, entry.settings, identity)
+        stored = cached
+        if cached is not None and former and cached.key == names_key(entry.sha256, former, identity):
+            cached = replace(cached, key=key)  # the same reading, under the key an older release gave it
         names, written = run_stage(
             document,
             namer,
@@ -1424,7 +1543,7 @@ def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, b
             "flags": [*keep, *names.flags],
         }
         final = written is not None and written.failure is None
-        if written is not None and written != cached:
+        if written is not None and written != stored:
             _rewrite_at(held, entry.file_id, "names.json", written.to_json())
     renewed = meta.model_copy(update=update)
     if renewed != meta:
@@ -1506,7 +1625,8 @@ def _run(
                     entry.limit = float(limits[entry.rule])
                 if entry.rule == "file.timeout":
                     again = previous is not None and previous.sha256 == entry.sha256
-                    again = again and previous.settings == entry.settings and previous.limit == entry.limit
+                    same = {entry.settings, _key_0_6_1(settings, entry.format)}
+                    again = again and previous.settings in same and previous.limit == entry.limit
                     entry.attempts = previous.attempts + 1 if again else 1
                 _keep_names_cache(held, entry.file_id, out)
                 _install(held, out, entry)
@@ -1551,23 +1671,27 @@ def _run(
             hashed = _hash(settings, read.fmt)
             previous = before.get(identity)
             # What was recorded is settled for the format the reader found, which a name may not tell.
-            recorded = _hash(settings, previous.format) if previous and previous.format else hashed
-            legacy = (
-                ""  # a 0.3 entry (no chunking key) keeps its reading if its format's reading is unchanged
-            )
-            if previous and not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
-                legacy = _hash_0_3(settings, config, previous.format)
+            recorded, older = hashed, []
+            if previous and previous.format:
+                recorded = _hash(settings, previous.format)
+                older = [_key_0_6_1(settings, previous.format)]
+                # a 0.3 entry (no chunking key) keeps its reading if its format's reading is unchanged
+                if not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
+                    older.append(_hash_0_3(settings, config, previous.format))
             chunking = _chunking_key(config, override)
-            carried = None if fresh else _carry(held, previous, found, sha, recorded, config, legacy)
+            carried = None if fresh else _carry(held, previous, found, sha, recorded, config, older)
             entry = None
             if carried is not None:
                 try:
+                    was, carried.settings = carried.settings, recorded
                     again = carried.chunking != chunking
                     if again:
                         carried = _rechunk(held, carried, override, config)
                     entry = settled(carried, required=True)
                     if not again:
                         kept.add(entry.file_id)
+                        if was != recorded:
+                            _rekey(held, entry, was, namer, chosen)
                 except Exception:  # its stored output cannot be used: the file is read again
                     entry = None
             if entry is None:
@@ -1578,7 +1702,8 @@ def _run(
     if context.described_failed:
         notes.append(f"{context.described_failed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
-    _name_files(held, entries, outputs, chosen, namer, config, notes)
+    former = {entry.file_id: _key_0_6_1(settings, entry.format) for entry in entries if entry.format}
+    _name_files(held, entries, outputs, chosen, namer, config, notes, former)
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
     ordered = [outputs[entry.file_id][0] for entry in entries if entry.file_id in outputs]
     groups = group(ordered, chosen.names if namer is not None else {})
@@ -1589,7 +1714,7 @@ def _run(
         # already relabelled too (their bytes no longer change). Listing a chunk twice is safe.
         relabelled |= {chunk_id for entry in entries for chunk_id in entry.chunk_ids}
     manifest = Manifest(files=entries)
-    changes = compare(old, manifest, leftover, relabelled)
+    changes = compare(old, manifest, leftover, relabelled, former)
     _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))
     _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
     _write_folder_files(held, entries, outputs, groups)

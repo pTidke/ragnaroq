@@ -1,0 +1,106 @@
+{
+  "schema_version": "0.4.2",
+  "path": "rates.csv",
+  "format": "csv",
+  "sha256": "f81b1b2ae28a5a0bac729e676a86370d4090c4652c8a9e46683c28e67bc0ad56",
+  "title": {
+    "value": "",
+    "text": "Year",
+    "line_ids": [
+      "p1-l1"
+    ],
+    "cite": "row 1, Year",
+    "status": "accepted"
+  },
+  "kind": {
+    "value": "spreadsheet",
+    "because": [
+      "format = csv"
+    ]
+  },
+  "dates": [],
+  "periods": [],
+  "amounts": [],
+  "references": [],
+  "files": [],
+  "issuers": [],
+  "parties": [],
+  "proposed": [],
+  "aliases": [],
+  "places": [
+    {
+      "kind": "opening",
+      "line_ids": [
+        "p1-l1",
+        "p1-l2",
+        "p1-l3",
+        "p1-l4",
+        "p1-l5",
+        "p1-l6"
+      ]
+    },
+    {
+      "kind": "signature",
+      "line_ids": [
+        "p1-l1",
+        "p1-l2",
+        "p1-l3",
+        "p1-l4",
+        "p1-l5",
+        "p1-l6"
+      ]
+    }
+  ],
+  "structure": {
+    "headings": 0,
+    "heading_depth": 0,
+    "numbered_paragraphs": 0,
+    "provisos": 0,
+    "explanations": 0,
+    "qa_pairs": 0,
+    "definitions": [],
+    "tables": 1,
+    "table_share": 1.0,
+    "largest_table_chars": 59,
+    "figures": 0,
+    "slides": 0,
+    "records": 0
+  },
+  "length": {
+    "chars": 59,
+    "parts": 1
+  },
+  "scripts": [
+    {
+      "script": "Latn",
+      "share": 1.0,
+      "excluded": false
+    }
+  ],
+  "trust": {
+    "accepted": 1.0,
+    "flagged": 0.0,
+    "blocked": 0.0
+  },
+  "chunking": {
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 59 < 1500"
+    ],
+    "filters": []
+  },
+  "flags": [
+    {
+      "rule": "names.unquoted",
+      "severity": "review",
+      "message": "3 names the model gave are not in the text it read; they were dropped."
+    }
+  ]
+}

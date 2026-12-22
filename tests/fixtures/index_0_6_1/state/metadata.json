@@ -1,0 +1,594 @@
+{
+  "schema_version": "0.4.2",
+  "catalogue": [
+    {
+      "path": "circular.pdf",
+      "title": "Circular 12",
+      "kind": "prose",
+      "status": "review"
+    },
+    {
+      "path": "contract.docx",
+      "title": "Services Agreement",
+      "kind": "prose",
+      "status": "ok"
+    },
+    {
+      "path": "late.xlsx",
+      "title": "",
+      "kind": "",
+      "status": "failed"
+    },
+    {
+      "path": "notice.md",
+      "title": "Notice 7",
+      "kind": "prose",
+      "status": "ok"
+    },
+    {
+      "path": "rates.csv",
+      "title": "Year",
+      "kind": "spreadsheet",
+      "status": "ok"
+    }
+  ],
+  "documents": [
+    {
+      "schema_version": "0.4.2",
+      "path": "circular.pdf",
+      "format": "pdf",
+      "sha256": "df47ca54ab8a3eb2699ab88f13a7e0e150bd7a3c4b67e8dfc60bf0dd7eccce01",
+      "title": {
+        "value": "",
+        "text": "Circular 12",
+        "line_ids": [
+          "p1-l1"
+        ],
+        "cite": "p. 1",
+        "status": "flagged"
+      },
+      "kind": {
+        "value": "prose",
+        "because": [
+          "qa_pairs = 0",
+          "numbered_paragraphs = 0",
+          "headings = 1"
+        ]
+      },
+      "dates": [],
+      "periods": [],
+      "amounts": [],
+      "references": [],
+      "files": [],
+      "issuers": [],
+      "parties": [],
+      "proposed": [
+        {
+          "value": "",
+          "text": "Central Board of Direct Taxes",
+          "line_ids": [
+            "p1-l2"
+          ],
+          "cite": "p. 1",
+          "status": "flagged",
+          "role": "issuer",
+          "reason": "line flagged",
+          "model": "fake fake 1"
+        }
+      ],
+      "aliases": [],
+      "places": [
+        {
+          "kind": "opening",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3"
+          ]
+        },
+        {
+          "kind": "signature",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3"
+          ]
+        },
+        {
+          "kind": "issued-by",
+          "line_ids": [
+            "p1-l2"
+          ]
+        }
+      ],
+      "structure": {
+        "headings": 1,
+        "heading_depth": 1,
+        "numbered_paragraphs": 0,
+        "provisos": 0,
+        "explanations": 0,
+        "qa_pairs": 0,
+        "definitions": [],
+        "tables": 0,
+        "table_share": 0.0,
+        "largest_table_chars": 0,
+        "figures": 0,
+        "slides": 0,
+        "records": 0
+      },
+      "length": {
+        "chars": 104,
+        "parts": 1
+      },
+      "scripts": [
+        {
+          "script": "Latn",
+          "share": 1.0,
+          "excluded": false
+        }
+      ],
+      "trust": {
+        "accepted": 0.0,
+        "flagged": 1.0,
+        "blocked": 0.0
+      },
+      "chunking": {
+        "strategy": "single",
+        "chosen_by": "rules",
+        "parameters": {
+          "max_chars": 1200,
+          "min_chars": 200,
+          "parent": "document",
+          "keep_with_parent": []
+        },
+        "reasons": [
+          "length.chars = 104 < 1500"
+        ],
+        "filters": []
+      },
+      "flags": [
+        {
+          "rule": "names.unquoted",
+          "severity": "review",
+          "message": "2 names the model gave are not in the text it read; they were dropped."
+        }
+      ]
+    },
+    {
+      "schema_version": "0.4.2",
+      "path": "contract.docx",
+      "format": "docx",
+      "sha256": "3e128500101c803496f67bd85d6f6813fa6d1443f22c8e865ed8d19066602640",
+      "title": {
+        "value": "",
+        "text": "Services Agreement",
+        "line_ids": [
+          "p1-l1"
+        ],
+        "cite": "¶1",
+        "status": "accepted"
+      },
+      "kind": {
+        "value": "prose",
+        "because": [
+          "qa_pairs = 0",
+          "numbered_paragraphs = 0",
+          "headings = 1"
+        ]
+      },
+      "dates": [],
+      "periods": [],
+      "amounts": [],
+      "references": [],
+      "files": [],
+      "issuers": [],
+      "parties": [
+        {
+          "value": "Acme Ltd",
+          "text": "Acme Ltd",
+          "line_ids": [
+            "p1-l2"
+          ],
+          "cite": "¶2",
+          "status": "accepted",
+          "backed_by": "party.between",
+          "model": "fake fake 1"
+        },
+        {
+          "value": "Beta Corp",
+          "text": "Beta Corp",
+          "line_ids": [
+            "p1-l2"
+          ],
+          "cite": "¶2",
+          "status": "accepted",
+          "backed_by": "party.between",
+          "model": "fake fake 1"
+        }
+      ],
+      "proposed": [],
+      "aliases": [],
+      "places": [
+        {
+          "kind": "opening",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3",
+            "p1-l4"
+          ]
+        },
+        {
+          "kind": "signature",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3",
+            "p1-l4"
+          ]
+        },
+        {
+          "kind": "between",
+          "line_ids": [
+            "p1-l2"
+          ]
+        }
+      ],
+      "structure": {
+        "headings": 1,
+        "heading_depth": 1,
+        "numbered_paragraphs": 0,
+        "provisos": 0,
+        "explanations": 0,
+        "qa_pairs": 0,
+        "definitions": [],
+        "tables": 0,
+        "table_share": 0.0,
+        "largest_table_chars": 0,
+        "figures": 0,
+        "slides": 0,
+        "records": 0
+      },
+      "length": {
+        "chars": 193,
+        "parts": 1
+      },
+      "scripts": [
+        {
+          "script": "Latn",
+          "share": 1.0,
+          "excluded": false
+        }
+      ],
+      "trust": {
+        "accepted": 1.0,
+        "flagged": 0.0,
+        "blocked": 0.0
+      },
+      "chunking": {
+        "strategy": "single",
+        "chosen_by": "rules",
+        "parameters": {
+          "max_chars": 1200,
+          "min_chars": 200,
+          "parent": "document",
+          "keep_with_parent": []
+        },
+        "reasons": [
+          "length.chars = 193 < 1500"
+        ],
+        "filters": []
+      },
+      "flags": [
+        {
+          "rule": "names.unquoted",
+          "severity": "review",
+          "message": "1 names the model gave are not in the text it read; they were dropped."
+        }
+      ]
+    },
+    {
+      "schema_version": "0.4.2",
+      "path": "notice.md",
+      "format": "md",
+      "sha256": "bb6128df43d0424ea8a0714b834567a4c5153016bda842740298dac0583b43a9",
+      "title": {
+        "value": "",
+        "text": "Notice 7",
+        "line_ids": [
+          "p1-l1"
+        ],
+        "cite": "line 1",
+        "status": "accepted"
+      },
+      "kind": {
+        "value": "prose",
+        "because": [
+          "qa_pairs = 0",
+          "numbered_paragraphs = 0",
+          "headings = 1"
+        ]
+      },
+      "dates": [],
+      "periods": [],
+      "amounts": [],
+      "references": [],
+      "files": [],
+      "issuers": [
+        {
+          "value": "Central Board of Direct Taxes",
+          "text": "Central Board of Direct Taxes",
+          "line_ids": [
+            "p1-l2"
+          ],
+          "cite": "line 3",
+          "status": "accepted",
+          "backed_by": "issuer.issued-by",
+          "model": "fake fake 1"
+        }
+      ],
+      "parties": [],
+      "proposed": [],
+      "aliases": [],
+      "places": [
+        {
+          "kind": "opening",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3",
+            "p1-l4"
+          ]
+        },
+        {
+          "kind": "signature",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3",
+            "p1-l4"
+          ]
+        },
+        {
+          "kind": "issued-by",
+          "line_ids": [
+            "p1-l2"
+          ]
+        }
+      ],
+      "structure": {
+        "headings": 1,
+        "heading_depth": 1,
+        "numbered_paragraphs": 0,
+        "provisos": 0,
+        "explanations": 0,
+        "qa_pairs": 0,
+        "definitions": [],
+        "tables": 0,
+        "table_share": 0.0,
+        "largest_table_chars": 0,
+        "figures": 0,
+        "slides": 0,
+        "records": 0
+      },
+      "length": {
+        "chars": 112,
+        "parts": 1
+      },
+      "scripts": [
+        {
+          "script": "Latn",
+          "share": 1.0,
+          "excluded": false
+        }
+      ],
+      "trust": {
+        "accepted": 1.0,
+        "flagged": 0.0,
+        "blocked": 0.0
+      },
+      "chunking": {
+        "strategy": "single",
+        "chosen_by": "rules",
+        "parameters": {
+          "max_chars": 1200,
+          "min_chars": 200,
+          "parent": "document",
+          "keep_with_parent": []
+        },
+        "reasons": [
+          "length.chars = 112 < 1500"
+        ],
+        "filters": []
+      },
+      "flags": [
+        {
+          "rule": "names.unquoted",
+          "severity": "review",
+          "message": "2 names the model gave are not in the text it read; they were dropped."
+        }
+      ]
+    },
+    {
+      "schema_version": "0.4.2",
+      "path": "rates.csv",
+      "format": "csv",
+      "sha256": "f81b1b2ae28a5a0bac729e676a86370d4090c4652c8a9e46683c28e67bc0ad56",
+      "title": {
+        "value": "",
+        "text": "Year",
+        "line_ids": [
+          "p1-l1"
+        ],
+        "cite": "row 1, Year",
+        "status": "accepted"
+      },
+      "kind": {
+        "value": "spreadsheet",
+        "because": [
+          "format = csv"
+        ]
+      },
+      "dates": [],
+      "periods": [],
+      "amounts": [],
+      "references": [],
+      "files": [],
+      "issuers": [],
+      "parties": [],
+      "proposed": [],
+      "aliases": [],
+      "places": [
+        {
+          "kind": "opening",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3",
+            "p1-l4",
+            "p1-l5",
+            "p1-l6"
+          ]
+        },
+        {
+          "kind": "signature",
+          "line_ids": [
+            "p1-l1",
+            "p1-l2",
+            "p1-l3",
+            "p1-l4",
+            "p1-l5",
+            "p1-l6"
+          ]
+        }
+      ],
+      "structure": {
+        "headings": 0,
+        "heading_depth": 0,
+        "numbered_paragraphs": 0,
+        "provisos": 0,
+        "explanations": 0,
+        "qa_pairs": 0,
+        "definitions": [],
+        "tables": 1,
+        "table_share": 1.0,
+        "largest_table_chars": 59,
+        "figures": 0,
+        "slides": 0,
+        "records": 0
+      },
+      "length": {
+        "chars": 59,
+        "parts": 1
+      },
+      "scripts": [
+        {
+          "script": "Latn",
+          "share": 1.0,
+          "excluded": false
+        }
+      ],
+      "trust": {
+        "accepted": 1.0,
+        "flagged": 0.0,
+        "blocked": 0.0
+      },
+      "chunking": {
+        "strategy": "single",
+        "chosen_by": "rules",
+        "parameters": {
+          "max_chars": 1200,
+          "min_chars": 200,
+          "parent": "document",
+          "keep_with_parent": []
+        },
+        "reasons": [
+          "length.chars = 59 < 1500"
+        ],
+        "filters": []
+      },
+      "flags": [
+        {
+          "rule": "names.unquoted",
+          "severity": "review",
+          "message": "3 names the model gave are not in the text it read; they were dropped."
+        }
+      ]
+    }
+  ],
+  "links": [],
+  "glossary": [],
+  "names": [
+    {
+      "name": "Acme Ltd",
+      "roles": [
+        "party"
+      ],
+      "variants": [
+        "Acme Ltd"
+      ],
+      "documents": [
+        {
+          "path": "contract.docx",
+          "role": "party",
+          "text": "Acme Ltd",
+          "backed_by": "party.between",
+          "cite": "¶2"
+        }
+      ]
+    },
+    {
+      "name": "Beta Corp",
+      "roles": [
+        "party"
+      ],
+      "variants": [
+        "Beta Corp"
+      ],
+      "documents": [
+        {
+          "path": "contract.docx",
+          "role": "party",
+          "text": "Beta Corp",
+          "backed_by": "party.between",
+          "cite": "¶2"
+        }
+      ]
+    },
+    {
+      "name": "Central Board of Direct Taxes",
+      "roles": [
+        "issuer"
+      ],
+      "variants": [
+        "Central Board of Direct Taxes"
+      ],
+      "documents": [
+        {
+          "path": "notice.md",
+          "role": "issuer",
+          "text": "Central Board of Direct Taxes",
+          "backed_by": "issuer.issued-by",
+          "cite": "line 3"
+        }
+      ]
+    }
+  ],
+  "proposals": [
+    {
+      "path": "circular.pdf",
+      "role": "issuer",
+      "text": "Central Board of Direct Taxes",
+      "group": "Central Board of Direct Taxes",
+      "reason": "line flagged",
+      "cite": "p. 1",
+      "confirm": "\"circular.pdf\" = { issuer = [\"Central Board of Direct Taxes\"] }"
+    }
+  ],
+  "confirm": [
+    {
+      "path": "circular.pdf",
+      "confirm": "\"circular.pdf\" = { issuer = [\"Central Board of Direct Taxes\"] }"
+    }
+  ]
+}

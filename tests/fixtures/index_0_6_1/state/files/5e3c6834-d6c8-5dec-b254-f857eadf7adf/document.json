@@ -1,0 +1,44 @@
+{
+  "schema_version": "0.4.2",
+  "source": {
+    "sha256": "4846f673657742a742ef9e8f48248e9842089211a0ade6d936aeed625311171e",
+    "bytes": 4852,
+    "filename": "late.xlsx",
+    "pages": 1,
+    "format": "xlsx"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.6.1",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "python": "3.12.3"
+    }
+  },
+  "created_at": "2026-01-01T00:00:00+00:00",
+  "title": null,
+  "pages": [
+    {
+      "number": 1,
+      "width": null,
+      "height": null,
+      "rotation": 0,
+      "kind": "body",
+      "name": "late.xlsx",
+      "lines": [],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {}
+    }
+  ],
+  "flags": [
+    {
+      "rule": "reader.unavailable",
+      "severity": "blocking",
+      "message": "Reading this file needs openpyxl, which is not installed."
+    }
+  ],
+  "summary": {}
+}

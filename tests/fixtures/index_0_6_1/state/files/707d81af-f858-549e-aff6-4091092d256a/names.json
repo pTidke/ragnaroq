@@ -1,0 +1,9 @@
+{
+  "failure": null,
+  "input_sha256": "98b80b36bcde8eb5de133a7a877105a6cecaf8082ed9cc5778df35a69a809b02",
+  "key": "8a31989d17fd38401253bca476bc3bd27710f6302f47bc76894aa79a16f827bc",
+  "limit": 31.0,
+  "model": "fake fake 1",
+  "reply": "{\"issuer\": [\"Central Board of Direct Taxes\"], \"parties\": [\"Acme Ltd\", \"Beta Corp\"]}",
+  "seconds": 0.0
+}

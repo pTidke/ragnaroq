@@ -5,6 +5,12 @@ import json
 import math
 from dataclasses import asdict, dataclass, field
 
+# The version of the trust rules for each kind of text. A file's reading key holds those of its format, so a
+# release that changes a rule reads again only the files the rule judges. It raises the kinds the rule belongs
+# to, and `Policy.version`: a check in validators.DEFAULT belongs to every kind, one in validators.READING to
+# "image".
+RULE_VERSIONS = {"text layer": "0.6", "image": "0.6", "third reader": "0.6", "exact": "0.6"}
+
 
 @dataclass(frozen=True)
 class Policy:

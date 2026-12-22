@@ -67,8 +67,8 @@ In `tests/test_folder_keys.py`, a new file (**(call)**: `tests/test_folder.py` h
 - `test_the_default_keys_are_pinned`: `_body` for each of the nine formats, as literal values, for `Config()` with no engine, third reader or describer, and the reader's name fixed.
 - `test_each_part_enters_only_the_keys_that_use_it`: one changed field of each row, a fake engine, a fake third reader and a fake describer change the keys of the row's formats and no other.
 - `test_an_unplaced_field_enters_every_key`: a subclass of `Config` and one of `Policy` with one more field each.
-- `test_the_new_settings_enter_the_keys_they_should`: `jobs` and `ocr_timeout_seconds` none, `min_render_dpi` the PDF key only.
-- `test_the_0_6_1_key_is_the_one_0_6_1_made`: the stored keys of a folder that 0.6.1 indexed (a fixture made by 0.6.1 itself), and the formula of the 0.6.1 source when the checkout has it.
+- The tables of that test name every field of `Config` and `Policy`, and a test fails when one is missing, so a new setting is placed when it is added: `jobs` and `ocr_timeout_seconds` in no key, `min_render_dpi` in the PDF key only.
+- `test_the_0_6_1_key_is_the_one_0_6_1_made`: the stored keys of a folder that 0.6.1 indexed, and the keys 0.6.1 gave every format under four settings. 0.6.1 itself wrote both (`tests/fixtures/make_index_0_6_1.sh`), so the test needs no old source.
 - `test_a_raised_rule_version_ends_the_0_6_1_key_of_its_formats_only`.
 - `test_trust_native_lists_only_pdfs`.
 - `test_an_upgrade_lists_no_file_as_changed`: over the 0.6.1 fixture with a namer and a file that failed with a rule in `TRANSIENT`. Only that file is read, `changes.json` is empty, the model is not asked.

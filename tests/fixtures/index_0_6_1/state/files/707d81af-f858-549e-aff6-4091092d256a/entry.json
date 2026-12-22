@@ -1,0 +1,36 @@
+{
+  "path": "circular.pdf",
+  "file_id": "707d81af-f858-549e-aff6-4091092d256a",
+  "sha256": "df47ca54ab8a3eb2699ab88f13a7e0e150bd7a3c4b67e8dfc60bf0dd7eccce01",
+  "bytes": 1600,
+  "format": "pdf",
+  "reader": "pdfplumber 0.11.11, pypdf 6.21.4, pypdfium2 5.15.2",
+  "settings": "b79902e9009a1993efaf8f7f7a83b5167e7cadedfcd6b26d1b36194de515f529",
+  "chunking": "79c9ee9d55fcfe4a899faf013969e6b694060e395b655ad47c4e35da4394cbbc",
+  "strategy": "single",
+  "status": "review",
+  "counts": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 3,
+    "accepted": 0,
+    "flagged": 3,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0,
+    "chunks": 1
+  },
+  "chunk_ids": [
+    "b5b67de8-3aab-5f6c-8ef4-56dbf063a838"
+  ],
+  "error": "",
+  "skipped": "",
+  "rule": "",
+  "attempts": 0,
+  "limit": 0.0,
+  "names": "543d87b72fccc5aebba98a8c523c4c73af2f182644eb7fedd6adc2f04d572c8e"
+}
