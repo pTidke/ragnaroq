@@ -330,7 +330,9 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument(
             "--trust-native",
             action="store_true",
-            help="Accept clean text-layer lines with no OCR cross-check",
+            help="Accept the clean text-layer lines that no OCR has read: with no engine installed, with --ocr none, "
+            "and on a page that the engine could not read. An engine that is installed still checks every page, so "
+            "this saves no time",
         )
         command.add_argument(
             "--same-letters",

@@ -190,9 +190,10 @@ One place, `_Planner.todo`, decides what is done with a file. The run and `plan`
 
 **Files:** Modify `docs/limits.md`, `README.md`, `src/ragnaroq/cli.py`, `docs/how-it-works.md`, `docs/ocr.md`.
 
-- [ ] One entry for each limit the plan of action lists for P0.6, without its package number.
-- [ ] `--trust-native` accepts text-layer lines that no OCR has read, because no engine ran or it failed on the page. With an engine the cross-check still runs, so the option saves no time.
-- [ ] Commit.
+- [x] One entry for each limit the plan of action lists for P0.6, without its package number. Each was checked against the code first; one was wrong (an XML file with a DTD is read, only one that declares entities is refused).
+- [x] `--trust-native` accepts text-layer lines that no OCR has read, because no engine ran or it failed on the page. With an engine the cross-check still runs, so the option saves no time.
+- [x] `test_the_limits_page_lists_only_file_types_that_are_skipped`, `test_every_page_that_explains_trust_native_says_that_an_engine_still_checks`.
+- [x] Commit.
 
 ### Task 12: Each model stage once (P0.5)
 

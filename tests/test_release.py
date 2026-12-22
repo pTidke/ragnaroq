@@ -2545,6 +2545,37 @@ def test_the_docs_have_an_upgrade_section_and_the_vector_guide_points_to_it():
     assert "(upgrading.md#upgrading-from-03)" in DOCS["vector-databases.md"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
+def test_the_limits_page_lists_only_file_types_that_are_skipped(tmp_path):
+    """Its entry goes when a type gets its reader."""
+    import docx
+
+    part = DOCS["limits.md"].split("\n## Files it does not read\n")[1].split("\n## ")[0]
+    suffixes = set(re.findall(r"`(\.[a-z]+)`", part))
+    assert len(suffixes) == 40
+    docx.Document().save(tmp_path / "package")
+    package = (tmp_path / "package").read_bytes()
+    (tmp_path / "package").unlink()
+    root = tmp_path / "root"
+    root.mkdir()
+    for number, suffix in enumerate(["", *sorted(suffixes)]):
+        for kind, data in {"text": b"The council keeps the register.\n", "package": package}.items():
+            (root / f"{number}-{kind}{suffix}").write_bytes(data)
+    steps = folder.plan(root, Config(), engines=[]).steps
+    assert len(steps) == 82 and {(step.action, step.why) for step in steps} == {("skipped", "unsupported")}
+
+
+def test_every_page_that_explains_trust_native_says_that_an_engine_still_checks(capsys):
+    """The policy is read only for a line that has no other reading (`policy.decide_line`), as
+    `test_trust_native_with_an_engine_still_cross_checks` shows."""
+    with pytest.raises(SystemExit):
+        main(["index", "--help"])
+    told = {"--help": capsys.readouterr().out, "README.md": README}
+    told |= {name: DOCS[name] for name in ("ocr.md", "how-it-works.md")}
+    for where, text in told.items():
+        assert "still checks every page" in flat(text), where
+
+
 def test_the_docs_say_which_schema_the_command_prints_and_which_scripts_a_chunk_names():
     assert "schema of one document's entry" in DOCS["metadata.md"]
     assert "schema of one document's entry" in section(entry("0.4.0"), "Added")

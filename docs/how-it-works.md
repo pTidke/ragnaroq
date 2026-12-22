@@ -51,7 +51,7 @@ Rules, in `policy.py`. Nothing is decided by engine confidence, because confiden
   - Pages over 16 million pixels at 300 dpi (A3 and larger; A4, Letter and Legal fit) are not read by the third reader, whose rule was measured at that resolution; their disputed lines stay with a person.
   - The per-line time limit and the budget are wall-clock limits, so on a slow or busy machine they can change which lines are read.
 
-Two switches loosen this when you have no second reader: `Policy.accept_native_without_crosscheck` and `Policy.accept_single_ocr_reading`. Both are off by default. On the command line, `--trust-native` sets the first: clean text-layer lines are accepted with no OCR cross-check.
+Two switches loosen this when you have no second reader: `Policy.accept_native_without_crosscheck` and `Policy.accept_single_ocr_reading`. Both are off by default. On the command line, `--trust-native` sets the first. It changes the verdict only of a text-layer line that no OCR has read, because no engine ran or because the engine failed on the page: when no validator objects, the line is accepted. An engine that runs still checks every page, and a line that it reads differently is flagged with the switch as without it.
 
 One switch tightens it: `Policy.same_letters` (`--same-letters`) makes two readings agree only if they have the same letters and digits, not only if they are similar. It catches letter slips such as `Hf you` for *If you*, at a measured cost: on the IRS set, 82 slips caught for 324 correct lines sent to a person.
 

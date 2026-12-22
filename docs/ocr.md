@@ -15,7 +15,9 @@ OCR is optional, but without it no PDF line can be accepted by rule.
 - a scanned PDF page is **blocked** (`ocr.unavailable`: "A scanned page and no OCR engine."), so its text is in no chunk;
 - a picture in another file that has no caption or alt text gets no description (`image.no-description`).
 
-`--trust-native` (on `convert` and `index`) accepts clean text-layer lines with no OCR cross-check (`Policy.accept_native_without_crosscheck`). A line a validator objects to is still flagged, a text layer that sits over a page-sized image (an old OCR layer, `native.image-backed`) is still checked, and a line of a PDF table is never accepted. Use it only for PDFs you trust to have a correct text layer.
+`--trust-native` (on `convert` and `index`) accepts the clean text-layer lines that no OCR has read (`Policy.accept_native_without_crosscheck`). Three kinds of line are still flagged: one that a validator objects to; one on a page whose text layer sits over a page-sized image, which may be an old OCR layer (`native.image-backed`); and one in a PDF table. Use it only for PDFs you trust to have a correct text layer: nothing else would notice [a wrong one](limits.md#pages-of-a-pdf).
+
+With an engine installed, the option changes little and saves no time. The engine still checks every page, and a line that it reads differently is still flagged. Only on a page that the engine could not read (`ocr.reader-failed`) are the clean lines accepted unchecked. To leave the check out, add `--ocr none`; scanned pages are then not read either.
 
 ## Tesseract
 
