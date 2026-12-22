@@ -341,16 +341,26 @@ def test_a_closed_stderr_never_stops_a_run(demo, monkeypatch, capsys):
     assert folder.plan(demo, Config(), engines=[]).removed == []
 
 
-@pytest.mark.parametrize("options", [[], ["--dry-run"]])
-def test_a_closed_stdout_changes_no_exit_code(tmp_path, options):
+@pytest.mark.parametrize("closed", ["stdout", "stderr"])
+@pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["run", "dry run"])
+def test_a_stream_whose_reader_stops_early_changes_no_exit_code(tmp_path, options, closed):
     """As in `ragnaroq index my-folder | head -0`."""
     (tmp_path / "a.md").write_text("# A\n\nWords.\n", encoding="utf8")
     reader, writer = os.pipe()
     os.close(reader)
     command = [sys.executable, "-m", "ragnaroq", "index", str(tmp_path), "--ocr", "none", *options]
     buffered = {name: value for name, value in os.environ.items() if name != "PYTHONUNBUFFERED"}
-    ended = subprocess.run(
-        command, stdout=writer, stderr=subprocess.PIPE, text=True, timeout=120, env=buffered
-    )
+    streams = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, closed: writer}
+    ended = subprocess.run(command, **streams, text=True, timeout=120, env=buffered)
     os.close(writer)
-    assert ended.returncode == 0 and "BrokenPipeError" not in ended.stderr, ended.stderr
+    assert ended.returncode == 0 and "BrokenPipeError" not in (ended.stderr or ""), ended.stderr
+    assert closed == "stdout" or json.loads(ended.stdout)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="another shell")
+def test_without_a_stderr_its_lines_do_not_go_to_stdout(tmp_path):
+    """As in `ragnaroq index my-folder 2>&-`. Python prints on stdout what it is told to print on no stream."""
+    (tmp_path / "a.md").write_text("# A\n\nWords.\n", encoding="utf8")
+    command = ["sh", "-c", '"$0" -m ragnaroq index "$1" --ocr none 2>&-', sys.executable, str(tmp_path)]
+    ended = subprocess.run(command, stdout=subprocess.PIPE, timeout=120)
+    assert ended.returncode == 0 and json.loads(ended.stdout)["files"]["ok"] == 1

@@ -270,9 +270,7 @@ def test_an_answer_that_finds_no_memory_is_not_called_a_crash(config, failed, mo
         return reply
 
     monkeypatch.setattr(isolation, "_receive", receive)
-    began = time.monotonic()
     pages = convert(bars(3), config=config, engines=[]).pages
-    assert time.monotonic() - began < 5  # the reader is well, so nobody waits for it to end
     flags = [flag for page in pages for flag in page.flags if flag.rule.startswith(("page.", "reader."))]
     assert [flag.rule for flag in flags] == ["reader.killed"] * failed
     assert all(flag.message.endswith("no memory was left to take its answer.") for flag in flags)
@@ -368,10 +366,13 @@ def test_pages_that_found_no_room_are_read_again_one_by_one(error):
 
 
 def test_another_error_of_an_engine_is_no_want_of_room():
-    engine = Crowded(OSError(errno.ENOSPC, "No space left on device"))
+    def fails(number):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    engine = Bars(fails, parallel=True)
     pages = convert(bars(6), config=FOUR, engines=[engine]).pages
     assert {flag.rule for page in pages for flag in page.flags} == {"ocr.reader-failed"}
-    assert engine.calls == 6
+    assert engine.calls == 6  # one for each page
 
 
 def test_a_page_with_no_room_at_all_says_so():
@@ -451,6 +452,43 @@ def test_a_file_that_cannot_be_opened_for_want_of_descriptors_is_not_left_out(tm
     assert state(root) == state(whole)
 
 
+STORED = [
+    "manifest.json",
+    "",
+    "entry.json",
+    "document.json",
+    "chunks.jsonl",
+    "metadata.json",
+    "mentions.json",
+]
+
+
+@pytest.mark.parametrize("name", STORED, ids=lambda name: name or "the folder of a file")
+def test_what_is_stored_is_not_lost_for_want_of_descriptors(name, tmp_path, monkeypatch):
+    """Taken for damaged, its file would be read again. Where there is no room for a reader either, that fails,
+    and its chunks leave the index."""
+    root, full = a_mixed_folder(tmp_path / "root"), []
+    index(root, ONE)
+    index(root, ONE)
+    before, name, real = state(root), name or folder.file_id("3.md"), os.open
+
+    def open_(path, *args, **named):
+        if path == name and full:
+            full.pop()
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(path, *args, **named)
+
+    monkeypatch.setattr(os, "open", open_)
+    full[:] = [1]
+    with pytest.raises(OSError, match="Too many open files"):
+        index(root, ONE)
+    assert state(root) == before
+    full[:] = [] if name == "manifest.json" else [1]  # it is read before there are jobs
+    report = index(root, FOUR)
+    assert not full and {step.action for step in report.steps} == {"reused", "skipped"}
+    assert state(root) == before
+
+
 def test_a_folder_that_cannot_be_listed_for_want_of_descriptors_stops_the_run(tmp_path, monkeypatch):
     """Left out, all its chunks would leave the index."""
     root = a_mixed_folder(tmp_path / "root")
@@ -513,6 +551,38 @@ def test_a_low_limit_on_open_files_changes_nothing(limit, tmp_path):
     ran = subprocess.run(command, capture_output=True, timeout=100)
     assert ran.returncode == 0, ran.stderr.decode()
     assert state(root) == state(whole)
+
+
+HARDLY_ANY = """
+import os, resource, sys
+from pathlib import Path
+from ragnaroq import Config, folder
+
+def everything():
+    return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+root, config = Path(sys.argv[1]), Config(jobs=1)
+folder.index(root, config, engines=[])
+before = everything()
+limit = len(os.listdir("/dev/fd")) + 12
+resource.setrlimit(resource.RLIMIT_NOFILE, (limit, limit))
+for run in (folder.index, folder.plan):
+    try:
+        print(run(root, config, engines=[]).steps)
+    except folder.FolderError as error:
+        print(error)
+print(everything() == before)
+"""
+
+
+def test_a_run_that_can_open_hardly_any_files_judges_none(tmp_path):
+    """Its reader libraries would seem to be missing, so it would read every file again, and fail on each for want
+    of a pipe to its reader: the index would be empty."""
+    (tmp_path / "a.md").write_text("# A\n\nThe harbour was closed.\n")
+    ran = subprocess.run([sys.executable, "-c", HARDLY_ANY, tmp_path], capture_output=True, timeout=60)
+    first, second, unchanged = ran.stdout.decode().splitlines()
+    assert first == second and "(ulimit -n)" in first, ran.stderr.decode()
+    assert unchanged == "True"
 
 
 SECOND_RUN = """

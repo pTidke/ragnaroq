@@ -118,6 +118,8 @@ def _one_heap() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if sys.stderr is None:  # closed from the start, as by `2>&-`: print() would use stdout instead
+        sys.stderr = open(os.devnull, "w")  # noqa: SIM115 - for as long as the program runs
     parser = argparse.ArgumentParser(prog="ragnaroq", description=__doc__.splitlines()[0])
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -687,8 +689,8 @@ def _plain(text: str) -> str:
 
 def _say(line: str) -> None:
     """Print a line on stderr. A stderr that is closed, or on a full disk, stops nothing."""
-    with contextlib.suppress(OSError):
-        print(_plain(line), file=sys.stderr, flush=True)
+    with contextlib.suppress(OSError), _may_close(sys.stderr):
+        print(_plain(line), file=sys.stderr)
 
 
 def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None, embedder=None) -> int:
@@ -741,20 +743,21 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
     if not args.quiet:
         for line in _run_lines(report, args.folder):
             _say(line)
-    with contextlib.suppress(OSError), _stdout_may_close():  # the work is done, whoever reads of it
+    with contextlib.suppress(OSError), _may_close(sys.stdout):  # the work is done, whoever reads of it
         _summary(report, args.folder, update)
     return 1 if report.failed or failure is not None else 2 if report.needs_review else 0
 
 
 @contextlib.contextmanager
-def _stdout_may_close():
-    """Print here what a reader may stop reading early (`| head`): that changes no exit code, and what is left
-    goes nowhere."""
+def _may_close(stream):
+    """Print here on `stream` what a reader may stop reading early (`| head`): that changes no exit code, and
+    what is left goes nowhere."""
     try:
         yield
-        sys.stdout.flush()  # here, so a closed pipe is met here and not at exit
+        stream.flush()  # here, so a closed pipe is met here and not at exit
     except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        with contextlib.suppress(AttributeError, OSError):  # a notebook's stream has no descriptor
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
 
 
 def _status(args) -> int:
@@ -763,7 +766,7 @@ def _status(args) -> int:
     except (FolderNotIndexed, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
-    with _stdout_may_close():
+    with _may_close(sys.stdout):
         if args.json:
             print(json.dumps(found.model_dump()))
         else:
@@ -861,7 +864,7 @@ def _planned(plan, args) -> int:
     counts = {action: did[action] for action in ("read", "cut", "reused", "skipped")}
     for line in lines:
         _say(line)
-    with contextlib.suppress(OSError), _stdout_may_close():
+    with contextlib.suppress(OSError), _may_close(sys.stdout):
         print(json.dumps({"dry_run": {**counts, "removed": len(plan.removed)}, "why": dict(why)}))
     return 0
 
@@ -1014,7 +1017,7 @@ def _search(args) -> int:
     except (FolderNotIndexed, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
-    with _stdout_may_close():
+    with _may_close(sys.stdout):
         if args.json:
             print(json.dumps(asdict(result)))
         else:

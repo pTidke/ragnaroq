@@ -69,7 +69,7 @@ from .isolation import (
     no_room,
     say,
 )
-from .jobs import Line, Slots
+from .jobs import FILES_A_JOB, Line, Slots, free_files
 from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
@@ -277,6 +277,14 @@ def _remove_at(name: str, parent: int) -> None:
         os.unlink(name, dir_fd=parent)
 
 
+def _unless_full(error: Exception) -> Exception:
+    """`error`, unless it says that this process can open no more files now. That is no fault of the file or folder
+    it was to open: left out, or taken for lost, their chunks would leave the index. So it is raised."""
+    if isinstance(error, OSError) and error.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM):
+        raise error
+    return error
+
+
 def _open_dir(name: str, parent: int) -> int:
     """A real folder inside `parent`, made (private) if missing and put in the place of a link
     or file that stands there."""
@@ -443,6 +451,7 @@ def _load_manifest(held: _State, notes: list[str]) -> Manifest | None:
     except FileNotFoundError:
         return None
     except OSError as error:
+        _unless_full(error)
         notes.append(
             f"The last manifest could not be read ({type(error).__name__}); reading every file again."
         )
@@ -489,7 +498,8 @@ def _chunk_ids_at(folder_fd: int) -> list[str] | None:
     with another name, or not chunks."""
     try:
         fd = _open_file("chunks.jsonl", folder_fd, single=True)
-    except OSError:
+    except OSError as error:
+        _unless_full(error)
         return None
     with os.fdopen(fd, "rb") as handle:
         return _ids_in(handle)
@@ -498,7 +508,8 @@ def _chunk_ids_at(folder_fd: int) -> list[str] | None:
 def _existing_dir(name: str, parent: int) -> int | None:
     try:
         return os.open(name, os.O_RDONLY | _DIRECTORY | _NOFOLLOW, dir_fd=parent)
-    except OSError:
+    except OSError as error:
+        _unless_full(error)
         return None
 
 
@@ -548,14 +559,6 @@ def _is_link(name: str, dirfd: int) -> bool:
         return stat.S_ISLNK(os.lstat(name, dir_fd=dirfd).st_mode)
     except OSError:
         return False
-
-
-def _unless_full(error: OSError) -> OSError:
-    """`error`, unless it says that this process can open no more files now. That is no fault of the file or folder
-    it was to open: left out for it, their chunks would leave the index. So it is raised."""
-    if error.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM):
-        raise error
-    return error
 
 
 def walk(root: int) -> Iterator[Found]:
@@ -1467,7 +1470,8 @@ def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str
             return None
         if entry.settings != settings:
             _recall(entry, _read_at("document.json", folder))
-    except (OSError, ValidationError, ValueError):
+    except (OSError, ValidationError, ValueError) as error:
+        _unless_full(error)
         return None
     finally:
         os.close(folder)
@@ -1680,7 +1684,8 @@ def _load_outputs(held: _State, entry: FileEntry) -> tuple[DocumentMetadata, lis
     try:
         meta = DocumentMetadata.model_validate_json(_read_at("metadata.json", folder, 1 << 28))
         found = TypeAdapter(list[Grounded]).validate_json(_read_at("mentions.json", folder, 1 << 28))
-    except (OSError, ValidationError, ValueError):
+    except (OSError, ValidationError, ValueError) as error:
+        _unless_full(error)
         return None
     finally:
         os.close(folder)
@@ -1919,6 +1924,17 @@ def _copy_chunks(held: _State, entries: list[FileEntry]):
     return write_to
 
 
+def _check_room() -> None:
+    """Stop a run that could open hardly any more files before it judges one. The libraries that read would seem
+    to be missing, so it would read every file again, and fail on each for want of a pipe to its reader."""
+    free = free_files()
+    if free is not None and free < FILES_A_JOB:
+        raise FolderError(
+            f"This process can open only {free} more files, and a run needs {FILES_A_JOB}. Nothing was read or "
+            "written. Raise its limit on open files (ulimit -n), or close some."
+        )
+
+
 def _load_overrides(root: int, config: Config) -> Settings:
     """The overrides in `ragnaroq.toml` at the folder's root, opened from the folder's descriptor
     and never through a link. No file means no overrides; a link, anything that is not a plain
@@ -1978,6 +1994,7 @@ def index(
 
     if not supported():
         raise FolderError(UNSUPPORTED)
+    _check_room()
     root = Path(root)
     with contextlib.ExitStack() as stack:
         try:
@@ -2025,6 +2042,7 @@ def plan(
     again is damaged, so that the file is read after all, and how much there is to name."""
     if not supported():
         raise FolderError(UNSUPPORTED)
+    _check_room()
     root, notes = Path(root), []
     with contextlib.ExitStack() as stack:
         try:

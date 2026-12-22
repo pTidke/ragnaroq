@@ -35,7 +35,7 @@ Python runs one thread at a time in a process, so threads alone would still do t
 
 - **OCR slots**: at most `jobs` pages or files are in OCR at once, over the whole run.
 - **Images**: at most `jobs + 1` drawn pages are held at once, over the whole run. A place is taken before a page is read, and given back when the page has no image or its OCR is done.
-- **One at a time**: an engine without `parallel = True` is never called twice at once; nor are the image describer and the third reader. `TesseractCli.parallel` is `True`. `EasyOcr` has none, and neither has an engine a user wrote, so both are safe without a change.
+- **One at a time**: a reader (an engine, the image describer, the third reader) says with `parallel` how it may be called: `True`, several times at once (`TesseractCli`); `False`, from any thread but once at a time (`EasyOcr`, `PaddleOcrVl`, `SmolVlm`). One that says nothing, as an engine that a user wrote for 0.6.1, may go by the order of its calls or belong to one thread, so with it everything is read with one job **(call, after review)**. What a class says counts only for the `read` it writes itself: a subclass that writes its own says it again.
 - **Stop**: `stop()` makes every wait for a turn end, kills the worker processes that are reading, and lets no new page or file start.
 
 A thread takes these in one order: image, then the locks of its engines, then an OCR slot. Nothing is waited for while a slot is held, so there is no deadlock.
@@ -70,11 +70,23 @@ A kill while a file is installed leaves its old folder, no folder or the new one
 
 Private folders are left in the system's temporary folder, as today.
 
-Ctrl-C reaches the main thread. It calls `stop()`, waits for the jobs to end and raises. In a terminal Tesseract gets the same signal and ends at once; if only the main process is signalled, the pages in OCR are read to their end first. No job outlives `index()` or `convert()`.
+Ctrl-C reaches the main thread. It calls `stop()`, waits for the jobs to end and raises. A second Ctrl-C shortens that wait to 3 seconds, then the private folders are removed; a job that is still running cannot make one again. In a terminal Tesseract gets the same signal and ends at once; if only the main process is signalled, the pages in OCR are read to their end first. No job outlives `index()` or `convert()`.
 
 ## Memory
 
 A worker process may use `--page-memory-mb`, so a run may use `jobs` times that. `docs/commands.md` and the help of `--jobs` say so.
+
+The threads of a command share one heap **(call, after review)**. glibc gives each thread its own and keeps there most of what is freed: over eight A4 scans of six pages the main process grew to 900 MB with four jobs, and to 380 MB in one heap, in the same time. Handing large blocks back to the system at once (`M_MMAP_THRESHOLD`) took 300 MB, and a tenth more time. Only the commands set this. A program that calls the library has an allocator of its own to look after.
+
+## When the system has no room
+
+Four jobs need more processes, threads, open files and memory than one, so a container or a `ulimit` can be too small for them where one job runs. A run must then read what one job would read **(call, after review)**:
+
+- A pool works with the threads it gets, down to the thread that called. A worker that started only in part is stopped, not waited for.
+- What failed for want of room has rules of its own: `reader.not-started`, `reader.killed` (SIGKILL, or no memory left for its answer) and `ocr.no-room`. A page with one of them is read again, alone, when the other pages of its document are done.
+- If a file still has one, its result is dropped. The other jobs end, their processes go, the file is done again by itself in the main thread, and the run goes on with half as many jobs. A note says so.
+- What has no room even alone is recorded with that rule, and the next run tries it once more.
+- No more jobs are started than the limit on open files allows, at 20 files a job. A file or a folder that cannot be opened for want of a descriptor stops the run: left out as `unreadable`, its chunks would leave the index.
 
 ## Settings
 
@@ -101,7 +113,13 @@ A worker process may use `--page-memory-mb`, so a run may use `jobs` times that.
 - `test_one_job_starts_no_thread_and_no_writer`, and `test_without_isolation_files_are_read_one_at_a_time`.
 - `test_no_more_files_are_held_than_there_are_jobs`.
 - `test_what_ends_a_program_in_an_engine_ends_the_run`: a `SystemExit` raised in a page's thread leaves `index()` as itself.
+- `test_a_second_interrupt_leaves_no_document_behind`, and `test_a_job_that_outlives_its_run_writes_nothing`.
+- `test_the_threads_of_a_command_that_reads_share_one_heap`.
+
+`tests/test_engines_of_your_own.py`: what an engine sees that says nothing of `parallel`, that says `False`, and that inherits its `read`.
+
+`tests/test_shortage.py`: runs with few threads, programs, open files and little memory give what one job gives, and none waits for ever.
 
 ## Upgrade
 
-Nothing is read again. An engine written by a user is now called from other threads, one call at a time. `jobs=1` calls it as before.
+Nothing is read again. An engine written by a user is called as before, page after page in the thread that called, until it says `parallel`.

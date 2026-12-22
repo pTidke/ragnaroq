@@ -7,6 +7,7 @@ may be in OCR at once, how many drawn pages may be held, and which engines may n
 Nothing here changes what is read: `Config.jobs` is in no hash and in no key.
 """
 
+import errno
 import math
 import os
 import queue
@@ -25,7 +26,7 @@ from .ocr import OcrEngine, OcrLine
 MOST = 4  # jobs at once when nobody says how many: what the time limits and the memory are measured with
 # A job has pipes to three processes (its file reader, its writer and a page reader), 3 each, and 8 while a
 # Tesseract is started. The spare ones are for the run's own files.
-_FILES_A_JOB, _FILES_SPARE = 20, 20
+FILES_A_JOB, _FILES_SPARE = 20, 20
 _CGROUP = Path("/sys/fs/cgroup")
 PATIENCE = 3.0  # seconds that a run waits for its threads once Ctrl-C was pressed a second time
 _POLL = 0.1  # seconds between two looks at whether the run is stopping, while a thread waits for its turn
@@ -83,17 +84,23 @@ def _open_now() -> int:
     return len(os.listdir("/dev/fd"))
 
 
-def _room_for_files() -> int | None:
-    """How many jobs can have all their files and pipes open at once, or None when nothing says it."""
+def free_files() -> int | None:
+    """How many more files, pipes among them, this process can open, or None when nothing says it."""
     try:
         import resource
 
         limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
-        return (
-            None if limit == resource.RLIM_INFINITY else (limit - _open_now() - _FILES_SPARE) // _FILES_A_JOB
-        )
-    except (ImportError, OSError):  # not on every platform
+        return None if limit == resource.RLIM_INFINITY else max(0, limit - _open_now())
+    except ImportError:  # not on every platform
         return None
+    except OSError as error:
+        return 0 if error.errno == errno.EMFILE else None
+
+
+def _room_for_files() -> int | None:
+    """How many jobs can have all their files and pipes open at once, or None when nothing says it."""
+    free = free_files()
+    return None if free is None else (free - _FILES_SPARE) // FILES_A_JOB
 
 
 def count(config: Config, readers: Iterable = ()) -> int:
