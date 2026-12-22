@@ -338,7 +338,9 @@ def run(
             sweep=[],
             exact=exact,
         )
-    engines = available(config.languages) if engines is None else list(engines)
+    if engines is None:
+        engines = available(config.languages, timeout=config.ocr_timeout_seconds)
+    engines = list(engines)
     readers = "+".join(f"{engine.name}={engine.version()}" for engine in engines)
     files: list[FileScore] = []
     total = Tally()

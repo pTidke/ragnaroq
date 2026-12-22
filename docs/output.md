@@ -23,9 +23,11 @@ A file's id is a UUID made from its path, so an edited file keeps its place. The
 
 The exit code is `1` when any file failed, else `2` when anything needs a person, else `0`. One file's failure never stops a run.
 
+When a limit or OCR left something of a file unread, the next run [tries again](commands.md#what-was-left-unread), and the file's entry in `manifest.json` says so: `retry` is `page` when a page reached its time or memory limit, and `ocr` when OCR did not read a page or an image; `ocr_limit` is the OCR time limit that was reached, in seconds; and `attempts` is how many times in a row the file has been read, this reading included.
+
 `.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave private `ragnaroq-*` folders in `TMPDIR`, one for each file it was working on; they hold nothing the next run needs.
 
-`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again. [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. The vector index in `index/<key>/` is described in [serving.md](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
+`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again, or that was read again and now says something else. [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. The vector index in `index/<key>/` is described in [serving.md](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
 
 ## Formats and anchors
 

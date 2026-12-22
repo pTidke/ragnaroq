@@ -318,6 +318,12 @@ def main(argv: list[str] | None = None) -> int:
             "--page-timeout", type=float, help="Seconds a PDF page may take to read (default 60)"
         )
         command.add_argument(
+            "--ocr-timeout",
+            type=_seconds,
+            metavar="SECONDS",
+            help=f"Seconds Tesseract may take for one page or image (default {Config().ocr_timeout_seconds:g})",
+        )
+        command.add_argument(
             "--page-memory-mb",
             type=int,
             help="Memory the page reader (for index, also the file reader) may use (default 2048)",
@@ -365,9 +371,13 @@ def main(argv: list[str] | None = None) -> int:
         )
     args = parser.parse_args(argv)
 
-    def engines_here(languages=("eng",)):
+    def engines_here(config=None):
+        config = config or Config()
         return available(
-            languages, easyocr_models=args.easyocr_models, easyocr_download=args.easyocr_download
+            config.languages,
+            easyocr_models=args.easyocr_models,
+            easyocr_download=args.easyocr_download,
+            timeout=config.ocr_timeout_seconds,
         )
 
     if args.command == "schema":
@@ -485,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
             report = evaluate.run(
                 args.folder,
                 config=config,
-                engines=engines_here(config.languages),
+                engines=engines_here(config),
                 progress=lambda done, total, name: print(
                     f"[{done}/{total}] {name}", file=sys.stderr, flush=True
                 ),
@@ -535,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         images = None
         if fmt == "pdf" or (fmt is None and suffix == "pdf"):  # the latter: convert says why it is not
-            engines = engines_here(config.languages) if args.ocr == "auto" else []
+            engines = engines_here(config) if args.ocr == "auto" else []
             document = convert(data, config=config, engines=engines, filename=name, third_reader=third_reader)
         else:  # a name that says a supported format goes to its reader, which may refuse the bytes
             result = isolation.read_file(data, name, config, base=None)
@@ -590,6 +600,8 @@ def _output_options(args, config: Config) -> Config:
         config = replace(config, page_memory_mb=args.page_memory_mb)
     if args.file_timeout is not None:
         config = replace(config, file_timeout_seconds=args.file_timeout)
+    if args.ocr_timeout is not None:
+        config = replace(config, ocr_timeout_seconds=args.ocr_timeout)
     return _names_limits(args, config)
 
 
@@ -634,7 +646,7 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
         config = replace(config, max_cells=args.max_cells)
     config = with_budget(config)
     try:
-        engines = engines_here(config.languages) if args.ocr == "auto" else []
+        engines = engines_here(config) if args.ocr == "auto" else []
         report = folder.index(
             args.folder,
             config,

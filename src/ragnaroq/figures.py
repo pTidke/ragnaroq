@@ -287,7 +287,7 @@ class _Read:
 
 
 def _read(data: bytes, engines: Sequence[OcrEngine], config: Config) -> _Read:
-    from .pipeline import ocr_lines
+    from .pipeline import ocr_lines, reader_failed
 
     read = _Read()
     try:
@@ -310,13 +310,7 @@ def _read(data: bytes, engines: Sequence[OcrEngine], config: Config) -> _Read:
             what="image",
         )
     except Exception as error:
-        read.flags.append(
-            Flag(
-                rule="ocr.reader-failed",
-                severity="review",
-                message=f"ocr:{engines[0].name} could not read this image ({type(error).__name__}).",
-            )
-        )
+        read.flags.append(reader_failed(engines[0], "image", error))
         return read
     if len(read.lines) > MAX_LINES:
         del read.lines[MAX_LINES:]

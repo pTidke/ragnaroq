@@ -16,6 +16,10 @@ class EngineUnavailable(RuntimeError):
     """The engine's program or package is not installed."""
 
 
+class EngineTimeout(RuntimeError):
+    """The engine was stopped at its time limit. Another try, or a longer limit, may read the image."""
+
+
 @dataclass(frozen=True)
 class OcrLine:
     text: str
@@ -37,17 +41,19 @@ def available(
     *,
     easyocr_models: str | None = None,
     easyocr_download: bool = False,
+    timeout: float = 120.0,
 ) -> list[OcrEngine]:
     """Engines that can run on this machine, most established first. The first is the
     one whose lines are kept; the others only confirm or dispute them.
 
     An engine that needs model files is loaded here, so one whose models are missing
-    is left out now instead of failing on every page."""
+    is left out now instead of failing on every page. `timeout` is the seconds Tesseract
+    may take for one image; EasyOCR runs in this process and cannot be stopped."""
     from .easyocr import EasyOcr
     from .tesseract import TesseractCli
 
     found: list[OcrEngine] = []
-    for engine in (TesseractCli(), EasyOcr(easyocr_models, easyocr_download)):
+    for engine in (TesseractCli(timeout=timeout), EasyOcr(easyocr_models, easyocr_download)):
         try:
             engine.version()
             prepare = getattr(engine, "prepare", None)

@@ -19,7 +19,7 @@
 ragnaroq index ./my-folder
 ```
 
-It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again. A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
+It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again, and files of which [something was left unread](#what-was-left-unread). A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
 
 `ragnaroq index` works on Linux and macOS only (POSIX). On Windows it exits with code `1`. `ragnaroq convert` works anywhere.
 
@@ -34,7 +34,7 @@ review   generated/consultancy-rao.pdf
 
 [output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds.
 
-The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
 
 `--jobs N` sets how many files, and pages of a PDF, are read at once: one for each processor, up to 4, unless you say otherwise. The result does not depend on it. Two things do:
 
@@ -52,6 +52,19 @@ More options, each with its own page:
 
 A `ragnaroq.toml` at the folder's root can choose the chunking of a file or a pattern ([chunking.md](chunking.md#overrides-ragnaroqtoml)) and settle names ([names.md](names.md#ragnaroqtoml-names-confirm-and-reject)).
 
+### What was left unread
+
+On a busy machine OCR may run out of time on a page, or a page may reach a limit of its own. The file is still indexed, with everything else in it. The run names the file and the pages on stderr, and says what can help:
+
+```
+report.pdf: OCR ran out of time on pages 2-4 and 9 (--ocr-timeout is 120 seconds). The next run tries again; a longer --ocr-timeout or fewer --jobs can help.
+```
+
+The next run reads the file once more. If something is left unread again, the file stays as it is until its content, a setting or the limit changes.
+
+- `--ocr-timeout SECONDS` is the time Tesseract may take for one page or image, 120 by default. A longer one reads again only the files that reached the old one.
+- `--page-timeout` and `--page-memory-mb` are the limits of a PDF page. A new value reads every PDF again.
+
 ## `ragnaroq convert`
 
 ```bash
@@ -64,7 +77,7 @@ It reads one file, of any format it supports, and writes `document.json`, `docum
 {"summary": {"pages": 1, "pages_failed": 0, "pages_scanned": 0, "lines": 11, "accepted": 0, "flagged": 11, "blocked": 0, "excluded": 0, "tables": 0, "figures": 0, "figures_flagged": 0, "figures_blocked": 0}, "files": {"document": "out/document.json", "markdown": "out/document.md", "chunks": "out/chunks.jsonl", "metadata": "out/metadata.json"}}
 ```
 
-It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--page-memory-mb`, `--jobs`, and the model options above but `--embed`), and two of its own:
+It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, and the model options above but `--embed`), and two of its own:
 
 - `--strategy NAME` cuts the chunks with that strategy instead of the one the rules choose ([chunking.md](chunking.md#overrides-ragnaroqtoml)).
 - `--no-isolation` reads in the same process: quicker to start, with no time or memory limit ([how-it-works.md](how-it-works.md#pdfs-you-did-not-choose)).

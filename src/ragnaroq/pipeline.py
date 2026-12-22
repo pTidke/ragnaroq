@@ -22,7 +22,7 @@ from .isolation import BudgetExceeded, PageRead, PageReader, say
 from .jobs import Slots
 from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
-from .ocr import LineReader, OcrEngine, OcrLine, available
+from .ocr import EngineTimeout, LineReader, OcrEngine, OcrLine, available
 from .semantic.overrides import Override
 from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identity, run_stage
 
@@ -90,6 +90,21 @@ def _ocr(engine: OcrEngine, image, config: Config, points: bool = True) -> list[
     return [(to_points(line, dpi), line) for line in engine.read(image, config.languages)]
 
 
+def reader_failed(engine: OcrEngine, what: str, error: Exception) -> Flag:
+    """The flag of a page or an image (`what`) that `engine` could not read."""
+    return Flag(
+        rule="ocr.reader-failed",
+        severity="review",
+        message=f"ocr:{engine.name} could not read this {what} ({say(error)}).",
+    )
+
+
+def ran_out_of_time(flag: Flag) -> bool:
+    """Whether a flag says that an engine was stopped at its time limit."""
+    late = f"({EngineTimeout.__name__}:" in flag.message
+    return flag.rule == "ocr.timeout" or (flag.rule == "ocr.reader-failed" and late)
+
+
 def _others(
     flags: list[Flag],
     image,
@@ -106,13 +121,7 @@ def _others(
         try:
             readings.append((engine.name, _ocr(engine, image, config, points)))
         except Exception as error:
-            flags.append(
-                Flag(
-                    rule="ocr.reader-failed",
-                    severity="review",
-                    message=f"ocr:{engine.name} could not read this {what} ({type(error).__name__}).",
-                )
-            )
+            flags.append(reader_failed(engine, what, error))
     return readings
 
 
@@ -200,6 +209,9 @@ def _read_image(got: PageRead, size, engines: Sequence[OcrEngine], config: Confi
             for line in page.lines:
                 _attach(line, readings)
         return page
+    except EngineTimeout as error:  # of the first engine, on a scan: only there is it raised
+        message = f"ocr:{engines[0].name} did not read the page: {error}."
+        return _failed(size, page.number, "ocr.timeout", message)
     except Exception as error:  # one bad page must not lose the others
         return _failed(size, page.number, "page.failed", say(error, " while reading"))
     finally:
@@ -266,7 +278,9 @@ def convert(
     data = source if isinstance(source, bytes) else Path(source).read_bytes()
     name = filename or (Path(source).name if not isinstance(source, bytes) else "document.pdf")
     count, flags, sizes = _preflight(data, config)
-    engines = available(config.languages) if engines is None else list(engines)
+    if engines is None:
+        engines = available(config.languages, timeout=config.ocr_timeout_seconds)
+    engines = list(engines)
     # Asked before any page is read, so a third reader that cannot run (no torch) fails
     # now; its model is still loaded only when a crop needs it.
     third_version = third_reader.version() if third_reader is not None else None

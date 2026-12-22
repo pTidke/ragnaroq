@@ -134,6 +134,7 @@ CONFIG_FIELDS = {  # each field of Config: another value, and the formats whose 
     "page_timeout_seconds": (9.0, PDF),
     "page_memory_mb": (512, PDF),
     "file_timeout_seconds": (9.0, set()),  # a failure records the limit it broke
+    "ocr_timeout_seconds": (9.0, set()),  # so does what OCR did not read in time
     "max_page_chars": (9, PDF),
     "max_depth": (9, OTHERS),
     "max_cells": (9, OTHERS),

@@ -41,6 +41,8 @@ ragnaroq convert gazette.pdf --out out/ --lang eng+hin --exclude-script Deva
 
 Pages are drawn for OCR at `--dpi` (200 by default). A scanned page whose image holds under 150 dots per inch is read at 300 instead, and a page too large for the resolution at the highest that fits ([how-it-works.md](how-it-works.md#how-it-decides)). `ragnaroq index` takes the same options.
 
+Tesseract may take 120 seconds for one page or image (`--ocr-timeout`). A scanned page it does not read in time fails, flagged `ocr.timeout`. On a page with a text layer only the cross-check is missing: the page is flagged `ocr.reader-failed`, and its lines have no second reading. `ragnaroq index` [tries such a file once more](commands.md#what-was-left-unread).
+
 ## A second reader: EasyOCR
 
 A second reader for scanned pages, so lines that both readers agree on need no person:

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 
-from . import EngineUnavailable, OcrLine
+from . import EngineTimeout, EngineUnavailable, OcrLine
 
 
 def parse_tsv(tsv: str) -> list[OcrLine]:
@@ -43,7 +43,7 @@ class TesseractCli:
     name = "tesseract"
     parallel = True  # each call is a program of its own
 
-    def __init__(self, binary: str = "tesseract", psm: int = 3, timeout: int = 120):
+    def __init__(self, binary: str = "tesseract", psm: int = 3, timeout: float = 120.0):
         self.binary, self.psm, self.timeout = binary, psm, timeout
 
     def version(self) -> str:
@@ -59,27 +59,21 @@ class TesseractCli:
             raise EngineUnavailable("The tesseract program is not installed.")
         buffer = io.BytesIO()
         image.save(buffer, format="PNG")
-        result = subprocess.run(
-            [
-                self.binary,
-                "stdin",
-                "stdout",
-                "-l",
-                "+".join(languages),
-                "--psm",
-                str(self.psm),
-                "--dpi",
-                str(int(image.info.get("dpi", (300, 300))[0])),
-                "tsv",
-            ],
-            input=buffer.getvalue(),
-            capture_output=True,
-            timeout=self.timeout,
-            # Its own threads wait for each other more than they work: one gives the same text as fast, and
-            # leaves the other processors to other pages.
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-            check=False,
-        )
+        command = [self.binary, "stdin", "stdout", "-l", "+".join(languages), "--psm", str(self.psm)]
+        command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0])), "tsv"]
+        try:
+            result = subprocess.run(
+                command,
+                input=buffer.getvalue(),
+                capture_output=True,
+                timeout=self.timeout,
+                # Its own threads wait for each other more than they work: one gives the same text as fast,
+                # and leaves the other processors to other pages.
+                env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+                check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise EngineTimeout(f"it took longer than {self.timeout:g} seconds") from error
         if result.returncode:
             raise RuntimeError("Tesseract failed: " + result.stderr.decode(errors="replace")[:300])
         return parse_tsv(result.stdout.decode("utf8", errors="replace"))

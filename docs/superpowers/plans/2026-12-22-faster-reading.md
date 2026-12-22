@@ -38,18 +38,18 @@
 
 **Interfaces:** Produces one function a case, each returning the PDF's `bytes`, the same bytes every time: `two_columns(kind)`, `two_columns_with_table()`, `sidebar()`, `running_headers(kind)`, `hyphenated()`, `superscripts()`, `headings(kind)`, `wrong_character_map()`, `stamped_scan()`, `a0_page()`, `a3_scan(dpi)`, `huge_page(kind)`, `filled_form()`, `borderless_table()`, `table_over_two_pages(repeat_header)`, `sideways_scan()`, `upside_down_scan()`, `skewed_scan(degrees)`.
 
-- [ ] Write one test a case that asserts the behaviour the plan of action asks for, marked `xfail(strict=True, raises=AssertionError)` with the package that will fix it as the reason. Cases that already read well (`skewed_scan(3)`) are plain tests.
-- [ ] Run: `python -m pytest tests/test_pdf_layout.py -q`. Expected: only `xfailed` and passes, no `XPASS`, no error.
-- [ ] Commit.
+- [x] Write one test a case that asserts the behaviour the plan of action asks for, marked `xfail(strict=True, raises=AssertionError)` with the package that will fix it as the reason. Cases that already read well (`skewed_scan(3)`) are plain tests.
+- [x] Run: `python -m pytest tests/test_pdf_layout.py -q`. Expected: only `xfailed` and passes, no `XPASS`, no error.
+- [x] Commit.
 
 ### Task 2: One thread for each Tesseract (S1)
 
 **Files:** Modify `src/ragnaroq/ocr/tesseract.py`, `CLAUDE.md`, `docs/development.md` where it speaks of `OMP_THREAD_LIMIT`. Test `tests/test_jobs.py` (new).
 
-- [ ] `test_tesseract_is_started_on_one_thread`: a fake `tesseract` script writes its environment to a file; assert `OMP_THREAD_LIMIT` is `1` and the rest of the caller's environment is there.
-- [ ] `TesseractCli.read` passes `env={**os.environ, "OMP_THREAD_LIMIT": "1"}`. The engine's identity does not change.
-- [ ] Check on `corpus/text.pdf` and `corpus/scan.pdf` pages: TSV byte-identical with and without the variable.
-- [ ] Commit.
+- [x] `test_tesseract_is_started_on_one_thread`: a fake `tesseract` script writes its environment to a file; assert `OMP_THREAD_LIMIT` is `1` and the rest of the caller's environment is there.
+- [x] `TesseractCli.read` passes `env={**os.environ, "OMP_THREAD_LIMIT": "1"}`. The engine's identity does not change.
+- [x] Check on `corpus/text.pdf` and `corpus/scan.pdf` pages: TSV byte-identical with and without the variable.
+- [x] Commit.
 
 ### Task 3: Pages in parallel (S2)
 
@@ -80,10 +80,10 @@ class Slots:
 def convert(..., slots: Slots | None = None) -> Document
 ```
 
-- [ ] The tests the spec lists for pages, and `test_a_container_with_a_quota_of_one_processor_gets_one_job` (a fake `cpu.max` of `100000 100000`, and `max 100000` for none).
-- [ ] `--jobs N` on `convert`, `index` and `evaluate`; `test_jobs_must_not_be_negative` (exit code 2 and one line, like every other option).
-- [ ] Measure the `text` and `scan` files of the bench: at least 3 times as fast as 0.6.1.
-- [ ] Commit.
+- [x] The tests the spec lists for pages, and `test_a_container_with_a_quota_of_one_processor_gets_one_job` (a fake `cpu.max` of `100000 100000`, and `max 100000` for none).
+- [x] `--jobs N` on `convert`, `index` and `evaluate`; `test_jobs_must_not_be_negative` (exit code 2 and one line, like every other option).
+- [x] Measure the `text` and `scan` files of the bench: at least 3 times as fast as 0.6.1.
+- [x] Commit.
 
 ### Task 4: A reading key for each format (D4)
 
@@ -102,8 +102,8 @@ def _key_0_6_1(settings: dict, fmt: str) -> str    # "" when a rule of the forma
 def compare(old, new, leftover=..., relabelled=..., same: dict[str, str] = {}) -> Changes   # file id -> 0.6.1's key
 ```
 
-- [ ] The fixture first, made by 0.6.1 from its tag's code, then the spec's tests, then the code.
-- [ ] Commit.
+- [x] The fixture first, made by 0.6.1 from its tag's code, then the spec's tests, then the code.
+- [x] Commit.
 
 ### Task 5: Files in parallel (S3)
 
@@ -120,9 +120,9 @@ def _cut(document, out, config, override, path) -> None       # write() and ment
 class _Files   # .room(), .add(run, finish), .put(entry), .drain()
 ```
 
-- [ ] The tests the spec lists for files.
-- [ ] Measure the `mixed` folder of the bench: at least 2.5 times as fast.
-- [ ] Commit.
+- [x] The tests the spec lists for files.
+- [x] Measure the `mixed` folder of the bench: at least 2.5 times as fast.
+- [x] Commit.
 
 ### Task 6: Very large pages (S5)
 
@@ -130,9 +130,9 @@ class _Files   # .room(), .add(run, finish), .put(entry), .drain()
 
 **Interfaces, produced:** `Config.min_render_dpi: int = 100`; `native.fitting_dpi(page, dpi, max_pixels) -> int`; flags `render.reduced` (informational) and `render.too-large` (review on a page with a text layer, blocking on a scan).
 
-- [ ] `a0_page` and `a3_scan(100)` read, with `render.reduced`; `huge_page("text")` keeps its lines, not cross-checked, with `render.too-large`; `huge_page("scan")` is blocked by it, and the message holds the page's size and the limit.
-- [ ] `test_the_floor_changes_only_the_pdf_key`, `test_evaluate_caches_by_the_floor`, `test_a_failed_page_says_why`, `test_the_third_reader_never_reads_a_page_drawn_smaller`: its rule was measured on lines drawn at 300 dots an inch, so a page too large for that keeps its disputed lines for a person, as today, and says why.
-- [ ] Commit.
+- [x] `a0_page` and `a3_scan(100)` read, with `render.reduced`; `huge_page("text")` keeps its lines, not cross-checked, with `render.too-large`; `huge_page("scan")` is blocked by it, and the message holds the page's size and the limit.
+- [x] `test_the_floor_changes_only_the_pdf_key`, `test_evaluate_caches_by_the_floor`, `test_a_failed_page_says_why`, `test_the_third_reader_never_reads_a_page_drawn_smaller`: its rule was measured on lines drawn at 300 dots an inch, so a page too large for that keeps its disputed lines for a person, as today, and says why.
+- [x] Commit.
 
 ### Task 7: OCR that timed out is tried again (S4)
 
@@ -140,9 +140,9 @@ class _Files   # .room(), .add(run, finish), .put(entry), .drain()
 
 **Interfaces, produced:** `ocr.EngineTimeout(RuntimeError)`; `Config.ocr_timeout_seconds: float = 120.0` and `--ocr-timeout SECONDS` on `convert` and `index`; `FileEntry.retry: str = ""` (`"ocr"` or `"page"`) and `FileEntry.ocr_limit: float = 0`, both left out of the JSON when empty; page rule `ocr.timeout` (blocking).
 
-- [ ] The six tests the plan of action lists, and `test_a_file_whose_ocr_always_fails_is_left_alone`.
-- [ ] A file read again under the same key is in `changes.json` when the rows of its chunks differ: `test_a_retry_that_changes_a_verdict_is_listed`.
-- [ ] Commit.
+- [x] The six tests the plan of action lists, and `test_a_file_whose_ocr_always_fails_is_left_alone`.
+- [x] A file read again under the same key is in `changes.json` when the rows of its chunks differ: `test_a_retry_that_changes_a_verdict_is_listed`.
+- [x] Commit.
 
 ### Task 8: The keyword index (S7)
 

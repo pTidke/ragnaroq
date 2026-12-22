@@ -15,6 +15,10 @@ from the `document.json` it already has. A 0.3 index is upgraded this way: its x
 readings are kept (its PDFs are read again, as the PDF reading is now version 2). `ragnaroq.toml`
 at the folder's root may name a strategy for files.
 
+A file of which a time or memory limit, or OCR that failed, left a page or an image unread is read
+once more by the next run (`FileEntry.retry`), and then left alone until its bytes, its settings or
+the limit change.
+
 With a `namer` (a names reader, see semantic/stage.py) a last pass names each ok or review file from its
 stored `document.json`: it never reads the original, never runs OCR and never re-cuts chunks. The model's
 reply is kept in the file's `names.json`; `names` in the file's entry says what the metadata was made from
@@ -53,13 +57,13 @@ from pydantic import TypeAdapter, ValidationError, model_serializer
 
 from . import __version__, figures, isolation, structure
 from .config import RULE_VERSIONS, Config
-from .export.chunks import NAMESPACE, relabel_jsonl
+from .export.chunks import NAME_KEYS, NAMESPACE, relabel_jsonl
 from .isolation import BudgetExceeded, FileReader, Packed, Writer, WriterFailed
 from .jobs import Line, Slots
 from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
-from .pipeline import ConversionError, convert, write
+from .pipeline import ConversionError, convert, ran_out_of_time, write
 from .policy import needs_review
 from .readers import (
     READER_VERSIONS,
@@ -97,13 +101,22 @@ READ_TRIES = 3  # a file that keeps changing while it is read is given up on
 HEAD = 64 * 1024  # what is read to tell what a file is
 NAMES_LIMIT = 1 << 26  # a names.json larger than this is not one
 RETRY = "retry"  # `FileEntry.names` when the last attempt to name the file was not final, or was interrupted
-TIMEOUT_TRIES = 2  # a file that timed out is tried once more, then left until it or the settings change
+TIMEOUT_TRIES = 2  # a file that timed out or was read in part is tried once more, then left as it is
 UNSUPPORTED = "ragnaroq index works on Linux and macOS only in this version."
 
 # A failure that may not happen again: the file is read again next run. A refusal (a zip bomb,
 # a truncated file) and a crash or memory failure are the file's own, so they are carried over
 # like any result; so, after TIMEOUT_TRIES, is a timeout.
 TRANSIENT = frozenset({"file.unreadable", "file.changed", "reader.unavailable"})
+# The flags of a page or an image that another try may read, and what they say stopped this one. A page that
+# breaks a limit by what it holds (`budget.page-glyphs`), or that crashes its reader, would do so again.
+UNREAD = {
+    "budget.page-time": "page time",
+    "budget.open-time": "page time",
+    "budget.page-memory": "page memory",
+    "ocr.timeout": "ocr time",
+    "ocr.reader-failed": "ocr",  # "ocr time" when it ran out of time
+}
 # Extensions whose files, when they are not what they say, fail instead of being "unsupported".
 CLAIMED = frozenset("pdf docx xlsx pptx html htm xhtml md markdown json xml csv tsv".split())
 OFFICE = ("docx", "xlsx", "pptx")  # a file starting with PK is one of these by its name, or nothing
@@ -133,17 +146,22 @@ class FileEntry(Model):
     error: str = ""
     skipped: str = ""
     rule: str = ""  # for a failed file, the rule of its blocking flag
-    attempts: int = 0  # how many times in a row this file's bytes and settings ended in a timeout
+    attempts: int = 0  # how many times in a row it was read, unchanged, because something was left unread
     limit: float = 0  # for file.timeout the seconds, for file.memory the MB, it failed under
+    # What was left unread of a file that was read: "page" when a page broke a time or memory limit, "ocr" when
+    # OCR did not read a page or an image. `ocr_limit` is the OCR time limit in seconds, when that was reached.
+    retry: str = ""
+    ocr_limit: float = 0
     names: str = ""  # the names key installed (see _name_files); "" when the file has no names
     labels: str = ""  # the key of the labels its chunks carry (the relabel pass)
 
     @model_serializer(mode="wrap")
     def _leave_out_empty_keys(self, handler):
-        """A file with no names and no labels is written as it was before they existed."""
+        """A file with no names and no labels, of which nothing was left unread, is written as it was before
+        these keys existed."""
         data = handler(self)
-        for key in ("names", "labels"):
-            if data.get(key) == "":
+        for key in ("retry", "ocr_limit", "names", "labels"):
+            if data.get(key) in ("", 0):
                 del data[key]
         return data
 
@@ -639,6 +657,7 @@ def _identity(thing) -> list[str]:
 _IN_NO_KEY = (
     "chunk_chars",  # in the chunking key
     "file_timeout_seconds",  # a failure records the limit it broke (FileEntry.limit)
+    "ocr_timeout_seconds",  # so does a page or an image that OCR did not read in time (FileEntry.ocr_limit)
     "isolate_pages",
     "jobs",
     "names",
@@ -878,6 +897,30 @@ class _Made:
     review: bool  # whether a person must look at it
     chunk_ids: list[str]
     strategy: str
+    unread: dict[str, list[int]]  # see `_unread_in`
+
+
+def _unread_in(document: Document) -> dict[str, list[int]]:
+    """The pages of a document that a limit or OCR left unread, wholly or in part, by what stopped them (see
+    `UNREAD`). 0 stands for an image of a file that has no pages."""
+    found: dict[str, list[int]] = {}
+    for page in document.pages:
+        for number, flags in [(page.number, page.flags), *((0, figure.flags) for figure in page.figures)]:
+            causes = {
+                "ocr time" if ran_out_of_time(flag) else UNREAD[flag.rule]
+                for flag in flags
+                if flag.rule in UNREAD
+            }
+            for cause in causes:
+                found.setdefault(cause, []).append(number)
+    return found
+
+
+def _retry(unread: Mapping[str, object]) -> str:
+    """What `FileEntry.retry` says of it: a page wins, as its lines are missing and not only unchecked."""
+    if any(cause.startswith("page") for cause in unread):
+        return "page"
+    return "ocr" if unread else ""
 
 
 def _write_document(
@@ -892,7 +935,8 @@ def _write_document(
     (out / "images").mkdir(exist_ok=True)
     strategy = "" if failed else _strategy_in(out)
     ids = _chunk_ids_in(out)
-    return _Made(document.source.format, document.summary, needs_review(document), ids, strategy)
+    review, unread = needs_review(document), _unread_in(document)
+    return _Made(document.source.format, document.summary, review, ids, strategy, unread)
 
 
 def _write_packed(
@@ -1039,15 +1083,15 @@ class _Task:
     found: Found
     read: Read
     hashed: str  # its reading key, for the format that its first bytes and its name tell
-    previous: FileEntry | None  # of the last run
+    tries: int  # how many times in a row it was read already (see `_tries`)
     override: Override | None
 
 
-def _read_one(context: _Context, task: _Task, out: Path) -> FileEntry:
+def _read_one(context: _Context, task: _Task, out: Path) -> tuple[FileEntry, dict[str, list[int]]]:
     """Read a file and write its output into `out`, a private folder, or what says why it could not be read.
-    Returns its entry."""
+    Returns its entry, and what was left unread (see `_unread_in`)."""
     config, settings = context.config, context.settings
-    found, read, previous = task.found, task.read, task.previous
+    found, read = task.found, task.read
     if read.failure is not None:
         made, failure = None, read.failure
     else:
@@ -1064,25 +1108,27 @@ def _read_one(context: _Context, task: _Task, out: Path) -> FileEntry:
     limits = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
     if entry.rule in limits:
         entry.limit = float(limits[entry.rule])
-    if entry.rule == "file.timeout":
-        again = previous is not None and previous.sha256 == entry.sha256
-        same = {entry.settings, _key_0_6_1(settings, entry.format)}
-        again = again and previous.settings in same and previous.limit == entry.limit
-        entry.attempts = previous.attempts + 1 if again else 1
-    return entry
+    unread = made.unread if made is not None else {}
+    entry.retry = _retry(unread)
+    if "ocr time" in unread:
+        entry.ocr_limit = float(config.ocr_timeout_seconds)
+    # A file that this try read whole keeps the count: it tells its output from the one of the try before.
+    if _waits(entry) or task.tries:
+        entry.attempts = task.tries + 1
+    return entry, unread
 
 
 def _cut_one(
     context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path
-) -> tuple[FileEntry, bool]:
+) -> tuple[FileEntry, dict[str, list[int]] | None]:
     """Cut a file again from its stored document (`data`), or read it when that fails. Returns its entry, and
-    whether it was cut."""
+    what was left unread, or None when it was cut."""
     try:
-        return _rechunk(context, carried, data, out, task.override), True
+        return _rechunk(context, carried, data, out, task.override), None
     except Exception:
         context.slots.check()
         shutil.rmtree(out, ignore_errors=True)
-        return _read_one(context, task, out), False
+        return _read_one(context, task, out)
 
 
 class _Private:
@@ -1111,61 +1157,122 @@ class _Private:
 # ---------------------------------------------------------------- a run
 
 
-def _carry(
-    held: _State,
-    old: FileEntry | None,
-    found: Found,
-    sha: str,
-    settings: str,
-    config: Config,
-    former: Sequence[str] = (),
-) -> FileEntry | None:
-    """The last run's entry, if this file need not be read again: same bytes, same reading key
-    (or one of `former`, the keys that older releases made of the same settings), and its output is
-    still there, is the output of those bytes, and is what the manifest says. The entry returned is as
-    it is stored: both its keys are for the caller to compare. A folder that an interrupted run
-    re-chunked or gave its new key (its `entry.json` agrees with its own chunks, whatever the
-    chunking key) is carried as it stands, to be re-chunked again if need be: the file is not read again."""
-    keys = {settings, *former} - {""}
-    if old is None or old.status == "skipped" or old.sha256 != sha or old.settings not in keys:
-        return None
-    if old.status == "failed" and (
-        old.rule in TRANSIENT or (old.rule == "file.timeout" and old.attempts < TIMEOUT_TRIES)
-    ):
-        return None
-    # A failure of a limit is only left alone while the limit is not raised.
-    now = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
-    if old.status == "failed" and old.rule in now and now[old.rule] > old.limit:
-        return None
-    folder = _existing_dir(old.file_id, held.files)
+def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str]) -> FileEntry | None:
+    """The entry of a file's output that is still there, if it is the output of the same bytes under the same
+    reading key, or under one of `former`, the keys that older releases made of the same settings. It is as it
+    is stored: both its keys are for the caller to compare.
+
+    `entry.json` is put in place with the output, so it says what that holds even when the run was interrupted
+    before it wrote the manifest. What an older release did not record is read from its document."""
+    folder = _existing_dir(file_id(found.path), held.files)
     if folder is None:
         return None
     try:
-        stored = FileEntry.model_validate_json(_read_at("entry.json", folder, 1 << 26))
+        entry = FileEntry.model_validate_json(_read_at("entry.json", folder, 1 << 26))
         os.close(_open_file("document.json", folder))
-        ids = _chunk_ids_at(folder)
+        if (entry.path, entry.file_id, entry.sha256) != (found.path, file_id(found.path), sha):
+            return None
+        if entry.settings not in {settings, *former} or _chunk_ids_at(folder) != entry.chunk_ids:
+            return None
+        if entry.settings != settings:
+            _recall(entry, _read_at("document.json", folder))
     except (OSError, ValidationError, ValueError):
         return None
     finally:
         os.close(folder)
-    if ids is None:
-        return None
-    if (stored.path, stored.sha256) != (found.path, sha):
-        return None
-    if ids == old.chunk_ids and stored.settings == old.settings and stored.chunking == old.chunking:
-        carried = old.model_copy(deep=True)
-        # `entry.json` is written before the manifest and says what the metadata and the chunks hold
-        carried.names, carried.labels = stored.names, stored.labels
-    elif (
-        stored.settings in keys
-        and stored.file_id == old.file_id
-        and stored.status == old.status
-        and ids == stored.chunk_ids
-    ):  # installed by a run that was interrupted before it wrote the manifest
-        carried = stored.model_copy(deep=True)
-    else:
-        return None
-    return carried
+    return entry
+
+
+def _recall(entry: FileEntry, data: bytes) -> None:
+    """Note in the entry of an older release what its document (`data`) says was left unread, so that the file
+    gets one more try. `page.failed` counts: it stood for OCR that ran out of time and for a page too large to
+    draw too."""
+    if not any(f'"{rule}"'.encode() in data for rule in (*UNREAD, "page.failed")):
+        return  # nearly every file: its document is not parsed
+    document = Document.model_validate_json(data)
+    failed = [flag.rule for page in document.pages if page.kind == "failed" for flag in page.flags]
+    retry = "page" if "page.failed" in failed else _retry(_unread_in(document))
+    if retry:
+        entry.retry, entry.attempts = retry, 1
+
+
+def _waits(entry: FileEntry) -> bool:
+    """Whether something of a file was left unread that another try may read."""
+    return bool(entry.retry) or (entry.status == "failed" and entry.rule == "file.timeout")
+
+
+def _allows_more(entry: FileEntry, config: Config) -> bool:
+    """Whether this run allows more than the limit that a file reached when it was read."""
+    now = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
+    if entry.status == "failed" and now.get(entry.rule, 0) > entry.limit:
+        return True
+    return 0 < entry.ocr_limit < config.ocr_timeout_seconds
+
+
+def _try_again(entry: FileEntry, config: Config) -> bool:
+    """Whether a file is read again although neither its bytes nor its reading key changed."""
+    if entry.status == "failed" and entry.rule in TRANSIENT:
+        return True
+    return _allows_more(entry, config) or (_waits(entry) and entry.attempts < TIMEOUT_TRIES)
+
+
+def _tries(entry: FileEntry, config: Config) -> int:
+    """How many times in a row a file that is read again, unchanged, was read already under the same limits
+    and left something unread."""
+    if not _waits(entry) or _allows_more(entry, config):
+        return 0
+    return entry.attempts if entry.retry or entry.limit == config.file_timeout_seconds else 0
+
+
+def _places(pages: Sequence[int]) -> str:
+    """The pages of a list as it is said ("pages 1-3, 7 and 9"), or how many images it holds."""
+    if not any(pages):
+        return f"{len(pages)} image{'s' if len(pages) > 1 else ''}"
+    runs: list[list[int]] = []
+    for page in sorted(set(pages)):
+        if runs and page == runs[-1][-1] + 1:
+            runs[-1].append(page)
+        else:
+            runs.append([page])
+    parts = [part for run in runs for part in ([run] if len(run) > 2 else [[page] for page in run])]
+    said = [f"{part[0]}-{part[-1]}" if len(part) > 1 else str(part[0]) for part in parts[:10]]
+    more = sum(len(part) for part in parts[10:])
+    said += [f"{more} more"] if more else []
+    several = len(said) > 1 or "-" in said[0]
+    return f"page{'s' if several else ''} {_listed(said, 'and')}"
+
+
+def _listed(words: Sequence[str], last: str) -> str:
+    """Words in a row, as in "a", "a and b" or "a, b and c", with `last` for "and"."""
+    return f" {last} ".join(filter(None, [", ".join(words[:-1]), words[-1]]))
+
+
+def _partly_read(entry: FileEntry, unread: Mapping[str, list[int]], config: Config, jobs: int) -> str:
+    """What a run says of a file that it read in part: what was left unread and why, whether the next run tries
+    again, and what can help."""
+    said, helps = [], []
+    if pages := unread.get("page time"):
+        said.append(
+            f"{_places(pages)} ran out of time (--page-timeout is {config.page_timeout_seconds:g} seconds)"
+        )
+        helps.append("a longer --page-timeout (it reads every PDF again)")
+    if pages := unread.get("page memory"):
+        said.append(f"{_places(pages)} ran out of memory (--page-memory-mb is {config.page_memory_mb})")
+        helps.append("a larger --page-memory-mb (it reads every PDF again)")
+    if pages := unread.get("ocr time"):
+        limit = f"--ocr-timeout is {config.ocr_timeout_seconds:g} seconds"
+        said.append(f"OCR ran out of time on {_places(pages)} ({limit})")
+        helps.append("a longer --ocr-timeout")
+    if pages := unread.get("ocr"):
+        said.append(f"OCR failed on {_places(pages)} (the flags in its document.json say why)")
+    what = f"{entry.path}: {'; '.join(said)}."
+    if entry.attempts >= TIMEOUT_TRIES:
+        only = _listed([*helps, "--fresh (it reads every file again)"], "or")
+        return f"{what} After {entry.attempts} tries it is left as it is; only {only} tries again."
+    if jobs > 1 and any(cause.endswith("time") for cause in unread):
+        helps.append("fewer --jobs")
+    can_help = f"; {_listed(helps, 'or')} can help" if helps else ""
+    return f"{what} The next run tries again{can_help}."
 
 
 def _rekey(held: _State, entry: FileEntry, was: str, namer: NameReader | None, chosen: Settings) -> None:
@@ -1309,26 +1416,70 @@ def _present(manifest: Manifest | None) -> dict[str, FileEntry]:
     return {e.file_id: e for e in manifest.files if e.status != "skipped"} if manifest else {}
 
 
+def _differs(was: FileEntry, now: FileEntry, former: str = "") -> bool:
+    """Whether what a file's chunks are made from, its status or their ids changed. `former` is the reading key
+    that an older release made of this run's settings: it counts as the new one."""
+    same_key = was.settings == now.settings or was.settings == (former or None)
+    rest = (was.sha256, was.chunking, was.status, was.chunk_ids)
+    return not same_key or rest != (now.sha256, now.chunking, now.status, now.chunk_ids)
+
+
+def _one_reading(was: FileEntry, now: FileEntry) -> bool:
+    """Whether two entries of a file tell of the same reading, cut in the same way: a file that is read again
+    because something was left unread has another number of tries."""
+
+    def told(entry: FileEntry) -> tuple:
+        return entry.retry, entry.attempts, entry.ocr_limit, entry.counts
+
+    return told(was) == told(now) and not _differs(was, now, former=was.settings)
+
+
+def _rows(chunks: bytes) -> list[dict]:
+    """The chunks of a `chunks.jsonl` without the names they carry, which are given to them after a reading."""
+    rows = [json.loads(line) for line in chunks.split(b"\n") if line]
+    for row in rows:
+        for key in NAME_KEYS:
+            row["metadata"].pop(key, None)
+    return rows
+
+
+def _says_otherwise(held: _State, was: FileEntry, now: FileEntry, out: Path) -> bool:
+    """Whether the chunks in `out` say something else than those of the last run (`was`), although they have the
+    same ids and are made from the same bytes and settings. Another try that read a page does that. When the
+    last run's chunks are not there any more, a file that was read otherwise counts as changed."""
+    folder = _existing_dir(was.file_id, held.files)
+    if folder is not None:
+        try:
+            stored = FileEntry.model_validate_json(_read_at("entry.json", folder, 1 << 26))
+            if _one_reading(was, stored):  # else a run that was interrupted put it there
+                return _rows(_read_at("chunks.jsonl", folder)) != _rows((out / "chunks.jsonl").read_bytes())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        finally:
+            os.close(folder)
+    return bool(now.chunk_ids) and not _one_reading(was, now)
+
+
 def compare(
     old: Manifest | None,
     new: Manifest,
     leftover: set[str] = frozenset(),
     relabelled: set[str] = frozenset(),
     same: Mapping[str, str] = MappingProxyType({}),
+    altered: set[str] = frozenset(),
 ) -> Changes:
     """What differs. Without a last manifest everything is added, and `leftover` (ids found in
     the folders of an earlier run) that are not in the new set are the chunks removed. `relabelled`
     holds the chunks whose `issuer` or `parties` differ from the last run's: they are in
     `chunks_changed` unless they are new, though their file's content did not change. `same` gives, by
-    file id, the reading key that an older release made of this run's settings: it counts as the new one."""
+    file id, the reading key that an older release made of this run's settings: it counts as the new one.
+    `altered` holds the ids of the files whose chunks say something else though none of this differs."""
     before, after = _present(old), _present(new)
 
-    def differs(was: FileEntry, now: FileEntry) -> bool:
-        same_key = was.settings == now.settings or was.settings == (same.get(now.file_id) or None)
-        rest = (was.sha256, was.chunking, was.status, was.chunk_ids)
-        return not same_key or rest != (now.sha256, now.chunking, now.status, now.chunk_ids)
+    def differs(key: str) -> bool:
+        return key in altered or _differs(before[key], after[key], same.get(key, ""))
 
-    changed = [key for key, entry in after.items() if key in before and differs(before[key], entry)]
+    changed = [key for key in after if key in before and differs(key)]
     old_ids = {c for e in before.values() for c in e.chunk_ids} if old else set(leftover)
     new_ids = {c for e in after.values() for c in e.chunk_ids}
     kept = {c for key in changed for c in set(before[key].chunk_ids) & set(after[key].chunk_ids)}
@@ -1765,7 +1916,7 @@ def _run(
 ) -> IndexReport:
     notes: list[str] = []
     if engines is None:
-        engines = available(config.languages)
+        engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
     old = _load_manifest(held, notes)
     leftover = set() if old else _leftover_ids(held)
@@ -1774,12 +1925,12 @@ def _run(
     entries: list[FileEntry] = []
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
     kept: set[str] = set()  # files carried from the last run, neither read again nor re-chunked
-    unread: set[str] = set()  # files just made whose metadata could not be read back
+    altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
+    said: dict[str, list[str]] = {}  # by file id, what to note of a file
 
     def done(entry: FileEntry) -> None:  # in the order of the walk
         entries.append(entry)
-        if entry.file_id in unread:
-            notes.append(f"The metadata of {entry.path} could not be read; it is not in metadata.json.")
+        notes.extend(said.pop(entry.file_id, ()))
         if progress:
             try:
                 progress(entry.path, entry.status)
@@ -1797,7 +1948,8 @@ def _run(
             elif required:
                 raise OSError(errno.EIO, f"the metadata of {entry.path} cannot be read")
             else:
-                unread.add(entry.file_id)
+                note = f"The metadata of {entry.path} could not be read; it is not in metadata.json."
+                said.setdefault(entry.file_id, []).append(note)
         return entry
 
     slots = Slots(jobs_for(config))
@@ -1817,35 +1969,44 @@ def _run(
     ):
 
         def install(entry: FileEntry, out: Path, *, required: bool = False) -> FileEntry:
+            was = before.get(entry.file_id)
+            if was is not None and not _differs(was, entry, _key_0_6_1(settings, entry.format)):
+                if _says_otherwise(held, was, entry, out):
+                    altered.add(entry.file_id)
             _keep_names_cache(held, entry.file_id, out)
             _install(held, out, entry)
             private.drop(out)
             return settled(entry, required=required)
 
+        def install_read(entry: FileEntry, unread: dict[str, list[int]], out: Path) -> FileEntry:
+            if unread:
+                said[entry.file_id] = [_partly_read(entry, unread, config, slots.jobs)]
+            return install(entry, out)
+
         def start_reading(task: _Task) -> None:
             out = private.new()
 
-            def work() -> FileEntry:
+            def work() -> tuple:
                 with contexts.one() as context:
                     return _read_one(context, task, out)
 
-            line.add(work, lambda entry: install(entry, out))
+            line.add(work, lambda made: install_read(*made, out))
 
         def start_cutting(task: _Task, carried: FileEntry, data: bytes, out: Path) -> None:
-            def work() -> tuple[FileEntry, bool]:
+            def work() -> tuple:
                 with contexts.one() as context:
                     return _cut_one(context, task, carried, data, out)
 
-            def finish(made: tuple[FileEntry, bool]) -> FileEntry:
-                entry, cut = made
-                if not cut:
-                    return install(entry, out)
+            def finish(made: tuple) -> FileEntry:
+                entry, unread = made
+                if unread is not None:  # it was read, not cut
+                    return install_read(entry, unread, out)
                 try:
                     return install(entry, out, required=True)
                 except Exception:  # what was just written cannot be used: read the file, here and now
                     again = private.new()
                     with contexts.one() as context:
-                        return install(_read_one(context, task, again), again)
+                        return install_read(*_read_one(context, task, again), again)
 
             line.add(work, finish)
 
@@ -1863,21 +2024,24 @@ def _run(
                 return line.put(skipped)
             override = overrides.match(chosen.chunking, found.path)
             if read.data is None:  # it changed under every attempt
-                return start_reading(_Task(found, read, "", None, override))
+                return start_reading(_Task(found, read, "", 0, override))
             sha = hashlib.sha256(read.data).hexdigest()
-            hashed = _hash(settings, read.fmt)
+            task = _Task(found, read, _hash(settings, read.fmt), 0, override)
             previous = before.get(identity)
-            task = _Task(found, read, hashed, previous, override)
             # What was recorded is settled for the format the reader found, which a name may not tell.
-            recorded, older = hashed, []
+            recorded, older = task.hashed, set()
             if previous and previous.format:
                 recorded = _hash(settings, previous.format)
-                older = [_key_0_6_1(settings, previous.format)]
+                older = {_key_0_6_1(settings, previous.format)}
                 # a 0.3 entry (no chunking key) keeps its reading if its format's reading is unchanged
                 if not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
-                    older.append(_hash_0_3(settings, config, previous.format))
-            carried = None if fresh else _carry(held, previous, found, sha, recorded, config, older)
-            if carried is None:
+                    older.add(_hash_0_3(settings, config, previous.format))
+                older.discard("")
+            if previous is None or previous.sha256 != sha or previous.settings not in {recorded, *older}:
+                return start_reading(task)
+            carried = _stored(held, found, sha, recorded, older)
+            task.tries = _tries(carried or previous, config)
+            if fresh or carried is None or _try_again(carried, config):
                 return start_reading(task)
             was, carried.settings = carried.settings, recorded
             again = carried.chunking != _chunking_key(config, override)
@@ -1888,6 +2052,8 @@ def _run(
                 else:
                     settled(carried, required=True)
                     kept.add(identity)
+                    if carried.chunk_ids and not _one_reading(previous, carried):
+                        altered.add(identity)  # by a run that was interrupted before it could list it
                     if was != recorded:
                         _rekey(held, carried, was, namer, chosen)
             except Exception:  # its stored output cannot be used: the file is read again
@@ -1916,7 +2082,7 @@ def _run(
         # already relabelled too (their bytes no longer change). Listing a chunk twice is safe.
         relabelled |= {chunk_id for entry in entries for chunk_id in entry.chunk_ids}
     manifest = Manifest(files=entries)
-    changes = compare(old, manifest, leftover, relabelled, former)
+    changes = compare(old, manifest, leftover, relabelled, former, altered)
     _write_file(held, "chunks.jsonl", _copy_chunks(held, entries))
     _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
     _write_folder_files(held, entries, outputs, groups)

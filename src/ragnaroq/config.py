@@ -132,6 +132,9 @@ class Config:
     page_memory_mb: int = 2048
     # The time one file that is not a PDF may take to read (the worker is stopped after it).
     file_timeout_seconds: float = 120.0
+    # The time Tesseract may take for one page or image, counted from when it starts. What it did not
+    # read is tried once more by the next run, and again under a longer limit (FileEntry.ocr_limit).
+    ocr_timeout_seconds: float = 120.0
     max_page_chars: int = 200_000
     # Limits for structured files (JSON, CSV, XML): nesting depth, and cells or lines read.
     max_depth: int = 200
@@ -173,7 +176,7 @@ class Config:
         # resolution, which is placed in the key of a PDF in a folder, and in that of `evaluate`'s cache.
         ignored = {"policy", "third_reader", "isolate_pages", "page_timeout_seconds", "page_memory_mb"}
         ignored |= {"min_render_dpi"}
-        ignored |= {"file_timeout_seconds"}
+        ignored |= {"file_timeout_seconds", "ocr_timeout_seconds"}
         # The limits for JSON, CSV, XML and zip-based files do not change how a PDF is read.
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}
         ignored |= {"max_figure_ocr_lines"}
