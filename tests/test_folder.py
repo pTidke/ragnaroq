@@ -1916,7 +1916,7 @@ def test_a_rechunk_is_installed_whole_or_not_at_all(tmp_path, monkeypatch):
 
     monkeypatch.setattr(folder, "write", flaky)
     reads = count_reads(monkeypatch)
-    second = run(root, replace(Config(), chunk_chars=500))
+    second = run(root, replace(Config(), chunk_chars=500, jobs=1))  # in this process, where `write` fails
     assert failed and reads.paths == ["essay.md"]  # it was read again instead; manual.md was rechunked
     assert {c["id"] for c in chunks_of(root)} == {i for e in second.manifest.files for i in e.chunk_ids}
     assert all(
@@ -1926,7 +1926,7 @@ def test_a_rechunk_is_installed_whole_or_not_at_all(tmp_path, monkeypatch):
     assert first.manifest.files
 
 
-def test_rechunk_returns_the_entry_with_its_new_chunking(tmp_path):
+def test_a_file_cut_again_gets_an_entry_with_its_new_chunking(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     small(root, **GENERATED_SUBSET)
@@ -1938,8 +1938,11 @@ def test_rechunk_returns_the_entry_with_its_new_chunking(tmp_path):
     descriptors = [os.open(root, os.O_RDONLY), os.open(state, os.O_RDONLY)]
     descriptors += [os.open(state / "files", os.O_RDONLY), os.open(state / "tmp", os.O_RDONLY)]
     try:
-        held = folder._State(*descriptors)
-        new = folder._rechunk(held, entry, None, config)
+        held, out = folder._State(*descriptors), tmp_path / "out"
+        data = folder._copy_stored(held, entry, out)
+        with isolation.FileReader(config) as worker:
+            new = folder._rechunk(folder._Context(config, [], None, worker), entry, data, out, None)
+        folder._install(held, out, new)
     finally:
         for descriptor in descriptors:
             os.close(descriptor)
@@ -2216,16 +2219,15 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
 
 
 def an_interrupt_after_installing(monkeypatch, paths):
-    """Make `_rechunk` raise KeyboardInterrupt once the file in `paths` has been installed."""
-    real = folder._rechunk
+    """Make `_install` raise KeyboardInterrupt once the file in `paths` has been installed."""
+    real = folder._install
 
-    def interrupted(held, entry, override, config):
-        renewed = real(held, entry, override, config)
+    def interrupted(held, out, entry):
+        real(held, out, entry)
         if entry.path in paths:
             raise KeyboardInterrupt
-        return renewed
 
-    monkeypatch.setattr(folder, "_rechunk", interrupted)
+    monkeypatch.setattr(folder, "_install", interrupted)
     return real
 
 
@@ -2237,8 +2239,8 @@ def test_an_interrupted_rechunk_costs_no_reading_on_the_next_run(tmp_path, monke
     config = replace(Config(), chunk_chars=600)
     real = an_interrupt_after_installing(monkeypatch, {"manual.md"})
     with pytest.raises(KeyboardInterrupt):
-        run(root, config)  # essay.md was installed first, then manual.md, then the interrupt
-    monkeypatch.setattr(folder, "_rechunk", real)
+        run(root, config)  # essay.md may have been installed before manual.md, or not
+    monkeypatch.setattr(folder, "_install", real)
     reads = count_reads(monkeypatch)
     report = run(root, config)
     assert reads.paths == []  # the installed files are not read again
@@ -2254,7 +2256,7 @@ def test_an_interrupted_0_3_upgrade_reads_no_pdf_on_the_next_run(tmp_path, monke
     real = an_interrupt_after_installing(monkeypatch, {"circular.pdf"})
     with pytest.raises(KeyboardInterrupt):
         run(root)
-    monkeypatch.setattr(folder, "_rechunk", real)
+    monkeypatch.setattr(folder, "_install", real)
     reads = count_reads(monkeypatch)
     report = run(root)
     assert "circular.pdf" not in reads.paths and "broken.pdf" not in reads.paths
@@ -2349,7 +2351,7 @@ def test_a_stale_interrupted_folder_is_not_kept_when_the_settings_go_back(tmp_pa
     real = an_interrupt_after_installing(monkeypatch, {"deck.pptx"})
     with pytest.raises(KeyboardInterrupt):
         run(root, config)
-    monkeypatch.setattr(folder, "_rechunk", real)
+    monkeypatch.setattr(folder, "_install", real)
     reads = count_reads(monkeypatch)
     run(root)  # back to the settings of the first run
     assert reads.paths == []

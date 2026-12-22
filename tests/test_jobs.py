@@ -1,24 +1,30 @@
 """Doing several things at once: Tesseract's threads, the pages of a PDF and the files of a folder."""
 
+import gc
 import io
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import warnings
 import weakref
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from ragnaroq import Config, convert, folder, isolation, jobs
+from ragnaroq import Config, convert, figures, folder, isolation, jobs
 from ragnaroq.cli import main
-from ragnaroq.jobs import Slots, Stopped
+from ragnaroq.jobs import Line, Slots, Stopped
 from ragnaroq.ocr import OcrLine
 from ragnaroq.ocr.tesseract import TesseractCli
 
@@ -287,6 +293,75 @@ def test_ctrl_c_while_the_reader_starts_leaves_no_process(monkeypatch):
     assert not children()
 
 
+def test_a_line_delivers_in_its_order_what_threads_finish_in_any(monkeypatch):
+    here, finished, out = threading.current_thread(), [], []
+
+    def finish(number):
+        assert threading.current_thread() is here
+        finished.append(number)
+        return f"no. {number}"
+
+    with Line(3, Slots(3), "ragnaroq-test", out.append) as line:
+        for number in range(6):
+            line.room()
+            if number == 3:
+                line.put("no work")
+            else:
+                line.add(lambda n=number: (time.sleep(0.4 if n == 0 else 0.02), n)[1], finish)
+    assert out == ["no. 0", "no. 1", "no. 2", "no work", "no. 4", "no. 5"]
+    assert finished[-1] == 0 and not ours()  # the slow one held back the others' lines, not their work
+
+
+def test_a_line_with_one_job_does_each_piece_of_work_at_once(monkeypatch):
+    monkeypatch.setattr(jobs, "Pool", None)  # it would fail
+    out = []
+    with Line(1, Slots(1), "ragnaroq-test", out.append) as line:
+        line.add(lambda: 1, lambda made: made + 1)
+        assert out == [2]
+        line.put(3)
+    assert out == [2, 3]
+
+
+@pytest.mark.parametrize("where", ["work", "finish"])
+def test_an_error_in_a_line_stops_the_run_and_drops_what_has_not_started(where):
+    slots, started, out = Slots(2), [], []
+
+    def work(number):
+        started.append(number)
+        if number == 0 and where == "work":
+            raise KeyError("no")
+        while number:  # until the run stops
+            slots.check()
+            time.sleep(0.01)
+
+    def finish(made):
+        raise KeyError("no")
+
+    with pytest.raises(KeyError), Line(2, slots, "ragnaroq-test", out.append) as line:
+        for number in range(4):
+            line.add(lambda n=number: work(n), finish)
+        line.room()
+    assert set(started) <= {0, 1, 2} and out == [] and not ours()
+    assert isinstance(slots.cause, KeyError)
+
+
+def test_quiet_blocks_of_several_threads_leave_the_warning_filters_as_they_were():
+    before, inside = list(warnings.filters), threading.Barrier(2)
+
+    def first():
+        with figures._QUIET:
+            inside.wait(5)
+            time.sleep(0.05)
+
+    thread = threading.Thread(target=first)
+    thread.start()
+    inside.wait(5)
+    with figures._QUIET:
+        thread.join()  # the other block, which began first, is over
+        assert warnings.filters[0][:3] == ("ignore", None, Warning)
+    assert warnings.filters == before
+
+
 # ---- the pages of a PDF
 
 
@@ -420,3 +495,297 @@ def test_the_third_reader_reads_one_document_at_a_time():
     for thread in threads:
         thread.join(60)
     assert len(made) == 4 and third.calls == 8 and third.most == 1
+
+
+# ---- the files of a folder
+
+REFERENCES = Path(__file__).parents[1] / "references"
+
+
+def a_folder(root: Path) -> Path:
+    """The demo folder, the files made for the chunking tests, scans of several lengths and pages with images."""
+    shutil.copytree(REFERENCES / "demo", root)
+    shutil.copytree(REFERENCES / "chunking" / "generated", root / "generated")
+    for name, pages in {"a.pdf": 3, "generated/b.pdf": 1, "z.pdf": 5}.items():
+        (root / name).write_bytes(bars(pages))
+    pages_with_images(root, 3)
+    return root
+
+
+def pages_with_images(root: Path, count: int) -> None:
+    root.mkdir(exist_ok=True)
+    for number in range(1, count + 1):
+        picture = Image.new("L", (300, 60 + number), "white")  # no two are the same image
+        ImageDraw.Draw(picture).rectangle((20, 10, 280, 15), fill="black")
+        picture.save(root / f"picture-{number}.png")
+        (root / f"with-{number}.html").write_text(f'<p>Look:</p><img src="picture-{number}.png">', "utf8")
+
+
+def index(root: Path, config: Config, engines=None, **more):
+    return folder.index(root, config, engines=[Bars(parallel=True)] if engines is None else engines, **more)
+
+
+def state(root: Path) -> dict[str, bytes]:
+    """Every file that a run wrote, apart from the time it was made."""
+    files = [path for path in (root / folder.STATE).rglob("*") if path.is_file()]
+    when = re.compile(rb'"created_at": "[^"]*"')
+    return {path.relative_to(root).as_posix(): when.sub(b"", path.read_bytes()) for path in files}
+
+
+@pytest.fixture
+def temporary(tmp_path, monkeypatch) -> Path:
+    """The system's folder for temporary files, for this test alone."""
+    made = tmp_path / "temporary"
+    made.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(made))
+    return made
+
+
+def test_four_jobs_write_the_same_state_as_one(tmp_path, temporary):
+    one, four = a_folder(tmp_path / "one"), a_folder(tmp_path / "four")
+    for change in ({}, {"chunk_chars": 500}):  # read, then cut again
+        reports = [index(one, replace(ONE, **change)), index(four, replace(FOUR, **change))]
+        assert reports[0] == reports[1] and len(reports[0].manifest.files) > 25
+        assert state(one) == state(four)
+    before = state(four)
+    assert (
+        index(four, replace(ONE, chunk_chars=500)).changes.changed == []
+    )  # and neither reads after the other
+    assert {name: data for name, data in state(four).items() if "changes" not in name} == {
+        name: data for name, data in before.items() if "changes" not in name
+    }
+    assert not list(temporary.iterdir())
+
+
+def test_progress_lines_keep_the_walk_order(tmp_path, monkeypatch):
+    root, installed, lines = a_folder(tmp_path / "root"), [], []
+    real = folder._install
+
+    def install(held, out, entry):
+        installed.append(entry.path)
+        real(held, out, entry)
+
+    monkeypatch.setattr(folder, "_install", install)
+    slow = Bars(lambda number: time.sleep(1.5 if number == 3 else 0), parallel=True)
+    index(root, ONE, [], progress=lambda path, status: lines.append(path))
+    walked = lines[:]
+    lines.clear()
+    installed.clear()
+    report = index(root, FOUR, [slow], progress=lambda path, status: lines.append(path), fresh=True)
+    assert lines == walked and set(lines) == {entry.path for entry in report.manifest.files}
+    assert installed.index("a.pdf") > 3  # the files after it did not wait for it
+
+
+def test_files_share_the_ocr_slots_and_the_engines(tmp_path):
+    root = a_folder(tmp_path / "root")
+    bold, shy = Bars(lambda number: time.sleep(0.15), parallel=True), Bars(lambda number: time.sleep(0.01))
+    index(root, FOUR, [bold, shy])
+    assert 1 < bold.most <= 4 and shy.most == 1
+    assert bold.calls > shy.calls >= 3 + 1 + 5 + 3  # the pages of the scans, and the images
+
+
+def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
+    root, held, most = tmp_path / "root", weakref.WeakSet(), []
+    root.mkdir()
+    for number in range(12):
+        (root / f"{number}.md").write_text(f"# Note {number}\n\nWords.\n", encoding="utf8")
+    real = folder._read_file
+
+    def reading(*args):
+        read = real(*args)
+        held.add(read)
+        gc.collect()
+        most.append(len(held))
+        return read
+
+    monkeypatch.setattr(folder, "_read_file", reading)
+    monkeypatch.setattr(folder.Read, "__hash__", object.__hash__)
+    index(root, FOUR)
+    assert len(most) == 12 and max(most) <= 4
+
+
+def test_a_file_that_waits_for_a_turn_keeps_its_images(tmp_path):
+    """Each file has 2 seconds, and the last one waits longer than that for the images of the others."""
+    pages_with_images(tmp_path / "root", 4)
+    engine = Bars(lambda number: time.sleep(0.8))
+    index(tmp_path / "root", replace(FOUR, file_timeout_seconds=2.0), [engine])
+    assert engine.calls == 4 and engine.most == 1
+    written = (tmp_path / "root" / folder.STATE).glob("files/*/document.json")
+    found = [json.loads(path.read_bytes())["pages"][0]["figures"] for path in written]
+    assert [figure["description"] for figures in found for figure in figures] == expected(1) * 4
+
+
+def test_without_isolation_files_are_read_one_at_a_time(tmp_path, monkeypatch):
+    root, inside, most, real = a_folder(tmp_path / "root"), [], [], folder._make
+
+    def making(context, found, *args):
+        inside.append(found.path)
+        most.append(len(inside))
+        try:
+            return real(context, found, *args)
+        finally:
+            inside.remove(found.path)
+
+    monkeypatch.setattr(folder, "_make", making)
+    engine = Bars(lambda number: time.sleep(0.1), parallel=True)
+    index(root, replace(FOUR, isolate_pages=False), [engine])  # PDFium, in this process, is not for threads
+    assert max(most) == 1 and engine.most > 1  # the pages of a PDF are still read at once
+
+
+def test_one_job_starts_no_thread_and_no_writer(tmp_path, monkeypatch):
+    root = a_folder(tmp_path / "root")
+    monkeypatch.setattr(jobs, "Pool", None)  # both would fail
+    monkeypatch.setattr(folder, "Writer", None)
+    assert index(root, ONE).failed == 1  # bomb.xml
+
+
+# ---- when something goes wrong
+
+SERVE = "import json, sys; sys.path[:] = json.loads(sys.argv[1]); import os, ragnaroq.isolation as i; "
+
+
+@pytest.mark.parametrize(
+    "program",
+    [
+        "import os; os._exit(3)",
+        SERVE + "i._serve(lambda requests, replies: (i._receive(requests), os._exit(3)))",
+        SERVE
+        + "i._serve(lambda a, b: [i._send(b, ('error', 'KeyError')) for _ in iter(lambda: i._receive(a), 0)])",
+    ],
+    ids=["it does not start", "it dies at its work", "it raises"],
+)
+def test_a_writer_that_fails_costs_nothing(program, tmp_path, monkeypatch):
+    one, four = a_folder(tmp_path / "one"), a_folder(tmp_path / "four")
+    index(one, ONE)
+    monkeypatch.setattr(isolation, "_CALLS_BOOTSTRAP", program)
+    called, real = [], isolation.Writer.call
+
+    def call(writer, *args):
+        called.append(args)
+        return real(writer, *args)
+
+    monkeypatch.setattr(isolation.Writer, "call", call)
+    index(four, FOUR)
+    assert len(called) > 5 and state(one) == state(four)
+
+
+def test_a_file_that_cannot_be_written_fails_alone_with_the_error_it_gives_here(tmp_path, monkeypatch):
+    monkeypatch.setattr(isolation, "_CALLS_BOOTSTRAP", "")  # so every document is written in this process
+    root, real = a_folder(tmp_path / "root"), folder.write
+
+    def write(document, *args, **kwargs):
+        if kwargs["path"] == "generated/rates.xlsx" and list(
+            document.lines()
+        ):  # not the one that says it failed
+            raise RuntimeError("no")
+        return real(document, *args, **kwargs)
+
+    monkeypatch.setattr(folder, "write", write)
+    failed = {
+        entry.path: entry.error for entry in index(root, FOUR).manifest.files if entry.status == "failed"
+    }
+    assert failed.pop("generated/rates.xlsx") == "RuntimeError while reading the file."
+    assert list(failed) == ["bomb.xml"]
+
+
+def test_a_document_of_many_lines_is_written_in_a_process_even_if_it_is_the_first(tmp_path, monkeypatch):
+    root, called, real = tmp_path / "root", [], isolation.Writer.call
+    root.mkdir()
+    (root / "short.csv").write_text("a,b\n1,2\n", encoding="utf8")
+    monkeypatch.setattr(
+        isolation.Writer, "call", lambda self, *args: called.append(args) or real(self, *args)
+    )
+    index(root, FOUR)
+    assert called == []
+    (root / "long.csv").write_text("a,b\n" + "1,2\n" * folder.WRITER_LINES, encoding="utf8")
+    index(root, FOUR)
+    assert len(called) == 1
+
+
+KILLED = """
+import os, signal, sys
+from ragnaroq import Config, folder
+
+real, left = folder._install, [4]
+
+
+def install(held, out, entry):
+    real(held, out, entry)
+    left[0] -= 1
+    if not left[0]:
+        os.kill(os.getpid(), signal.SIGKILL)
+
+
+folder._install = install
+folder.index(sys.argv[1], Config(jobs=4, chunk_chars=int(sys.argv[2])), engines=[])
+"""
+
+
+@pytest.mark.parametrize("change", ["words", "settings"])
+def test_a_run_killed_with_four_jobs_resumes(change, tmp_path, monkeypatch):
+    """Four files of a dozen are in place when the run is killed. The next one ends where one that nobody
+    killed ends."""
+    roots, config = [tmp_path / "killed", tmp_path / "whole"], replace(FOUR, chunk_chars=300)
+    text = "# Note {0}\n\n" + "\n\n".join(
+        f"Part {part} of note {{0}} is about {{1}}." * 4 for part in range(9)
+    )
+    for root in roots:
+        root.mkdir()
+        for number in range(12):
+            (root / f"{number}.md").write_text(text.format(number, "ships"), encoding="utf8")
+        index(root, replace(FOUR, chunk_chars=300 if change == "words" else 900), [])
+        for number in range(12 if change == "words" else 0):
+            (root / f"{number}.md").write_text(text.format(number, "harbours"), encoding="utf8")
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    killed = subprocess.run([sys.executable, "-c", KILLED, roots[0], "300"], capture_output=True, timeout=60)
+    assert killed.returncode == -signal.SIGKILL
+    reads, real = [], folder._make
+    monkeypatch.setattr(folder, "_make", lambda *args: reads.append(args[1].path) or real(*args))
+    for root in roots:
+        index(root, config, [])
+    assert state(roots[0]) == state(roots[1])
+    assert len(reads) == (24 if change == "words" else 0)  # what is only cut again is never read again
+
+
+def test_an_interrupt_ends_the_run_and_its_jobs(tmp_path, temporary):
+    root = tmp_path / "root"
+    pages_with_images(root, 2)
+    for number in range(6):
+        (root / f"{number}.pdf").write_bytes(bars(9))
+    engine = Bars(
+        lambda number: (number == 2 and os.kill(os.getpid(), signal.SIGINT), time.sleep(0.2)), parallel=True
+    )
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        index(root, FOUR, [engine])
+    assert time.monotonic() - started < 10 and engine.calls < 20
+    assert not ours() and not children() and not list(temporary.iterdir())
+    assert not (root / folder.STATE / "manifest.json").exists()
+    assert index(root, FOUR).failed == 0  # the lock is free
+
+
+def test_a_worker_killed_while_it_starts_does_not_go_on():
+    """`stop` may come between a job's look at whether the run stops and the start of its process."""
+    reader, writer = isolation.FileReader(Config()), isolation.Writer()
+    for worker in (reader, writer):
+        worker.kill()
+    with pytest.raises(isolation.BudgetExceeded):
+        reader.read(b"# A note", "a.md")
+    with pytest.raises(isolation.WriterFailed):
+        writer.call(len, "abc")
+    assert not children()
+
+
+def test_what_ends_a_program_in_an_engine_ends_the_run(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    for number in range(4):
+        (root / f"{number}.pdf").write_bytes(bars(4))
+
+    def leave(number):
+        if number == 2:
+            raise SystemExit(5)
+
+    with pytest.raises(SystemExit) as left:  # and not `Stopped`, which the other files get
+        index(root, FOUR, [Bars(leave, parallel=True)])
+    assert left.value.code == 5 and not ours() and not children()

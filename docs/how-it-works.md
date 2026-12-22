@@ -61,7 +61,7 @@ The thresholds are starting values, now measured on synthetic scans ([references
 A crafted or broken PDF can make a parser spin for minutes, use memory until the machine stalls, or crash. Each page's text layer is therefore read, and the page drawn for OCR, in a worker process with limits:
 
 - **Time:** `--page-timeout`, 60 seconds by default.
-- **Memory:** `--page-memory-mb`, 2,048 MB by default.
+- **Memory:** `--page-memory-mb`, 2,048 MB by default, for each of the `--jobs` pages or files read at once.
 - **Characters:** 200,000 per page (`Config.max_page_chars`).
 
 A page that breaks a limit fails alone, flagged with the limit (`budget.page-time`, `budget.page-memory`, `budget.page-glyphs`, `page.crashed`), and the rest of the document is read. A PDF that cannot even be opened within the limits fails as a whole. `--no-isolation` reads in the same process: quicker to start, with no time or memory limit.
@@ -77,4 +77,4 @@ A hostile file must not hang or crash a run, or run anything.
 - A file with more cells or lines than `--max-cells` (200,000) is read up to the limit and flagged (`xlsx.cell-limit`, `csv.line-limit`, `json.line-limit`, `xml.line-limit`, `docx.line-limit` and the rest), never refused for its size. JSON or XML nested deeper than 200 levels is refused (`json.too-deep`, `xml.too-deep`).
 - HTML scripts, styles and templates are not run or read. Nothing reaches the network: a remote image is kept with its URL and flagged `image.remote-not-fetched`.
 - Image paths cannot leave the file's folder.
-- `ragnaroq index` never writes into your folder outside `.ragnaroq/`. While it works it uses a private folder in `TMPDIR` for each file in turn, and removes it.
+- `ragnaroq index` never writes into your folder outside `.ragnaroq/`. While it works on a file it uses a private folder in `TMPDIR`, and removes it.

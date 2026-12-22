@@ -12,6 +12,7 @@ nothing over `max_render_pixels` is decoded at all. Core only; Pillow is a core 
 import hashlib
 import io
 import re
+import threading
 import time
 import warnings
 from collections.abc import Sequence
@@ -127,14 +128,39 @@ def _more_frames(image: Image.Image) -> bool:
     return True
 
 
+class _Quiet:
+    """A block in which Pillow's warnings are not shown. Python's warning filters belong to the whole process,
+    so the threads that are in such a block share one change of them: the first one in makes it, and the last
+    one out takes it back."""
+
+    def __init__(self):
+        self._lock, self._inside = threading.Lock(), 0
+
+    def __enter__(self) -> None:
+        with self._lock:
+            if not self._inside:
+                self._before = warnings.catch_warnings()
+                self._before.__enter__()
+                warnings.simplefilter("ignore")
+            self._inside += 1
+
+    def __exit__(self, *exc) -> None:
+        with self._lock:
+            self._inside -= 1
+            if not self._inside:
+                self._before.__exit__(None, None, None)
+
+
+_QUIET = _Quiet()
+
+
 def probe(data: bytes, config: Config) -> Info:
     """Look at an image once: its header, and (unless it is over the pixel limit) its first
     frame's pixels, to know that they decode. A decompression bomb is never decoded."""
     if _svg(data):
         return Info("svg", "svg")
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # a large image is judged by max_render_pixels, below
+        with _QUIET:  # a large image is judged by max_render_pixels, below
             with Image.open(io.BytesIO(data), formats=ALLOWED) as image:
                 fmt, (width, height) = image.format, image.size
                 try:
@@ -181,8 +207,7 @@ def _flat(image: Image.Image) -> Image.Image:
 def _for_ocr(data: bytes, config: Config) -> Image.Image:
     """The first frame, turned upright by its EXIF orientation, in a mode readers can use.
     Raises when the pixels cannot be decoded."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with _QUIET:
         with Image.open(io.BytesIO(data), formats=ALLOWED) as image:
             image.seek(0)
             image.load()
@@ -191,8 +216,7 @@ def _for_ocr(data: bytes, config: Config) -> Image.Image:
 
 def _png(data: bytes) -> tuple[bytes, tuple[int, int]]:
     """The first frame as an upright PNG, and the size of what was written."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with _QUIET:
         with Image.open(io.BytesIO(data), formats=ALLOWED) as image:
             image.seek(0)
             image.load()

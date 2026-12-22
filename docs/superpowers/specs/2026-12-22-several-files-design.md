@@ -27,7 +27,7 @@ One average file of the mixed folder takes 0.6.1 about 145 ms, in two processes 
 | cutting and writing its chunks and Markdown (`write`) | 75 | the main process |
 | the rest: receiving, deciding, mentions, installing | 24 | the main process |
 
-Python runs one thread at a time in a process, so threads alone would still do two thirds of this work in turn, and could not reach 1.5 times. So `write` moves to a process as well **(call)**. A PDF is different: most of its time is Tesseract, a program of its own, so threads are enough.
+Python runs one thread at a time in a process, so threads alone would still do two thirds of this work in turn, and could not reach 1.5 times. So `write` moves to a process as well **(call)**. That alone gave 2.3 times: of the 9 s of work left in the main process, 4.2 s went into opening and packing results that only pass through it, and 2.3 s into judging again documents with no image to add. So a result stays packed on its way from the process that reads to the one that writes, unless a model has to see an image in it **(call)**. That gave 3.5 times. A PDF is different: most of its time is Tesseract, a program of its own, so threads are enough.
 
 ## What a run shares
 
@@ -52,12 +52,14 @@ The third reader runs after the pages, for one document at a time, and its time 
 
 The main thread walks the folder, reads each file's bytes, hashes them and decides: skip, carry over, cut again or read. Only the last two are jobs.
 
-A job runs in one of `jobs` threads and works in a private folder outside `.ragnaroq`. It has a file reader of its own, and its own writer: a process that takes the finished document and writes the output files. The writer starts with the job's second file, or with its first document of more than 1,000 lines **(call)**: a run that reads one small file should not wait 0.3 s for a process. If the writer fails in any way, the job writes the files itself, so an error is the one 0.6.1 gives.
+A job runs in one of `jobs` threads and works in a private folder outside `.ragnaroq`. It has a file reader of its own, and its own writer: a process that writes the output files and says what the run has to know of them (the counts, the chunk ids, the strategy, whether a person must look). The writer gets one of three things: what the reader sent, still packed, with the images to save; the finished document, when it is a PDF's or a model read its images; or a stored `document.json`, to be cut again. It starts with the job's second file, or with its first document of more than 1,000 lines **(call)**: a run that reads one small file should not wait 0.3 s for a process. If the writer fails in any way, the job writes the files itself, so an error is the one 0.6.1 gives.
+
+With `Config.isolate_pages` off, files are read one at a time **(call)**: PDFs are then read in the main process, by a library that takes one thread at a time. The pages of a PDF are still handed out to `jobs` threads.
 
 The main thread does everything that touches `.ragnaroq`:
 
 - It waits until fewer than `jobs` files are being read before it reads the next file's bytes, so at most `jobs` files are held.
-- It installs each file's output as soon as its job is done, in whatever order they end.
+- It installs each file's output as soon as its job is done, in whatever order they end. If what was cut again cannot be read back, it reads the file, there and then.
 - It records entries, notes and progress lines in the order of the walk. A long file holds back the lines of those after it, not their work.
 
 ## When a run is killed
@@ -92,11 +94,13 @@ A worker process may use `--page-memory-mb`, so a run may use `jobs` times that.
 - `test_four_jobs_write_the_same_state_as_one`: every file of `.ragnaroq`, apart from `created_at`, over the demo folder with a fake engine; again after a changed `--chunk-chars`.
 - `test_progress_lines_keep_the_walk_order`.
 - `test_a_worker_that_crashes_fails_one_file_only`.
-- `test_a_run_killed_with_four_jobs_resumes`: a `SIGKILL` once some files are installed; the next run reads only the others, and its state is that of a run nobody killed.
+- `test_a_run_killed_with_four_jobs_resumes`: a `SIGKILL` once some files are installed. The state after the next run is that of a run nobody killed, and what only had to be cut again is not read.
 - `test_a_file_that_waits_for_a_turn_keeps_its_images`: the wait is longer than the file's time limit.
 - `test_a_writer_that_dies_costs_nothing`, and one that raises gives 0.6.1's error.
 - `test_an_interrupt_ends_the_run_and_its_jobs`, for `convert` and `index`: no thread and no process is left.
-- `test_one_job_starts_no_thread_and_no_writer`.
+- `test_one_job_starts_no_thread_and_no_writer`, and `test_without_isolation_files_are_read_one_at_a_time`.
+- `test_no_more_files_are_held_than_there_are_jobs`.
+- `test_what_ends_a_program_in_an_engine_ends_the_run`: a `SystemExit` raised in a page's thread leaves `index()` as itself.
 
 ## Upgrade
 

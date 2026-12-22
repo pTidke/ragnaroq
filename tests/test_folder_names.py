@@ -750,12 +750,11 @@ def test_two_runs_with_the_same_files_and_namer_write_the_same_bytes(root):
     assert without_seconds(tree(other)) == without_seconds(first)
 
 
-def test_index_takes_a_namer_and_a_context_carries_it():
+def test_index_takes_a_namer_and_the_names_pass_gets_it():
     import inspect
 
     assert "namer" in inspect.signature(folder.index).parameters
     assert inspect.signature(folder.index).parameters["namer"].default is None
-    assert "namer" in {f.name for f in folder._Context.__dataclass_fields__.values()}
     assert list(inspect.signature(folder._name_files).parameters) == [
         "held", "entries", "outputs", "chosen", "namer", "config", "notes", "former"
     ]  # fmt: skip

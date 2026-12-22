@@ -5,6 +5,7 @@ from layout, kept simple on purpose. It changes how text is grouped, never the t
 import re
 import statistics
 import unicodedata
+from functools import lru_cache
 
 from .config import Config
 from .model import Document
@@ -13,6 +14,7 @@ HEADING_WORD = re.compile(r"^(CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b
 SCRIPTS = {"LATIN": "Latn", "DEVANAGARI": "Deva"}
 
 
+@lru_cache(maxsize=1 << 16)  # asked for every character of a document, several times
 def script_of(ch: str) -> str | None:
     """The script of one character, named as `Line.scripts` names it; None for a character that has none."""
     if ch.isalpha() or unicodedata.category(ch).startswith("M"):

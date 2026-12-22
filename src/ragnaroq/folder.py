@@ -21,6 +21,10 @@ reply is kept in the file's `names.json`; `names` in the file's entry says what 
 (the file, its reading, the model, the backing rules (`BACKING_VERSION`), and the file's `[confirm]` and
 `[reject]`).
 
+Up to `jobs` files are read or cut again at once (jobs.py), each in a private folder. Only the main thread
+touches `.ragnaroq`: it puts a file's output in place as soon as the job is done, and records the files in the
+order of the walk. What is written does not depend on the number of jobs.
+
 Someone may be writing into the folder while it is indexed, so nothing here works by path
 after a first open: `.ragnaroq` is opened once and its descriptor held; `files/` and `tmp/`
 are opened from it; every write, rename and removal inside it names a file relative to one
@@ -34,6 +38,7 @@ import hashlib
 import importlib.metadata
 import json
 import os
+import queue
 import shutil
 import stat
 import tempfile
@@ -49,7 +54,9 @@ from pydantic import TypeAdapter, ValidationError, model_serializer
 from . import __version__, figures, isolation, structure
 from .config import RULE_VERSIONS, Config
 from .export.chunks import NAMESPACE, relabel_jsonl
-from .isolation import BudgetExceeded, FileReader
+from .isolation import BudgetExceeded, FileReader, Packed, Writer, WriterFailed
+from .jobs import Line, Slots
+from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
 from .pipeline import ConversionError, convert, write
@@ -790,16 +797,69 @@ def _chunking_key(config: Config, override: Override | None) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
 
+WRITER_LINES = 1_000  # a job's first document is written in this process, unless it has more lines than this
+
+
 @dataclass
 class _Context:
+    """What the jobs of a run share, and what one of them has for itself: its processes and its counts."""
+
     config: Config
     engines: Sequence[OcrEngine]
     third_reader: LineReader | None
     worker: FileReader
-    held: _State = field(default=None)
+    settings: dict = field(default_factory=dict)  # what the reading keys are made of (`_settings`)
     describer: object = None  # writes a sentence for each image; None leaves images as they are
-    described_failed: int = 0  # images it failed on, for the run's notes
-    namer: NameReader | None = None  # names each document from its stored reading; None leaves them unnamed
+    slots: Slots = field(default_factory=lambda: Slots(1))
+    writer: Writer | None = None  # None: every document is written in this process
+    written: int = 0  # documents
+    described_failed: int = 0  # images the describer failed on, for the run's notes
+
+    @property
+    def models(self) -> list:
+        """What reads images."""
+        return [*self.engines, *([self.describer] if self.describer is not None else [])]
+
+    def write(self, function: Callable, source, out: Path, *args, lines: int) -> "_Made":
+        """`function(source, out, config, *args)`, one of the `_write_…` below, in the job's writer, so that the
+        other jobs go on meanwhile. The job's first document is written in this process if it is short, as a
+        process takes longer to start; so is every document when there is no writer, or when it fails: the error,
+        if there is one, is then raised here."""
+        self.written += 1
+        if self.writer is not None and (self.written > 1 or lines > WRITER_LINES):
+            with contextlib.suppress(WriterFailed), self.slots.watch(self.writer):
+                return self.writer.call(function, source, out, self.config, *args)
+        return function(source, out, self.config, *args)
+
+    def close(self) -> None:
+        self.worker.close()
+        if self.writer is not None:
+            self.writer.close()
+
+
+class _Contexts:
+    """A context for each job of a run: a job takes a free one and gives it back, so a run starts no more
+    processes than it needs."""
+
+    def __init__(self, make: Callable[[], _Context]):
+        self._make, self.all = make, []
+        self._free: queue.LifoQueue = queue.LifoQueue()
+
+    @contextlib.contextmanager
+    def one(self) -> Iterator[_Context]:
+        try:
+            context = self._free.get_nowait()
+        except queue.Empty:
+            context = self._make()
+            self.all.append(context)
+        try:
+            yield context
+        finally:
+            self._free.put(context)
+
+    def close(self) -> None:
+        for context in self.all:
+            context.close()
 
 
 def _write_mentions(document: Document, out: Path) -> None:
@@ -808,10 +868,72 @@ def _write_mentions(document: Document, out: Path) -> None:
     (out / "mentions.json").write_bytes(found)
 
 
+@dataclass
+class _Made:
+    """What a run has to know of a document that was written, perhaps in another process."""
+
+    format: str
+    counts: dict[str, int]  # of its lines
+    review: bool  # whether a person must look at it
+    chunk_ids: list[str]
+    strategy: str
+
+
+def _write_document(
+    document: Document, out: Path, config: Config, override: Override | None, path: str, failed: bool = False
+) -> _Made:
+    """Write what is made from a document into `out`, chunked as `override` (the one that matches its path, or
+    None) says."""
+    write(document, out, config, override=override, path=path)
+    if failed:
+        (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
+    _write_mentions(document, out)
+    (out / "images").mkdir(exist_ok=True)
+    strategy = "" if failed else _strategy_in(out)
+    ids = _chunk_ids_in(out)
+    return _Made(document.source.format, document.summary, needs_review(document), ids, strategy)
+
+
+def _write_packed(
+    packed: Packed, out: Path, config: Config, override: Override | None, path: str, seconds: float
+) -> _Made:
+    """The same from what a reader sent, when no model is to read its images. `seconds` are left of the file's
+    time limit."""
+    result = packed.load()
+    if packed.figures:  # else both would only judge again what the reader has judged
+        deadline = time.monotonic() + seconds
+        figures.describe(result, [], config, deadline=deadline)
+        figures.save(result, out, config, deadline=deadline)
+    return _write_document(result.document, out, config, override, path)
+
+
+def _write_stored(
+    data: bytes, out: Path, config: Config, override: Override | None, path: str, failed: bool
+) -> _Made:
+    """The same from a stored `document.json`. Raises if it is not valid."""
+    document = Document.model_validate_json(data)
+    structure.levels(document)  # a 0.3 PDF's headings gain their levels from their font sizes
+    return _write_document(document, out, config, override, path, failed)
+
+
+def _read_images(context: _Context, result, out: Path, started: float) -> None:
+    """Read the images of a file that is not a PDF, and save them. The file's time limit, which began when it
+    was `started`, covers this, but not the time spent waiting for the OCR of other files."""
+    config, slots = context.config, context.slots
+    turn = slots.turn(*context.models) if result.images and context.models else contextlib.nullcontext(0.0)
+    with turn as waited:
+        deadline = started + waited + config.file_timeout_seconds
+        engines = [slots.guard(engine) for engine in context.engines]
+        describer = None if context.describer is None else slots.guard(context.describer)
+        figures.describe(result, engines, config, deadline=deadline, describer=describer)
+    context.described_failed += result.cache.get(figures.DESCRIBE_FAILED, 0)
+    figures.save(result, out, config, deadline=deadline)
+
+
 def _make(context: _Context, found: Found, read: Read, out: Path, override: Override | None = None) -> tuple:
     """Read one file into `out` (a private folder), chunked as `override` (the one that matches its
-    path, or None) says. Returns the document, or the (rule, message) it failed with."""
-    config = context.config
+    path, or None) says. Returns what was made, or the (rule, message) it failed with."""
+    config, slots, worker = context.config, context.slots, context.worker
     started = time.monotonic()
     try:
         if read.fmt == "pdf":
@@ -821,18 +943,24 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
                 engines=context.engines,
                 filename=found.path,
                 third_reader=context.third_reader,
+                slots=slots,
             )
         else:
-            result = isolation.read_file(read.data, found.path, config, base=read.base, reader=context.worker)
-            deadline = started + config.file_timeout_seconds
-            figures.describe(result, context.engines, config, deadline=deadline, describer=context.describer)
-            context.described_failed += result.cache.get(figures.DESCRIBE_FAILED, 0)
-            figures.save(result, out, config, deadline=deadline)
+            with slots.watch(worker):
+                result = isolation.read_file(read.data, found.path, config, base=read.base, reader=worker)
+            if isinstance(result, Packed):
+                if not (result.images and context.models):
+                    left = started + config.file_timeout_seconds - time.monotonic()
+                    done = context.write(
+                        _write_packed, result, out, override, found.path, left, lines=result.lines
+                    )
+                    return done, None
+                result = result.load()
             document = result.document
-        write(document, out, config, override=override, path=found.path)
-        _write_mentions(document, out)
-        (out / "images").mkdir(exist_ok=True)
-        return document, None
+            if any(page.figures for page in document.pages):
+                _read_images(context, result, out, started)
+        lines = sum(len(page.lines) for page in document.pages)
+        return context.write(_write_document, document, out, override, found.path, lines=lines), None
     except ReaderRefused as error:
         return None, (error.rule, error.message)
     except ReaderUnavailable as error:
@@ -860,7 +988,7 @@ def _strategy_in(out: Path) -> str:
 
 
 def _entry_of(
-    found: Found, data: bytes, fmt: str, settings: str, document, failure, out: Path, chunking: str
+    found: Found, data: bytes, fmt: str, settings: str, made: _Made | None, failure, chunking: str
 ) -> FileEntry:
     entry = FileEntry(
         path=found.path,
@@ -877,10 +1005,9 @@ def _entry_of(
         rule, message = failure
         entry.status, entry.error, entry.rule = "failed", message, rule
         return entry
-    entry.chunk_ids = _chunk_ids_in(out)
-    entry.strategy = _strategy_in(out)
-    entry.counts = {**document.summary, "chunks": len(entry.chunk_ids)}
-    entry.status = "review" if needs_review(document) else "ok"
+    entry.chunk_ids, entry.strategy = made.chunk_ids, made.strategy
+    entry.counts = {**made.counts, "chunks": len(made.chunk_ids)}
+    entry.status = "review" if made.review else "ok"
     return entry
 
 
@@ -898,10 +1025,86 @@ def _fail_output(
         fmt or source.format,
     )
     shutil.rmtree(out, ignore_errors=True)
-    write(document, out, config, path=found.path)
-    (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
-    _write_mentions(document, out)
-    (out / "images").mkdir(exist_ok=True)
+    _write_document(document, out, config, None, found.path, failed=True)
+
+
+# ---------------------------------------------------------------- one file, in a job
+
+
+@dataclass
+class _Task:
+    """A file that is read, or cut again, by a job."""
+
+    found: Found
+    read: Read
+    hashed: str  # its reading key, for the format that its first bytes and its name tell
+    previous: FileEntry | None  # of the last run
+    override: Override | None
+
+
+def _read_one(context: _Context, task: _Task, out: Path) -> FileEntry:
+    """Read a file and write its output into `out`, a private folder, or what says why it could not be read.
+    Returns its entry."""
+    config, settings = context.config, context.settings
+    found, read, previous = task.found, task.read, task.previous
+    if read.failure is not None:
+        made, failure = None, read.failure
+    else:
+        made, failure = _make(context, found, read, out, task.override)
+    if failure is not None:
+        _fail_output(found, read.data or b"", read.fmt, failure, config, out)
+    chunking = _chunking_key(config, task.override)
+    entry = _entry_of(found, read.data or b"", read.fmt, task.hashed, made, failure, chunking)
+    if read.data is None:
+        entry.sha256 = ""  # nothing was read, so nothing can match it
+    if made is not None:  # what the reader that read it says it was, not its name
+        used = made.format
+        entry.format, entry.reader, entry.settings = used, _reader_name(used), _hash(settings, used)
+    limits = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
+    if entry.rule in limits:
+        entry.limit = float(limits[entry.rule])
+    if entry.rule == "file.timeout":
+        again = previous is not None and previous.sha256 == entry.sha256
+        same = {entry.settings, _key_0_6_1(settings, entry.format)}
+        again = again and previous.settings in same and previous.limit == entry.limit
+        entry.attempts = previous.attempts + 1 if again else 1
+    return entry
+
+
+def _cut_one(
+    context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path
+) -> tuple[FileEntry, bool]:
+    """Cut a file again from its stored document (`data`), or read it when that fails. Returns its entry, and
+    whether it was cut."""
+    try:
+        return _rechunk(context, carried, data, out, task.override), True
+    except Exception:
+        context.slots.check()
+        shutil.rmtree(out, ignore_errors=True)
+        return _read_one(context, task, out), False
+
+
+class _Private:
+    """The private folders of a run, one for each file that is worked on. Leaving removes what is left."""
+
+    def __init__(self):
+        self._made: set[Path] = set()
+
+    def new(self) -> Path:
+        made = Path(tempfile.mkdtemp(prefix="ragnaroq-"))  # private, and never inside the folder
+        self._made.add(made)
+        return made / "out"
+
+    def drop(self, out: Path) -> None:
+        shutil.rmtree(out.parent, ignore_errors=True)
+        self._made.discard(out.parent)
+
+    def __enter__(self) -> "_Private":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        for made in self._made:
+            shutil.rmtree(made, ignore_errors=True)
 
 
 # ---------------------------------------------------------------- a run
@@ -999,50 +1202,43 @@ def _copy_down(source: int, target: Path) -> None:
                     shutil.copyfileobj(origin, copy)
 
 
-def _rechunk(held: _State, entry: FileEntry, override: Override | None, config: Config) -> FileEntry:
-    """Make a file's metadata and chunks again from its stored `document.json`, without reading
-    the file. The new output is built in a private folder (the document and its images are copied
-    in, the document is loaded, given the heading levels a 0.3 PDF lacks, and written) and then
-    installed like any other, so the folder of the file is whole or as it was. Raises if the stored
-    document is missing or not valid: the caller reads the file again. Returns the entry with its
-    new chunking key, strategy, chunk ids and counts."""
+def _copy_stored(held: _State, entry: FileEntry, out: Path) -> bytes:
+    """Copy the images of a file's last output into `out`, a new private folder, and return its stored
+    `document.json`: a job makes its metadata and chunks again from these. Raises if it is missing."""
     folder = _existing_dir(entry.file_id, held.files)
     if folder is None:
         raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
-    private = tempfile.mkdtemp(prefix="ragnaroq-")
     try:
-        out = Path(private) / "out"
+        data = _read_at("document.json", folder)
         out.mkdir()
-        try:
-            data = _read_at("document.json", folder)
-            images = _existing_dir("images", folder)
-            if images is not None:
-                try:
-                    (out / "images").mkdir()
-                    _copy_down(images, out / "images")
-                finally:
-                    os.close(images)
-        finally:
-            os.close(folder)
-        document = Document.model_validate_json(data)
-        structure.levels(document)  # a 0.3 PDF's headings gain their levels from their font sizes
-        write(document, out, config, override=override, path=entry.path)
-        if entry.status == "failed":
-            (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
-        _write_mentions(document, out)
-        (out / "images").mkdir(exist_ok=True)
-        renewed = entry.model_copy(deep=True)
-        renewed.names = renewed.labels = ""  # the new metadata has no names: the pass runs again
-        renewed.chunking = _chunking_key(config, override)
-        renewed.chunk_ids = _chunk_ids_in(out)
-        if entry.status != "failed":
-            renewed.strategy = _strategy_in(out)
-            renewed.counts = {**document.summary, "chunks": len(renewed.chunk_ids)}
-        _keep_names_cache(held, entry.file_id, out)
-        _install(held, out, renewed)
-        return renewed
+        images = _existing_dir("images", folder)
+        if images is not None:
+            try:
+                (out / "images").mkdir()
+                _copy_down(images, out / "images")
+            finally:
+                os.close(images)
+        return data
     finally:
-        shutil.rmtree(private, ignore_errors=True)
+        os.close(folder)
+
+
+def _rechunk(
+    context: _Context, entry: FileEntry, data: bytes, out: Path, override: Override | None
+) -> FileEntry:
+    """Make a file's metadata and chunks again in `out` from its stored `document.json` (`data`), without
+    reading the file. Raises if that is not valid: the file is then read again. Returns the entry with its new
+    chunking key, strategy, chunk ids and counts."""
+    failed, lines = entry.status == "failed", entry.counts.get("lines", 0)
+    made = context.write(_write_stored, data, out, override, entry.path, failed, lines=lines)
+    renewed = entry.model_copy(deep=True)
+    renewed.names = renewed.labels = ""  # the new metadata has no names: the pass runs again
+    renewed.chunking = _chunking_key(context.config, override)
+    renewed.chunk_ids = made.chunk_ids
+    if not failed:
+        renewed.strategy = made.strategy
+        renewed.counts = {**made.counts, "chunks": len(made.chunk_ids)}
+    return renewed
 
 
 def _load_outputs(held: _State, entry: FileEntry) -> tuple[DocumentMetadata, list[Grounded]] | None:
@@ -1577,80 +1773,82 @@ def _run(
     entries: list[FileEntry] = []
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
     kept: set[str] = set()  # files carried from the last run, neither read again nor re-chunked
+    unread: set[str] = set()  # files just made whose metadata could not be read back
 
-    def done(entry: FileEntry) -> None:
+    def done(entry: FileEntry) -> None:  # in the order of the walk
         entries.append(entry)
+        if entry.file_id in unread:
+            notes.append(f"The metadata of {entry.path} could not be read; it is not in metadata.json.")
         if progress:
             try:
                 progress(entry.path, entry.status)
             except OSError:  # a closed pipe, a full disk: reporting is not the work
                 pass
 
-    with FileReader(config) as worker:
-        context = _Context(config, engines, third_reader, worker, held, describer, namer=namer)
+    def settled(entry: FileEntry, *, required: bool) -> FileEntry:
+        """Keep the metadata of an ok or review file for the folder's files. A file carried from the last run
+        whose output cannot be read back (`required`) is read again by the caller; one just made is left out
+        of them, with a note."""
+        if entry.status in ("ok", "review"):
+            loaded = _load_outputs(held, entry)
+            if loaded is not None:
+                outputs[entry.file_id] = loaded
+            elif required:
+                raise OSError(errno.EIO, f"the metadata of {entry.path} cannot be read")
+            else:
+                unread.add(entry.file_id)
+        return entry
 
-        def process(
-            found: Found, read: Read, hashed: str, previous: FileEntry | None, override: Override | None
-        ) -> FileEntry:
-            private = tempfile.mkdtemp(prefix="ragnaroq-")  # private, and never inside the folder
-            try:
-                out = Path(private) / "out"
-                if read.failure is not None:
-                    document, failure = None, read.failure
-                else:
-                    document, failure = _make(context, found, read, out, override)
-                if failure is not None:
-                    _fail_output(found, read.data or b"", read.fmt, failure, config, out)
-                entry = _entry_of(
-                    found,
-                    read.data or b"",
-                    read.fmt,
-                    hashed,
-                    document,
-                    failure,
-                    out,
-                    _chunking_key(config, override),
-                )
-                if read.data is None:
-                    entry.sha256 = ""  # nothing was read, so nothing can match it
-                if document is not None:  # what the reader that read it says it was, not its name
-                    used = document.source.format
-                    entry.format, entry.reader, entry.settings = (
-                        used,
-                        _reader_name(used),
-                        _hash(settings, used),
-                    )
-                limits = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
-                if entry.rule in limits:
-                    entry.limit = float(limits[entry.rule])
-                if entry.rule == "file.timeout":
-                    again = previous is not None and previous.sha256 == entry.sha256
-                    same = {entry.settings, _key_0_6_1(settings, entry.format)}
-                    again = again and previous.settings in same and previous.limit == entry.limit
-                    entry.attempts = previous.attempts + 1 if again else 1
-                _keep_names_cache(held, entry.file_id, out)
-                _install(held, out, entry)
-                return entry
-            finally:
-                shutil.rmtree(private, ignore_errors=True)
+    slots = Slots(jobs_for(config))
+    # With isolation off, PDFs are read in this process, by a library that takes one thread at a time.
+    jobs = slots.jobs if config.isolate_pages else 1
 
-        def settled(entry: FileEntry, *, required: bool) -> FileEntry:
-            """Keep the metadata of an ok or review file for the folder's files. A file carried
-            from the last run whose output cannot be read back (`required`) is read again by the
-            caller; one just made is left out of them, with a note."""
-            if entry.status in ("ok", "review"):
-                loaded = _load_outputs(held, entry)
-                if loaded is not None:
-                    outputs[entry.file_id] = loaded
-                elif required:
-                    raise OSError(errno.EIO, f"the metadata of {entry.path} cannot be read")
-                else:
-                    notes.append(
-                        f"The metadata of {entry.path} could not be read; it is not in metadata.json."
-                    )
-            return entry
+    def context() -> _Context:
+        writer = Writer() if jobs > 1 else None
+        worker = FileReader(config, packed=jobs > 1)
+        return _Context(config, engines, third_reader, worker, settings, describer, slots, writer)
 
-        for found in walk(held.root):
+    contexts = _Contexts(context)
+    with (
+        contextlib.closing(contexts),
+        _Private() as private,
+        Line(jobs, slots, "ragnaroq-file", done) as line,
+    ):
+
+        def install(entry: FileEntry, out: Path, *, required: bool = False) -> FileEntry:
+            _keep_names_cache(held, entry.file_id, out)
+            _install(held, out, entry)
+            private.drop(out)
+            return settled(entry, required=required)
+
+        def start_reading(task: _Task) -> None:
+            out = private.new()
+
+            def work() -> FileEntry:
+                with contexts.one() as context:
+                    return _read_one(context, task, out)
+
+            line.add(work, lambda entry: install(entry, out))
+
+        def start_cutting(task: _Task, carried: FileEntry, data: bytes, out: Path) -> None:
+            def work() -> tuple[FileEntry, bool]:
+                with contexts.one() as context:
+                    return _cut_one(context, task, carried, data, out)
+
+            def finish(made: tuple[FileEntry, bool]) -> FileEntry:
+                entry, cut = made
+                if not cut:
+                    return install(entry, out)
+                try:
+                    return install(entry, out, required=True)
+                except Exception:  # what was just written cannot be used: read the file, here and now
+                    again = private.new()
+                    with contexts.one() as context:
+                        return install(_read_one(context, task, again), again)
+
+            line.add(work, finish)
+
+        def start(found: Found) -> None:
             identity = file_id(found.path)
             if found.path == OVERRIDES:  # the settings file is not a document
                 read = Read(skip="unsupported")
@@ -1661,15 +1859,14 @@ def _run(
             if read.skip:
                 skipped = FileEntry(path=found.path, file_id=identity, bytes=read.size, status="skipped")
                 skipped.skipped = read.skip
-                done(skipped)
-                continue
+                return line.put(skipped)
             override = overrides.match(chosen.chunking, found.path)
             if read.data is None:  # it changed under every attempt
-                done(settled(process(found, read, "", None, override), required=False))
-                continue
+                return start_reading(_Task(found, read, "", None, override))
             sha = hashlib.sha256(read.data).hexdigest()
             hashed = _hash(settings, read.fmt)
             previous = before.get(identity)
+            task = _Task(found, read, hashed, previous, override)
             # What was recorded is settled for the format the reader found, which a name may not tell.
             recorded, older = hashed, []
             if previous and previous.format:
@@ -1678,29 +1875,33 @@ def _run(
                 # a 0.3 entry (no chunking key) keeps its reading if its format's reading is unchanged
                 if not previous.chunking and READING_VERSIONS.get(previous.format) == "1":
                     older.append(_hash_0_3(settings, config, previous.format))
-            chunking = _chunking_key(config, override)
             carried = None if fresh else _carry(held, previous, found, sha, recorded, config, older)
-            entry = None
-            if carried is not None:
-                try:
-                    was, carried.settings = carried.settings, recorded
-                    again = carried.chunking != chunking
-                    if again:
-                        carried = _rechunk(held, carried, override, config)
-                    entry = settled(carried, required=True)
-                    if not again:
-                        kept.add(entry.file_id)
-                        if was != recorded:
-                            _rekey(held, entry, was, namer, chosen)
-                except Exception:  # its stored output cannot be used: the file is read again
-                    entry = None
-            if entry is None:
-                entry = settled(process(found, read, hashed, previous, override), required=False)
-            done(entry)
-            read = None
+            if carried is None:
+                return start_reading(task)
+            was, carried.settings = carried.settings, recorded
+            again = carried.chunking != _chunking_key(config, override)
+            try:
+                if again:
+                    out = private.new()
+                    data = _copy_stored(held, carried, out)
+                else:
+                    settled(carried, required=True)
+                    kept.add(identity)
+                    if was != recorded:
+                        _rekey(held, carried, was, namer, chosen)
+            except Exception:  # its stored output cannot be used: the file is read again
+                return start_reading(task)
+            if again:
+                return start_cutting(task, carried, data, out)
+            line.put(carried)
 
-    if context.described_failed:
-        notes.append(f"{context.described_failed} images could not be described by the model.")
+        for found in walk(held.root):
+            line.room()  # before its bytes are read, so no more files are held than are worked on
+            start(found)
+
+    described_failed = sum(context.described_failed for context in contexts.all)
+    if described_failed:
+        notes.append(f"{described_failed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
     former = {entry.file_id: _key_0_6_1(settings, entry.format) for entry in entries if entry.format}
     _name_files(held, entries, outputs, chosen, namer, config, notes, former)

@@ -78,6 +78,10 @@ def grid_markdown(rows: int, columns: int, cells: list[Cell], escape=lambda text
     grid = [["" for _ in range(columns)] for _ in range(rows)]
     for cell in cells:
         grid[cell.row][cell.column] = grid_cell(cell.text, escape)
+    return _drawn(grid, columns)
+
+
+def _drawn(grid: list[list[str]], columns: int) -> str:
     lines = ["| " + " | ".join(row) + " |" for row in grid]
     return "\n".join([lines[0], "|" + " --- |" * columns, *lines[1:]])
 
@@ -90,11 +94,10 @@ def table_markdown(table: Table, escape=lambda text: text) -> str:
     if len(rows) * len(columns) > MAX_GRID:
         return grid_markdown(table.rows, table.columns, table.cells, escape)
     places = {row: place for place, row in enumerate(rows)}
-    placed = [
-        cell.model_copy(update={"row": places[cell.row], "column": columns[cell.column]})
-        for cell in table.cells
-    ]
-    return grid_markdown(len(rows), len(columns), placed, escape)
+    grid = [["" for _ in columns] for _ in rows]
+    for cell in table.cells:
+        grid[places[cell.row]][columns[cell.column]] = grid_cell(cell.text, escape)
+    return _drawn(grid, len(columns))
 
 
 def _due(figures: deque[Figure], position: int) -> list[Figure]:

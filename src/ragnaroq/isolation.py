@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,19 +46,32 @@ _FILES_BOOTSTRAP = (
     "from ragnaroq.isolation import _serve, _answer_files; _serve(_answer_files)"
 )
 
+# The same, for the worker that writes what was read (`Writer`).
+_CALLS_BOOTSTRAP = (
+    "import json, sys; sys.path[:] = json.loads(sys.argv[1]); "
+    "from ragnaroq.isolation import _serve, _answer_calls; _serve(_answer_calls)"
+)
+
 # Messages both ways are pickles, each after its length as 8 bytes, big-endian.
 _HEADER = struct.Struct("!Q")
 _GONE = object()  # the worker's replies ended
 
 
 def _send(stream, message) -> None:
-    body = pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL)
+    _send_body(stream, pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL))
+
+
+def _send_body(stream, body: bytes) -> None:
     stream.write(_HEADER.pack(len(body)))
     stream.write(body)
     stream.flush()
 
 
 def _receive(stream):
+    return pickle.loads(_receive_body(stream))
+
+
+def _receive_body(stream) -> bytes:
     header = stream.read(_HEADER.size)
     if len(header) < _HEADER.size:
         raise EOFError
@@ -65,7 +79,7 @@ def _receive(stream):
     body = stream.read(size)
     if len(body) < size:
         raise EOFError
-    return pickle.loads(body)
+    return body
 
 
 class BudgetExceeded(Exception):
@@ -81,6 +95,20 @@ class PageRead:
     page: Page
     image: object | None  # the page drawn for OCR (PIL image, dpi in .info), or None
     hidden: int  # characters outside the visible area
+
+
+@dataclass
+class Packed:
+    """A file's `ReadResult` as the worker sent it. Opening it takes about as long as reading a small file did,
+    so a `Writer` can be given it as it is."""
+
+    data: bytes
+    lines: int
+    figures: bool  # whether the document shows any image
+    images: bool  # whether the bytes of one came with it
+
+    def load(self):
+        return pickle.loads(self.data)
 
 
 def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
@@ -211,7 +239,7 @@ def _answer_files(requests, replies) -> None:
         reply = _read_file(data, name, config, base)
         del data, request
         try:
-            _send(replies, reply)
+            _send_result(replies, reply[1]) if reply[0] == "ok" else _send(replies, reply)
         except (EOFError, BrokenPipeError):
             raise
         except MemoryError:
@@ -220,11 +248,45 @@ def _answer_files(requests, replies) -> None:
             _send(replies, ("error", type(error).__name__))
 
 
+def _send_result(stream, result) -> None:
+    """Send a `ReadResult`, and before it what `Packed` says of it."""
+    body = pickle.dumps(result, protocol=pickle.HIGHEST_PROTOCOL)  # first: it can fail
+    pages = result.document.pages
+    about = sum(len(page.lines) for page in pages), any(page.figures for page in pages), bool(result.images)
+    _send(stream, ("packed", about))
+    _send_body(stream, body)
+
+
+def _answer_calls(requests, replies) -> None:
+    """Calls the functions it is sent, one after another, until stdin closes."""
+    while True:
+        try:
+            request = _receive(requests)
+            if request is None:
+                break
+            function, args = request
+            reply = ("ok", function(*args))
+        except (EOFError, BrokenPipeError):
+            raise
+        except Exception as error:
+            reply = ("error", type(error).__name__)
+        request = function = args = None
+        try:
+            _send(replies, reply)
+        except (EOFError, BrokenPipeError):
+            raise
+        except Exception as error:  # a result that cannot be sent (pickled)
+            _send(replies, ("error", type(error).__name__))
+
+
 def _collect(stream, replies: queue.Queue) -> None:
     """In the caller, a thread per worker: every reply goes to `replies`, then _GONE."""
     try:
         while True:
-            replies.put(_receive(stream))
+            reply = _receive(stream)
+            if reply[0] == "packed":  # the result comes next, and is not opened here
+                reply = ("ok", Packed(_receive_body(stream), *reply[1]))
+            replies.put(reply)
     except Exception:  # EOFError when the worker exits; anything else ends it as well
         pass
     replies.put(_GONE)
@@ -268,6 +330,7 @@ class _Worker:
     for an error message, and the ways it can stop."""
 
     _process = None
+    _killed = False
     _crash_rule = "page.crashed"
     _who = "The reader"  # how a crash message names what stopped
     _fault = "the PDF parser"
@@ -291,6 +354,8 @@ class _Worker:
             )
         except OSError as error:
             raise BudgetExceeded(rule, f"The reader could not be started ({error}).") from None
+        if self._killed:  # while it was being started
+            self._process.kill()
         self._replies: queue.Queue = queue.Queue()
         self._last: deque = deque(maxlen=5)
         threading.Thread(target=_collect, args=(self._process.stdout, self._replies), daemon=True).start()
@@ -301,9 +366,9 @@ class _Worker:
         # In a thread, so the time limit holds even if the worker never reads it.
         threading.Thread(target=_feed, args=(self._process.stdin, message), daemon=True).start()
 
-    def _wait(self, seconds: float, late: tuple[str, str], when: str):
-        """The worker's next reply. Raises BudgetExceeded, with `late` after `seconds`,
-        or with page.crashed, saying how and `when`, if the worker stopped."""
+    def _wait(self, seconds: float | None, late: tuple[str, str], when: str):
+        """The worker's next reply. Raises BudgetExceeded, with `late` after `seconds` (None waits
+        as long as it takes), or with page.crashed, saying how and `when`, if the worker stopped."""
         try:
             reply = self._replies.get(timeout=seconds)
         except queue.Empty:
@@ -324,7 +389,8 @@ class _Worker:
         raise BudgetExceeded(self._crash_rule, message)
 
     def kill(self) -> None:
-        """End the worker's process, from any thread. A read that is waiting for it then fails at once."""
+        """End the worker's process for good, from any thread. What waits for it then fails at once."""
+        self._killed = True
         process = self._process
         if process is not None and process.poll() is None:
             process.kill()
@@ -427,12 +493,13 @@ class FileReader(_Worker):
     memory cap and a time limit for each file. The worker is started when first needed and
     kept for the next file; a file that breaks a limit or kills it fails alone, and the
     next file gets a new worker. With `Config.isolate_pages` off, files are read in this
-    process: no time or memory limit."""
+    process: no time or memory limit. With `packed`, a file read by the worker is returned as the
+    worker sent it."""
 
     RECYCLE = 200  # files read by one worker before a new one takes over
 
-    def __init__(self, config: Config):
-        self.config = config
+    def __init__(self, config: Config, packed: bool = False):
+        self.config, self._packed = config, packed
         self._served = 0
 
     def _start(self) -> None:
@@ -449,7 +516,7 @@ class FileReader(_Worker):
         self._served = 0
 
     def read(self, data: bytes, name: str, base: Path | None = None):
-        """The file's `ReadResult`. Raises `ReaderRefused`, `ReaderUnavailable`, or
+        """The file's `ReadResult`, or `Packed`. Raises `ReaderRefused`, `ReaderUnavailable`, or
         `BudgetExceeded` with the rule file.timeout, file.memory or file.crashed."""
         from .readers import ReaderRefused, ReaderUnavailable, read_bytes
 
@@ -474,7 +541,7 @@ class FileReader(_Worker):
             "while reading this file",
         )
         if kind == "ok":
-            return payload
+            return payload if self._packed else payload.load()
         if kind == "refused":
             raise ReaderRefused(*payload)
         if kind == "unavailable":
@@ -493,6 +560,42 @@ class FileReader(_Worker):
 
     def __exit__(self, *exc) -> None:
         self.close()
+
+
+class Writer(_Worker):
+    """A process that cuts and writes documents, one at a time, so that several can be written at once: that
+    work is all Python's, which runs one thread at a time in a process.
+
+    It runs this package's own code on a document that was read already, so it has no time limit and no memory
+    cap, like the caller. It is only a faster way to the same files: `call` raises `WriterFailed` when anything
+    goes wrong, and the caller then does the work itself."""
+
+    _who, _crash_rule = "The writer", "writer.crashed"
+
+    def call(self, function: Callable, *args):
+        """What `function(*args)` returns, called in the process. The function is one of a module, and its
+        arguments can be pickled."""
+        try:
+            if self._process is None or self._process.poll() is not None:
+                self._stop()
+                self._spawn(_CALLS_BOOTSTRAP, self._crash_rule, "write the files")
+            try:
+                _send(self._process.stdin, (function, args))
+            except OSError:  # it has died: _wait says so
+                pass
+            kind, payload = self._wait(None, ("", ""), "while writing the files")
+        except Exception as error:  # it did not start, it died, or something cannot be sent
+            raise WriterFailed(str(error) or type(error).__name__) from None
+        if kind != "ok":
+            raise WriterFailed(payload)
+        return payload
+
+    def close(self) -> None:
+        self._stop()
+
+
+class WriterFailed(Exception):
+    """The writer did not do what it was asked to."""
 
 
 def read_file(data: bytes, name: str, config: Config, *, base: Path | None, reader: FileReader | None = None):

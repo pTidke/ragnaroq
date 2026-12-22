@@ -23,7 +23,7 @@ A file's id is a UUID made from its path, so an edited file keeps its place. The
 
 The exit code is `1` when any file failed, else `2` when anything needs a person, else `0`. One file's failure never stops a run.
 
-`.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave one private `ragnaroq-*` folder in `TMPDIR`; it holds nothing the next run needs.
+`.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave private `ragnaroq-*` folders in `TMPDIR`, one for each file it was working on; they hold nothing the next run needs.
 
 `changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again. [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. The vector index in `index/<key>/` is described in [serving.md](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
 

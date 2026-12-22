@@ -34,7 +34,14 @@ review   generated/consultancy-rao.pdf
 
 [output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds.
 
-The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--page-memory-mb`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+
+`--jobs N` sets how many files, and pages of a PDF, are read at once: one for each processor, up to 4, unless you say otherwise. The result does not depend on it. Two things do:
+
+- **Memory.** Each file or page being read may use up to `--page-memory-mb` (2,048 MB by default), so four jobs can need four times that. Few files come near it; for a folder of very large ones, lower either.
+- **Time limits.** They are measured by the clock. On a machine that is busy, or with more jobs than processors, a page takes longer and may reach its limit.
+
+`--jobs 1` reads one page at a time.
 
 More options, each with its own page:
 
@@ -57,7 +64,7 @@ It reads one file, of any format it supports, and writes `document.json`, `docum
 {"summary": {"pages": 1, "pages_failed": 0, "pages_scanned": 0, "lines": 11, "accepted": 0, "flagged": 11, "blocked": 0, "excluded": 0, "tables": 0, "figures": 0, "figures_flagged": 0, "figures_blocked": 0}, "files": {"document": "out/document.json", "markdown": "out/document.md", "chunks": "out/chunks.jsonl", "metadata": "out/metadata.json"}}
 ```
 
-It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--page-memory-mb`, and the model options above but `--embed`), and two of its own:
+It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--page-memory-mb`, `--jobs`, and the model options above but `--embed`), and two of its own:
 
 - `--strategy NAME` cuts the chunks with that strategy instead of the one the rules choose ([chunking.md](chunking.md#overrides-ragnaroqtoml)).
 - `--no-isolation` reads in the same process: quicker to start, with no time or memory limit ([how-it-works.md](how-it-works.md#pdfs-you-did-not-choose)).

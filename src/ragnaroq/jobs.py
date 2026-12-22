@@ -1,9 +1,10 @@
 """Doing several pages and files at once, within limits that the whole run shares.
 
 The pages of a PDF wait for OCR, which is a program of its own (Tesseract) or releases the interpreter
-(EasyOCR), so threads are enough for them. `Slots` is what the threads of one run share: how many may be in
-OCR at once, how many drawn pages may be held, and which engines may not be called twice at once. Nothing
-here changes what is read: `Config.jobs` is in no hash and in no key.
+(EasyOCR), so threads are enough for them. The files of a folder are read and written by processes
+(isolation.py), and a thread for each waits for them. `Slots` is what the threads of one run share: how many
+may be in OCR at once, how many drawn pages may be held, and which engines may not be called twice at once.
+Nothing here changes what is read: `Config.jobs` is in no hash and in no key.
 """
 
 import math
@@ -11,9 +12,11 @@ import os
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import Executor, Future
+from concurrent.futures import FIRST_COMPLETED, Executor, Future, wait
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
@@ -168,6 +171,7 @@ class Slots:
         self._watched: list = []
         self._guard = threading.Lock()
         self._stopping = threading.Event()
+        self.cause: BaseException | None = None  # what stopped the run, when that is known
 
     # ---- turns
 
@@ -232,19 +236,25 @@ class Slots:
 
     @contextmanager
     def watch(self, worker) -> Iterator[None]:
-        """While in it, `stop` kills the process of `worker`, so the thread waiting for it goes on."""
+        """While in it, `stop` kills the process of `worker`, so the thread waiting for it goes on: with
+        `Stopped`, whatever it is told of the worker."""
         with self._guard:
             self._watched.append(worker)
         try:
             self.check()
             yield
+        except Exception:
+            self.check()
+            raise
         finally:
             with self._guard:
                 self._watched.remove(worker)
 
-    def stop(self) -> None:
+    def stop(self, cause: BaseException | None = None) -> None:
         """Let nothing new start: every wait for a turn raises `Stopped`, and the processes that are reading
         are killed. An OCR call that is running ends by itself."""
+        if self.cause is None and not isinstance(cause, Stopped):
+            self.cause = cause
         self._stopping.set()
         with self._guard:
             watched = list(self._watched)
@@ -271,8 +281,87 @@ class Slots:
             yield lambda function, *args: pool.submit(function, *args).result
         except Exception:
             raise
-        except BaseException:  # Ctrl-C: the pages that wait for a turn must not wait for it any more
-            self.stop()
+        except BaseException as error:  # Ctrl-C: the pages that wait for a turn must not wait any more
+            self.stop(error)
             raise
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
+
+
+@dataclass
+class _Place:
+    """One piece of work in the line, and its result once it is `ready`."""
+
+    finish: Callable | None = None
+    result: object = None
+    ready: bool = False
+
+
+class Line:
+    """Work that up to `jobs` threads do, whose results come out in the order in which the work was given.
+
+    The thread that has the line gives the work (`add`), and calls `room` first. It also finishes each piece,
+    as soon as it can and in any order, and hands the results to `deliver`, in the order of the line. With one
+    job no thread is started: `add` does it all.
+
+    It is a context. Leaving waits for all the work. Leaving with an error, Ctrl-C too, stops the run, drops
+    the work that has not started and waits for the threads."""
+
+    def __init__(self, jobs: int, slots: Slots, name: str, deliver: Callable):
+        self.jobs, self._slots, self._deliver = jobs, slots, deliver
+        self._pool = Pool(jobs, name) if jobs > 1 else None
+        self._places: deque[_Place] = deque()
+        self._running: dict[Future, _Place] = {}
+
+    def room(self) -> None:
+        """Finish the work that has ended, and wait until a thread is free for more."""
+        while self._running:
+            seconds = None if len(self._running) >= self.jobs else 0
+            ended = wait(self._running, seconds, FIRST_COMPLETED).done
+            if not ended:
+                return
+            self._finish(ended)
+
+    def add(self, work: Callable, finish: Callable) -> None:
+        """Let a thread do `work()`. Then `finish`, called here with what it returned, gives the result."""
+        if self._pool is None:
+            return self.put(finish(work()))
+        place = _Place(finish)
+        self._places.append(place)
+        self._running[self._pool.submit(work)] = place
+
+    def put(self, result) -> None:
+        """A result that needs no work, in its place in the line."""
+        self._places.append(_Place(result=result, ready=True))
+        self._hand_out()
+
+    def _finish(self, ended) -> None:
+        for future in ended:
+            place = self._running.pop(future)
+            try:
+                made = future.result()
+            except Stopped as stopped:  # by an error in another thread: that is what the caller must see
+                raise self._slots.cause or stopped from None
+            place.result = place.finish(made)
+            place.finish, place.ready = None, True  # what the work held is let go
+        self._hand_out()
+
+    def _hand_out(self) -> None:
+        while self._places and self._places[0].ready:
+            self._deliver(self._places.popleft().result)
+
+    def __enter__(self) -> "Line":
+        return self
+
+    def __exit__(self, kind, error, trace) -> None:
+        try:
+            while error is None and self._running:
+                self._finish(wait(self._running, return_when=FIRST_COMPLETED).done)
+        except BaseException as late:
+            error = late
+            raise
+        finally:
+            if error is not None:
+                self._slots.stop(error)
+            if self._pool is not None:
+                self._pool.shutdown(wait=True, cancel_futures=True)
