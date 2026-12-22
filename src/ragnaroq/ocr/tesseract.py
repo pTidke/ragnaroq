@@ -1,6 +1,7 @@
 """Tesseract through its command-line program. No Python binding is needed."""
 
 import io
+import os
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -73,6 +74,9 @@ class TesseractCli:
             input=buffer.getvalue(),
             capture_output=True,
             timeout=self.timeout,
+            # Its own threads wait for each other more than they work: one gives the same text as fast, and
+            # leaves the other processors to other pages.
+            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
             check=False,
         )
         if result.returncode:
