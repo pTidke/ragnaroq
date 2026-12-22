@@ -24,7 +24,7 @@ A file's id is a UUID made from its path, so an edited file keeps its place. The
 
 The exit code is `1` when any file failed, else `2` when anything needs a person, else `0`. One file's failure never stops a run.
 
-When a limit or OCR left something of a file unread, the next run [tries again](commands.md#what-was-left-unread), and the file's entry in `manifest.json` says so: `retry` is `page` when a page reached its time or memory limit, and `ocr` when OCR did not read a page or an image; `ocr_limit` is the OCR time limit that was reached, in seconds; and `attempts` is how many times in a row the file has been read, this reading included.
+When a limit or OCR left something of a file unread, the next run [tries again](commands.md#what-was-left-unread), and the file's entry in `manifest.json` says so: `retry` is `page` when a page reached its time or memory limit, and `ocr` when OCR did not read a page or an image; `ocr_limit` is the OCR time limit, in seconds, that was not enough; and `attempts` is how many times in a row the file has been read, the last try included.
 
 `.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave private `ragnaroq-*` folders in `TMPDIR`, one for each file it was working on; they hold nothing the next run needs.
 

@@ -142,6 +142,7 @@ class _Files   # .room(), .add(run, finish), .put(entry), .drain()
 
 - [x] The six tests the plan of action lists, and `test_a_file_whose_ocr_always_fails_is_left_alone`.
 - [x] A file read again under the same key is in `changes.json` when the rows of its chunks differ: `test_a_retry_that_changes_a_verdict_is_listed`.
+- [x] Found in review: a second try that has less of some page or image is not kept (`test_a_try_that_loses_a_page_is_not_kept`), and a run with a shorter limit makes none (`test_a_shorter_ocr_timeout_is_no_reason_to_try_again`).
 - [x] Commit.
 
 ### Task 8: The keyword index (S7)

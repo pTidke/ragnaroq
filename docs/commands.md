@@ -106,9 +106,9 @@ On a busy machine OCR may run out of time on a page, or a page may reach a limit
 report.pdf: OCR ran out of time on pages 2-4 and 9 (--ocr-timeout is 120 seconds). The next run tries again; a longer --ocr-timeout or fewer --jobs can help.
 ```
 
-The next run reads the file once more. If something is left unread again, the file stays as it is until its content, a setting or the limit changes.
+The next run reads the file once more. The new reading replaces the last one unless it has less of some page or image, so a second try on a busier machine takes nothing away. If something is left unread again, the file stays as it is until its content, a setting or the limit changes.
 
-- `--ocr-timeout SECONDS` is the time Tesseract may take for one page or image, 120 by default. A longer one reads again only the files that reached the old one.
+- `--ocr-timeout SECONDS` is the time Tesseract may take for one page or image, 120 by default. A longer one reads again only the files that reached the old one. Under a shorter one they are not tried again.
 - `--page-timeout` and `--page-memory-mb` are the limits of a PDF page. A new value reads every PDF again.
 
 ## `ragnaroq convert`

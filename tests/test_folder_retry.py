@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from reportlab.pdfgen import canvas
 from test_folder import an_interrupt_after_installing, changes, count_reads, entries, file_folder, run
 from test_jobs import Bars, a_program, bars, expected
 
-from ragnaroq import Config, convert, folder, isolation, native
+from ragnaroq import Config, convert, folder, isolation, native, read_bytes
 from ragnaroq.cli import main
 from ragnaroq.config import Policy
 from ragnaroq.folder import STATE, FileEntry, Manifest
@@ -246,10 +247,15 @@ def test_a_page_that_broke_a_limit_is_tried_once_more(tmp_path, monkeypatch):
         assert (entry.retry, entry.counts["pages_failed"]) == (retry, 1), rule
 
 
-def an_image(root: Path, name: str = "look.html") -> None:
+def a_picture(place: Path, number: int) -> None:
     picture = Image.new("L", (300, 80), "white")
-    picture.paste(0, (20, 10, 280, 15))
-    picture.save(root / "picture.png")
+    for bar in range(number):
+        picture.paste(0, (20, 10 + 12 * bar, 280, 15 + 12 * bar))
+    picture.save(place)
+
+
+def an_image(root: Path, name: str = "look.html") -> None:
+    a_picture(root / "picture.png", 1)
     text = "<p>Look:</p><img src='picture.png'><img src='picture.png'>"
     (root / name).write_text(text, encoding="utf8")
 
@@ -267,6 +273,232 @@ def test_an_image_whose_ocr_timed_out_is_read_again(tmp_path, monkeypatch):
     assert (entry.retry, entry.ocr_limit) == ("", 0)
     document = json.loads((file_folder(root, entry) / "document.json").read_bytes())
     assert [figure["description"] for figure in document["pages"][0]["figures"]] == expected(1) * 2
+
+
+# ---- a second try that goes worse than the first, as on a machine that is busier
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "installed"),
+    [
+        pytest.param({3}, {1, 2, 3, 4}, False, id="nothing"),
+        pytest.param({3}, {2}, False, id="another page"),
+        pytest.param({2, 3}, {3}, True, id="more"),
+        pytest.param({3}, {3}, True, id="the same"),
+    ],
+)
+@pytest.mark.parametrize("scan", [True, False])
+def test_a_try_that_loses_a_page_is_not_kept(scan, first, second, installed, tmp_path, monkeypatch):
+    """The pages that the first run read, or checked, stay in the index."""
+    root, engine = a_root(tmp_path, it_pdf=bars(4) if scan else register(4)), Late(*first)
+    config = replace(ONE, jobs=2)
+    before = entries(run(root, config, engines=[engine]))["it.pdf"]
+    held, engine.late = outputs(root), set(second)
+    report = run(root, config, engines=[engine])
+    entry = entries(report)["it.pdf"]
+    assert tried(entry) == ("review", "ocr", 2, 120)
+    assert set(rules(root, entry)) == (second if installed else first) == {3}
+    less = f"This try read less of {folder._places(second - first)}, so the earlier reading is kept. "
+    assert report.notes == [
+        "it.pdf: OCR ran out of time on page 3 (--ocr-timeout is 120 seconds). "
+        f"{'' if installed else less}After 2 tries it is left as it is; only a longer --ocr-timeout or --fresh "
+        "(it reads every file again) tries again."
+    ]
+    if not installed:
+        assert entry == before.model_copy(update={"attempts": 2})
+        assert outputs(root) == held and changes(root) == NOTHING
+    engine.late.clear()
+    reads = count_reads(monkeypatch)
+    assert entries(run(root, config, engines=[engine]))["it.pdf"] == entry
+    assert reads.paths == [] and changes(root) == NOTHING
+
+
+def test_a_page_that_is_lost_is_worse_than_one_nobody_checked(tmp_path, monkeypatch):
+    root, slow, real = a_root(tmp_path, register_pdf=register(3)), set(), isolation.PageReader.read
+
+    def read(self, number, crosscheck):
+        if number in slow:
+            raise BudgetExceeded("budget.page-time", "It was stopped.")
+        return real(self, number, crosscheck)
+
+    monkeypatch.setattr(isolation.PageReader, "read", read)
+    run(root, ONE, engines=[Late(2)])
+    slow.add(2)
+    entry = entries(run(root, ONE, engines=[Late()]))["register.pdf"]
+    assert tried(entry) == ("review", "ocr", 2, 120) and rules(root, entry) == {2: {"ocr.reader-failed"}}
+
+
+def test_a_try_that_fails_as_a_whole_leaves_the_file_as_it_was(tmp_path, monkeypatch):
+    root, engine = a_root(tmp_path), Late(1)
+    an_image(root)
+    before = entries(run(root, ONE, engines=[engine]))["look.html"]
+    held, real = outputs(root), isolation.read_file
+
+    def read_file(data, name, *args, **kwargs):
+        if name == "look.html":
+            raise BudgetExceeded(
+                "file.timeout", "Reading the file took longer than 120 seconds; it was stopped."
+            )
+        return real(data, name, *args, **kwargs)
+
+    monkeypatch.setattr(isolation, "read_file", read_file)
+    report = run(root, ONE, engines=[engine])
+    assert entries(report)["look.html"] == before.model_copy(update={"attempts": 2}) and not report.failed
+    assert outputs(root) == held and changes(root) == NOTHING
+    assert report.notes == [
+        "look.html: OCR ran out of time on 2 images (--ocr-timeout is 120 seconds). This try failed (Reading the "
+        "file took longer than 120 seconds; it was stopped), so the earlier reading is kept. After 2 tries it is "
+        "left as it is; only a longer --ocr-timeout or --fresh (it reads every file again) tries again."
+    ]
+
+
+def flag(rule: str) -> dict:
+    return {"rule": rule, "severity": "review", "message": "It was not."}
+
+
+def without_a_reading(page: dict) -> None:
+    line = next(line for line in page["lines"] if len(line["readings"]) == 3)
+    line["readings"].pop()
+
+
+@pytest.mark.parametrize(
+    ("where", "edit", "lost"),
+    [
+        (
+            "scan.pdf",
+            lambda pages: pages[1].update(kind="failed", lines=[], flags=[flag("page.crashed")]),
+            [2],
+        ),
+        ("scan.pdf", lambda pages: pages.pop(), [2]),  # it could not be opened in time: one failed page
+        ("scan.pdf", lambda pages: pages[0]["flags"].append(flag("ocr.reader-failed")), [1]),
+        ("scan.pdf", lambda pages: without_a_reading(pages[1]), [2]),  # of the third reader
+        ("scan.pdf", lambda pages: pages[0]["flags"].append(flag("render.reduced")), []),
+        ("look.html", lambda pages: pages[0]["figures"][0].update(flags=[flag("ocr.timeout")]), [0]),
+        ("look.html", lambda pages: pages[0]["figures"][1].update(flags=[flag("image.ocr-skipped")]), [0]),
+        ("look.html", lambda pages: pages[0]["figures"][0].update(model_description=None), [0]),
+        ("look.html", lambda pages: pages[0]["figures"][0].update(description="Another."), []),
+    ],
+)
+def test_what_a_reading_has_less_of(where, edit, lost):
+    """By page and by picture: what failed, the engines that did not read it, and what the models added."""
+    if where == "scan.pdf":
+        whole = json.loads(convert(bars(2), engines=[Late()]).model_dump_json())
+        for page in whole["pages"]:
+            readings = page["lines"][0]["readings"]
+            readings += [{"source": "ocr:other", "text": "Page"}, {"source": "vlm:third", "text": "Page 1"}]
+    else:
+        text = b"<p>Look:</p><img alt='A map' src='map.png'><img alt='A berth' src='berth.png'>"
+        whole = json.loads(read_bytes(text, "look.html", Config()).document.model_dump_json())
+        for figure in whole["pages"][0]["figures"]:
+            figure["model_description"] = "A map of a harbour."
+    less = json.loads(json.dumps(whole))
+    edit(less["pages"])
+    whole, less = folder.Document.model_validate(whole), folder.Document.model_validate(less)
+    assert folder._lost(whole, less) == lost and folder._lost(less, whole) == []
+
+
+def test_a_kept_reading_is_cut_again_when_the_chunk_size_changed(tmp_path):
+    """Its images go with it."""
+    root, engine = a_root(tmp_path), Late(2)
+    berths = "".join(f"<p>Berth {number} is closed for repairs until June.</p>" for number in range(60))
+    pictures = "".join(f"<img src='{number}.png'>" for number in (1, 2, 3))
+    (root / "look.html").write_text(f"<h1>Notice</h1>{berths}{pictures}", encoding="utf8")
+    for number in (1, 2, 3):
+        a_picture(root / f"{number}.png", number)
+    before = entries(run(root, ONE, engines=[engine]))["look.html"]
+    smaller, whole = replace(ONE, chunk_chars=300), tmp_path / "whole"
+    shutil.copytree(root, whole, ignore=shutil.ignore_patterns(STATE))
+    want = entries(run(whole, smaller, engines=[engine]))["look.html"]
+    engine.late = {1, 2, 3}
+    report = run(root, smaller, engines=[engine])
+    entry = entries(report)["look.html"]
+    assert entry == want.model_copy(update={"attempts": 2}) and len(entry.chunk_ids) > len(before.chunk_ids)
+    assert "This try read less of 2 images, so the earlier reading is kept." in report.notes[0]
+    wanted = {name: data for name, data in outputs(whole).items() if not name.endswith("document.json")}
+    assert {name: outputs(root)[name] for name in wanted} == wanted
+    assert sum("/images/" in name for name in wanted) == 3
+
+
+def test_a_kept_reading_of_0_6_1_gets_this_releases_key(tmp_path, monkeypatch):
+    """An upgrade gives such a file its one more try, and may do so on a busy machine."""
+    root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late(3)
+    namer = FakeNamer(reply())
+    as_0_6_1(root, run(root, ONE, engines=[engine], namer=namer))
+    asked, engine.late = len(namer.calls), {1, 2, 3, 4}
+    entry = entries(run(root, ONE, engines=[engine], namer=namer))["scan.pdf"]
+    assert tried(entry) == ("review", "ocr", 2, 120) and set(rules(root, entry)) == {3}
+    assert entry.settings == folder._hash(folder._settings(ONE, [engine], None), "pdf")
+    assert changes(root) == NOTHING and len(namer.calls) == asked
+    reads = count_reads(monkeypatch)
+    assert entries(run(root, ONE, engines=[engine], namer=namer))["scan.pdf"] == entry
+    assert reads.paths == [] and changes(root) == NOTHING and len(namer.calls) == asked
+
+
+def test_a_kept_reading_that_is_gone_is_replaced(tmp_path, monkeypatch):
+    """What an earlier run read is lost while this one reads: then what this one read is all there is."""
+    root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late(3)
+    first = entries(run(root, ONE, engines=[engine]))["scan.pdf"]
+    engine.late, real = {2, 3}, folder._read_one
+
+    def read_one(context, task, out):
+        done = real(context, task, out)
+        if task.found.path == "scan.pdf":
+            (file_folder(root, first) / "document.json").unlink()
+        return done
+
+    monkeypatch.setattr(folder, "_read_one", read_one)
+    entry = entries(run(root, ONE, engines=[engine]))["scan.pdf"]
+    assert set(rules(root, entry)) == {2, 3} and entry.counts["lines"] == 2
+
+
+def test_a_fresh_run_keeps_what_it_reads(tmp_path):
+    root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late(3)
+    run(root, ONE, engines=[engine])
+    engine.late = {2, 3}
+    entry = entries(run(root, ONE, engines=[engine], fresh=True))["scan.pdf"]
+    assert set(rules(root, entry)) == {2, 3} and changes(root)["changed"] == [entry.file_id]
+    assert tried(entry) == ("review", "ocr", 2, 120)
+    # Tries under another limit are counted from the start.
+    entry = entries(run(root, replace(ONE, ocr_timeout_seconds=60), engines=[engine], fresh=True))["scan.pdf"]
+    assert tried(entry) == ("review", "ocr", 1, 60)
+
+
+def test_a_shorter_ocr_timeout_is_no_reason_to_try_again(tmp_path):
+    """It could only read less. With two limits in turn the file was read in every run."""
+    root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late()
+    needs, did = {1: 100, 2: 100, 3: 900, 4: 100}, []  # the seconds that OCR of each page takes
+    for limit in (300, 60, 300, 60, 300):
+        engine.late = {page for page, seconds in needs.items() if seconds > limit}
+        report = run(root, replace(ONE, ocr_timeout_seconds=limit), engines=[engine])
+        did.append(next(step.action for step in report.steps if step.path == "scan.pdf"))
+        entry = entries(report)["scan.pdf"]
+        assert entry.counts["lines"] == 3 and entry.ocr_limit == 300
+    assert did == ["read", "reused", "read", "reused", "reused"]
+
+
+def test_a_longer_limit_that_helped_nothing_is_not_tried_for_ever(tmp_path):
+    root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late(3)
+    run(root, ONE, engines=[engine])
+    engine.late, longer = {1, 2, 3, 4}, replace(ONE, ocr_timeout_seconds=300)
+    for attempts, action in ((1, "read"), (2, "read"), (2, "reused")):
+        report = run(root, longer, engines=[engine])
+        entry = entries(report)["scan.pdf"]
+        assert tried(entry) == ("review", "ocr", attempts, 300) and entry.counts["lines"] == 3
+        assert next(step.action for step in report.steps if step.path == "scan.pdf") == action
+
+
+def test_a_shorter_file_timeout_is_no_reason_either(tmp_path, monkeypatch):
+    root = a_root(tmp_path)
+
+    def read_file(data, name, *args, **kwargs):
+        raise BudgetExceeded("file.timeout", "It took too long.")
+
+    monkeypatch.setattr(isolation, "read_file", read_file)
+    did = []
+    for limit in (300, 60, 300, 60, 300):
+        report = run(root, replace(ONE, file_timeout_seconds=limit))
+        did.append(report.steps[0].action)
+    assert did == ["read", "reused", "read", "reused", "reused"]
 
 
 # ---- what a run says
@@ -507,6 +739,73 @@ def test_a_page_that_failed_in_0_6_1_gets_one_more_try(rule, again, tmp_path, mo
     for _ in range(2):
         entry = entries(run(root, ONE, engines=[Late()]))["scan.pdf"]
     assert reads.paths == (["scan.pdf"] if again else []) and entry.retry == ""
+
+
+def as_it_was_flagged(why: str) -> Callable[[dict], None]:
+    """What 0.6.1 made of page 2 of a PDF whose OCR failed for `why`: the name of an error, and no more."""
+
+    def edit(document):
+        if document["source"]["format"] == "pdf":
+            page, flag = document["pages"][1], {"rule": "ocr.reader-failed", "severity": "review"}
+            flag["message"] = f"ocr:bars could not read this page ({why})."
+            if page["kind"] == "scanned":
+                page.update(kind="failed", lines=[])
+                flag = {"rule": "page.failed", "severity": "blocking", "message": f"{why} while reading."}
+            page["flags"] = [flag]
+
+    return edit
+
+
+@pytest.mark.parametrize("make", [register, bars])
+def test_a_time_out_of_0_6_1_counts_with_the_limit_it_had(make, tmp_path):
+    """120 seconds: a shorter one reads nothing again, and a longer one starts the tries again."""
+    root, engine, did = a_root(tmp_path, it_pdf=make(3)), Late(2), []
+    as_0_6_1(root, run(root, ONE, engines=[Late()]), as_it_was_flagged("TimeoutExpired"))
+    for limit in (60, 120, 120, 300, 300, 300, 120):
+        report = run(root, replace(ONE, ocr_timeout_seconds=limit), engines=[engine])
+        step = next(step for step in report.steps if step.path == "it.pdf")
+        did.append((limit, step.action, *tried(entries(report)["it.pdf"])[1:]))
+    assert did == [
+        (60, "reused", "ocr", 1, 120),
+        (120, "read", "ocr", 2, 120),
+        (120, "reused", "ocr", 2, 120),
+        (300, "read", "ocr", 1, 300),
+        (300, "read", "ocr", 2, 300),
+        (300, "reused", "ocr", 2, 300),
+        (120, "reused", "ocr", 2, 300),
+    ]
+
+
+def test_a_page_that_failed_twice_does_not_keep_out_one_that_was_read(tmp_path):
+    """0.6.1 flagged a page that OCR did not read in time by another rule. There is nothing of it either way."""
+    root = a_root(tmp_path, scan_pdf=bars(4))
+    late = as_it_was_flagged("TimeoutExpired")
+
+    def both(document):
+        late(document)
+        if document["source"]["format"] == "pdf":
+            document["pages"][2] = {**document["pages"][1], "number": 3}
+
+    as_0_6_1(root, run(root, ONE, engines=[Late()]), both)
+    entry = entries(run(root, ONE, engines=[Late(2)]))["scan.pdf"]
+    assert rules(root, entry) == {2: {"ocr.timeout"}} and entry.counts["lines"] == 3
+
+
+@pytest.mark.parametrize(
+    ("why", "said"),
+    [
+        ("TimeoutExpired", "OCR ran out of time on page 2 (--ocr-timeout was 120 seconds)"),
+        ("RuntimeError", "page 2 failed (the flags in its document.json say why)"),
+    ],
+)
+def test_a_reading_of_0_6_1_that_is_kept_says_what_it_leaves_unread(why, said, tmp_path):
+    root = a_root(tmp_path, scan_pdf=bars(3))
+    as_0_6_1(root, run(root, ONE, engines=[Late()]), as_it_was_flagged(why))
+    longer = replace(ONE, ocr_timeout_seconds=300)
+    (note,) = run(root, longer, engines=[Late(2, 3)]).notes
+    assert note.startswith(
+        f"scan.pdf: {said}. This try read less of page 3, so the earlier reading is kept. "
+    )
 
 
 @pytest.mark.parametrize("wrong", [4, 2])

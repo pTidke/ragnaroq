@@ -64,7 +64,7 @@ from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
 from .pipeline import ConversionError, convert, ran_out_of_time, write
-from .policy import needs_review, unchecked_pages
+from .policy import VLM, needs_review, unchecked_pages
 from .readers import (
     READER_VERSIONS,
     READING_VERSIONS,
@@ -127,6 +127,8 @@ UNREAD = {
     "ocr.timeout": "ocr time",
     "ocr.reader-failed": "ocr",  # "ocr time" when it ran out of time
 }
+# Up to 0.6.1 Tesseract had this many seconds for a page, always, and a flag said only that they were over.
+_OCR_LIMIT_IN_0_6_1, _LATE_IN_0_6_1 = 120.0, "TimeoutExpired"
 # Extensions whose files, when they are not what they say, fail instead of being "unsupported".
 CLAIMED = frozenset("pdf docx xlsx pptx html htm xhtml md markdown json xml csv tsv".split())
 OFFICE = ("docx", "xlsx", "pptx")  # a file starting with PK is one of these by its name, or nothing
@@ -159,7 +161,7 @@ class FileEntry(Model):
     attempts: int = 0  # how many times in a row it was read, unchanged, because something was left unread
     limit: float = 0  # for file.timeout the seconds, for file.memory the MB, it failed under
     # What was left unread of a file that was read: "page" when a page broke a time or memory limit, "ocr" when
-    # OCR did not read a page or an image. `ocr_limit` is the OCR time limit in seconds, when that was reached.
+    # OCR did not read a page or an image. `ocr_limit` is the OCR time limit in seconds, when it was not enough.
     retry: str = ""
     ocr_limit: float = 0
     names: str = ""  # the names key installed (see _name_files); "" when the file has no names
@@ -389,20 +391,32 @@ def _rewrite_at(held: _State, file_id: str, name: str, data: bytes) -> None:
         os.close(folder)
 
 
-def _keep_names_cache(held: _State, file_id: str, out: Path) -> None:
-    """Copy the `names.json` of the file's last output (if there is a plain one) into `out`, the new
-    output about to replace it, so a file read again or cut again keeps what the model said."""
+def _kept_answer(held: _State, file_id: str) -> bytes | None:
+    """The `names.json` of a file's last output, if there is a plain one: what the model said of the file, which
+    a file that is read again or cut again keeps."""
     folder = _existing_dir(file_id, held.files)
     if folder is None:
-        return
+        return None
     try:
         data = _read_at("names.json", folder, NAMES_LIMIT + 1)
     except OSError:
-        return
+        return None
     finally:
         os.close(folder)
-    if len(data) <= NAMES_LIMIT:
-        (out / "names.json").write_bytes(data)
+    return data if len(data) <= NAMES_LIMIT else None
+
+
+def _under_its_key(answer: bytes, entry: FileEntry, was: str) -> bytes:
+    """A file's `names.json` (`answer`), moved to the file's reading key when it was kept under `was`, the key an
+    older release made of the same settings. That key held every option: left there, the answer would count only
+    until any of them changed."""
+    cached = Cached.from_json(answer)
+    if cached is None or not was:
+        return answer
+    reader = cached.model.split(" ", 1)  # its name and its version, as `run_stage` puts them together
+    if cached.key != names_key(entry.sha256, was, reader):
+        return answer
+    return replace(cached, key=names_key(entry.sha256, entry.settings, reader)).to_json()
 
 
 def _load_manifest(held: _State, notes: list[str]) -> Manifest | None:
@@ -942,20 +956,52 @@ class _Made:
     unchecked: int  # pages that no second reader read
 
 
-def _unread_in(document: Document) -> dict[str, list[int]]:
+def _unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]:
     """The pages of a document that a limit or OCR left unread, wholly or in part, by what stopped them (see
-    `UNREAD`). 0 stands for an image of a file that has no pages."""
+    `UNREAD`). 0 stands for an image of a file that has no pages. In a `stored` document, which 0.6.1 may have
+    made, `page.failed` counts: there it stood for a page too large to draw, and for OCR that ran out of time."""
+    rules = {**UNREAD, "page.failed": "page"} if stored else UNREAD
+
+    def cause(flag: Flag) -> str:
+        late = ran_out_of_time(flag) or (stored and _LATE_IN_0_6_1 in flag.message)
+        return "ocr time" if late else rules[flag.rule]
+
     found: dict[str, list[int]] = {}
     for page in document.pages:
         for number, flags in [(page.number, page.flags), *((0, figure.flags) for figure in page.figures)]:
-            causes = {
-                "ocr time" if ran_out_of_time(flag) else UNREAD[flag.rule]
-                for flag in flags
-                if flag.rule in UNREAD
-            }
-            for cause in causes:
-                found.setdefault(cause, []).append(number)
+            for why in {cause(flag) for flag in flags if flag.rule in rules}:
+                found.setdefault(why, []).append(number)
     return found
+
+
+_NOTHING = (0, 0, 0)
+
+
+def _amounts(document: Document) -> dict[tuple[int, int], tuple[int, int, int]]:
+    """How much was read of each page, as (its number, 0), and of each picture on it, as (the page, which one): the
+    larger of two amounts is more. A page that failed has nothing. Any other has 1, the engines that failed on it
+    as a number below 0, and what the models added."""
+
+    def failed(flags: Sequence[Flag]) -> int:
+        return sum(flag.rule in UNREAD or flag.rule == "image.ocr-skipped" for flag in flags)
+
+    found = {}
+    for page in document.pages:
+        third = sum(any(reading.source.startswith(VLM) for reading in line.readings) for line in page.lines)
+        found[page.number, 0] = _NOTHING if page.kind == "failed" else (1, -failed(page.flags), third)
+        for which, figure in enumerate(page.figures, 1):
+            found[page.number, which] = (1, -failed(figure.flags), int(figure.model_description is not None))
+    return found
+
+
+def _lost(last: Document, now: Document) -> list[int]:
+    """The pages, and as 0 the images, of a file of which the reading `now` has less than the one before."""
+    has = _amounts(now)
+    return [
+        0 if which else page
+        for (page, which), had in _amounts(last).items()
+        if has.get((page, which), _NOTHING) < had
+    ]
 
 
 def _retry(unread: Mapping[str, object]) -> str:
@@ -1128,6 +1174,8 @@ class _Task:
     hashed: str  # its reading key, for the format that its first bytes and its name tell
     tries: int  # how many times in a row it was read already (see `_tries`)
     override: Override | None
+    # Of a file that is only read once more for what was left unread: its entry, with this run's reading key.
+    last: FileEntry | None = None
 
 
 @dataclass
@@ -1135,8 +1183,9 @@ class _Done:
     """What a job made of a file."""
 
     entry: FileEntry
-    made: _Made | None = None  # None when it could not be read, and when it was only cut again
-    cut: bool = False
+    cut: bool = False  # whether it was only cut again
+    note: str = ""  # what the run says of it
+    unchecked: int = 0  # pages that no second reader read
 
 
 def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
@@ -1166,7 +1215,39 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     # A file that this try read whole keeps the count: it tells its output from the one of the try before.
     if _waits(entry) or task.tries:
         entry.attempts = task.tries + 1
-    return _Done(entry, made)
+    note = _partly_read(entry, unread, config, context.slots.jobs) if unread else ""
+    return _Done(entry, note=note, unchecked=made.unchecked if made is not None else 0)
+
+
+def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Done:
+    """Read a file once more, of which the last run left something unread. A second try, perhaps on a machine
+    that is busier now, must not take away what the first one read: when it has less of any page or image, or
+    none of the file, the last reading stays, cut as this run cuts it, and counts as tried once more."""
+    config, last = context.config, task.last
+    done, aside = _read_one(context, task, out), out.with_name("last")
+    try:
+        data = _copy_stored(held, last, aside)
+        document = Document.model_validate_json(data)
+        if done.entry.status == "failed":
+            why = f"failed ({done.entry.error.rstrip('.')})"
+        else:
+            lost = _lost(document, Document.model_validate_json((out / "document.json").read_bytes()))
+            why = f"read less of {_places(lost)}" if lost else ""
+        if not why:
+            return done
+        entry = _rechunk(context, last, data, aside, task.override)
+    except Exception:  # the last reading cannot be used: this one is all there is
+        context.slots.check()
+        return done
+    shutil.rmtree(out)
+    aside.rename(out)
+    entry.attempts = task.tries + 1
+    if last.ocr_limit:
+        entry.ocr_limit = float(config.ocr_timeout_seconds)  # which was not enough either
+    why = f"This try {why}, so the earlier reading is kept."
+    unread = _unread_in(document, stored=True)
+    note = _partly_read(entry, unread, config, context.slots.jobs, last.ocr_limit, why)
+    return _Done(entry, note=note, unchecked=unchecked_pages(document))
 
 
 def _cut_one(context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path) -> _Done:
@@ -1273,9 +1354,12 @@ class _Planner:
             return again(FRESH)
         if carried is None:
             return again(LOST)
-        if _try_again(carried, config):
-            return again(FAILED if carried.status == "failed" else PARTLY)
         was, carried.settings = carried.settings, recorded
+        if _try_again(carried, config):
+            if carried.status == "failed":
+                return again(FAILED)
+            task.last = carried
+            return again(PARTLY)
         if carried.chunking != _chunking_key(config, override):
             return _Todo("cut", RECUT, read, task, carried, was)
         loaded = None
@@ -1314,15 +1398,14 @@ def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str
 
 def _recall(entry: FileEntry, data: bytes) -> None:
     """Note in the entry of an older release what its document (`data`) says was left unread, so that the file
-    gets one more try. `page.failed` counts: it stood for OCR that ran out of time and for a page too large to
-    draw too."""
+    gets one more try."""
     if not any(f'"{rule}"'.encode() in data for rule in (*UNREAD, "page.failed")):
         return  # nearly every file: its document is not parsed
-    document = Document.model_validate_json(data)
-    failed = [flag.rule for page in document.pages if page.kind == "failed" for flag in page.flags]
-    retry = "page" if "page.failed" in failed else _retry(_unread_in(document))
-    if retry:
-        entry.retry, entry.attempts = retry, 1
+    unread = _unread_in(Document.model_validate_json(data), stored=True)
+    if unread:
+        entry.retry, entry.attempts = _retry(unread), 1
+    if "ocr time" in unread:
+        entry.ocr_limit = _OCR_LIMIT_IN_0_6_1
 
 
 def _waits(entry: FileEntry) -> bool:
@@ -1338,19 +1421,26 @@ def _allows_more(entry: FileEntry, config: Config) -> bool:
     return 0 < entry.ocr_limit < config.ocr_timeout_seconds
 
 
+def _allows_less(entry: FileEntry, config: Config) -> bool:
+    """Whether this run allows less than the time limit that a file reached: it would only read less of it."""
+    late = entry.limit if entry.status == "failed" and entry.rule == "file.timeout" else 0
+    return late > config.file_timeout_seconds or entry.ocr_limit > config.ocr_timeout_seconds
+
+
 def _try_again(entry: FileEntry, config: Config) -> bool:
     """Whether a file is read again although neither its bytes nor its reading key changed."""
     if entry.status == "failed" and entry.rule in TRANSIENT:
         return True
-    return _allows_more(entry, config) or (_waits(entry) and entry.attempts < TIMEOUT_TRIES)
+    if _allows_more(entry, config):
+        return True
+    return _waits(entry) and entry.attempts < TIMEOUT_TRIES and not _allows_less(entry, config)
 
 
 def _tries(entry: FileEntry, config: Config) -> int:
     """How many times in a row a file that is read again, unchanged, was read already under the same limits
     and left something unread."""
-    if not _waits(entry) or _allows_more(entry, config):
-        return 0
-    return entry.attempts if entry.retry or entry.limit == config.file_timeout_seconds else 0
+    same = not _allows_more(entry, config) and not _allows_less(entry, config)
+    return entry.attempts if _waits(entry) and same else 0
 
 
 # ---------------------------------------------------------------- a run
@@ -1379,9 +1469,17 @@ def _listed(words: Sequence[str], last: str) -> str:
     return f" {last} ".join(filter(None, [", ".join(words[:-1]), words[-1]]))
 
 
-def _partly_read(entry: FileEntry, unread: Mapping[str, list[int]], config: Config, jobs: int) -> str:
+def _partly_read(
+    entry: FileEntry,
+    unread: Mapping[str, list[int]],
+    config: Config,
+    jobs: int,
+    ocr_limit: float = 0,
+    kept: str = "",
+) -> str:
     """What a run says of a file that it read in part: what was left unread and why, whether the next run tries
-    again, and what can help."""
+    again, and what can help. When the reading of an earlier run is kept, `kept` says why, and `ocr_limit` is the
+    time that OCR had then."""
     said, helps = [], []
     if pages := unread.get("page time"):
         said.append(
@@ -1391,13 +1489,18 @@ def _partly_read(entry: FileEntry, unread: Mapping[str, list[int]], config: Conf
     if pages := unread.get("page memory"):
         said.append(f"{_places(pages)} ran out of memory (--page-memory-mb is {config.page_memory_mb})")
         helps.append("a larger --page-memory-mb (it reads every PDF again)")
+    if pages := unread.get("page"):
+        said.append(f"{_places(pages)} failed (the flags in its document.json say why)")
     if pages := unread.get("ocr time"):
-        limit = f"--ocr-timeout is {config.ocr_timeout_seconds:g} seconds"
-        said.append(f"OCR ran out of time on {_places(pages)} ({limit})")
+        limit = ocr_limit or config.ocr_timeout_seconds
+        is_ = "is" if limit == config.ocr_timeout_seconds else "was"
+        said.append(f"OCR ran out of time on {_places(pages)} (--ocr-timeout {is_} {limit:g} seconds)")
         helps.append("a longer --ocr-timeout")
     if pages := unread.get("ocr"):
         said.append(f"OCR failed on {_places(pages)} (the flags in its document.json say why)")
     what = f"{entry.path}: {'; '.join(said)}."
+    if kept:
+        what = f"{what} {kept}"
     if entry.attempts >= TIMEOUT_TRIES:
         only = _listed([*helps, "--fresh (it reads every file again)"], "or")
         return f"{what} After {entry.attempts} tries it is left as it is; only {only} tries again."
@@ -1410,14 +1513,18 @@ def _partly_read(entry: FileEntry, unread: Mapping[str, list[int]], config: Conf
 def _rekey(held: _State, entry: FileEntry, was: str, namer: NameReader | None, chosen: Settings) -> None:
     """Write the entry of a carried file whose stored reading key, `was`, an older release made: `entry` has
     this release's. The stamp of its names holds that key, so it gets its new form too, when it says that the
-    names were made from what this run would make them from: they are not made again. When the entry cannot be
-    written the run goes on, as the next one accepts the old key too."""
+    names were made from what this run would make them from: they are not made again. What the model said is
+    kept under that key as well, and is moved first. When the entry cannot be written the run goes on, as the
+    next one accepts the old key too."""
     if namer is not None and entry.names:
         reader = reader_identity(namer)
         tables = chosen.confirm.get(entry.path), chosen.reject.get(entry.path)
         if entry.names == result_key(names_key(entry.sha256, was, reader), *tables):
             entry.names = result_key(names_key(entry.sha256, entry.settings, reader), *tables)
     with contextlib.suppress(OSError):
+        answer = _kept_answer(held, entry.file_id)
+        if answer is not None and (moved := _under_its_key(answer, entry, was)) != answer:
+            _rewrite_at(held, entry.file_id, "names.json", moved)
         _rewrite_at(held, entry.file_id, "entry.json", entry.model_dump_json(indent=2).encode("utf8"))
 
 
@@ -2255,11 +2362,13 @@ def _run(
     ):
 
         def install(entry: FileEntry, out: Path, *, required: bool = False) -> FileEntry:
-            was = before.get(entry.file_id)
-            if was is not None and not _differs(was, entry, _key_0_6_1(settings, entry.format)):
+            was, former = before.get(entry.file_id), _key_0_6_1(settings, entry.format)
+            if was is not None and not _differs(was, entry, former):
                 if _says_otherwise(held, was, entry, out):
                     altered.add(entry.file_id)
-            _keep_names_cache(held, entry.file_id, out)
+            answer = _kept_answer(held, entry.file_id)
+            if answer is not None:
+                (out / "names.json").write_bytes(_under_its_key(answer, entry, former))
             _install(held, out, entry)
             private.drop(out)
             return settled(entry, required=required)
@@ -2275,17 +2384,20 @@ def _run(
             return timing
 
         def install_read(step: Step, done: _Done, out: Path) -> tuple[FileEntry, Step]:
-            entry, made = done.entry, done.made
-            if made is not None:
-                step.unchecked_pages = made.unchecked
-                if made.unread:
-                    said[entry.file_id] = [_partly_read(entry, made.unread, config, slots.jobs)]
-            return install(entry, out), step
+            step.unchecked_pages = done.unchecked
+            if done.note:
+                said[done.entry.file_id] = [done.note]
+            return install(done.entry, out), step
 
         def start_reading(task: _Task, step: Step) -> None:
             out = private.new()
-            work = timed(step, lambda context: _read_one(context, task, out))
-            line.add(work, lambda made: install_read(step, made, out))
+
+            def work(context: _Context) -> _Done:
+                if task.last is None:
+                    return _read_one(context, task, out)
+                return _read_again(context, held, task, out)
+
+            line.add(timed(step, work), lambda made: install_read(step, made, out))
 
         def start_cutting(task: _Task, step: Step, carried: FileEntry, data: bytes, out: Path) -> None:
             def finish(made: _Done) -> tuple[FileEntry, Step]:

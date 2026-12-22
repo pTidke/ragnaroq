@@ -725,7 +725,7 @@ def test_the_files_the_pass_writes_are_private_and_nothing_is_written_outside_th
     assert not (root / STATE / "tmp").exists()
 
 
-def test_keep_names_cache_copies_the_cache_and_ignores_what_is_not_one(tmp_path):
+def test_the_kept_answer_is_the_plain_names_json_of_the_file(tmp_path):
     state = tmp_path / ".ragnaroq"
     (state / "files" / "abc").mkdir(parents=True)
     (state / "tmp").mkdir()
@@ -733,20 +733,15 @@ def test_keep_names_cache_copies_the_cache_and_ignores_what_is_not_one(tmp_path)
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
     held = folder._State(fds[0], fds[0], fds[1], fds[2])
-    out = tmp_path / "out"
-    out.mkdir()
     try:
-        folder._keep_names_cache(held, "abc", out)  # no names.json: nothing
-        folder._keep_names_cache(held, "zzz", out)  # no folder: nothing
-        assert list(out.iterdir()) == []
+        assert folder._kept_answer(held, "abc") is None  # no names.json
+        assert folder._kept_answer(held, "zzz") is None  # no folder
         (state / "files" / "abc" / "names.json").write_bytes(b"cached bytes")
-        folder._keep_names_cache(held, "abc", out)
-        assert (out / "names.json").read_bytes() == b"cached bytes"
-        (out / "names.json").unlink()
+        assert folder._kept_answer(held, "abc") == b"cached bytes"
         (state / "files" / "abc" / "names.json").unlink()
+        (tmp_path / "elsewhere").write_bytes(b"not ours")
         os.symlink(tmp_path / "elsewhere", state / "files" / "abc" / "names.json")
-        folder._keep_names_cache(held, "abc", out)  # a link is not followed
-        assert list(out.iterdir()) == []
+        assert folder._kept_answer(held, "abc") is None  # a link is not followed
     finally:
         for fd in fds:
             os.close(fd)
@@ -1025,7 +1020,7 @@ def test_rewrite_at_removes_its_part_after_a_failed_write(tmp_path, monkeypatch)
             os.close(fd)
 
 
-def test_keep_names_cache_honours_its_limit(tmp_path, monkeypatch):
+def test_the_kept_answer_has_a_limit(tmp_path, monkeypatch):
     state = tmp_path / ".ragnaroq"
     (state / "files" / "abc").mkdir(parents=True)
     (state / "tmp").mkdir()
@@ -1033,16 +1028,12 @@ def test_keep_names_cache_honours_its_limit(tmp_path, monkeypatch):
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
     held = folder._State(fds[0], fds[0], fds[1], fds[2])
-    out = tmp_path / "out"
-    out.mkdir()
     monkeypatch.setattr(folder, "NAMES_LIMIT", 10)
     try:
         (state / "files" / "abc" / "names.json").write_bytes(b"x" * 11)
-        folder._keep_names_cache(held, "abc", out)
-        assert list(out.iterdir()) == []  # one byte over: not a names.json
+        assert folder._kept_answer(held, "abc") is None  # one byte over: not a names.json
         (state / "files" / "abc" / "names.json").write_bytes(b"x" * 10)
-        folder._keep_names_cache(held, "abc", out)
-        assert (out / "names.json").read_bytes() == b"x" * 10
+        assert folder._kept_answer(held, "abc") == b"x" * 10
     finally:
         for fd in fds:
             os.close(fd)

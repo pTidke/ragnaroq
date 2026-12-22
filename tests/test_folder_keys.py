@@ -15,6 +15,7 @@ from ragnaroq.config import RULE_VERSIONS, NamesSettings, Policy, ThirdReaderSet
 from ragnaroq.folder import STATE, FileEntry, Manifest
 from ragnaroq.isolation import BudgetExceeded
 from ragnaroq.readers import ReaderUnavailable
+from ragnaroq.semantic import stage
 
 FIXTURE = Path(__file__).parent / "fixtures" / "index_0_6_1"
 PDF = {"pdf"}
@@ -292,7 +293,7 @@ def upgraded(tmp_path, monkeypatch):
 
 def outputs(root) -> dict[str, bytes]:
     """What the folders of the files hold, but for the entries, and the time a file was read. A file that
-    failed is tried again by this release, whose settings have another hash: it has more of them."""
+    failed is tried again by this release, which has another version and whose settings have another hash."""
     found = {}
     for path in sorted((root / STATE / "files").rglob("*")):
         if path.is_file() and path.name != "entry.json":
@@ -300,10 +301,27 @@ def outputs(root) -> dict[str, bytes]:
             if path.name == "document.json":
                 document = {**json.loads(data), "created_at": ""}
                 if not document["summary"]:
-                    document["engine"]["config_sha256"] = ""
+                    document["engine"] = {}
                 data = json.dumps(document).encode()
             found[str(path.relative_to(root / STATE / "files"))] = data
     return found
+
+
+def answers(root) -> dict[str, dict]:
+    """What the model said of each file, without the key it is kept under, which must be the file's own."""
+    found = {}
+    for path, entry in own_entries(root).items():
+        kept = root / STATE / "files" / entry.file_id / "names.json"
+        if kept.exists():
+            answer = json.loads(kept.read_bytes())
+            reader = answer["model"].split(" ", 1)
+            assert answer.pop("key") == stage.names_key(entry.sha256, entry.settings, reader), path
+            found[path] = answer
+    return found
+
+
+def but_the_answers(root) -> dict[str, bytes]:
+    return {name: data for name, data in outputs(root).items() if not name.endswith("names.json")}
 
 
 def manifest_of(root) -> dict[str, FileEntry]:
@@ -339,7 +357,8 @@ NOTHING["reset"] = False
 
 def test_an_upgrade_reads_and_lists_and_names_nothing_again(upgraded, monkeypatch):
     root, namer = upgraded.root, upgraded.namer
-    before, held = manifest_of(root), outputs(root)
+    before, held, said = manifest_of(root), but_the_answers(root), answers(root)
+    assert len(said) == len(before) - 1
     old = folder._settings(Config(), [], None)
     assert {e.settings for e in before.values()} == {
         folder._key_0_6_1(old, e.format) for e in before.values()
@@ -350,10 +369,10 @@ def test_an_upgrade_reads_and_lists_and_names_nothing_again(upgraded, monkeypatc
     assert reads.paths == ["late.xlsx"]  # what failed for want of a library is tried in every run
     assert changes(root) == NOTHING
     assert not namer.calls and not report.notes
-    assert {name: data for name, data in outputs(root).items()} == held
-    # each file's entry was written once, with this release's key and the stamp it gives the names
+    assert but_the_answers(root) == held and answers(root) == said
+    # each file's answer and entry were written once, with this release's key and the stamp it gives the names
     ids = {e.file_id for path, e in before.items() if path != "late.xlsx"}
-    assert sorted(written) == sorted((one, "entry.json") for one in ids)
+    assert sorted(written) == sorted((one, name) for one in ids for name in ("entry.json", "names.json"))
     after = manifest_of(root)
     assert own_entries(root) == after
     for path, entry in after.items():
@@ -396,6 +415,26 @@ def test_an_upgrade_with_the_names_off_keeps_the_answers_for_later(upgraded):
             assert held[name] == fixture[name], name
 
 
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize("cut", [True, False])
+def test_the_answers_count_after_an_option_that_left_the_key_changed(cut, named, upgraded, monkeypatch):
+    """An answer kept under the key of 0.6.1 would count only while every option is as it was then."""
+    root, namer = upgraded.root, FakeNamer(reply())
+    first = replace(Config(), chunk_chars=600) if cut else Config()
+    run(root, first, namer=namer if named else None)
+    assert namer.calls == []
+    reads = count_reads(monkeypatch)
+    trusted = replace(Config(), policy=Policy(accept_native_without_crosscheck=True), chunk_chars=700)
+    run(root, trusted, namer=namer)
+    assert reads.paths == ["circular.pdf", "late.xlsx"]
+    assert len(namer.calls) == 1 and set(answers(root)) == {
+        "circular.pdf",  # read again, under another key
+        "contract.docx",
+        "notice.md",
+        "rates.csv",
+    }
+
+
 def test_an_upgrade_with_a_new_table_grounds_the_kept_answer_again(upgraded):
     root = upgraded.root
     (root / "ragnaroq.toml").write_text(
@@ -411,16 +450,18 @@ class Killed(BaseException):
     pass
 
 
-@pytest.mark.parametrize("when", ["after one entry", "at the manifest"])
+@pytest.mark.parametrize("when", ["after one answer", "after one entry", "at the manifest"])
 def test_an_upgrade_killed_before_the_manifest_goes_on(when, upgraded, monkeypatch):
-    root, held = upgraded.root, outputs(upgraded.root)
+    root, held, said = upgraded.root, but_the_answers(upgraded.root), answers(upgraded.root)
     with monkeypatch.context() as killing:
-        if when == "after one entry":
+        if when != "at the manifest":
             real = folder._rewrite_at
+            last = "names.json" if when == "after one answer" else "entry.json"
 
-            def once(*args):
-                real(*args)
-                raise Killed
+            def once(held, identity, name, data):
+                real(held, identity, name, data)
+                if name == last:
+                    raise Killed
 
             killing.setattr(folder, "_rewrite_at", once)
         else:
@@ -435,10 +476,12 @@ def test_an_upgrade_killed_before_the_manifest_goes_on(when, upgraded, monkeypat
         with pytest.raises(Killed):
             run(root, namer=upgraded.namer)
     new = {e.settings for e in own_entries(root).values()} - {e.settings for e in manifest_of(root).values()}
-    assert new  # some entries have their new key, and the manifest has none
+    # Some entries have their new key, and the manifest has none. An answer gets its key before the entry.
+    assert bool(new) == (when != "after one answer")
     reads = count_reads(monkeypatch)
     run(root, namer=upgraded.namer)
-    assert reads.paths == ["late.xlsx"] and changes(root) == NOTHING and outputs(root) == held
+    assert reads.paths == ["late.xlsx"] and changes(root) == NOTHING
+    assert but_the_answers(root) == held and answers(root) == said
     assert own_entries(root) == manifest_of(root)
 
 

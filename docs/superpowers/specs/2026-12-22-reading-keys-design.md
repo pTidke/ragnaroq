@@ -52,7 +52,7 @@ In each run the 0.6.1 key counts as the new key in four places:
 1. **Carrying a file over.** `_carry` takes the set of keys it accepts (the new one, 0.6.1's, and 0.3's as today). A file carried under an old key gets the new key in its `entry.json` before the manifest is written. If that write fails, the run goes on: the old key is still accepted next time.
 2. **Counting time-outs.** `attempts` goes on counting when the last run's entry has the 0.6.1 key.
 3. **`compare`.** It gets the 0.6.1 key of each file, and treats it as equal to the new one. Everything else in the entry is still compared.
-4. **Names.** When an entry's `names` is the stamp 0.6.1's key gives with today's reader and tables, the entry gets the new stamp and nothing else happens: `metadata.json` was made from the same answer. When a `names.json` has to be used again and its key was made from the 0.6.1 key, it counts under the new key. Both are done in `folder.py`; `semantic/stage.py` does not change.
+4. **Names.** When an entry's `names` is the stamp 0.6.1's key gives with today's reader and tables, the entry gets the new stamp and nothing else happens: `metadata.json` was made from the same answer. When a `names.json` has to be used again and its key was made from the 0.6.1 key, it counts under the new key. The upgrade writes it under the new key too, before the entry: left under the old one, the answer would count only until an option changed that the old key held and the new one does not. Both are done in `folder.py`; `semantic/stage.py` does not change.
 
 A 0.3 entry is recognised as before: `_hash_0_3` is built on the 0.6.1 form.
 
