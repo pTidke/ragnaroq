@@ -6,6 +6,8 @@ The documents and questions for judging the chunking strategies of 0.4 are in [c
 
 The questions for judging search in 0.6 are in [retrieval/](retrieval/README.md): 155 questions about the 48 documents of the names tuning set, each worded unlike its answer, split into a tuning half of 77 and a held-out half of 78. The embedding model and the fusion were chosen on the tuning half ([the tuning report](results/2026-12-08-retrieval-tuning.md)), and the held-out half was then scored once ([the held-out report](results/2026-12-08-retrieval-heldout.md)). [The 50,000-chunk timing](results/2026-12-08-serve-scale.md) gives the load, search and memory of a large folder, and the size of its vector index.
 
+How fast RAGnaroq reads and searches is measured with two scripts, [bench/make_corpus.py](bench/make_corpus.py), which makes the files, and [bench/run.py](bench/run.py), which times them. [The speed baseline](results/2026-12-speed-baseline.md) has the numbers of 0.6.1.
+
 The reference PDFs themselves are not stored here, since they are large images. They are rebuilt from public sources with the commands below, and the same input always gives byte-identical references.
 
 ## IRS forms and publications
