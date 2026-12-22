@@ -194,7 +194,9 @@ def test_a_page_an_engine_fails_on_says_why():
 
     (page,) = convert(cases.a3_scan(200), engines=[Broken("one", [])]).pages
     assert page.kind == "failed"
-    assert page.flags[0].message == "RuntimeError while reading: Tesseract failed: no data for eng"
+    assert page.flags[0].message == (
+        "ocr:one could not read this page (RuntimeError: Tesseract failed: no data for eng)."
+    )
 
 
 def test_a_pdf_that_does_not_open_says_why(monkeypatch):

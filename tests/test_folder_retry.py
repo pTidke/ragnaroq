@@ -170,6 +170,24 @@ def test_a_scanned_page_whose_first_engine_timed_out_is_read_again(tmp_path):
     assert entry.counts["pages_failed"] == 0 and entry.counts["lines"] == 3 and entry.retry == ""
 
 
+def test_a_scanned_page_whose_first_engine_failed_is_read_again(tmp_path):
+    """Such as a Tesseract that was killed because the machine was out of memory."""
+    root, engine = a_root(tmp_path, scan_pdf=bars(3)), Late(2, error=RuntimeError("it was killed"))
+    report = run(root, ONE, engines=[engine])
+    entry = entries(report)["scan.pdf"]
+    assert tried(entry) == ("review", "ocr", 1, 0) and entry.counts["pages_failed"] == 1
+    assert rules(root, entry) == {2: {"ocr.reader-failed"}}
+    document = json.loads((file_folder(root, entry) / "document.json").read_bytes())
+    (flag,) = document["pages"][1]["flags"]
+    assert flag["severity"] == "blocking"
+    assert flag["message"] == "ocr:bars could not read this page (RuntimeError: it was killed)."
+    (note,) = report.notes
+    assert note.startswith("scan.pdf: OCR failed on page 2 ") and "The next run tries again" in note
+    engine.late.clear()
+    entry = entries(run(root, ONE, engines=[engine]))["scan.pdf"]
+    assert entry.counts["pages_failed"] == 0 and entry.counts["lines"] == 3 and entry.retry == ""
+
+
 def test_a_longer_ocr_timeout_reads_a_review_file_again(tmp_path, monkeypatch):
     root, engine = a_root(tmp_path, register_pdf=register(3)), Late(2)
     for _ in range(2):

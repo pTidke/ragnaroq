@@ -8,6 +8,7 @@ from collections.abc import Sequence
 
 from PIL import ImageChops
 
+from ..isolation import how_it_stopped
 from . import EngineTimeout, EngineUnavailable, OcrLine
 
 
@@ -89,5 +90,7 @@ class TesseractCli:
         except subprocess.TimeoutExpired as error:
             raise EngineTimeout(f"it took longer than {self.timeout:g} seconds") from error
         if result.returncode:
-            raise RuntimeError("Tesseract failed: " + result.stderr.decode(errors="replace")[:300])
+            said = result.stderr.decode(errors="replace").strip()[:300]
+            how = f"failed: {said}" if said else how_it_stopped(result.returncode, "it")
+            raise RuntimeError(f"Tesseract {how}")
         return parse_tsv(result.stdout.decode("utf8", errors="replace"))

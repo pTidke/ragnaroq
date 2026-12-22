@@ -400,6 +400,7 @@ def test_an_engine_that_is_not_parallel_is_never_called_twice_at_once():
 
 def test_no_more_images_are_held_than_jobs_and_one(monkeypatch):
     alive, most, guard, real = 0, 0, threading.Lock(), isolation.read_one
+    full = threading.Event()
 
     def gone():
         nonlocal alive
@@ -412,13 +413,16 @@ def test_no_more_images_are_held_than_jobs_and_one(monkeypatch):
         with guard:
             alive += 1
             most = max(most, alive)
+            if alive == 5:
+                full.set()
         weakref.finalize(got.image, gone)
         return got
 
     monkeypatch.setattr(isolation, "read_one", counting)
-    engine = Bars(lambda number: time.sleep(0.3), parallel=True)  # slower than a page is read
+    # No page is done before five are held, and then not at once, so that a sixth could be drawn.
+    engine = Bars(lambda number: full.wait(20) and time.sleep(0.2), parallel=True)
     document = convert(bars(12), config=replace(FOUR, isolate_pages=False), engines=[engine])
-    assert texts(document) == expected(12) and 4 <= most <= 5
+    assert texts(document) == expected(12) and most == 5
 
 
 def test_one_failing_page_does_not_lose_the_others_with_four_jobs():
@@ -430,7 +434,7 @@ def test_one_failing_page_does_not_lose_the_others_with_four_jobs():
     assert [page.kind for page in document.pages] == ["scanned"] * 2 + ["failed"] + ["scanned"] * 3
     assert texts(document) == [text for text in expected(6) if "3" not in text]
     (flag,) = document.pages[2].flags
-    assert (flag.rule, flag.severity) == ("page.failed", "blocking")
+    assert (flag.rule, flag.severity) == ("ocr.reader-failed", "blocking")
 
 
 def test_one_job_starts_no_thread(monkeypatch):
@@ -611,10 +615,10 @@ def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
 
 
 def test_a_file_that_waits_for_a_turn_keeps_its_images(tmp_path):
-    """Each file has 2 seconds, and the last one waits longer than that for the images of the others."""
+    """Each file has 5 seconds, and the last one waits longer than that for the images of the others."""
     pages_with_images(tmp_path / "root", 4)
-    engine = Bars(lambda number: time.sleep(0.8))
-    index(tmp_path / "root", replace(FOUR, file_timeout_seconds=2.0), [engine])
+    engine = Bars(lambda number: time.sleep(1.8))
+    index(tmp_path / "root", replace(FOUR, file_timeout_seconds=5.0), [engine])
     assert engine.calls == 4 and engine.most == 1
     written = (tmp_path / "root" / folder.STATE).glob("files/*/document.json")
     found = [json.loads(path.read_bytes())["pages"][0]["figures"] for path in written]
@@ -633,7 +637,8 @@ def test_without_isolation_files_are_read_one_at_a_time(tmp_path, monkeypatch):
             inside.remove(found.path)
 
     monkeypatch.setattr(folder, "_make", making)
-    engine = Bars(lambda number: time.sleep(0.1), parallel=True)
+    two = threading.Event()  # the first page waits for a second one
+    engine = Bars(lambda number: (engine.inside > 1 and two.set(), two.wait(20)), parallel=True)
     index(root, replace(FOUR, isolate_pages=False), [engine])  # PDFium, in this process, is not for threads
     assert max(most) == 1 and engine.most > 1  # the pages of a PDF are still read at once
 

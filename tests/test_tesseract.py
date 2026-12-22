@@ -71,3 +71,21 @@ def test_what_is_read_does_not_depend_on_how_the_page_is_sent(monkeypatch, ink, 
 
     monkeypatch.setattr(tesseract, "_encoded", as_a_png)
     assert got and TesseractCli().read(page, ("eng",)) == got
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("import sys; sys.exit('no data for eng')", "Tesseract failed: no data for eng"),
+        ("import sys; sys.exit(3)", "Tesseract exited with code 3"),
+        (
+            "import os; os.kill(os.getpid(), 9)",
+            "Tesseract was killed by SIGKILL, perhaps for running out of memory or by a fault in it",
+        ),
+    ],
+    ids=["with a word", "without one", "killed"],
+)
+def test_a_failure_says_how_it_ended(tmp_path, code, message):
+    with pytest.raises(RuntimeError) as failed:
+        TesseractCli(a_program(tmp_path, "tesseract", code)).read(a_page(), ("eng",))
+    assert str(failed.value) == message

@@ -352,7 +352,9 @@ def _feed(stream, message) -> None:
         pass
 
 
-def _how_it_stopped(code: int | None, fault: str = "the PDF parser") -> str:
+def how_it_stopped(code: int | None, fault: str) -> str:
+    """How a program ended that gave this exit code (None: it did not end) and no reason. `fault` is what may
+    have broken in it."""
     if code is None:
         how = "stopped answering"
     elif code < 0:
@@ -423,7 +425,7 @@ class _Worker:
         except subprocess.TimeoutExpired:
             code = None
         self._relay.join(2)  # its last words, if it wrote any
-        message = f"{self._who} {_how_it_stopped(code, self._fault)} {when}."
+        message = f"{self._who} {how_it_stopped(code, self._fault)} {when}."
         if self._last:
             message += f" It last wrote: {self._last[-1][:300]}"
         self._stop()

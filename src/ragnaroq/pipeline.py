@@ -212,8 +212,9 @@ def _read_image(got: PageRead, size, engines: Sequence[OcrEngine], config: Confi
     except EngineTimeout as error:  # of the first engine, on a scan: only there is it raised
         message = f"ocr:{engines[0].name} did not read the page: {error}."
         return _failed(size, page.number, "ocr.timeout", message)
-    except Exception as error:  # one bad page must not lose the others
-        return _failed(size, page.number, "page.failed", say(error, " while reading"))
+    except Exception as error:  # the same, for any other reason: one bad page must not lose the others
+        flag = reader_failed(engines[0], "page", error)
+        return _failed(size, page.number, flag.rule, flag.message)
     finally:
         del image
         slots.image_done()
