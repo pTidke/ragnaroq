@@ -59,6 +59,7 @@ _CALLS_BOOTSTRAP = (
 # Messages both ways are pickles, each after its length as 8 bytes, big-endian.
 _HEADER = struct.Struct("!Q")
 _GONE = object()  # the worker's replies ended
+_FULL = object()  # they ended because this process had no memory for one
 # What ended a worker when it was not the file it read: the system had no process or thread left for it, or
 # killed it. A crash of its own is `page.crashed` or `file.crashed`.
 NOT_STARTED, KILLED = "reader.not-started", "reader.killed"
@@ -343,16 +344,19 @@ def _answer_calls(requests, replies) -> None:
 
 
 def _collect(stream, replies: queue.Queue) -> None:
-    """In the caller, a thread per worker: every reply goes to `replies`, then _GONE."""
+    """In the caller, a thread per worker: every reply goes to `replies`, then _GONE or _FULL."""
+    end = _GONE
     try:
         while True:
             reply = _receive(stream)
             if reply[0] == "packed":  # the result comes next, and is not opened here
                 reply = ("ok", Packed(_receive_body(stream), *reply[1]))
             replies.put(reply)
+    except MemoryError:
+        end = _FULL
     except Exception:  # EOFError when the worker exits; anything else ends it as well
         pass
-    replies.put(_GONE)
+    replies.put(end)
 
 
 def _relay(stream, last: deque) -> None:
@@ -454,6 +458,10 @@ class _Worker:
         except queue.Empty:
             self._stop()
             raise BudgetExceeded(*late) from None
+        if reply is _FULL:
+            self._stop()
+            full = "no memory was left to take its answer"
+            raise BudgetExceeded(KILLED, f"{self._who} was stopped {when}: {full}.")
         if reply is not _GONE:
             return reply
         process = self._process

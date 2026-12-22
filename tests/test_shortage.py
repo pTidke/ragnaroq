@@ -259,6 +259,25 @@ def test_what_the_system_killed_is_not_called_a_crash(jobs, tmp_path, monkeypatc
     assert report.failed == 0 and report.manifest.files[1].counts["pages_failed"] == 0
 
 
+@pytest.mark.parametrize("config, failed", [(ONE, 1), (FOUR, 0)], ids=["one job", "four"])
+def test_an_answer_that_finds_no_memory_is_not_called_a_crash(config, failed, monkeypatch):
+    real, full = isolation._receive, iter([True])
+
+    def receive(stream):
+        reply = real(stream)
+        if reply[0] == "ok" and next(full, False):
+            raise MemoryError
+        return reply
+
+    monkeypatch.setattr(isolation, "_receive", receive)
+    began = time.monotonic()
+    pages = convert(bars(3), config=config, engines=[]).pages
+    assert time.monotonic() - began < 5  # the reader is well, so nobody waits for it to end
+    flags = [flag for page in pages for flag in page.flags if flag.rule.startswith(("page.", "reader."))]
+    assert [flag.rule for flag in flags] == ["reader.killed"] * failed
+    assert all(flag.message.endswith("no memory was left to take its answer.") for flag in flags)
+
+
 # ---- a run whose jobs find no room beside each other
 
 
@@ -494,3 +513,24 @@ def test_a_low_limit_on_open_files_changes_nothing(limit, tmp_path):
     ran = subprocess.run(command, capture_output=True, timeout=100)
     assert ran.returncode == 0, ran.stderr.decode()
     assert state(root) == state(whole)
+
+
+SECOND_RUN = """
+import resource, sys
+from pathlib import Path
+from ragnaroq import Config, folder
+
+root, config = Path(sys.argv[1]), Config(jobs=1)
+folder.index(root, config, engines=[])
+used = int(Path("/proc/self/statm").read_text().split()[0]) * resource.getpagesize()
+resource.setrlimit(resource.RLIMIT_AS, (used + 300_000_000, used + 300_000_000))
+(root / "b.md").write_text("# B\\n\\nThe harbour was open again.\\n")
+print(len(folder.index(root, config, engines=[]).manifest.files))
+"""
+
+
+@pytest.mark.skipif(not Path("/proc/self/statm").exists(), reason="another system")
+def test_a_stored_file_takes_the_memory_of_its_size_and_not_of_its_limit(tmp_path):
+    (tmp_path / "a.md").write_text("# A\n\nThe harbour was closed.\n")
+    ran = subprocess.run([sys.executable, "-c", SECOND_RUN, tmp_path], capture_output=True, timeout=60)
+    assert ran.stdout.split() == [b"2"], ran.stderr.decode()

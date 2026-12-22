@@ -4,6 +4,7 @@ import gc
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -112,6 +113,46 @@ def test_tesseract_is_started_on_one_thread(tmp_path, monkeypatch):
     assert started["OMP_THREAD_LIMIT"] == "1"
     assert started["KEPT_FOR_TESSERACT"] == "yes" and started["PATH"] == os.environ["PATH"]
     assert os.environ["OMP_THREAD_LIMIT"] == "3"  # the caller's own is left alone
+
+
+# ---- the memory that threads keep
+
+ARENAS = """
+import ctypes, sys, tempfile, threading
+from pathlib import Path
+from ragnaroq.cli import main
+
+libc, seen, together = ctypes.CDLL(None), Path(sys.argv[1]), threading.Barrier(9)
+main(sys.argv[2:])
+threads = [threading.Thread(target=lambda: (bytes(90_000), together.wait())) for _ in range(9)]
+[thread.start() for thread in threads], [thread.join() for thread in threads]
+libc.fopen.restype = ctypes.c_void_p
+file = ctypes.c_void_p(libc.fopen(str(seen).encode(), b"w"))
+libc.malloc_info(0, file), libc.fclose(file)
+"""
+
+
+@pytest.mark.skipif(platform.libc_ver()[0] != "glibc", reason="another allocator")
+@pytest.mark.parametrize(
+    "command, own, arenas",
+    [
+        ("convert", {}, 1),
+        ("index", {}, 1),
+        ("index", {"MALLOC_ARENA_MAX": "5"}, 5),  # the user's own setting stays
+        ("index", {"GLIBC_TUNABLES": "glibc.malloc.arena_max=5"}, 5),
+        ("status", {}, 10),
+    ],
+)
+def test_the_threads_of_a_command_that_reads_share_one_heap(command, own, arenas, tmp_path):
+    """glibc gives each thread its own, and each keeps tens of megabytes of the pages that were drawn in it."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.pdf").write_bytes(bars(2))
+    what = [root / "a.pdf", "--out", tmp_path / "out", "--ocr", "none"] if command == "convert" else [root]
+    environment = {name: v for name, v in os.environ.items() if not name.startswith(("MALLOC_", "GLIBC_"))}
+    program = [sys.executable, "-c", ARENAS, tmp_path / "seen.xml", command, *what]
+    subprocess.run(program, env=environment | own, check=True, capture_output=True, timeout=60)
+    assert (tmp_path / "seen.xml").read_text().count("<heap nr=") == arenas
 
 
 # ---- how many

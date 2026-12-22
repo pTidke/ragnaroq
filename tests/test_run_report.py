@@ -267,7 +267,7 @@ MODELS = ["--third-reader", "--describe-images", "--semantic", "--embed"]
 FOLDERS = ["--vlm-models", "--describe-models", "--semantic-models", "--embed-models"]
 
 
-@pytest.mark.parametrize(("stage", "models"), zip(MODELS, FOLDERS, strict=True))
+@pytest.mark.parametrize(("stage", "models"), list(zip(MODELS, FOLDERS, strict=True)))
 def test_a_dry_run_stops_where_the_run_does_for_want_of_a_models_files(
     tmp_path, monkeypatch, capsys, stage, models
 ):

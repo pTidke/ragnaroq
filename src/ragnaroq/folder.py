@@ -329,7 +329,8 @@ def _open_file(name: str, parent: int, *, single: bool = False) -> int:
 
 def _read_at(name: str, parent: int, limit: int = 1 << 30) -> bytes:
     with os.fdopen(_open_file(name, parent), "rb") as handle:
-        return handle.read(limit)
+        # `read` sets aside at once all that it is asked for, so a limit of 1 GB would take that.
+        return handle.read(min(limit, os.fstat(handle.fileno()).st_size + 1))
 
 
 def _lock(state: int) -> int:
