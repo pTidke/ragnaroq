@@ -142,7 +142,7 @@ def test_status_says_when_the_keyword_index_is_missing_or_old(demo):
     found = status.look(demo)
     assert found.keyword_index == "stale"
     assert (
-        f"keyword index: is not of these chunks, so each search reads them all; run: ragnaroq index {demo}"
+        f"keyword index: damaged, or not of these chunks, so each search reads them all; run: ragnaroq index {demo}"
         in status.lines(found)
     )
 

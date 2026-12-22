@@ -7,32 +7,31 @@ A run writes `manifest.json` last: `fresh` loads again when it changed, and keep
 new one fails, as it does while a run is writing.
 
 With the keyword index a run leaves beside the chunks (`keyword.py`), the folder answers from the disk: it
-reads the counts of a query's words and the chunks it returns, and holds none of the rest. Without one that is
-of these chunks, or when one turns out damaged, it reads every chunk and answers from memory. The answers are
-the same. A vector index (`index.py`) is read by the first search that asks for it, and read again whenever an
-update has swapped in a new one, which leaves `manifest.json` as it was."""
+reads the counts of a query's words and the chunks it returns, and holds none of the rest. Without a whole one
+of these chunks, or when that can no longer be read, it reads every chunk and answers from memory. The answers
+are the same. A vector index (`index.py`) is read by the first search that asks for it, and read again whenever
+an update has swapped in a new one, which leaves `manifest.json` as it was."""
 
 import contextlib
 import hashlib
 import os
 import shlex
 import stat
-import threading
-import weakref
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from pydantic import ValidationError
 
+from .. import keyword
 from ..chunkeval.bm25 import BM25
 from ..export.citing import citation
 from ..folder import MANIFEST_VERSION, STATE, Manifest
 from ..jsonl import rows
-from ..keyword import Damaged, Stored, open_stored
+from ..keyword import Damaged, Held, Stored, open_stored
 from ..model import Document
 from ..semantic.folder import FolderMetadata
 from .filters import Filters
@@ -214,7 +213,7 @@ class ServedFolder:
         stamp: str,
         manifest: Manifest,
         stored: Stored | None = None,
-        metadata: IO[bytes] | None = None,
+        metadata: Held | None = None,
     ) -> None:
         self.root = root
         self.stamp = stamp
@@ -223,9 +222,10 @@ class ServedFolder:
         }
         self._vectors: dict[str, tuple] = {}  # each key's index, with what its index.json was when read
         self._stored, self._metadata = stored, metadata
-        self._reading = threading.Lock()  # held while `metadata` is read
-        if metadata is not None:
-            weakref.finalize(self, metadata.close)
+
+    def __reduce__(self):
+        """A copy, such as `multiprocessing` makes for another process, opens the folder itself."""
+        return type(self).open, (self.root,)
 
     @classmethod
     def open(cls, root: Path | str) -> "ServedFolder":
@@ -259,7 +259,7 @@ class ServedFolder:
         stored = open_stored(state, ids)
         if stored is not None:
             try:
-                return cls(root, stamp, manifest, stored, open(state / "metadata.json", "rb")), manifest
+                return cls(root, stamp, manifest, stored, Held(state / "metadata.json")), manifest
             except OSError as error:
                 raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
         served = cls(root, stamp, manifest)
@@ -278,9 +278,11 @@ class ServedFolder:
         return served, manifest
 
     def fresh(self) -> "ServedFolder":
-        """This folder while its `manifest.json` is unchanged or a new load fails, else the new load."""
+        """This folder while its `manifest.json` is unchanged and nothing was written into the files it holds, or
+        while a new load fails; else the new load."""
         try:
-            if hashlib.sha256((self.root / STATE / "manifest.json").read_bytes()).hexdigest() == self.stamp:
+            now = hashlib.sha256((self.root / STATE / "manifest.json").read_bytes()).hexdigest()
+            if now == self.stamp and all(file.whole() for file in (self._stored, self._metadata) if file):
                 return self
             return self.open(self.root)
         except (OSError, FolderNotIndexed):
@@ -299,6 +301,8 @@ class ServedFolder:
 
     def allowed(self, filters: Filters) -> list[int]:
         """The places of the chunks that `filters` lets through, in order."""
+        if type(filters).matches is not Filters.matches:  # a test of the caller's own looks at each chunk
+            return _InMemory(self).allowed(filters)
         return self._ask(lambda index: index.allowed(filters))
 
     def top(self, query: str, k: int, allowed: Sequence[int] | None = None) -> list[tuple[int, float]]:
@@ -337,14 +341,15 @@ class ServedFolder:
     @cached_property
     def chunks(self) -> list[dict]:
         """The rows of `chunks.jsonl`, in file order."""
-        try:
-            data = self._stored.read()
-        except Damaged:
-            reason = f"{STATE}/chunks.jsonl changed while it was in use"
-            raise _not_indexed(self.root, reason) from None
-        except OSError as error:
-            raise _not_indexed(self.root, f"{STATE}/chunks.jsonl cannot be read ({_why(error)})") from None
-        return _chunks(self.root, data)
+        with keyword.ASKING:  # threads that need them at once read them once
+            if "chunks" not in vars(self):
+                try:
+                    data = self._stored.read()
+                except Damaged:
+                    reason = f"{STATE}/chunks.jsonl changed while it was in use"
+                    raise _not_indexed(self.root, reason) from None
+                vars(self)["chunks"] = _chunks(self.root, data)
+            return vars(self)["chunks"]
 
     @cached_property
     def by_id(self) -> dict[str, int]:
@@ -360,9 +365,9 @@ class ServedFolder:
     def documents(self) -> list[dict]:
         """The documents of the folder's `metadata.json`, read when they are first asked for."""
         try:
-            with self._reading:
-                self._metadata.seek(0)
-                data = self._metadata.read()
+            data = self._metadata.read()
+        except ValueError:
+            raise _not_indexed(self.root, f"{STATE}/metadata.json changed while it was in use") from None
         except OSError as error:
             raise _not_indexed(self.root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
         return _documents(self.root, data)

@@ -29,11 +29,13 @@ Target: one cold `ragnaroq search` at 50,000 chunks in under 1 s and under 150 M
 
 At 50,000 chunks the file is 40 MB, a third of the size of `chunks.jsonl` **(call)**: plain 4-byte numbers are read in one step and need no decoder of their own.
 
+The file also holds a CRC-32 of itself, in the four bytes of SQLite's header that are left to programs (`user_version`), which count as zeros in it **(call)**. SQLite notices only some damage: of 76 sectors zeroed in turn, 13 gave wrong hits without an error, and a copy that stopped half-way did too. Checking 40 MB takes about 0.02 s.
+
 ## Writing it
 
 `_run` puts the index in place after `chunks.jsonl` and before the folder's other files, so `manifest.json` is still the last file written. It makes the index earlier, while the new `chunks.jsonl` is still a part file: from when the new chunks are in place until the manifest is, the folder cannot be opened, and making the index of many chunks takes seconds.
 
-- `chunks.jsonl` is hashed as it is written. When `about` already names that hash and this build's three versions, nothing is done. So a run that changed nothing costs one hash.
+- `chunks.jsonl` is hashed as it is written. When the file there is whole, and `about` names that hash and this build's three versions, nothing is done. So a run that changed nothing costs one hash and one checksum, and a damaged file is made again.
 - Otherwise the whole index is made again **(call)**: an update in place would save about 5 s at 50,000 chunks and would need a second way to be right. The rows are read back from the file just written, one at a time, and hashed as they are read, so the index can only name the chunks it was made from.
 - The database is built in a private temporary folder, then copied through the folder's descriptors into `tmp/`, synced, and renamed into `index/`. The counts are written in parts of 4 million, so that a very large folder does not need all of them in memory. A killed write leaves the last file.
 - If anything fails (no space, no `sqlite3`), the run goes on, and a note says that searches will build the index in memory.
@@ -44,13 +46,22 @@ At 50,000 chunks the file is 40 MB, a third of the size of `chunks.jsonl` **(cal
 
 `ServedFolder.open` reads `manifest.json` as today. Then it asks `keyword.open_stored(...)`, which gives a stored index only when all of these hold, and otherwise `None`:
 
-1. `keyword.sqlite` opens read-only, it holds the tables this build writes and no others, and its `format`, `tokens` and `unicode` are this build's;
+1. the checksum of `keyword.sqlite` is right, it opens read-only, it holds the tables this build writes and no others, and its `format`, `tokens` and `unicode` are this build's;
 2. the SHA-256 of the open `chunks.jsonl` is `chunks_sha256`;
 3. the manifest's chunk ids, in order, hash to `ids_sha256`.
 
 With `None` the folder is loaded as in 0.6.1, with the same errors.
 
-Both files are held open for as long as the `ServedFolder` lives. An index run replaces files by renaming, so an open folder keeps the two files it checked, whatever is written meanwhile. Something else may write into `chunks.jsonl` in place. Its size and time are therefore looked at before each row is read, and its hash when all are, and a folder whose chunks were changed in place says so instead of serving them. `fresh()` works as today.
+Both files are held open for as long as the `ServedFolder` lives. An index run replaces files by renaming, so an open folder keeps the two files it checked, whatever is written meanwhile. Something else may write into them in place: `cp` does. The size and time of a file are therefore looked at after each question it answers, which counts only when they are as they were when the file was checked. A changed index, or one that cannot be read, sends the folder to memory. Changed chunks are read again by their name, and used when they hash to the same; otherwise the folder says that they changed instead of serving them. `fresh()` opens a folder again when something was written into its files, as it does when `manifest.json` changed.
+
+A `ServedFolder` can be used from several threads, one question to SQLite at a time, and in a process forked from its own, as under a web server that loads the application before it forks its workers:
+
+- SQLite's connections may not be used in a forked process, so each process opens its own. By then a run may have put another index there. The process then reads the chunks it still holds open into memory.
+- Reads of the open files name their place (`pread`), because forked processes share one position.
+- A fork waits for the question that another thread is asking. In the new process that thread is gone, and nothing would let go of the locks it held, SQLite's own among them.
+- `pickle` and `copy` give a folder that opens the index itself, for `multiprocessing`.
+
+SQLite opens no file whose path has some 500 bytes or more, which a deep path in Hindi has. It is then given the bytes of the file.
 
 `search`, the MCP server and `update_index` see one class. `ServedFolder` gets six methods that search and the server use, each with two bodies, one over SQL and one over the rows in memory:
 
@@ -67,7 +78,7 @@ Both files are held open for as long as the `ServedFolder` lives. An index run r
 
 `chunks`, `by_id`, `documents` and `bm25` stay. The first use of `chunks` reads every row from the open file, and from then on the folder answers from memory, as in 0.6.1. `documents` is read when it is first asked for, from a `metadata.json` that was opened with the rest **(call)**: a search does not need it, and on a folder of many files it is large.
 
-If SQLite reports an error while a stored index is in use, the folder reads the rows and answers from memory, and stays there.
+If SQLite reports an error while a stored index is in use, the folder reads the rows and answers from memory, and stays there. Threads that need the rows at once read them once.
 
 ## The scores
 
@@ -75,7 +86,7 @@ If SQLite reports an error while a stored index is in use, the folder reads the 
 
 ## Filters
 
-`Filters` keeps `matches`. The SQL is made in `keyword.py` from the filter's fields:
+`Filters` keeps `matches`, and a subclass with one of its own is asked about each chunk, in memory. Otherwise the SQL is made in `keyword.py` from the filter's fields:
 
 - `status`, `file_type`, `kind`: `IN`.
 - `path`: the distinct paths are matched in Python by the function `matches` uses, then `IN`.
@@ -96,7 +107,10 @@ The database is opened with `mode=ro` and `immutable=1`, so SQLite writes no jou
 - `test_filters_give_the_same_hits_as_in_memory`.
 - `test_a_stale_index_is_not_used`: a changed `chunks.jsonl`, another format, another tokenizer version, another Unicode version, and a manifest that lists other chunks.
 - `test_a_killed_write_leaves_the_last_index`, and the next run writes it.
-- `test_a_damaged_index_falls_back_to_memory`: a cut file, a file of zeros, and damage that shows only while a query runs.
+- `test_a_damaged_index_falls_back_to_memory`: a cut file, a file of zeros, a copy that stopped half-way, and a file that was made wrong, which shows only while a query runs.
+- `test_one_wrong_bit_is_noticed_wherever_it_is`, by a search and by the next run.
+- `test_an_index_copied_over_the_open_one_is_not_asked`, and the same for `chunks.jsonl` and `metadata.json`.
+- `test_a_folder_opened_before_a_fork_answers_in_each_process`, `test_a_fork_while_a_thread_searches_leaves_nothing_locked` and `test_a_fork_waits_for_the_thread_that_asks`. 1,000 forks while two threads searched left no process hanging. Without the wait, one hung.
 - `test_a_run_goes_on_without_the_index`: a write that fails, and a Python with no `sqlite3`.
 - `test_a_run_that_changes_nothing_leaves_the_file_alone`: the same inode and time.
 - `test_an_open_folder_keeps_its_chunks_through_a_new_index_run`.

@@ -6,8 +6,8 @@ functions of `chunkeval/bm25.py`, as they are from the texts in memory, so both 
 
 It says what it was made from: the SHA-256 of `chunks.jsonl`, a digest of the chunk ids, the version of this
 format, the version of the tokenizer, and the version of the Unicode tables the tokenizer's `\\w` and `lower()`
-follow, which change with Python. `open_stored` gives an index only when all five are right. In every other
-case, a damaged file included, it gives None and the folder is searched from memory."""
+follow, which change with Python. It also holds a checksum of itself. `open_stored` gives an index only when all
+five are right and it is whole. In every other case it gives None and the folder is searched from memory."""
 
 import contextlib
 import hashlib
@@ -18,6 +18,7 @@ import sys
 import threading
 import unicodedata
 import weakref
+import zlib
 from array import array
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
@@ -36,6 +37,9 @@ INDEX = "index"  # in .ragnaroq/: what is made from `chunks.jsonl` for search
 NAME = "keyword.sqlite"
 FORMAT = "1"  # raise it when the tables, or what is in them, change
 HELD = 4_000_000  # how many (word, chunk) counts are held in memory before they are written
+# Where the file keeps the CRC-32 of itself: the four bytes of SQLite's header that are left to the program
+# that makes it (`user_version`). They count as zeros in it.
+CHECKSUM = slice(60, 64)
 TABLES = (
     "CREATE TABLE about (name TEXT, value)",
     # `place` counts from 0 in the order of chunks.jsonl; the chunk's row is `size` bytes from `start`.
@@ -50,8 +54,26 @@ TABLES = (
 )
 
 
+# Held by the thread that asks SQLite something. A fork waits for it: only the thread that forks goes on in the new
+# process, where nothing could let go of a lock that another thread held, neither this one nor one of SQLite's.
+ASKING = threading.RLock()
+
+
+def _after_a_fork() -> None:
+    global ASKING
+    ASKING = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):  # Windows has no fork
+    os.register_at_fork(
+        before=lambda: ASKING.acquire(),
+        after_in_parent=lambda: ASKING.release(),
+        after_in_child=_after_a_fork,
+    )
+
+
 class Damaged(Exception):
-    """The index, or the `chunks.jsonl` it is of, is not what it was made as."""
+    """The index, or the `chunks.jsonl` it is of, is not what it was made as, or cannot be read."""
 
 
 def _facts(chunks_sha256: str, ids_sha256: str) -> dict[str, str]:
@@ -150,6 +172,7 @@ def write(chunks: IO[bytes], target: Path) -> None:
         facts = {**_facts(whole.hexdigest(), _ids_sha256(ids)), "lengths": _packed(lengths)}
         base.executemany("INSERT INTO about VALUES (?, ?)", facts.items())
         base.execute("COMMIT")
+    _seal(target)
 
 
 def _labels(metadata: dict, place: int) -> Iterator[tuple[str, str, int]]:
@@ -167,6 +190,30 @@ def _write_words(base: "sqlite3.Connection", held: dict[str, tuple[array, array]
     )
 
 
+def _checksums(file: IO[bytes]) -> tuple[bytes, bytes]:
+    """The checksum that an index holds, and the one that it should hold."""
+    file.seek(0)
+    head = file.read(CHECKSUM.stop)
+    found = zlib.crc32(head[: CHECKSUM.start] + bytes(4))
+    while part := file.read(1 << 20):
+        found = zlib.crc32(part, found)
+    return head[CHECKSUM], found.to_bytes(4, "big")
+
+
+def _seal(where: Path) -> None:
+    """Write its checksum into the index `where`."""
+    with open(where, "r+b") as file:
+        _, right = _checksums(file)
+        file.seek(CHECKSUM.start)
+        file.write(right)
+
+
+def _check(file: IO[bytes]) -> None:
+    held, right = _checksums(file)
+    if held != right:
+        raise ValueError("the checksum is wrong")
+
+
 # ------------------------------------------------------------------------------------------------- reading
 
 
@@ -175,7 +222,13 @@ def _open(where: Path) -> "sqlite3.Connection":
     import sqlite3
 
     uri = where.absolute().as_uri() + "?mode=ro&immutable=1"
-    return sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+    try:
+        return sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
+    except sqlite3.OperationalError:
+        # SQLite opens no file whose path has some 500 bytes or more, so it is given what such a file holds.
+        base = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+        base.deserialize(where.read_bytes())
+        return base
 
 
 def _about(base: "sqlite3.Connection") -> dict[str, str]:
@@ -187,82 +240,149 @@ def _about(base: "sqlite3.Connection") -> dict[str, str]:
     return dict(base.execute("SELECT name, value FROM about WHERE name <> 'lengths'"))
 
 
+@contextlib.contextmanager
+def _as_damage() -> Iterator[None]:
+    """Raises Damaged for whatever comes of reading an index that is not whole, or a file that is gone."""
+    import sqlite3
+
+    expected = (OSError, ValueError, TypeError, AttributeError, LookupError, OverflowError)
+    try:
+        yield
+    except (sqlite3.Error, *expected) as error:
+        raise Damaged(f"{type(error).__name__}: {error}") from error
+
+
 def is_of(where: Path, chunks_sha256: str) -> bool:
-    """Whether the file `where` is a keyword index that this build could use for the `chunks.jsonl` with this
-    SHA-256."""
+    """Whether the file `where` is a whole keyword index that this build could use for the `chunks.jsonl` with
+    this SHA-256."""
     try:
-        import sqlite3
-    except ImportError:
-        return False
-    try:
-        with contextlib.closing(_open(where)) as base:
-            about = _about(base)
-    except (OSError, sqlite3.Error):
+        with _as_damage(), open(where, "rb") as file:
+            _check(file)
+            with contextlib.closing(_open(where)) as base:
+                about = _about(base)
+    except (Damaged, ImportError):  # ImportError: a Python with no sqlite3
         return False
     return about == _facts(chunks_sha256, about.get("ids_sha256", ""))
 
 
-def _seen(file: IO[bytes]) -> tuple[int, int]:
-    found = os.fstat(file.fileno())
-    return found.st_size, found.st_mtime_ns
+def _which(found: os.stat_result) -> tuple[int, int, int, int]:
+    """Which file was found, and what changes when something is written into it."""
+    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns
+
+
+class Held:
+    """A file that stays open as it was found. An index run puts new files in the place of the old ones, so this
+    one keeps what it held. When something else writes into it, that is noticed: what it should hold and does
+    not raises ValueError. It has no position, which a process would share with those forked from it."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._file = open(path, "rb")
+        weakref.finalize(self, self._file.close)
+        found = os.fstat(self._file.fileno())
+        self._was, self._size = _which(found), found.st_size
+
+    def whole(self) -> bool:
+        """Whether nothing was written into it since it was opened, as far as can be told."""
+        try:
+            return _which(os.fstat(self._file.fileno())) == self._was
+        except OSError:
+            return False
+
+    def read(self, start: int = 0, size: int | None = None) -> bytes:
+        """`size` bytes from `start`, or all from there."""
+        return b"".join(self._parts(start, self._size - start if size is None else size, 1 << 30))
+
+    def sha256(self) -> str:
+        found = hashlib.sha256()
+        for part in self._parts(0, self._size, 1 << 20):
+            found.update(part)
+        return found.hexdigest()
+
+    def _parts(self, start: int, size: int, most: int) -> Iterator[bytes]:
+        if not 0 <= start <= start + size <= self._size:
+            raise ValueError("outside the file")
+        while size and (part := self._some(start, min(size, most))):
+            yield part
+            start, size = start + len(part), size - len(part)
+        if size or not self.whole():
+            raise ValueError("the file was written into")
+
+    def _some(self, start: int, most: int) -> bytes:
+        if hasattr(os, "pread"):
+            return os.pread(self._file.fileno(), most, start)
+        with ASKING:  # Windows
+            self._file.seek(start)
+            return self._file.read(most)
 
 
 def open_stored(state: Path, ids: Iterable[str]) -> "Stored | None":
-    """The keyword index in the state folder `state`, when it is of the `chunks.jsonl` beside it, of chunks with
-    these `ids` in this order, and of this build; else None. Both files stay open as long as it is kept, so it
-    answers from the chunks it was opened with whatever a later run puts in their place."""
+    """The keyword index in the state folder `state`, when it is whole, of the `chunks.jsonl` beside it, of chunks
+    with these `ids` in this order, and of this build; else None. Both files stay open as long as it is kept, so
+    it answers from the chunks it was opened with whatever a later run puts in their place."""
     try:
-        import sqlite3
-    except ImportError:
+        return Stored(state, ids)
+    except (Damaged, ImportError):  # ImportError: a Python with no sqlite3
         return None
-    where = state / INDEX / NAME
-    with contextlib.ExitStack() as opened:
-        try:
-            if not stat.S_ISREG(os.stat(where).st_mode):
-                return None  # a pipe would never answer
-            base = opened.enter_context(contextlib.closing(_open(where)))
-            about = _about(base)
-            chunks_sha256 = about.get("chunks_sha256", "")
-            if about != _facts(chunks_sha256, _ids_sha256(ids)):
-                return None
-            chunks = opened.enter_context(open(state / "chunks.jsonl", "rb"))
-            seen = _seen(chunks)
-            if hashlib.file_digest(chunks, "sha256").hexdigest() != chunks_sha256 or _seen(chunks) != seen:
-                return None
-        except (OSError, sqlite3.Error):
-            return None
-        opened.pop_all()
-        return Stored(base, chunks, chunks_sha256, seen)
-
-
-def _close(*files) -> None:
-    for file in files:
-        file.close()
 
 
 class Stored:
     """An open keyword index and the `chunks.jsonl` it was made from. A chunk is named by its place in that file,
-    from 0. Its methods may be called from several threads, and each raises Damaged when what it reads cannot be
-    what `write` wrote."""
+    from 0. Its methods may be called from several threads, and in a process forked from the one that opened it.
+    Each raises Damaged rather than answer from a file that was written into since, or that cannot be read."""
 
-    def __init__(
-        self, base: "sqlite3.Connection", chunks: IO[bytes], chunks_sha256: str, seen: tuple[int, int]
-    ) -> None:
-        self._base, self._chunks = base, chunks
-        self._sha256, self._was = chunks_sha256, seen
-        self._one = threading.Lock()
-        weakref.finalize(self, _close, base, chunks)
+    def __init__(self, state: Path, ids: Iterable[str]) -> None:
+        state = state.absolute()  # a forked server may leave the folder it was started in
+        self._where, self._process = state / INDEX / NAME, None
+        with _as_damage():
+            if not stat.S_ISREG(os.stat(self._where).st_mode):
+                raise ValueError("not a file")  # a pipe would never answer
+            with open(self._where, "rb") as file:
+                self._was = _which(os.fstat(file.fileno()))
+                _check(file)
+                with self._asking() as base:
+                    about = _about(base)
+            self._sha256 = about.get("chunks_sha256", "")
+            if about != _facts(self._sha256, _ids_sha256(ids)):
+                raise ValueError("not of these chunks, or not of this build")
+            self._chunks = Held(state / "chunks.jsonl")
+            if self._chunks.sha256() != self._sha256:
+                raise ValueError("not of these chunks")
+
+    def _connect(self) -> None:
+        """Open the index for this process. SQLite finds it by its name, where a run may have put a new one since
+        this one was checked."""
+        with contextlib.ExitStack() as opened:
+            base = opened.enter_context(contextlib.closing(_open(self._where)))
+            if _which(os.stat(self._where)) != self._was:
+                raise ValueError("another file is in its place")
+            opened.pop_all()
+        weakref.finalize(self, base.close)
+        self._base, self._process = base, os.getpid()
 
     @contextlib.contextmanager
-    def _reading(self) -> "Iterator[sqlite3.Connection]":
-        """The database, for one thread at a time."""
-        import sqlite3
+    def _asking(self) -> "Iterator[sqlite3.Connection]":
+        """The database, for one thread at a time. What it says counts only when nothing was written into the
+        file until then."""
+        with _as_damage(), ASKING:
+            if self._process != os.getpid():  # a connection is of no use in a process forked from its own
+                self._connect()
+            yield self._base
+            if not self._index_is_whole():
+                raise ValueError("the index was written into")
 
-        with self._one:
-            try:
-                yield self._base
-            except (sqlite3.Error, ValueError, TypeError, LookupError, OverflowError) as error:
-                raise Damaged(f"{type(error).__name__}: {error}") from error
+    def _index_is_whole(self) -> bool:
+        """Whether the index still is the file that was checked. It is when another one has its name now: then it
+        is open here, and nothing else can find it to write into it."""
+        try:
+            now = _which(os.stat(self._where))
+        except OSError as error:
+            return isinstance(error, FileNotFoundError)
+        return now == self._was or now[:2] != self._was[:2]
+
+    def whole(self) -> bool:
+        """Whether nothing was written into its two files since they were opened, as far as can be told."""
+        return self._index_is_whole() and self._chunks.whole()
 
     @cached_property
     def _norms(self) -> list[float]:
@@ -299,7 +419,7 @@ class Stored:
         if filters.date_to is not None:
             tests.append("date_first <= ?")
             given.append(filters.date_to)
-        with self._reading() as base:
+        with self._asking() as base:
             if filters.path is None:
                 rows = base.execute(
                     f"SELECT place FROM chunk WHERE {' AND '.join(tests)} ORDER BY place", given
@@ -332,29 +452,25 @@ class Stored:
                 for place, count in zip(places, counts, strict=True)
             ]
 
-        with self._reading() as base:
+        with self._asking() as base:
             return best(query, k, weights, allowed)
 
     def row(self, place: int) -> dict:
         """The chunk at `place`, read from `chunks.jsonl`."""
-        with self._reading() as base:
+        with self._asking() as base:
             [(chunk_id, start, size)] = base.execute(
                 "SELECT id, start, size FROM chunk WHERE place = ?", (place,)
             )
-            if _seen(self._chunks) != self._was:
-                raise ValueError("chunks.jsonl was written into")
-            if not 0 <= start <= start + size <= self._was[0]:
-                raise ValueError("outside the file")
-            self._chunks.seek(start)
-            chunk = json.loads(self._chunks.read(size).decode("utf8"))
+        with _as_damage():
+            chunk = json.loads(self._chunks.read(start, size).decode("utf8"))
             if chunk["id"] != chunk_id:
                 raise ValueError("another chunk")
-            return chunk
+        return chunk
 
     def place_of(self, chunk_id: str) -> int | None:
         if has_lone_surrogate(chunk_id):
             return None
-        with self._reading() as base:
+        with self._asking() as base:
             [(place,)] = base.execute("SELECT max(place) FROM chunk WHERE id = ?", (chunk_id,))
             return place
 
@@ -362,7 +478,7 @@ class Stored:
         """The other chunks with the `key` (`parent_id` or `path`) of the one at `place`, blocked ones left out,
         in order."""
         column = {"parent_id": "parent_id", "path": "path"}[key]
-        with self._reading() as base:
+        with self._asking() as base:
             rows = base.execute(
                 f"SELECT place FROM chunk WHERE {column} = (SELECT {column} FROM chunk WHERE place = ?) "
                 "AND place <> ? AND status <> 'blocked' ORDER BY place",
@@ -372,24 +488,25 @@ class Stored:
 
     def counts(self) -> Counter[tuple[str, str]]:
         """How many chunks each path has with each status, by (path, status)."""
-        with self._reading() as base:
+        with self._asking() as base:
             rows = base.execute("SELECT path, status, count(*) FROM chunk GROUP BY path, status")
             return Counter({(path, status): count for path, status, count in rows})
 
     def ids(self) -> list[str]:
-        with self._reading() as base:
+        with self._asking() as base:
             return [chunk_id for (chunk_id,) in base.execute("SELECT id FROM chunk ORDER BY place")]
 
     def text_sha(self) -> list[str]:
         """The SHA-256 of each chunk's `embedding_text`."""
-        with self._reading() as base:
+        with self._asking() as base:
             return [sha.hex() for (sha,) in base.execute("SELECT text_sha256 FROM chunk ORDER BY place")]
 
     def read(self) -> bytes:
-        """The whole of `chunks.jsonl`."""
-        with self._reading():
-            self._chunks.seek(0)
-            data = self._chunks.read()
-            if hashlib.sha256(data).hexdigest() != self._sha256:
-                raise ValueError("chunks.jsonl was written into")
-            return data
+        """The whole of `chunks.jsonl`: from the open file or, when that no longer gives it, from the one that has
+        its name now."""
+        for read in (self._chunks.read, self._chunks.path.read_bytes):
+            with contextlib.suppress(OSError, ValueError):
+                data = read()
+                if hashlib.sha256(data).hexdigest() == self._sha256:
+                    return data
+        raise Damaged("chunks.jsonl was written into")

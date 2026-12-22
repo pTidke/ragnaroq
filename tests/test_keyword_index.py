@@ -2,16 +2,22 @@
 index that is not of the folder's chunks, or that is damaged, is never what a search answers from."""
 
 import contextlib
+import copy
 import errno
+import hashlib
+import inspect
 import io
 import itertools
 import json
 import os
+import pickle
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
+import time
 import unicodedata
 from pathlib import Path
 
@@ -22,6 +28,7 @@ from ragnaroq.chunkeval import bm25
 from ragnaroq.folder import STATE
 from ragnaroq.jsonl import read_rows
 from ragnaroq.serve import Filters, FolderNotIndexed, ServedFolder
+from ragnaroq.serve import folder as serve_folder
 from ragnaroq.serve.filters import LIST_KEYS, STATUSES
 
 if sys.platform == "win32":
@@ -197,6 +204,18 @@ def test_filters_give_the_same_hits_as_in_memory(varied):
     assert disk.on_disk
 
 
+def test_filters_with_a_test_of_their_own_are_asked(root):
+    """As a program has that shows each user only some documents."""
+
+    class Mine(Filters):
+        def matches(self, metadata: dict) -> bool:
+            return super().matches(metadata) and metadata["path"] != "notes.md"
+
+    served, filters = on_disk(root), Mine()
+    paths = [chunk["metadata"]["path"] for chunk in in_memory(root).chunks]
+    assert served.allowed(filters) == [place for place, path in enumerate(paths) if path != "notes.md"]
+
+
 def test_a_filter_value_that_utf8_cannot_write_matches_nothing(varied):
     disk = on_disk(varied)
     for fields in ({"path": "\udcff"}, {"kind": ("\udcff",)}, {"terms": ("\udcff",)}):
@@ -256,6 +275,18 @@ def test_a_folder_name_with_uri_characters(tmp_path, name):
 # --------------------------------------------------------------------------------------- what a search reads
 
 
+def test_a_folder_whose_path_is_too_long_for_sqlite(tmp_path):
+    """It opens no file whose path has some 500 bytes, and a Devanagari letter has three."""
+    root = make(tmp_path.joinpath(*["आयकर विभाग की सूचनाएँ"] * 9))
+    assert len(os.fsencode(stored(root))) > 512
+    assert search(on_disk(root), "payment", retriever="bm25") == search(
+        in_memory(root), "payment", retriever="bm25"
+    )
+    before = os.stat(stored(root))
+    index(root)
+    assert os.path.samestat(os.stat(stored(root)), before)  # it is right, so the run leaves it
+
+
 def test_search_reads_only_the_chunks_it_returns(root, monkeypatch):
     rows = []
     real = keyword.Stored.row
@@ -307,9 +338,11 @@ def test_several_threads_search_one_folder(varied):
 
 
 def sql(root: Path, *statements: str) -> None:
+    """The statements run on the folder's keyword index, which is then whole: it was made so."""
     with contextlib.closing(sqlite3.connect(stored(root), isolation_level=None)) as base:
         for statement in statements:
             base.execute(statement)
+    keyword._seal(stored(root))
 
 
 def another_chunk(root, monkeypatch):
@@ -423,17 +456,44 @@ def empty(data: bytes) -> bytes:
     return b""
 
 
-@pytest.mark.parametrize("damage", [cut, zeros, empty])
+def a_copy_that_stopped(data: bytes) -> bytes:
+    """The second half is still that of the index that was there before, with the words of other chunks."""
+    with contextlib.closing(sqlite3.connect(":memory:")) as base:
+        base.deserialize(data)
+        base.execute("UPDATE term SET places = zeroblob(length(places))")
+        base.commit()
+        before = base.serialize()
+    half = len(data) // 2
+    assert len(before) == len(data) and before[half:] != data[half:]
+    return data[:half] + before[half:]
+
+
+@pytest.mark.parametrize("damage", [cut, zeros, empty, a_copy_that_stopped])
 def test_a_damaged_index_falls_back_to_memory(varied, tmp_path, damage):
     root = tmp_path / "copy"
     shutil.copytree(varied, root)
-    put(stored(root), damage(stored(root).read_bytes()))
+    whole = stored(root).read_bytes()
+    put(stored(root), damage(whole))
     served = ServedFolder.open(root)
     for question in ASKED:
         assert search(served, question, retriever="bm25") == search(
             in_memory(varied), question, retriever="bm25"
         )
     assert not served.on_disk
+
+
+def test_one_wrong_bit_is_noticed_wherever_it_is(root):
+    """By a search, and by the next run, which makes the index again."""
+    path, whole = stored(root), stored(root).read_bytes()
+    chunks_sha256 = hashlib.sha256((root / STATE / "chunks.jsonl").read_bytes()).hexdigest()
+    ids = [chunk["id"] for chunk in in_memory(root).chunks]
+    assert keyword.is_of(path, chunks_sha256) and keyword.open_stored(root / STATE, ids)
+    for place in sorted({*range(4096), *range(0, len(whole), 61), len(whole) - 1}):
+        put(path, whole[:place] + bytes([whole[place] ^ 1 << place % 8]) + whole[place + 1 :])
+        assert not keyword.is_of(path, chunks_sha256), f"byte {place}"
+        assert keyword.open_stored(root / STATE, ids) is None, f"byte {place}"
+    index(root)
+    assert path.read_bytes() == whole
 
 
 @pytest.mark.parametrize(
@@ -445,6 +505,7 @@ def test_a_damaged_index_falls_back_to_memory(varied, tmp_path, damage):
         "UPDATE chunk SET start = start + 1",
         "UPDATE chunk SET start = 1 << 40",
         "UPDATE chunk SET size = 'many'",
+        "UPDATE chunk SET id = NULL",
         "UPDATE chunk SET start = (SELECT start FROM chunk WHERE place = 0), "
         "size = (SELECT size FROM chunk WHERE place = 0) WHERE place > 0",
     ],
@@ -467,6 +528,7 @@ def test_a_page_lost_while_a_query_runs_falls_back_to_memory(varied, tmp_path):
         [(page,)] = base.execute("SELECT rootpage FROM sqlite_master WHERE name = 'term_word'")
     data = stored(root).read_bytes()
     put(stored(root), data[: (page - 1) * size] + b"\xff" * size + data[page * size :])
+    keyword._seal(stored(root))
     served = on_disk(root)
     assert search(served, "rate", retriever="bm25") == search(in_memory(root), "rate", retriever="bm25")
     assert not served.on_disk
@@ -482,6 +544,212 @@ def test_chunks_changed_in_place_are_never_served_as_the_old_ones(root):
         search(served, "payment", retriever="bm25")
     assert "\n" not in str(caught.value) and str(caught.value).endswith(f"run: ragnaroq index {root}")
     assert "thirty days" in hit.text
+
+
+def test_an_index_copied_over_the_open_one_is_not_asked(root, tmp_path):
+    """`cp` writes into the file that is there. In this one, each chunk has the words of the one before it."""
+    other = tmp_path / "other"
+    shutil.copytree(root, other)
+    texts = [chunk["embedding_text"] for chunk in in_memory(root).chunks]
+    rewrite(other, lambda number, chunk: chunk.update(embedding_text=texts[number - 1]))
+    served, expected = on_disk(root), search(in_memory(root), "payment", retriever="bm25")
+    stored(root).write_bytes(stored(other).read_bytes())
+    assert search(served, "payment", retriever="bm25") == expected
+    assert not served.on_disk
+
+
+def test_a_folder_written_over_while_it_is_served_is_opened_again(root):
+    """As by a script that adds something to each chunk. What the message asks for helps, too."""
+    served, path = on_disk(root), root / STATE / "chunks.jsonl"
+    whole = path.read_bytes()
+    marked = b"".join(
+        json.dumps({**json.loads(row), "seen": 1}).encode() + b"\n" for row in whole.splitlines()
+    )
+    path.write_bytes(marked)
+    again = served.fresh()
+    assert again.row(0)["seen"] == 1 and len(search(again, "payment", retriever="bm25").hits) == 1
+    path.write_bytes(marked[:-20])  # now nobody can read it
+    assert again.fresh() is again and served.fresh() is served
+    with pytest.raises(FolderNotIndexed, match="changed while it was in use"):
+        search(served, "payment", retriever="bm25")
+    index(root)
+    assert path.read_bytes() == whole
+    assert served.fresh().on_disk and len(search(served, "payment", retriever="bm25").hits) == 1
+
+
+def test_documents_written_over_while_they_are_served_are_read_again(root):
+    served, path = on_disk(root), root / STATE / "metadata.json"
+    path.write_bytes(path.read_bytes().replace(b"notes.md", b"noted.md"))
+    with pytest.raises(FolderNotIndexed, match="metadata.json changed while it was in use"):
+        assert served.documents
+    assert "noted.md" in [document["path"] for document in served.fresh().documents]
+
+
+def stale(monkeypatch, path: Path) -> None:
+    """What was opened as `path` can no longer be read, as on a network drive where the file was replaced."""
+    real, ours = os.fstat, os.stat(path)
+
+    def fstat(fd):
+        found = real(fd)
+        if os.path.samestat(found, ours):
+            raise OSError(errno.ESTALE, os.strerror(errno.ESTALE))
+        return found
+
+    monkeypatch.setattr(os, "fstat", fstat)
+
+
+def test_a_file_that_can_no_longer_be_read_is_opened_again(root, monkeypatch):
+    served, expected = on_disk(root), search(in_memory(root), "payment", retriever="bm25")
+    path = root / STATE / "chunks.jsonl"
+    stale(monkeypatch, path)
+    put(path, path.read_bytes())
+    assert search(served, "payment", retriever="bm25") == expected
+
+
+def test_a_file_that_can_no_longer_be_read_and_is_no_longer_there_is_said(root, monkeypatch):
+    served, path = on_disk(root), root / STATE / "chunks.jsonl"
+    stale(monkeypatch, path)
+    put(path, path.read_bytes().replace(b"thirty", b"twenty"))
+    with pytest.raises(FolderNotIndexed, match="changed while it was in use"):
+        search(served, "payment", retriever="bm25")
+
+
+# ----------------------------------------------------------------------------------- processes and threads
+
+FORK = """
+import json, os, signal, subprocess, sys, threading, time
+from ragnaroq import search
+from ragnaroq.serve import ServedFolder
+
+served, times, asked = ServedFolder.open(sys.argv[1]), int(sys.argv[2]), sys.argv[3:]
+answers = lambda: [search(served, question, 50, retriever="bm25") for question in asked]
+expected, on_disk, stop = answers(), True, threading.Event()
+
+def child():
+    signal.alarm(40)  # ends one that hangs
+    right, inherited = [], served._stored._base
+    def ask():
+        right.append(all(answers() == expected for _ in range(times)))
+        right.append(served.on_disk == on_disk and (served._stored._base is not inherited) == on_disk)
+    thread = threading.Thread(target=ask)
+    thread.start()
+    thread.join()
+    os._exit(right != [True, True])
+
+def fork():
+    return os.fork() or child()
+
+def ended(pid):
+    return os.waitpid(pid, 0)[1]
+"""
+
+
+def forked(root: Path, times: int, code: str) -> list[int]:
+    """How the processes ended that `code` forks: 0 for one that answered right, `times` times."""
+    command = [
+        sys.executable,
+        "-W",
+        "ignore",
+        "-c",
+        FORK + inspect.cleandoc(code),
+        str(root),
+        str(times),
+        *ASKED,
+    ]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    assert (done.returncode, done.stderr) == (0, "")
+    return json.loads(done.stdout)
+
+
+def test_a_folder_opened_before_a_fork_answers_in_each_process(varied):
+    """As under a web server that loads the application once and then forks its workers."""
+    code = "print([ended(pid) for pid in [fork() for _ in range(4)]])"
+    assert forked(varied, 40, code) == [0] * 4
+
+
+def test_a_server_that_forks_and_leaves_its_folder_still_answers(varied, monkeypatch):
+    """As a daemon does, after it opened the folder by a relative name."""
+    monkeypatch.chdir(varied.parent)
+    assert forked(Path(varied.name), 1, "os.chdir('/')\nprint([ended(fork())])") == [0]
+
+
+def test_a_forked_process_does_not_take_a_new_index_for_the_one_it_had(root):
+    code = """
+        with open(os.path.join(sys.argv[1], "a.md"), "w") as file:
+            file.write("# First\\n\\nThe rate of the fee, in notes.\\n")
+        command = [sys.executable, "-m", "ragnaroq.cli", "index", sys.argv[1], "--ocr", "none", "--quiet"]
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+        assert answers() == expected and served.on_disk
+        on_disk = False  # it reads the chunks that it still has open
+        print([ended(fork())])
+    """
+    assert forked(root, 1, code) == [0]
+
+
+def test_a_fork_while_a_thread_searches_leaves_nothing_locked(varied):
+    code = """
+        def busy():
+            while not stop.is_set():
+                answers()
+        thread, all_ended = threading.Thread(target=busy), []
+        thread.start()
+        while len(all_ended) < 20 and not any(all_ended):
+            all_ended.append(ended(fork()))
+        stop.set()
+        thread.join()
+        print(all_ended)
+    """
+    assert forked(varied, 1, code) == [0] * 20
+
+
+def test_a_fork_waits_for_the_thread_that_asks(varied):
+    """SQLite has locks of its own, which that thread may hold. In the new process nobody would let go of them."""
+    code = """
+        inside, left = threading.Event(), threading.Event()
+        def asks():
+            with served._stored._asking():
+                inside.set()
+                time.sleep(0.5)
+                left.set()
+        thread = threading.Thread(target=asks)
+        thread.start()
+        inside.wait()
+        print([ended(os.fork() or os._exit(not left.is_set()))])
+        thread.join()
+    """
+    assert forked(varied, 1, code) == [0]
+
+
+def test_threads_that_lose_the_index_at_once_read_the_chunks_once(root, monkeypatch):
+    served, expected = on_disk(root), search(in_memory(root), "payment", retriever="bm25")
+    calls, found, real, together = [], [], serve_folder._chunks, threading.Barrier(4)
+
+    def reading(*args):
+        calls.append(1)
+        time.sleep(0.2)
+        return real(*args)
+
+    def ask():
+        together.wait(20)
+        found.append(search(served, "payment", retriever="bm25"))
+
+    monkeypatch.setattr(serve_folder, "_chunks", reading)
+    stored(root).write_bytes(b"")
+    threads = [threading.Thread(target=ask) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert found == [expected] * 4 and calls == [1]
+
+
+@pytest.mark.parametrize("again", [lambda served: pickle.loads(pickle.dumps(served)), copy.deepcopy])
+def test_an_open_folder_can_be_handed_to_another_process(root, again):
+    """`multiprocessing` pickles what it hands over. The copy opens the folder itself."""
+    served = on_disk(root)
+    copied = again(served)
+    assert copied is not served and copied.on_disk
+    assert search(copied, "payment", retriever="bm25") == search(served, "payment", retriever="bm25")
 
 
 # ------------------------------------------------------------------------------------------- the index run

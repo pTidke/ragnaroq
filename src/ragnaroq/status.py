@@ -31,8 +31,8 @@ class Status(Model):
     files: dict[str, int]  # by status
     skipped: dict[str, int]  # by reason
     chunks: dict[str, int]  # by status
-    # "whole" covers every chunk. "stale" is not of these chunks, or was made by another version of ragnaroq or
-    # Python. Without a whole one, a search reads every chunk.
+    # "whole" covers every chunk. "stale" is damaged, not of these chunks, or made by another version of ragnaroq
+    # or Python. Without a whole one, a search reads every chunk.
     keyword_index: Literal["whole", "stale", "missing"]
     vector_indexes: list[VectorIndexStatus] = []
     failed: dict[str, str] = {}  # by path: why the file could not be read
@@ -107,7 +107,7 @@ def lines(status: Status, now: float | None = None) -> list[str]:
     skipped = f" ({_counted(status.skipped)})" if status.skipped else ""
     keyword = {
         "whole": "covers every chunk",
-        "stale": f"is not of these chunks, so each search reads them all; run: {again}",
+        "stale": f"damaged, or not of these chunks, so each search reads them all; run: {again}",
         "missing": f"none, so each search reads every chunk; run: {again}",
     }
     said = [
