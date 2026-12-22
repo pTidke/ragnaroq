@@ -213,23 +213,24 @@ def test_a_scan_that_went_in_at_an_angle_is_read(degrees):
 # ---- large pages
 
 
-@later("S5")
 @needs_tesseract
 def test_a_poster_is_read_and_cross_checked():
     document = read(cases.a0_page(), TesseractCli())
     assert body(document) == [*cases.LEFT, *cases.FULL]
     assert "render.reduced" in flags(document)
     assert all(line.readings[0].source == "ocr:tesseract" for line in document.pages[0].lines)
+    assert document.summary["accepted"] == len(document.pages[0].lines)  # and the readings agree
 
 
 @needs_tesseract
-@pytest.mark.parametrize("dpi", [pytest.param(100, marks=later("S5")), 200])
-def test_a_large_scan_is_read(dpi):
+@pytest.mark.parametrize(("dpi", "drawn"), [(100, 287), (200, 200)])
+def test_a_large_scan_is_read(dpi, drawn):
     document = read(cases.a3_scan(dpi), TesseractCli())
     assert document.pages[0].kind == "scanned" and words_read(document, cases.LEFT) > 0.95
+    assert document.pages[0].metrics["render_dpi"] == drawn
+    assert flags(document) == ({"render.reduced"} if drawn != 200 else set())
 
 
-@later("S5")
 @needs_tesseract
 def test_a_page_too_large_to_draw_keeps_its_text_layer():
     document = read(cases.huge_page("text"), TesseractCli())
@@ -237,7 +238,6 @@ def test_a_page_too_large_to_draw_keeps_its_text_layer():
     assert not any(line.readings for line in document.pages[0].lines)
 
 
-@later("S5")
 @needs_tesseract
 def test_a_scan_too_large_to_draw_says_so():
     page = read(cases.huge_page("scan"), TesseractCli()).pages[0]

@@ -117,6 +117,10 @@ class Config:
     # and a quarter of all accepted mistakes, for about 1.7 times the reading time.
     low_res_source_dpi: int = 150
     low_res_render_dpi: int = 300
+    # A page with more than `max_render_pixels` at its resolution is drawn at the largest that fits
+    # (`render.reduced`), but not under this one: small print is lost there. A page too large even for that
+    # is not drawn (`render.too-large`). It keeps its text layer, which nothing then checks.
+    min_render_dpi: int = 100
     # Safety limits for PDFs you did not choose (see isolation.py). Each page's text
     # layer is read, and the page drawn, in a worker process that is stopped after
     # `page_timeout_seconds` and may use at most `page_memory_mb`; a page with more
@@ -165,8 +169,10 @@ class Config:
         return self._reading(also_ignored={"chunk_chars"})
 
     def _reading(self, also_ignored: frozenset[str] | set[str] = frozenset()) -> str:
-        # The safety limits decide whether a page is read, not how: left out too.
+        # The safety limits decide whether a page is read, not how: left out too. And so does the lowest
+        # resolution, which is placed in the key of a PDF in a folder, and in that of `evaluate`'s cache.
         ignored = {"policy", "third_reader", "isolate_pages", "page_timeout_seconds", "page_memory_mb"}
+        ignored |= {"min_render_dpi"}
         ignored |= {"file_timeout_seconds"}
         # The limits for JSON, CSV, XML and zip-based files do not change how a PDF is read.
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}

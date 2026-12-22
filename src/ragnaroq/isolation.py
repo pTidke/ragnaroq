@@ -17,6 +17,7 @@ import json
 import os
 import pickle
 import queue
+import re
 import signal
 import struct
 import subprocess
@@ -29,7 +30,7 @@ from pathlib import Path
 
 from . import native
 from .config import Config
-from .model import Page
+from .model import Flag, Page
 
 # The worker is a new interpreter running this line, never the caller's script. (The
 # `spawn` start method of multiprocessing runs the caller's `__main__` again in the
@@ -111,6 +112,48 @@ class Packed:
         return pickle.loads(self.data)
 
 
+def say(error: Exception, where: str = "") -> str:
+    """An error for a flag: its type and its message, on one line, without what cannot be shown and without
+    memory addresses, which are others in every run."""
+    text = re.sub(r"\b0x[0-9a-fA-F]{4,}", "0x…", " ".join(str(error).split()))[:200]
+    text = "".join(char if char.isprintable() else "\ufffd" for char in text)
+    return type(error).__name__ + where + (f": {text}" if text else "")
+
+
+def _drawn(page: Page, raw, dpi: int, config: Config):
+    """The page drawn at `dpi`, or at the largest resolution that fits; None, and a flag that says so, when
+    it is too large for that too."""
+    fits = native.fitting_dpi(raw, dpi, config.max_render_pixels)
+    least = min(dpi, config.min_render_dpi)
+    size = f"{round(page.width / 72, 1):g} × {round(page.height / 72, 1):g} inches"
+    limit = f"the limit of {config.max_render_pixels:,}"
+    if fits < least:
+        scanned = page.kind == "scanned"
+        page.flags.append(
+            Flag(
+                rule="render.too-large",
+                severity="blocking" if scanned else "review",
+                message=f"The page is {size}. Even at {least} dots an inch it has "
+                f"{native.pixels(raw, least):,.0f} pixels, more than {limit}, so "
+                + ("it was not read." if scanned else "OCR did not check its text."),
+            )
+        )
+        return None
+    if fits < dpi:
+        page.flags.append(
+            Flag(
+                rule="render.reduced",
+                severity="review",
+                message=f"The page is {size}. It was drawn for OCR at {fits} dots an inch, not {dpi}, "
+                f"to stay within {limit} pixels.",
+            )
+        )
+    page.metrics["render_dpi"] = fits
+    image = native.render(raw, fits, config.max_render_pixels)
+    image.info["dpi"] = (fits, fits)
+    return image
+
+
 def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
     """Read page `number` of an open pdfplumber document: its text layer, and its image
     when it is scanned or will be cross-checked by OCR."""
@@ -131,9 +174,7 @@ def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
                 page.metrics["source_dpi"] = round(found, 1)
                 if found < config.low_res_source_dpi:
                     dpi = max(dpi, config.low_res_render_dpi)
-        page.metrics["render_dpi"] = dpi
-        image = native.render(raw, dpi, config.max_render_pixels)
-        image.info["dpi"] = (dpi, dpi)
+        image = _drawn(page, raw, dpi, config)
     return PageRead(page=page, image=image, hidden=hidden)
 
 
@@ -177,7 +218,7 @@ def _answer(requests, replies) -> None:
 
         pdf = pdfplumber.open(io.BytesIO(data))
     except Exception as error:
-        _send(replies, ("error", type(error).__name__))
+        _send(replies, ("error", say(error)))
         return
     with pdf:
         _send(replies, ("ready", len(pdf.pages)))
@@ -196,7 +237,7 @@ def _answer(requests, replies) -> None:
                     ),
                 )
             except Exception as error:
-                reply = ("error", type(error).__name__)
+                reply = ("error", say(error, " while reading"))
             _send(replies, reply)
 
 
@@ -452,7 +493,12 @@ class PageReader(_Worker):
     def read(self, number: int, crosscheck: bool) -> PageRead:
         """Read one page, or raise BudgetExceeded (with the rule to flag) or RuntimeError."""
         if self._pdf is not None:
-            return read_one(self._pdf, number, self.config, crosscheck)
+            try:
+                return read_one(self._pdf, number, self.config, crosscheck)
+            except BudgetExceeded:
+                raise
+            except Exception as error:
+                raise RuntimeError(say(error, " while reading")) from error
         if self._process is None or self._process.poll() is not None:
             self._stop()
             self._start()
@@ -473,7 +519,7 @@ class PageReader(_Worker):
             return payload
         if kind == "budget":
             raise BudgetExceeded(*payload)
-        raise RuntimeError(f"{payload} while reading")
+        raise RuntimeError(payload)
 
     def close(self) -> None:
         if self._pdf is not None:

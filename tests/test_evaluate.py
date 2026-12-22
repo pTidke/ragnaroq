@@ -342,6 +342,19 @@ def test_a_cached_reading_is_reused_and_scored_again(clean_reference, tmp_path):
     assert again.total.lines == first.total.lines == 3
 
 
+def test_evaluate_caches_by_the_floor(clean_reference, tmp_path):
+    """The lowest resolution a page may be drawn at decides what a large page reads as. Every reading stored
+    before there was a floor was made without needing one, so the default leaves the key as it was."""
+    folder, _, truth_path = clean_reference
+    engines = _readers(reference.load(truth_path), LINES, LINES)
+    names = set()
+    for floor in (100, 90, 100):
+        evaluate.run(folder, engines=engines, cache=tmp_path / "cache", config=Config(min_render_dpi=floor))
+        names |= {path.name for path in (tmp_path / "cache").glob("*.json")}
+    assert len(names) == 2
+    assert Config(min_render_dpi=90).reading_sha256() == Config().reading_sha256()
+
+
 def test_dash_styles_do_not_count_as_a_different_number():
     assert evaluate.critical("Complete Steps 2–4") == evaluate.critical("Complete Steps 2-4")
     assert evaluate.critical("Steps 2–4") != evaluate.critical("Steps 2–5")

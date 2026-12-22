@@ -318,12 +318,13 @@ def a3_scan(dpi: int = 100) -> bytes:
     return _of_images([(scan_image(LEFT, dpi=dpi, size=A3, font_size=20), A3)])
 
 
-def huge_page(kind: str = "text") -> bytes:
+def huge_page(kind: str = "text", side: float = 14_400) -> bytes:
     """A page of 200 by 200 inches, the most the format allows, too large to draw at 100 dots an inch:
-    lines of real text, or (`scan`) an image of them."""
-    side = 14_400
+    lines of real text, an image of them (`scan`), or nothing (`blank`)."""
     if kind == "text":
         return _made(lambda page: _lines(page, LEFT, 1000, 13_000, step=600, size=300), (side, side))
+    if kind == "blank":
+        return _made(lambda page: page.showPage(), (side, side))
     return _of_images([(scan_image(LEFT, dpi=100), (side, side))])
 
 

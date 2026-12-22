@@ -126,12 +126,12 @@ class _Files   # .room(), .add(run, finish), .put(entry), .drain()
 
 ### Task 6: Very large pages (S5)
 
-**Files:** Modify `native.py`, `isolation.py`, `third.py`, `policy.py`, `config.py`, `folder.py`, `evaluate.py`. Test `tests/test_pdf_layout.py`, `tests/test_convert.py`, `tests/test_folder_keys.py`.
+**Files:** Modify `native.py`, `isolation.py`, `pipeline.py`, `third.py`, `config.py`, `folder.py`, `evaluate.py`. Test `tests/test_large_pages.py` (new), `tests/test_pdf_layout.py`, `tests/test_folder_keys.py`, `tests/test_evaluate.py`.
 
 **Interfaces, produced:** `Config.min_render_dpi: int = 100`; `native.fitting_dpi(page, dpi, max_pixels) -> int`; flags `render.reduced` (informational) and `render.too-large` (review on a page with a text layer, blocking on a scan).
 
 - [ ] `a0_page` and `a3_scan(100)` read, with `render.reduced`; `huge_page("text")` keeps its lines, not cross-checked, with `render.too-large`; `huge_page("scan")` is blocked by it, and the message holds the page's size and the limit.
-- [ ] `test_the_floor_changes_only_the_pdf_key`, `test_evaluate_caches_by_the_floor`, `test_a_failed_page_says_why`, `test_the_third_reader_crops_at_the_drawn_resolution`.
+- [ ] `test_the_floor_changes_only_the_pdf_key`, `test_evaluate_caches_by_the_floor`, `test_a_failed_page_says_why`, `test_the_third_reader_never_reads_a_page_drawn_smaller`: its rule was measured on lines drawn at 300 dots an inch, so a page too large for that keeps its disputed lines for a person, as today, and says why.
 - [ ] Commit.
 
 ### Task 7: OCR that timed out is tried again (S4)

@@ -39,7 +39,7 @@ ragnaroq convert notification.pdf --out out/
 ragnaroq convert gazette.pdf --out out/ --lang eng+hin --exclude-script Deva
 ```
 
-Pages are drawn for OCR at `--dpi` (200 by default). A scanned page whose image holds under 150 dots per inch is read at 300 instead. `ragnaroq index` takes the same options.
+Pages are drawn for OCR at `--dpi` (200 by default). A scanned page whose image holds under 150 dots per inch is read at 300 instead, and a page too large for the resolution at the highest that fits ([how-it-works.md](how-it-works.md#how-it-decides)). `ragnaroq index` takes the same options.
 
 ## A second reader: EasyOCR
 

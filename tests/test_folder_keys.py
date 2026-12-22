@@ -70,6 +70,7 @@ def test_the_default_keys_are_pinned(monkeypatch):
         "native_crosscheck_engines": 1,
         "low_res_source_dpi": 150,
         "low_res_render_dpi": 300,
+        "min_render_dpi": 100,
         "max_page_chars": 200_000,
         "page_timeout_seconds": 60.0,
         "page_memory_mb": 2048,
@@ -128,6 +129,7 @@ CONFIG_FIELDS = {  # each field of Config: another value, and the formats whose 
     "native_crosscheck_engines": (2, PDF),
     "low_res_source_dpi": (90, PDF),
     "low_res_render_dpi": (400, PDF),
+    "min_render_dpi": (90, PDF),
     "isolate_pages": (False, set()),
     "page_timeout_seconds": (9.0, PDF),
     "page_memory_mb": (512, PDF),
@@ -288,13 +290,17 @@ def upgraded(tmp_path, monkeypatch):
 
 
 def outputs(root) -> dict[str, bytes]:
-    """What the folders of the files hold, but for the entries, and the time a file was read."""
+    """What the folders of the files hold, but for the entries, and the time a file was read. A file that
+    failed is tried again by this release, whose settings have another hash: it has more of them."""
     found = {}
     for path in sorted((root / STATE / "files").rglob("*")):
         if path.is_file() and path.name != "entry.json":
             data = path.read_bytes()
             if path.name == "document.json":
-                data = json.dumps({**json.loads(data), "created_at": ""}).encode()
+                document = {**json.loads(data), "created_at": ""}
+                if not document["summary"]:
+                    document["engine"]["config_sha256"] = ""
+                data = json.dumps(document).encode()
             found[str(path.relative_to(root / STATE / "files"))] = data
     return found
 

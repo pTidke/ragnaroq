@@ -118,8 +118,10 @@ def read_disputed(
     pages = {page.number: page for page in document.pages}
     start, skipped, prepared = clock(), 0, False
     try:
-        # Drawn again at the third reader's resolution, whatever the source resolution was.
-        pages_again = PageReader(data, replace(config, dpi=s.dpi, low_res_render_dpi=s.dpi))
+        # Drawn again at the third reader's resolution, whatever the source resolution was, and never at a
+        # lower one: what a crop must hold to settle a line was measured at this one.
+        drawn = {"dpi": s.dpi, "low_res_render_dpi": s.dpi, "min_render_dpi": s.dpi}
+        pages_again = PageReader(data, replace(config, **drawn))
     except Exception as error:  # the first decisions stand, each page says why
         for number in wanted:
             _unread(pages[number], _why(error))
@@ -131,9 +133,11 @@ def read_disputed(
                 skipped += len(lines)  # spent: no page is drawn for lines it cannot read
                 continue
             try:
-                image = pages_again.read(number, crosscheck=True).image
+                again = pages_again.read(number, crosscheck=True)
+                image = again.image
                 if image is None:
-                    raise RuntimeError("The page could not be drawn again.")
+                    why = [flag.message for flag in again.page.flags if flag.rule == "render.too-large"]
+                    raise RuntimeError(*(why or ["It has no image."]))
             except Exception as error:  # one bad page must not lose the others
                 _unread(page, _why(error))
                 continue

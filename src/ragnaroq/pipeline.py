@@ -18,7 +18,7 @@ from .config import Config
 from .crosscheck import text_inside, to_points
 from .export.chunks import to_chunks, to_jsonl
 from .export.markdown import to_markdown
-from .isolation import BudgetExceeded, PageRead, PageReader
+from .isolation import BudgetExceeded, PageRead, PageReader, say
 from .jobs import Slots
 from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
@@ -201,7 +201,7 @@ def _read_image(got: PageRead, size, engines: Sequence[OcrEngine], config: Confi
                 _attach(line, readings)
         return page
     except Exception as error:  # one bad page must not lose the others
-        return _failed(size, page.number, "page.failed", f"{type(error).__name__} while reading.")
+        return _failed(size, page.number, "page.failed", say(error, " while reading"))
     finally:
         del image
         slots.image_done()
@@ -229,8 +229,7 @@ def _start_page(
     except BudgetExceeded as error:
         got, page = None, _failed(size, number, error.rule, error.message)
     except Exception as error:  # one bad page must not lose the others
-        message = str(error) or f"{type(error).__name__} while reading."
-        got, page = None, _failed(size, number, "page.failed", message)
+        got, page = None, _failed(size, number, "page.failed", str(error))
     if got is not None and got.hidden:
         page.flags.append(
             Flag(
