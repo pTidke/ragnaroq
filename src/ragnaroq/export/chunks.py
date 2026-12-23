@@ -15,6 +15,7 @@ turns the strategy's pieces into chunks.
 import json
 import re
 import uuid
+from bisect import bisect_left, bisect_right
 
 from ..anchors import PdfAnchor, cite
 from ..chunking.pieces import Piece, StrategyContext
@@ -28,6 +29,8 @@ from ..semantic.paragraphs import Para, locate, paragraphs
 from ..semantic.rules import CHUNK_LIST_LIMIT, choose
 from ..semantic.shape import shape
 from .citing import anchor_json, chunk_anchors, citation
+from .words import HYPHENS
+from .words import RULE as JOINED_WORD
 
 NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/pTidke/ragnaroq")
 
@@ -123,9 +126,18 @@ def _lines_of(piece: Piece, position: dict[int, int]) -> list[tuple[Line, int, i
 
 
 def _partial(line: Line, start: int, end: int) -> bool:
-    """True when the range leaves out some of the line's words."""
-    text = line.text
-    return start > len(text) - len(text.lstrip()) or end < len(text.rstrip())
+    """True when the range leaves out some of the line's words; the hyphen of a divided word is not one."""
+    text = line.text.rstrip()
+    return start > len(text) - len(text.lstrip()) or (end < len(text) and text[end:] not in HYPHENS)
+
+
+def _put_together(piece: Piece) -> bool:
+    """Whether the piece holds a word that a line's end divides, without its hyphen."""
+    return any(
+        para.text[para.joins[k] - 1] not in HYPHENS
+        for para, start, end in piece.parts
+        for k in range(bisect_right(para.joins, start), bisect_left(para.joins, end))
+    )
 
 
 def _found(finder, text: str) -> list[str]:
@@ -172,6 +184,8 @@ def _chunk(
     flags = [flag for line in [*lines, *context] for flag in line.flags]
     rules = {flag.rule for flag in flags} | {rule for unit in piece.units for rule in unit.rules}
     rules |= set(piece.rules)
+    if _put_together(piece):
+        rules.add(JOINED_WORD)
     anchors_json, cut = _limited(anchors)
     if cut:
         rules.add(TRUNCATED)

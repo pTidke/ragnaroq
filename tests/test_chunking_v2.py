@@ -27,8 +27,9 @@ Chunking rules 3 (0.6.1) cite Markdown lines as one range, `line 5` or `lines 7â
 summary of a Markdown table, which names the table's range of lines, differ from 0.4.1's in that alone.
 
 PDF reading 3 (0.7.0) finds other headings, joins the paragraphs of a PDF otherwise and leaves its running headers
-out, so its chunks and metadata are new, and only its lines are compared: all are as 0.4.1 read them, but for the
-marks of footnotes, which are now read as such. A document in another format is compared whole.
+out, so its chunks and metadata are new, and only its lines are compared. They are read with `drop_furniture` off,
+since a line that is left out has a status of its own: all are as 0.4.1 read them, but for the marks of footnotes,
+which are now read as such. A document in another format is compared whole.
 
 The sets are the demo folder, the generated chunking set, the gates fixtures and the names tuning set: every
 document the reference sets hold except the held-out ones (`references/chunking/public`,
@@ -154,8 +155,8 @@ def reading(document) -> dict:
 
 
 def summaries() -> dict[str, dict]:
-    """Every document of the sets, read with no OCR engine, cut with the default `Config` and described."""
-    config = Config()
+    """Every document of the sets, read with no OCR engine, cut with the default sizes and described."""
+    config = Config(drop_furniture=False)
     found = {}
     for name, base in SETS.items():
         for path in sorted(base.rglob("*")):

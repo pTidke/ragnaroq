@@ -1249,6 +1249,19 @@
           "title": "Borderless",
           "type": "boolean"
         },
+        "continues": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "In a PDF, the id of the table on an earlier page that this one continues.",
+          "title": "Continues"
+        },
         "status": {
           "default": "flagged",
           "enum": [

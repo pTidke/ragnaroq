@@ -312,6 +312,12 @@ def main(argv: list[str] | None = None) -> int:
             f"up to {f'{Config().page_memory_mb:,} MB' if command is check else '--page-memory-mb'}",
         )
         command.add_argument(
+            "--keep-furniture",
+            action="store_true",
+            help="Keep a PDF's running headers, footers and page numbers in its chunks (document.json has them "
+            "either way)",
+        )
+        command.add_argument(
             "--third-reader",
             action="store_true",
             help="Let a vision-language model settle lines the two readers disagree on",
@@ -556,6 +562,7 @@ def main(argv: list[str] | None = None) -> int:
             languages=tuple(args.lang.split("+")),
             exclude_scripts=tuple(args.exclude_script),
             jobs=args.jobs,
+            drop_furniture=not args.keep_furniture,
         )
         if args.min_similarity is not None:
             config = replace(config, policy=replace(config.policy, min_similarity=args.min_similarity))
@@ -662,9 +669,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _output_options(args, config: Config) -> Config:
-    """The options convert and index share: chunk size, how much is read at once, the two policy switches, and
-    the page limits."""
-    config = replace(config, chunk_chars=args.chunk_chars, jobs=args.jobs)
+    """The options convert and index share: chunk size, how much is read at once, whether headers stay in the
+    chunks, the two policy switches, and the page limits."""
+    config = replace(
+        config, chunk_chars=args.chunk_chars, jobs=args.jobs, drop_furniture=not args.keep_furniture
+    )
     if args.trust_native:
         config = replace(config, policy=replace(config.policy, accept_native_without_crosscheck=True))
     if args.same_letters:

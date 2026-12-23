@@ -7,6 +7,7 @@ from functools import cached_property
 from typing import Literal
 
 from ..export import Unit, table_markdown, units
+from ..export.words import Words, joined
 from ..model import Document, Figure, Line, Status, Table
 from ..structure import levels, line_script
 
@@ -77,6 +78,7 @@ class Para:
     table: Table | None = None
     figure: Figure | None = None
     status: Status = "accepted"
+    joins: tuple[int, ...] = ()  # where in `text` the second half of a word begins that a line's end divides
 
     @cached_property
     def keys(self) -> list[str | None]:
@@ -89,18 +91,17 @@ class Para:
         return [span.offset + (span.end - span.start) for span in self.spans]
 
 
-def _spans(unit: Unit) -> tuple[str, list[Span]]:
-    spans, parts, offset = [], [], 0
-    for line in unit.lines:
-        text = line.text
-        stripped = text.strip()
-        if line.excluded or not stripped:
-            continue
-        start = len(text) - len(text.lstrip())
-        spans.append(Span(line, start, start + len(stripped), offset))
-        parts.append(stripped)
-        offset += len(stripped) + 1
-    return " ".join(parts), spans
+def _spans(unit: Unit, words: Words) -> tuple[str, list[Span], tuple[int, ...]]:
+    """The text of a unit's lines, the part of each line in it, and where a line goes on with a word."""
+    spans, parts, joins, offset = [], [], [], 0
+    for line, start, end, before in joined(unit.lines, words):
+        offset += len(before)
+        if spans and not before:
+            joins.append(offset)
+        spans.append(Span(line, start, end, offset))
+        parts += [before, line.text[start:end]]
+        offset += end - start
+    return "".join(parts), spans, tuple(joins)
 
 
 def paragraphs(document: Document) -> list[Para]:
@@ -108,15 +109,17 @@ def paragraphs(document: Document) -> list[Para]:
     levels(document)
     result: list[Para] = []
     stack: list[tuple[int, str]] = []
+    words = Words(document)
     for unit in units(document):
         spans: list[Span] = []
+        joins: tuple[int, ...] = ()
         level = 0
         if unit.kind == "table" and unit.table:
             text = table_markdown(unit.table)
         elif unit.kind == "image":
             text = unit.figure.description if unit.figure else ""
         else:
-            text, spans = _spans(unit)
+            text, spans, joins = _spans(unit, words)
             if not spans:
                 continue
         kind = unit.kind if unit.kind in ("heading", "table", "image") else "body"
@@ -125,7 +128,7 @@ def paragraphs(document: Document) -> list[Para]:
             while stack and stack[-1][0] >= level:
                 stack.pop()
             stack.append((level, text))
-        marked = {s.offset for s in spans if kind == "body" and _marked(s.line.text.strip())}
+        marked = {s.offset for s in spans if kind == "body" and _marked(s.line.text.strip())} - set(joins)
         # a line of another script starts a sentence: no sentence runs over two scripts, so a chunk cut by
         # script (`chunking.additions`) never cuts one, and no overlap sentence has two scripts
         changes = script_starts([line_script(s.line) for s in spans]) if spans else []
@@ -142,6 +145,7 @@ def paragraphs(document: Document) -> list[Para]:
                 unit.table,
                 unit.figure,
                 unit.status,
+                joins,
             )
         )
     return result

@@ -377,6 +377,50 @@ def test_evaluate_caches_by_the_floor(clean_reference, tmp_path):
     assert Config(min_render_dpi=90).reading_sha256() == Config().reading_sha256()
 
 
+def test_evaluate_caches_by_what_is_left_out(clean_reference, tmp_path):
+    """Which lines are left out of the chunks is stored with a reading. The default leaves the key as it was."""
+    folder, _, truth_path = clean_reference
+    engines = _readers(reference.load(truth_path), LINES, LINES)
+    names = set()
+    for config in (None, Config(drop_furniture=False), Config()):
+        evaluate.run(folder, engines=engines, cache=tmp_path / "cache", config=config)
+        names |= {path.name for path in (tmp_path / "cache").glob("*.json")}
+    assert len(names) == 2
+    assert Config(drop_furniture=False).reading_sha256() == Config().reading_sha256()
+
+
+def test_a_header_left_out_is_not_scored_and_its_words_are_not_missed(clean_reference):
+    _, pdf, truth_path = clean_reference
+    truth = reference.load(truth_path)
+    engines = _readers(truth, ["Circular No. 1 of 2026", *LINES[1:]], [None, *LINES[1:]])
+    document = convert(pdf, engines=engines)
+    kept = evaluate.score(document, truth).tally
+    document.pages[0].lines[0].excluded = "furniture:header"
+    left = evaluate.score(document, truth).tally
+    assert (kept.lines, kept.char_errors, kept.missed_words) == (3, 1, 0)
+    assert (left.lines, left.char_errors, left.missed_words) == (2, 0, 0)
+    assert left.truth_words == kept.truth_words - len(LINES[0].split())
+
+
+@pytest.mark.parametrize("extra", [[], ["--chunking", "questions.jsonl"]])
+def test_evaluate_can_keep_the_headers(extra, tmp_path, monkeypatch):
+    seen = []
+
+    def run(folder, *, config, **kwargs):
+        seen.append(config.drop_furniture)
+        raise OSError("stop here")
+
+    def chunking(args, config):
+        seen.append(config.drop_furniture)
+        return 1
+
+    monkeypatch.setattr(evaluate, "run", run)
+    monkeypatch.setattr("ragnaroq.cli._chunking", chunking)
+    options = ["evaluate", str(tmp_path), "--out", str(tmp_path / "out"), *extra]
+    assert (main(options), main([*options, "--keep-furniture"])) == (1, 1)
+    assert seen == [True, False]
+
+
 def test_dash_styles_do_not_count_as_a_different_number():
     assert evaluate.critical("Complete Steps 2–4") == evaluate.critical("Complete Steps 2-4")
     assert evaluate.critical("Steps 2–4") != evaluate.critical("Steps 2–5")

@@ -772,7 +772,7 @@ def _table_parent(context: StrategyContext, para: Para, fallback: Parent) -> Par
 
 def table_rows(context: StrategyContext) -> list[Piece]:
     """Tables as 0.3 cut them (`table_pieces`: groups of rows under the header row, each cell
-    labelled with its header in the text to embed; a PDF table whole), the table being the parent of its
+    labelled with its header in the text to embed; a PDF table cut at its pages), the table being the parent of its
     rows and of its summary; the text around them packed like `sentences`. The summary pieces come
     from `with_additions`, as for every strategy."""
     return _flow(context, lambda para, fallback: _table_parent(context, para, fallback))

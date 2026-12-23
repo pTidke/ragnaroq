@@ -79,10 +79,7 @@ def test_a_sidebar_is_not_woven_into_the_body():
 # ---- what repeats on every page
 
 
-@pytest.mark.parametrize(
-    "kind",
-    [pytest.param(kind, marks=later("L2")) for kind in ("same", "odd_even", "chapter_titles")],
-)
+@pytest.mark.parametrize("kind", ["same", "odd_even", "chapter_titles"])
 def test_running_headers_and_page_numbers_are_left_out_of_the_chunks(kind):
     document = read(cases.running_headers(kind))
     text = " ".join(chunk_texts(document))
@@ -92,7 +89,6 @@ def test_running_headers_and_page_numbers_are_left_out_of_the_chunks(kind):
     assert len(left_out) == 8 and all(why.startswith("furniture:") for why in left_out)
 
 
-@later("L2")
 def test_a_paragraph_goes_on_over_a_page_break():
     text = " ".join(chunk_texts(read(cases.running_headers("same"))))
     assert text.count("keeps a register of every vessel that enters") == 3
@@ -109,7 +105,6 @@ def test_a_slide_deck_saved_as_a_pdf_keeps_every_title():
 # ---- words and marks
 
 
-@later("L3")
 def test_a_word_broken_at_the_end_of_a_line_is_whole_in_the_chunk():
     text = " ".join(chunk_texts(read(cases.hyphenated())))
     assert "personal information about" in text and "The reconciliation of" in text
@@ -302,7 +297,6 @@ def test_a_table_without_ruled_lines_is_not_read_column_by_column():
     assert body(read(cases.borderless_table())) == [" ".join(row) for row in cases.FEES]
 
 
-@later("T2")
 @pytest.mark.parametrize("repeat_header", [True, False])
 def test_a_table_over_two_pages_is_one_table(repeat_header):
     chunks = to_chunks(read(cases.table_over_two_pages(repeat_header)), TRUST)

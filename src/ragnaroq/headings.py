@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from itertools import groupby, islice, takewhile
 
-from . import forms
+from . import forms, furniture
 from .model import Document, Line
 
 LARGER = 1.15  # type at least so many times as large as the text's is larger
@@ -302,6 +302,7 @@ class _Marker:
         if (
             kind == TABLE
             or block.lines[0].id in self.entries
+            or furniture.marked(block.lines[0])
             or not any(char.isalpha() for char in text)
             or max(len(line.text) for line in block.lines) > CHARACTERS
             or block.words > WORDS
@@ -371,7 +372,10 @@ class _Marker:
 
 
 def _is_read(line: Line) -> bool:
-    return bool(line.box and line.text.strip()) and not (line.excluded or "").startswith("furniture")
+    """Whether a line counts here. A running header does not, but where it says "Contents", a list of contents is
+    below it."""
+    text = line.text.strip()
+    return bool(line.box and text) and (not furniture.marked(line) or bool(_CONTENTS.fullmatch(text)))
 
 
 def _without_underlines(lines: list[Line]) -> list[Line]:
@@ -505,6 +509,8 @@ def _entries_of_contents(lines: list[Line]) -> set[str]:
     for run in _numbered_runs(lines):
         if len(run) < ENTRIES or len(run) < ENTRY_SHARE * (run[-1] - run[0] + 1):
             continue
+        if 2 * len({_ENTRY.sub("", lines[at].text.strip()) for at in run}) <= len(run):
+            continue  # "Article 1", "Article 2": the number is a part of the name
         above = bisect_left(titles, run[0])
         first = titles[above - 1] + 1 if above else run[0]
         found.update(line.id for line in lines[max(first, done) : run[-1] + 1])
@@ -550,7 +556,7 @@ def _drop_repeated(pages: list[list[_Block]]) -> None:
             at += len(entries := list(entries))
             if len(entries) >= ENTRIES:
                 for n in entries:
-                    headings[n].is_heading = False
+                    headings[n].is_heading &= bool(_CONTENTS.fullmatch(headings[n].text))
         at += 1
 
 

@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import expected, policy, reference, structure
+from . import expected, furniture, policy, reference, structure
 from .config import Config
 from .crosscheck import LEADERS, TYPOGRAPHY, canonical, compare, critical_tokens
 from .model import Document, Line
@@ -221,13 +221,17 @@ def score(
         words = [
             word for word in truth_page.words if canonical(word.text) and not _excluded(word, exclude_scripts)
         ]
-        tally.truth_words += len(words)
         page = pages.get(truth_page.number)
-        lines = [line for line in page.lines if not line.excluded] if page else []
+        lines = [line for line in page.lines if not line.excluded or furniture.marked(line)] if page else []
         owned, missed = _assign(words, lines)
+        # A header or a footer was read, and then left out of the chunks: neither right, wrong nor missed.
+        left = {line.id for line in lines if furniture.marked(line)}
+        tally.truth_words += len(words) - sum(len(owned[line_id]) for line_id in left)
         tally.missed_words += len(missed)
         shunned, _ = _assign(list(truth_page.ignored), lines)
         for line in lines:
+            if line.id in left:
+                continue
             if not owned[line.id] and shunned[line.id]:
                 tally.ignored_lines += 1
                 continue
@@ -408,6 +412,8 @@ def _converted(pdf_path: Path, config: Config, engines, readers: str, cache, con
     ]
     if config.min_render_dpi != Config.min_render_dpi:  # readings stored before there was one keep their key
         parts.append(f"min_render_dpi={config.min_render_dpi}".encode())
+    if config.drop_furniture != Config.drop_furniture:  # which lines are left out is stored with them
+        parts.append(f"drop_furniture={config.drop_furniture}".encode())
     key = hashlib.sha256(b"|".join(parts)).hexdigest()[:24]
     stored = Path(cache) / f"{pdf_path.stem}.{key}.json"
     if stored.exists():

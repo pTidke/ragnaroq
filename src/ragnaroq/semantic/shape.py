@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from ..anchors import JsonAnchor, XmlAnchor
 from ..chunking.marks import CLOSERS, is_abbreviation
+from ..export import grid_cell
 from ..model import Document, Line
 from .paragraphs import Para, numbering
 
@@ -39,6 +40,7 @@ _SOFT_OPENERS = frozenset(
 _SENTENCE_END = re.compile(rf"\.[{re.escape(CLOSERS)}]*(?=\s+(?:[A-Z\"“(]|(\d))|\s*$)")
 _SENTENCE_START = re.compile(r"[.;]\s+")
 _TABLE_HEADERS = (("term", "definition"), ("word", "meaning"))
+NEARBY = 100  # how many rows of such a table are read for a term that its own row writes otherwise
 
 _DOTTED = re.compile(r"\d{1,3}(?:\.\d{1,3})*\.?")
 _ROMAN = re.compile(r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
@@ -237,13 +239,18 @@ def _table_definitions(para: Para) -> list[Definition]:
         lines.append((offset, offset + len(line), line))
         offset += len(line) + 1
     found, cursor = [], 2
+    grid = para.text.startswith("|")  # a table too large for one is a list of its cells, and shows no row
     for row in sorted(row for row, column in cells if row and not column):  # not all that the table spans
         term = cells[row, 0]
         if not term:
             continue
         start, end = 0, len(para.text)
-        for k in range(cursor, len(lines)):
-            if lines[k][2].startswith("|") and term in lines[k][2]:
+        # A term that the grid shows as it is written is found in its own row at the latest. A term that holds a line
+        # break is in no row, and one with a bar in few: to look for them until the end would take the square of a
+        # table's length.
+        ahead = len(lines) if term == grid_cell(term) else NEARBY if "|" in term else 0
+        for k in range(cursor, min(cursor + ahead, len(lines)) if grid else cursor):
+            if term in lines[k][2]:
                 start, end, cursor = lines[k][0], lines[k][1], k + 1
                 break
         found.append(Definition(term, para, start, end))

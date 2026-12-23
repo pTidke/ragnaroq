@@ -793,6 +793,7 @@ _OF_PDFS = (
     "low_res_source_dpi",
     "low_res_render_dpi",
     "min_render_dpi",
+    "drop_furniture",
     "max_page_chars",
     # A PDF's pages are read under these, so a page may fail under one and not another. Any other file is read
     # whole under file_timeout_seconds and page_memory_mb, and a failure records the limit it broke.

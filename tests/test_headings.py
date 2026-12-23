@@ -811,13 +811,35 @@ def test_the_name_of_a_font_tells_its_look(font, bold, italic):
     assert (native.is_set_in(native.BOLD, [char]), native.is_set_in(native.ITALIC, [char])) == (bold, italic)
 
 
+NAMES = ["Fees for a berth", "Quiet hours", "Repairs on deck"]
+LISTED = [line(name, bold=True, gap=20.0) for name in NAMES]
+PARTS = [row for name in NAMES for row in (line(name, bold=True, gap=20.0), *text())]
+
+
+@pytest.mark.parametrize("name", ["Article", "Step", "ANNEX"])
+def test_headings_that_are_counted_are_no_contents_list(name):
+    """Each ends in a number that goes up, all at one place, as the entries of a list do."""
+    parts = [f"{name} {k}" for k in (1, 2, 3, 4)]
+    assert headings([row for part in parts for row in (line(part, bold=True, gap=20.0), *text())]) == parts
+
+
 def test_the_entries_below_a_second_title_of_the_contents_are_none():
     """A cover sheet can name the list as well."""
-    names = ["Fees for a berth", "Quiet hours", "Repairs on deck"]
-    contents = [line("Contents", bold=True, gap=20.0)]
-    listed = contents + [line(name, bold=True, gap=20.0) for name in names]
-    parts = [row for name in names for row in (line(name, bold=True, gap=20.0), *text())]
-    assert headings(contents, listed, parts) == ["Contents", "Contents", *names]
+    cover = [*text(), line("Contents", bold=True, gap=20.0)]
+    contents = [line("Contents", bold=True), *LISTED]
+    assert headings(cover, contents, PARTS) == ["Contents", "Contents", *NAMES]
+
+
+def test_a_contents_list_whose_title_runs_over_its_pages():
+    """The title is a running header then, and left out. What stands below it is still the list."""
+    contents = [line("Contents", bold=True), *LISTED]
+    more = [line("Contents", bold=True), *(line(f"Annex {k}", bold=True, gap=20.0) for k in (1, 2, 3))]
+    annexes = [row for k in (1, 2, 3) for row in (line(f"Annex {k}", bold=True, gap=20.0), *text())]
+    assert headings(contents, more, PARTS, annexes) == [*NAMES, "Annex 1", "Annex 2", "Annex 3"]
+    titled = [line("Contents", bold=True), line("TABLE OF CONTENTS", bold=True, gap=20.0), *LISTED]
+    shown = headings(titled, more, PARTS, annexes)
+    titles = ["Contents", "TABLE OF CONTENTS", "Contents"]
+    assert shown == [*titles, *NAMES, "Annex 1", "Annex 2", "Annex 3"]
 
 
 @pytest.mark.parametrize(

@@ -1364,12 +1364,14 @@ def test_index_passes_convert_options_and_max_cells_to_the_run(tmp_path, monkeyp
         "5000",
         "--file-timeout",
         "9",
+        "--keep-furniture",
     ]
     assert main(["index", str(tmp_path), "--ocr", "none", *options]) == 1
     config = seen["config"]
     assert (config.chunk_chars, config.page_timeout_seconds, config.page_memory_mb) == (300, 30, 4096)
     assert (config.max_cells, config.file_timeout_seconds) == (5000, 9)
     assert config.policy.accept_native_without_crosscheck and config.policy.same_letters
+    assert not config.drop_furniture and Config().drop_furniture
 
 
 # --- Task 16: the chunking key, re-chunking, the 0.3 upgrade and the folder's files ---------------

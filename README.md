@@ -57,7 +57,7 @@ review   generated/consultancy-rao.pdf
 48 files in 8.7 s: 48 read.
 25 need review: ragnaroq status ./my-docs says why.
 192 pages read were not cross-checked: no second reader read them.
-{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-docs/.ragnaroq"}
+{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 897, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-docs/.ragnaroq"}
 ```
 
 `ok` means everything in the file passed the trust rules. `review` means something in it wants a person's look: here, PDFs read with no OCR engine installed to confirm their text ([what to do](#troubleshooting)). When any file needs review the command exits with code `2`. That is normal: the chunks are written and usable (in a script, treat `2` as success with warnings; [Exit codes](#understanding-the-output) tells it apart from a mistyped command).
@@ -427,7 +427,7 @@ Every command also exits `2` when its command line is wrong (an unknown option, 
 
 ## Status and limits
 
-Version 0.6.2: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are one chunk each, not cut into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
+Version 0.6.2: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are cut at their pages only, not into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
 
 ## The name
 

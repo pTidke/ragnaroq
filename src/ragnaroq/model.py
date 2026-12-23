@@ -129,6 +129,9 @@ class Table(Model):
     borderless: bool = Field(
         default=False, description="Whether the table was found by its spacing, not by ruled lines."
     )
+    continues: str | None = Field(
+        default=None, description="In a PDF, the id of the table on an earlier page that this one continues."
+    )
     status: Status = "flagged"
     flags: list[Flag] = Field(default_factory=list)
 
