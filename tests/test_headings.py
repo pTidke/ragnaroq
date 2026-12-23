@@ -147,6 +147,7 @@ def test_a_line_that_stands_alone_above_a_text(row):
         line("CLUB: SPONSOR:", bold=True),
         line("WITNESS: TOWN OF PORT ELM"),
         line("SIGNATURE"),
+        line("/s/ Nora Quayle", italic=True),
         line("Witness Signature ____________", bold=True),
         line("435 North Quay Avenue"),
         line("7.2 The owner of a vessel shall pay to the"),
@@ -498,9 +499,94 @@ def test_words_of_the_text_repeated_large_are_no_heading():
     assert headings([*rows, named, *text()]) == ["When a fee is due"]
 
 
+@pytest.mark.parametrize("mark", ["• ", "- ", "\uf0b7 ", "– "])
+@pytest.mark.parametrize(
+    "look", [{"size": 15.0, "bold": True}, {"bold": True}, {}], ids=["large", "bold", "plain"]
+)
+def test_a_heading_between_two_lists_in_lower_case(mark, look):
+    """The items have no full stop, but one that begins with a mark goes on with no sentence."""
+    rows = [
+        line("What you do", bold=True, size=15.0),
+        line(f"{mark}keep the register of all vessels"),
+        line(f"{mark}answer the letters of the owners"),
+        line("YOUR SKILLS", gap=8.0, **look),
+        line(f"{mark}good knowledge of the port and its rules", gap=8.0),
+        line(f"{mark}years of work in a public office"),
+    ]
+    assert headings([*rows, *text(), *text()]) == ["What you do", "YOUR SKILLS"]
+
+
+def test_a_sentence_that_goes_on_in_brackets_or_quotes_goes_on():
+    large = line("Fees fall due on the last day", size=16.0, gap=14.0)
+    for start in ("(and every owner of a vessel) that enters", "“small boats” that enter the basin"):
+        rows = [line("The harbour master keeps a list of every vessel"), large, line(start, gap=14.0)]
+        assert headings([*text(), *rows, *text()]) == []
+
+
+@pytest.mark.parametrize("name", ["The duties of the clerk", "What a member of the council pays for"])
+def test_a_large_heading_whose_words_begin_the_text_below_it(name):
+    rows = [
+        line("Rules of the harbour", size=20.0),
+        *text(),
+        line(name, size=15.0, gap=14.0),
+        *text(f"{name} is set out in the list of the board.", TEXT[1]),
+    ]
+    assert headings(rows) == ["Rules of the harbour", name]
+    # A sentence further down may begin so too.
+    assert headings([*rows, *text(f"{name} is told to all.")]) == ["Rules of the harbour", name]
+
+
 def test_a_name_under_a_letter_is_no_heading():
     letter = [*text(), line("Yours sincerely,", gap=8.0), line("Nora Quayle", bold=True, gap=30.0)]
     assert headings([*letter, line("Harbour clerk"), line("Harbour Board of Port Elm")]) == []
+
+
+@pytest.mark.parametrize(
+    "above", ["Yours sincerely,", "By: /s/ N. Quayle", "____________________", "Please write to:"]
+)
+@pytest.mark.parametrize(
+    "name", [line("NORA QUAYLE"), line("NORA QUAYLE", bold=True), line("Nora Quayle", bold=True)]
+)
+def test_a_name_near_a_signature_is_no_heading_and_no_title(above, name):
+    rows = [*text(), line(above, gap=8.0), name | {"gap": 30.0}, line("Harbour Master")]
+    document = document_of([*rows, *text(gap=20.0), *text()])
+    assert document.title is None
+    assert document_of(rows).title is None
+
+
+@pytest.mark.parametrize("subject", [line("BERTH LICENCE"), line("Berth Licence", bold=True)])
+def test_the_subject_of_a_letter_is_a_heading(subject):
+    rows = [line("Dear Ms Quayle,"), subject | {"gap": 8.0}, *text(), line("Yours sincerely,", gap=8.0)]
+    assert headings([*rows, line("NORA QUAYLE", gap=30.0)]) == [subject["text"]]
+
+
+def test_a_name_with_its_office_at_the_foot_of_the_text_is_no_heading():
+    names = [
+        *(line("Nora Quayle", bold=True, gap=30.0), line("Harbour Master")),
+        *(line("Ravi Menon", bold=True, gap=30.0), line("Clerk to the Board")),
+    ]
+    annex = [line("SCHEDULE 1", bold=True), *text()]
+    assert headings([*text(), *text(), *names]) == []
+    assert headings([*text(), *text(), *names], annex) == ["SCHEDULE 1"]
+
+
+def test_a_short_heading_above_a_short_line_is_a_heading():
+    terms = {
+        "Security Deposit": "Two months of rent",
+        "Permitted Use": "Storage of boats only",
+        "Governing Law": "England and Wales",
+        "Late Payment": "Five percent per year",
+    }
+    rows = [row for name, term in terms.items() for row in (line(name, bold=True, gap=12.0), line(term))]
+    after = [line("Notices", bold=True, gap=12.0), *text(gap=2.0)]
+    page = [line("Lease", size=16.0), *text(), *rows]
+    assert headings([*page, *after]) == ["Lease", *terms, "Notices"]
+    assert headings(page, after) == ["Lease", *terms, "Notices"]
+    # Under a title too: only the names of several people stand there.
+    assert headings([line("Lease", size=16.0), *rows, *after]) == ["Lease", *terms, "Notices"]
+    # And with a text below the short line.
+    row = [line("Work Experience", bold=True, gap=12.0), line("Harbour Office, 2019 to 2022"), *text()]
+    assert headings([*text(), *row, *text()]) == ["Work Experience"]
 
 
 def test_a_name_with_its_office_is_no_heading():
@@ -582,6 +668,26 @@ def test_a_contents_list_without_page_numbers():
     assert headings(first, after) == ["SECTION 1. PURPOSE", "SECTION 2. FEES", "SECTION 3. RULES"]
 
 
+@pytest.mark.parametrize("leader", [" ", " . . . . . . ", "........"])
+def test_a_list_of_prices_is_no_contents_list(leader):
+    """The cents end at one place and never go down."""
+    groups = {"Ropes": ("4.50", "12.50"), "Nets": ("9.50", "7.50"), "Lamps": ("380.00", "1,100.00")}
+    rows = []
+    for name, prices in groups.items():
+        rows.append(line(name, size=13.0, gap=8.0))
+        rows += [
+            line(f"The {n}. of the {name.lower()}{leader}{price}", x1=500.0) for n, price in enumerate(prices)
+        ]
+    assert headings([*text(), *text(), *rows, *text()]) == list(groups)
+
+
+@pytest.mark.parametrize("leader", [" ", ".....", " . . . . "])
+def test_a_contents_list_with_leaders(leader):
+    names = ["Fees in 2025", "Berths", "Rules"]
+    rows = [line(f"{name}{leader}{n}", bold=True, x1=500.0) for n, name in enumerate(names, start=3)]
+    assert headings([*rows, *text(), *text()]) == []
+
+
 def test_lines_of_a_text_that_end_in_numbers_are_no_contents_list():
     rows = [
         line("The register gives the length, the owner and the berth, as in table 3", x1=400.0),
@@ -617,6 +723,24 @@ def test_a_list_of_the_parts_is_no_heading():
     ]
     after = [line("SCHEDULE A – Berths"), *text(gap=8.0), line("SCHEDULE B – Fees", gap=8.0), *text(gap=8.0)]
     assert headings([*text(), *rows], after) == ["SCHEDULE A – Berths", "SCHEDULE B – Fees"]
+
+
+@pytest.mark.parametrize("look", [{"bold": True}, {}], ids=["bold", "capitals"])
+def test_a_part_its_first_chapter_and_its_first_section_are_no_list(look):
+    names = ["PART I", "CHAPTER 1", "SECTION 1 SHORT TITLE"], ["PART II", "CHAPTER 2", "SECTION 2 FEES"]
+    rows = [[*(line(name, gap=8.0, **look) for name in part), *text()] for part in names]
+    assert headings([*text(), *rows[0], *rows[1]]) == [*names[0], *names[1]]
+
+
+def test_a_list_of_parts_with_their_chapters_is_no_heading():
+    names = [
+        "PART I – Fees",
+        "CHAPTER 1 – Berths",
+        "CHAPTER 2 – Boats",
+        "PART II – Rules",
+        "CHAPTER 3 – Noise",
+    ]
+    assert headings([*text(), *(line(name) for name in names), *text()]) == []
 
 
 # ---- levels, paragraphs and the title
