@@ -13,7 +13,7 @@ from dataclasses import replace
 import pdf_cases as cases
 import pytest
 
-from ragnaroq import Config, convert
+from ragnaroq import Config, convert, structure
 from ragnaroq.config import Policy
 from ragnaroq.export.chunks import to_chunks
 from ragnaroq.ocr.tesseract import TesseractCli
@@ -160,6 +160,7 @@ def test_a_page_without_footnote_marks_says_nothing_of_them():
 
 
 def headings_of(document) -> list[tuple[str, int]]:
+    structure.levels(document)
     return [
         (line.text, line.level) for page in document.pages for line in page.lines if line.role == "heading"
     ]
@@ -168,17 +169,16 @@ def headings_of(document) -> list[tuple[str, int]]:
 @pytest.mark.parametrize(
     "kind, found",
     [
-        pytest.param("bold_sentence", [], marks=later("L6")),
-        pytest.param("pull_quote", [], marks=later("L6")),
-        pytest.param("capitals", [*cases.CAPITALS], marks=later("L6")),
-        pytest.param("numbered", [*cases.NUMBERED], marks=later("L6")),
+        pytest.param("bold_sentence", []),
+        pytest.param("pull_quote", []),
+        pytest.param("capitals", [*cases.CAPITALS]),
+        pytest.param("numbered", [*cases.NUMBERED]),
     ],
 )
 def test_which_lines_are_headings(kind, found):
     assert [text for text, _ in headings_of(read(cases.headings(kind)))] == found
 
 
-@later("L6")
 def test_a_numbered_heading_takes_its_level_from_its_number():
     levels = [level for _, level in headings_of(read(cases.headings("numbered")))]
     assert len(levels) == 3 and levels[0] == levels[1] == levels[2] - 1

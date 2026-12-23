@@ -1,8 +1,10 @@
 """Read the PDF's own text layer, with a source box for every line and table cell."""
 
 import math
+import re
 import statistics
 import unicodedata
+from functools import lru_cache
 
 from pdfplumber.utils.geometry import objects_to_bbox
 from pdfplumber.utils.text import chars_to_textmap, extract_text
@@ -15,6 +17,12 @@ from .model import Box, Cell, Flag, Line, Page, Table
 # A scan with a stamp: OCR finds at least so many characters that the text layer does not have, and at least so
 # many times as many as it has. A picture under real text can seem to hold some.
 PARTIAL_CHARACTERS, PARTIAL_TIMES = 200, 3
+# How the name of a font says bold and italic: "Arial-BoldMT", "AvantGarde-Demi", "HelveticaLTStd-Blk".
+BOLD = re.compile(r"bold|black|heavy|demi|[-,](?:bd|blk|hv)(?:cn)?(?:it|obl)?$", re.IGNORECASE)
+ITALIC = re.compile(r"italic|oblique|[-,](?:bd|blk|hv|md|lt|cn)*(?:it|obl)$", re.IGNORECASE)
+MARK = re.compile(r"(\(?(?:[A-Za-z]|[ivxlcIVXLC]{1,5}|[\d.]{1,10})[.)])\s+\S")
+NEAR_LINES = 6  # how many lines above and below show how wide a column is
+WORD_SPACE = 0.15  # the white between two words, at least, as a part of the type size
 
 
 def pixels(page, dpi: int) -> float:
@@ -147,6 +155,64 @@ def mark_footnotes(lines: list[dict]) -> int:
     return count
 
 
+@lru_cache(maxsize=4096)  # asked for every character of a page, and a page has a few fonts
+def _says(look: re.Pattern, font: str) -> bool:
+    return bool(look.search(font))
+
+
+def _split(chars: list[dict]) -> list[list[dict]]:
+    """The words of a line's characters, which hold no blanks."""
+    words: list[list[dict]] = []
+    for char in chars:
+        if words and char["x0"] - words[-1][-1]["x1"] <= WORD_SPACE * float(char.get("size") or 0):
+            words[-1].append(char)
+        else:
+            words.append([char])
+    return words
+
+
+def is_set_in(look: re.Pattern, chars: list[dict]) -> bool:
+    """Whether every word is set in bold, or in italic: most of its letters are, since one can have a font of its
+    own. Words without letters, such as numbers, count only where there are no others."""
+    words = [[char for char in word if char["text"].isalpha()] for word in _split(chars)]
+    words = [word for word in words if word] or [chars]
+    return bool(chars) and all(
+        2 * sum(_says(look, str(char.get("fontname", ""))) for char in word) > len(word) for word in words
+    )
+
+
+def lines_set_in(look: re.Pattern, found: list[dict]) -> list[bool]:
+    """For each line, whether all of it is set in bold, or in italic. The label at the start of a text is no line
+    of its own, even where it is longer than one and ends within the next."""
+    whole = [is_set_in(look, line["chars"][_mark_length(line["text"]) :]) for line in found]
+    for n in range(len(found) - 2, -1, -1):  # from below, since a label can have several lines
+        if whole[n] and not whole[n + 1] and _goes_on(look, found, n):
+            whole[n] = False
+    return whole
+
+
+def _mark_length(text: str) -> int:
+    """How many characters the mark at the start of an item or a heading has ("C.", "(ii)"), if another word follows:
+    it often has type of its own."""
+    mark = MARK.match(text.lstrip())
+    return len(mark[1]) if mark else 0
+
+
+def _goes_on(look: re.Pattern, found: list[dict], n: int) -> bool:
+    """Whether a label goes on from line `n` in the next one: that starts in the same type, with a word that had no
+    room at the end of this line."""
+    line, after = found[n], found[n + 1]
+    word, last = _split(after["chars"])[0], line["chars"][-1]
+    if (
+        after["top"] <= line["top"]
+        or abs(float(word[0].get("size") or 0) - float(last.get("size") or 0)) > 0.5
+    ):
+        return False
+    near = found[max(0, n - NEAR_LINES) : n + NEAR_LINES + 2]
+    right = max(other["x1"] for other in near if other["x0"] < line["x1"] and line["x0"] < other["x1"])
+    return is_set_in(look, word) and line["x1"] + word[-1]["x1"] - word[0]["x0"] > right
+
+
 def read_page(page, number: int, config: Config) -> Page:
     width, height = float(page.width), float(page.height)
     origin_x, origin_y = page.bbox[0], page.bbox[1]
@@ -215,6 +281,7 @@ def read_page(page, number: int, config: Config) -> Page:
         table.id = f"p{number}-t{place}"
 
     lines: list[Line] = []
+    bold, italic = lines_set_in(BOLD, found_lines), lines_set_in(ITALIC, found_lines)
     for order, found in enumerate(found_lines):
         chars = found["chars"]
         line_box = box(found["x0"], found["top"], found["x1"], found["bottom"])
@@ -224,7 +291,6 @@ def read_page(page, number: int, config: Config) -> Page:
             None,
         )
         sizes = [float(c["size"]) for c in chars if c.get("size")]
-        bold = [("bold" in str(c.get("fontname", "")).lower()) for c in chars]
         lines.append(
             Line(
                 id=f"p{number}-l{order + 1}",
@@ -236,7 +302,8 @@ def read_page(page, number: int, config: Config) -> Page:
                 text=unicodedata.normalize("NFC", found["text"]),
                 source="native",
                 font_size=round(statistics.median(sizes), 2) if sizes else None,
-                bold=bool(bold) and sum(bold) > len(bold) / 2,
+                bold=bold[order],
+                italic=italic[order],
                 role="table" if table else "body",
                 table_id=table.id if table else None,
             )

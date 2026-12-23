@@ -1,0 +1,808 @@
+"""Which lines of a PDF are headings (`headings.mark`), the paragraphs and the title that come of it
+(`structure.apply`), and their levels (`structure.levels`). The pages are built line by line."""
+
+from io import BytesIO
+
+import pytest
+from reportlab.pdfgen import canvas
+
+from ragnaroq import native, structure
+from ragnaroq.config import Config
+from ragnaroq.model import Box, Document, Engine, Line, Page, Source, Table
+from ragnaroq.pipeline import convert
+
+STEP = 12.0  # from one line of the text to the next, for lines that are 10 points high
+
+TEXT = [
+    "The harbour master keeps a list of every vessel that enters the basin",
+    "and of the berth it was given. A fee is due on the first day of a month.",
+]
+
+
+def line(text: str, **look) -> dict:
+    return {"text": text, "size": 10.0, "gap": 0.0, "x": 50.0} | look
+
+
+def text(*texts: str, gap: float = 8.0, **look) -> list[dict]:
+    """A paragraph, with a gap above it."""
+    return [line(one, gap=0.0 if n else gap, **look) for n, one in enumerate(texts or TEXT)]
+
+
+def page_of(rows: list[dict], number: int = 1, step: float = STEP) -> Page:
+    lines, y = [], 60.0
+    for n, row in enumerate(rows):
+        y = row.get("y", y + step + row["gap"]) if n else row.get("y", y)
+        size, x = row["size"], row["x"]
+        lines.append(
+            Line(
+                id=f"p{number}-l{n + 1}",
+                page=number,
+                order=n,
+                box=Box(
+                    x0=x,
+                    top=y,
+                    x1=row.get("x1", x + 0.5 * (size or 10) * len(row["text"])),
+                    bottom=y + (size or 10),
+                ),
+                raw=row["text"],
+                text=row["text"],
+                source=row.get("source", "native"),
+                font_size=size,
+                bold=row.get("bold", False),
+                italic=row.get("italic", False),
+                role="table" if row.get("table") else "body",
+                table_id=row.get("table"),
+            )
+        )
+    tables = [
+        Table(id=name, page=number, rows=1, columns=1, cells=[])
+        for name in {r["table"] for r in rows if r.get("table")}
+    ]
+    return Page(number=number, width=612, height=792, rotation=0, kind="native", lines=lines, tables=tables)
+
+
+def document_of(*pages: list[dict], step: float = STEP) -> Document:
+    document = Document(
+        source=Source(filename="a.pdf", sha256="0" * 64, bytes=1, pages=len(pages), format="pdf"),
+        engine=Engine(name="t", version="0", policy_version="0", config_sha256="0", components={}),
+        created_at="2026-01-01T00:00:00Z",
+        pages=[page_of(rows, n, step) for n, rows in enumerate(pages, start=1)],
+    )
+    structure.apply(document, Config())
+    structure.levels(document)
+    return document
+
+
+def headings(*pages: list[dict], step: float = STEP) -> list[str]:
+    """The headings, each whole: its lines are joined by a slash."""
+    found: list[str] = []
+    before = None
+    for one in document_of(*pages, step=step).lines():
+        if one.role == "heading":
+            if (
+                before
+                and before.role == "heading"
+                and (before.page, before.paragraph) == (one.page, one.paragraph)
+            ):
+                found[-1] += " / " + one.text
+            else:
+                found.append(one.text)
+        before = one
+    return found
+
+
+# ---- larger, bold, italic, capitals, a number
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        line("Fees for a berth", size=14.0),
+        line("Fees for a berth", bold=True),
+        line("Fees for a berth", italic=True),
+        line("FEES FOR A BERTH"),
+        line("CHARGES"),
+        line("2.1 Fees for a berth"),
+        line("3. Fees"),
+        line("SCHEDULE 2 to the harbour rules"),
+        line("Who pays for a berth?", bold=True),
+        line("4. Fees for a berth:", bold=True),
+        line("Bank Wire Transfer Information", bold=True),
+        line(
+            "Section 530. Disputes about whether the owner of a vessel is a member of the board.", bold=True
+        ),
+    ],
+    ids=lambda row: row["text"],
+)
+def test_a_line_that_stands_alone_above_a_text(row):
+    assert headings([*text(), row | {"gap": 8.0}, *text(gap=2.0)]) == [row["text"]]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        line("Fees for a berth"),
+        line("Every owner must sign the register.", bold=True),
+        line("the berth it was given", italic=True),
+        line("See the list at the office.", italic=True),
+        line("UK"),
+        line("AND"),
+        line("OX2 0EL"),
+        line("[GRAPHIC OMITTED]"),
+        line("[REMAINDER OF PAGE LEFT BLANK]", bold=True),
+        line("THE COUNCIL OF PORT ELM", size=5.0),
+        line("***", bold=True),
+        line("!", size=20.0),
+        line("12 March 1998"),
+        line("2.1 The owner pays the fee."),
+        line("“We had no idea how much one small boat can carry.”", size=15.0),
+        line("Fees for a berth", bold=True, source="pdf-form"),
+        line("NORA QUAYLE", source="pdf-form"),
+        line("BETWEEN:"),
+        line("WHEREAS:", bold=True),
+        line("BY AND BETWEEN"),
+        line("STATION NAME: STATION OWNER:"),
+        line("DATE: 8/4/10 DATE: 7-29-10"),
+        line("CLUB: SPONSOR:", bold=True),
+        line("WITNESS: TOWN OF PORT ELM"),
+        line("SIGNATURE"),
+        line("Witness Signature ____________", bold=True),
+        line("435 North Quay Avenue"),
+        line("7.2 The owner of a vessel shall pay to the"),
+        line("DATED 15TH DECEMBER 2001"),
+    ],
+    ids=lambda row: f"{row['text']} {row.get('source', '')}".strip(),
+)
+def test_a_line_that_is_no_heading(row):
+    assert headings([*text(), row | {"gap": 8.0}, *text()]) == []
+
+
+def test_capitals_and_numbers_need_a_gap_or_the_end_of_a_sentence_before_them():
+    """An address or a list in plain type runs on from line to line."""
+    page = [
+        *text(),
+        line("Harbour Board of Port Elm", gap=8.0),
+        line("PORT ELM NORTHLAND"),
+        line("4 Quay Street"),
+    ]
+    assert headings([*page, *text()]) == []
+
+
+def test_capitals_in_a_text_set_with_wide_lines():
+    """In a text of double spacing no gap marks a heading. What comes before it is complete."""
+    rows = [*text(gap=0.0), line("DRAFTING INFORMATION"), *text(gap=0.0)] * 2
+    assert headings(rows, step=28.0) == ["DRAFTING INFORMATION"] * 2
+
+
+# ---- a heading is judged as a whole
+
+
+def test_a_heading_of_two_lines_is_one():
+    rows = [
+        *text(),
+        line("Repairs to the upper main, and days", bold=True, gap=8.0),
+        line("without water", bold=True),
+        *text(gap=2.0),
+    ]
+    assert headings(rows) == ["Repairs to the upper main, and days / without water"]
+    document = document_of(rows)
+    assert document.title == "Repairs to the upper main, and days without water"
+
+
+def test_a_section_in_a_text_set_with_wide_lines():
+    """What stands before it is a title, or a sentence that ends in the mark of a footnote."""
+    rows = [
+        line("Rev. Proc. 2025-6"),
+        line("SECTION 1. PURPOSE"),
+        *text(TEXT[0], TEXT[1] + "⁵", gap=0.0),
+        line("SECTION 2. SCOPE"),
+        *text(TEXT[0], TEXT[1] + "⁶", gap=0.0),
+        line("DRAFTING INFORMATION"),
+        *text(gap=0.0),
+    ]
+    assert headings(rows, step=28.0) == ["SECTION 1. PURPOSE", "SECTION 2. SCOPE", "DRAFTING INFORMATION"]
+
+
+def test_headings_among_paragraphs_of_one_line():
+    """Most gaps of the page are gaps between paragraphs."""
+    parties = [
+        line("Exhibit 10.10", bold=True, x=480.0),
+        line("Road Transport Agreement", bold=True, gap=12.0, x=240.0),
+        line("Party A (Shipper): Lind and Daughters Co., Ltd.", bold=True, gap=12.0),
+        line("Address: Building 1, 4 Quay Street, Port Elm"),
+        line("Party B (Carrier): Tern Road Haulage Ltd.", bold=True, gap=12.0),
+        line("Address: Building 7, 9 Quay Street, Port Elm"),
+    ]
+    items = [
+        line(f"{n}. The carrier shall do what the shipper asks in point {n}.", gap=12.0) for n in range(1, 8)
+    ]
+    found = headings([*parties, *items, *text(gap=12.0), *text(gap=12.0)])
+    assert found == ["Exhibit 10.10 / Road Transport Agreement"]
+
+
+def test_a_heading_of_two_lines_in_a_text_set_with_wide_lines():
+    rows = [
+        *text(gap=0.0),
+        line("SECTION 3. INFORMAL CONSULTATIONS WITH THE OFFICE OF THE"),
+        line("HARBOUR MASTER"),
+        *text(gap=0.0),
+    ]
+    assert headings(rows, step=28.0) == [
+        "SECTION 3. INFORMAL CONSULTATIONS WITH THE OFFICE OF THE / HARBOUR MASTER"
+    ]
+
+
+@pytest.mark.parametrize("word", ["SEC. 121.", "SECTION 121."])
+def test_the_heading_of_a_section_of_a_law_may_end_in_a_full_stop(word):
+    rows = [
+        line(
+            f"{word} AUTHORITY FOR THE RULES OF THE HARBOUR IN THE YEAR",
+            bold=True,
+            size=8.0,
+            gap=8.0,
+            x1=400.0,
+        ),
+        line("THAT FOLLOWS THE VOTE OF THE BOARD.", bold=True, size=8.0),
+    ]
+    found = headings([*text(), *rows, *text()])
+    assert found == [
+        f"{word} AUTHORITY FOR THE RULES OF THE HARBOUR IN THE YEAR / THAT FOLLOWS THE VOTE OF THE BOARD."
+    ]
+
+
+def test_a_part_and_its_name_are_one_heading():
+    rows = [
+        *text(),
+        line("ARTICLE 1.", bold=True, gap=8.0),
+        line("BACKGROUND", bold=True, gap=8.0, x=150.0),
+        *text(gap=8.0),
+        line("EXHIBIT A", gap=20.0),
+        line("ESCROW SERVICES", gap=8.0),
+        *text(gap=8.0),
+        line("EXHIBIT B", gap=20.0),
+        line("1. SERVICES", gap=8.0),
+        *text(gap=8.0),
+    ]
+    assert headings(rows) == [
+        "ARTICLE 1. / BACKGROUND",
+        "EXHIBIT A / ESCROW SERVICES",
+        "EXHIBIT B",
+        "1. SERVICES",
+    ]
+
+
+def test_the_title_of_a_contract_is_one_heading_with_its_parties():
+    title = [
+        "AMENDMENT",
+        "TO THE",
+        "BERTH AGREEMENT",
+        "BETWEEN",
+        "HARBOUR BOARD",
+        "AND",
+        "LIND AND DAUGHTERS",
+    ]
+    rows = [line(one, gap=14.0, x=300 - 2.5 * len(one)) for one in title]
+    assert headings([*rows, *text(gap=20.0), *text(), *text()]) == [" / ".join(title)]
+
+
+def test_a_title_right_below_a_notice_in_the_same_type():
+    """It is set to the left, and the notice in the middle. No word was moved down for want of room."""
+    words = [
+        "THE SIGN “[***]” DENOTES PLACES WHERE CERTAIN WORDS HAVE",
+        "BEEN LEFT OUT OF THE EXHIBIT BECAUSE THEY ARE BOTH (i) NOT",
+        "MATERIAL AND (ii) WOULD CAUSE HARM TO THE BOARD, WHICH",
+        "KEEPS THEM SECRET",
+    ]
+    notice = [line(one, bold=True, x=250 - 2.5 * len(one)) for one in words]
+    title = line("JOINT SUPPLY AND MARKETING AGREEMENT", bold=True, gap=1.0)
+    assert headings([*notice, title, *text(gap=1.0), *text(), *text()]) == [
+        "JOINT SUPPLY AND MARKETING AGREEMENT"
+    ]
+    closed = [
+        line("SOME WORDS HAVE BEEN LEFT OUT OF THIS EXHIBIT.", bold=True),
+        title | {"x": 75.0, "gap": 0.0},
+    ]
+    assert headings([*closed, *text(gap=1.0), *text(), *text()]) == ["JOINT SUPPLY AND MARKETING AGREEMENT"]
+
+
+def test_a_schedule_is_named_by_a_letter():
+    rows = [
+        line("SCHEDULE A", bold=True, gap=8.0),
+        *text(),
+        line("Article VIII. Duties of Party A", bold=True, gap=8.0),
+    ]
+    assert headings([*rows, *text()]) == ["SCHEDULE A", "Article VIII. Duties of Party A"]
+
+
+def test_a_title_wider_than_the_lines_below_it():
+    """The widest line near it says nothing of how wide the page is."""
+    rows = [
+        line("BERTH AGREEMENT", x=200.0, x1=275.0),
+        line("THIS AGREEMENT is made on the 15th of May", x1=235.0),
+        line("with the owner of the Grey Heron", x1=210.0),
+        line("who lives at 4 Quay Street,", x1=190.0),
+        line("Port Elm.", x1=110.0),
+    ]
+    assert headings([*rows, *text(), *text(), *text()]) == ["BERTH AGREEMENT"]
+
+
+def test_numbered_lines_in_a_text_without_gaps():
+    """What follows shows what a numbered line is: a text, a part of it, or the next item of a list."""
+    rows = [
+        *text(),
+        line(".02 Notice by electronic mail"),
+        *text(gap=0.0),
+        line("6 Release of a berth"),
+        line("6.1 Subject to the rules of the harbour, a berth is released on the"),
+        line("first day of a month."),
+        line("Bring with you"),
+        line("7 Ropes"),
+        line("8 Blankets"),
+        line("9.1 Gloves"),
+        *text(gap=0.0),
+    ]
+    assert headings(rows) == [".02 Notice by electronic mail", "6 Release of a berth"]
+
+
+def test_the_number_of_a_house_is_no_number_of_a_section():
+    rows = [
+        line("The notice goes to Port Elm Council.", gap=8.0),
+        line("4 Quay Street"),
+        line("Port Elm"),
+        *text(),
+        line("4 Quay Street", gap=8.0),
+        line("The berth at the old customs house is for the boats of the council."),
+    ]
+    assert headings([*text(), *rows, *text()]) == ["4 Quay Street"]
+
+
+def test_italic_headings_that_follow_each_other():
+    rows = [
+        line("(b) Reduced fees.", italic=True, gap=8.0),
+        line("(i) Small boats.", italic=True, gap=8.0),
+        *text(),
+        line("The harbour master", italic=True, gap=8.0),
+        line("Port Elm", italic=True, gap=8.0),
+        *text(),
+    ]
+    assert headings([*text(), *rows]) == ["(b) Reduced fees.", "(i) Small boats.", "Port Elm"]
+
+
+def test_a_title_underlined_with_dashes():
+    rows = [
+        line("AGREEMENT ON THE USE OF A BERTH", x=170.0),
+        line("-------------------------------", x=170.0),
+        *text(),
+        line("OWNER OF THE BOAT", gap=8.0),
+        line("--------------------------------------------------"),
+        line("Name and address"),
+    ]
+    assert headings([*rows, *text()]) == ["AGREEMENT ON THE USE OF A BERTH"]
+
+
+def test_a_title_above_the_names_of_the_parties():
+    rows = [
+        line("BERTH AGREEMENT", x=200.0),
+        line("by and between", x=205.0, gap=8.0),
+        line("GREY HERON LIMITED", x=190.0, gap=8.0),
+        line("and", x=230.0, gap=8.0),
+        line("PORT ELM COUNCIL", x=195.0, gap=8.0),
+    ]
+    assert headings([*rows, *text()]) == ["BERTH AGREEMENT"]
+
+
+def test_a_title_centred_with_blanks():
+    """That is exact to the width of a character."""
+    rows = [
+        line("FISHING BERTH LICENCE AGREEMENT", x=192.0, x1=318.0),
+        line("SUPPLEMENT TO THE EXCLUSIVE BERTH AGREEMENT", x=126.0, x1=378.0),
+    ]
+    assert headings([*rows, *text()]) == [" / ".join(row["text"] for row in rows)]
+
+
+def test_a_label_right_below_a_heading_is_not_part_of_it():
+    rows = [
+        line("SCHEDULE A – The Products at the Start", bold=True),
+        line("Product names:", bold=True),
+        line("Net 1, two metres wide"),
+        line("Net 2, three metres wide"),
+    ]
+    assert headings([*text(), *rows, *text()]) == ["SCHEDULE A – The Products at the Start"]
+
+
+def test_bold_words_at_the_start_of_a_line_that_end_a_sentence_are_no_heading():
+    rows = [
+        line("This agreement is made on the 4th day of May 2026 (the first day, or the"),
+        line("“Date”).", bold=True),
+        line("RECITALS", bold=True),
+        *text(gap=0.0),
+    ]
+    assert headings([*text(), *rows]) == ["RECITALS"]
+
+
+def test_a_long_block_at_the_foot_of_a_page_is_no_heading():
+    rows = [
+        line("THE BOARD SHALL DEFEND THE OWNER AND THE MEMBERS OF THE OWNER’S", bold=True, gap=8.0, x1=400.0),
+        line("FAMILY AGAINST ALL CLAIMS THAT A GUEST MAY MAKE", bold=True),
+    ]
+    assert headings([*text(), *text(), *rows], [*text(), *text()]) == []
+
+
+def test_two_headings_that_follow_each_other_are_two():
+    rows = [
+        line("3. Fees", bold=True),
+        line("3.1 Fees for a berth", bold=True),
+        *text(gap=2.0),
+        line("Part of the harbour", bold=True, gap=8.0),
+        line("The north basin", bold=True, gap=8.0),
+        *text(gap=2.0),
+    ]
+    assert headings(rows) == ["3. Fees", "3.1 Fees for a berth", "Part of the harbour", "The north basin"]
+
+
+def test_a_paragraph_in_bold_is_no_heading():
+    rows = [
+        *text(),
+        line("Every owner must sign the register before the vessel is moored", bold=True),
+        line("and must show its papers to the harbour master.", bold=True),
+        *text(),
+    ]
+    assert headings(rows) == []
+
+
+def test_a_paragraph_in_capitals_is_no_heading():
+    rows = [
+        *text(),
+        line("THE BOARD GIVES NO WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, FOR THE", gap=8.0),
+        line("DEPTH OF THE WATER, THE STATE OF THE PONTOONS OR THE SUPPLY OF POWER,"),
+        line("SECTION 4 OF THE HARBOUR RULES INCLUDED, AND NONE FOR ANY LOSS THAT"),
+        line("AN OWNER MAY HAVE BECAUSE OF THEM."),
+        *text(),
+    ]
+    assert headings(rows) == []
+
+
+def test_a_look_that_most_of_the_text_has_marks_no_heading():
+    """A document set in a bold font from its first line to its last."""
+    rows = [*text(bold=True), line("Nets are dried on the wall", bold=True, gap=8.0), *text(bold=True)] * 3
+    assert headings(rows) == []
+
+
+def test_the_name_of_a_section_inside_a_sentence_is_no_heading():
+    rows = [
+        line("The owner pays the fee of a month in advance, as the table in the"),
+        line("SCHEDULE says, and a further fee for each day after the last."),
+    ]
+    assert headings([*text(), *rows, *text()]) == []
+
+
+# ---- what stands around it
+
+
+def test_large_words_inside_a_sentence_are_no_heading():
+    """Words of the text, repeated large in the middle of it."""
+    rows = [
+        line("The harbour master keeps a list of every vessel that enters"),
+        line("Fees fall due on the last day", size=16.0, italic=True, gap=14.0),
+        line("the basin, and of the berth it was given by the office.", gap=14.0),
+    ]
+    assert headings([*text(), *rows, *text()]) == []
+
+
+def test_words_of_the_text_repeated_large_are_no_heading():
+    quote = line("A fee is due on the first day", size=16.0, gap=8.0)
+    assert headings([*text(), quote, *text("Nobody may moor without a berth.")]) == []
+    named = line("When a fee is due", size=16.0, gap=8.0)
+    rows = text("The day is given under When a fee is due, below.", "When a fee is due: see the list.")
+    assert headings([*rows, named, *text()]) == ["When a fee is due"]
+
+
+def test_a_name_under_a_letter_is_no_heading():
+    letter = [*text(), line("Yours sincerely,", gap=8.0), line("Nora Quayle", bold=True, gap=30.0)]
+    assert headings([*letter, line("Harbour clerk"), line("Harbour Board of Port Elm")]) == []
+
+
+def test_a_name_with_its_office_is_no_heading():
+    rows = [line("Silt in small harbours", size=17.0), line("Ada Finch and Ravi Menon", bold=True, gap=8.0)]
+    page = [
+        *rows,
+        line("Institute for Coastal Works, Port Elm"),
+        line("Abstract", bold=True, gap=14.0),
+        *text(gap=2.0),
+    ]
+    assert headings(page) == ["Silt in small harbours", "Abstract"]
+
+
+def test_a_heading_may_have_short_lines_below_it():
+    rows = [
+        line("Opening Hours", bold=True, gap=8.0),
+        line("Monday to Friday"),
+        line("8 am to 6 pm"),
+        line("Closed on Sunday"),
+        line("Who to ask", bold=True, gap=8.0),
+        line("Iris Holm, plots"),
+        line("Bring with you", bold=True, gap=8.0),
+        line("four long ropes"),
+        line("old blankets"),
+    ]
+    assert headings([*text(), *rows, *text()]) == ["Opening Hours", "Who to ask", "Bring with you"]
+    assert headings(rows) == ["Opening Hours", "Who to ask", "Bring with you"]
+
+
+def test_a_party_that_signs_is_no_heading():
+    rows = [
+        line("IN WITNESS WHEREOF the parties have signed on the date above.", gap=8.0),
+        line("HARBOUR BOARD OF PORT ELM", gap=20.0),
+        line("By: /s/ Nora Quayle"),
+        line("LIND AND DAUGHTERS", bold=True, gap=20.0),
+        line("By:"),
+    ]
+    assert headings([*text(), *rows]) == []
+
+
+def test_the_word_in_a_picture_beside_a_paragraph_is_no_heading():
+    rows = [
+        line("Each boat pays by itself.", gap=8.0),
+        line("TIP", size=12.0, x=55.0, y=140.0),
+        line("If you and your neighbour each keep a boat here, you may", x=90.0, y=126.0),
+        line("want to pay both fees at one time.", x=90.0),
+    ]
+    assert headings([*text(), *rows]) == []
+
+
+# ---- lists
+
+
+def test_the_entries_of_a_contents_list_are_no_headings():
+    entries = [
+        line("1 Before you sail 3", bold=True, gap=8.0, x1=540.0),
+        line("1.1 The papers 4", x1=540.0),
+        line("LOADING", gap=8.0),
+        line("2 Loading the deck 8", bold=True, x1=540.0),
+        line("2.1 Cars and lorries 9", x1=540.0),
+        line("3 Under way 15", bold=True, gap=8.0, x1=540.0),
+    ]
+    page = [line("CONTENTS", size=15.0), line("THE HARBOUR", gap=8.0), *entries]
+    after = [line("1 Before you sail", bold=True), *text(gap=2.0)]
+    assert headings(page, after) == ["CONTENTS", "1 Before you sail"]
+
+
+def test_a_contents_list_without_page_numbers():
+    """Its entries are the headings that come later."""
+    entries = [
+        line("SECTION 1. PURPOSE", gap=8.0),
+        line("SECTION 2. FEES"),
+        line("SECTION 3. RULES", gap=20.0),
+    ]
+    first = [line("Table of Contents"), *entries, line("SECTION 1. PURPOSE", gap=30.0), *text()]
+    after = [line("SECTION 2. FEES"), *text(), line("SECTION 3. RULES", gap=8.0), *text()]
+    assert headings(first, after) == ["SECTION 1. PURPOSE", "SECTION 2. FEES", "SECTION 3. RULES"]
+
+
+def test_lines_of_a_text_that_end_in_numbers_are_no_contents_list():
+    rows = [
+        line("The register gives the length, the owner and the berth, as in table 3", x1=400.0),
+        line("and names each vessel once.", x1=250.0),
+        *text(),
+        line("The fee is set by the board each year, and the list is on page 12", x1=400.0),
+        *text(),
+        line("Fees for a berth", bold=True, gap=8.0),
+        *text(gap=2.0),
+        line("A vessel longer than the pontoon pays for two berths, as said on page 14", x1=400.0),
+    ]
+    assert headings([*rows, *text()]) == ["Fees for a berth"]
+
+
+@pytest.mark.parametrize("look", [{}, {"italic": True}], ids=["plain", "italic"])
+def test_the_first_line_of_a_paragraph_is_no_heading(look):
+    """It goes on in the next line, which starts with a word that had no room."""
+    first = line("4. You are moored under the terms of an old agreement", gap=8.0, x1=400.0, **look)
+    second = line("(not one of this year) and pay the fee of that year.")
+    assert headings([*text(), first, second, *text()]) == []
+    alone = line("4. Berths under an old agreement", gap=8.0, **look)
+    assert headings([*text(), alone, *text(gap=0.0), *text()]) == ["4. Berths under an old agreement"]
+
+
+def test_the_items_of_a_list_are_no_headings():
+    rows = [line(f"{n}. {what}", gap=8.0) for n, what in enumerate(["Ropes", "Blankets", "Gloves"], start=1)]
+    assert headings([*text(), *rows, *text()]) == []
+
+
+def test_a_list_of_the_parts_is_no_heading():
+    rows = [
+        line(f"SCHEDULE {n} – {what}") for n, what in zip("ABC", ["Berths", "Fees", "Rules"], strict=True)
+    ]
+    after = [line("SCHEDULE A – Berths"), *text(gap=8.0), line("SCHEDULE B – Fees", gap=8.0), *text(gap=8.0)]
+    assert headings([*text(), *rows], after) == ["SCHEDULE A – Berths", "SCHEDULE B – Fees"]
+
+
+# ---- levels, paragraphs and the title
+
+
+def levels(*pages: list[dict]) -> list[int]:
+    return [one.level for one in document_of(*pages).lines() if one.role == "heading"]
+
+
+def test_a_numbered_heading_takes_its_level_from_its_number():
+    rows = [
+        line("Rules of the harbour", size=16.0),
+        line("1. Fees", bold=True, gap=8.0),
+        *text(gap=2.0),
+        line("1.1 Fees for a berth", bold=True, gap=8.0),
+        *text(gap=2.0),
+        line("1.1.1 Fees in winter", bold=True, gap=8.0),
+        *text(gap=2.0),
+        line("2. Rules", bold=True, gap=8.0),
+        *text(gap=2.0),
+    ]
+    assert levels(rows) == [1, 2, 3, 4, 2]
+
+
+@pytest.mark.parametrize(
+    "section, below",
+    [
+        ("SECTION 1. PURPOSE", ".01 In general."),
+        ("ARTICLE 5. DELIVERY", "5.1 Place of delivery"),
+        ("ARTICLE V – DELIVERY", "5.1 Place of delivery"),
+    ],
+)
+def test_a_section_is_one_level_above_its_numbers(section, below):
+    rows = [
+        line("Rules of the harbour", size=16.0),
+        line(section, bold=True, gap=8.0),
+        line(below, bold=True, gap=8.0),
+        *text(gap=2.0),
+    ]
+    assert levels(rows) == [1, 2, 3]
+
+
+def test_a_number_in_a_title_is_no_number_of_a_section():
+    rows = [
+        line("2 CFR Part 182", size=16.0),
+        line("1 Fees", bold=True, gap=8.0),
+        *text(gap=2.0),
+        line("2 Rules", bold=True, gap=8.0),
+        *text(gap=2.0),
+        line("30 Days in May", bold=True, gap=8.0),
+        *text(gap=2.0),
+    ]
+    assert levels(rows) == [1, 2, 2, 2]
+
+
+def test_without_numbers_the_size_gives_the_level():
+    rows = [
+        line("Rules of the harbour", size=16.0),
+        line("Fees", size=13.0, gap=8.0),
+        *text(gap=2.0),
+        line("Fees in winter", bold=True, gap=8.0),
+        *text(gap=2.0),
+    ]
+    assert levels(rows) == [1, 2, 3]
+
+
+def test_both_lines_of_a_heading_have_its_level():
+    rows = [
+        line("1. Fees", bold=True),
+        *text(gap=2.0),
+        line("1.1 Fees for a berth in the north basin and", bold=True, gap=8.0),
+        line("in the south basin", bold=True),
+        *text(gap=2.0),
+    ]
+    assert levels(rows) == [1, 2, 2]
+
+
+def test_a_new_column_starts_a_paragraph_unless_the_sentence_goes_on():
+    left = [*text(), line("Boats leave the basin through the gate at"), line("high water", y=60.0, x=330.0)]
+    paragraphs = [one.paragraph for one in document_of(left).lines()]
+    assert paragraphs[-1] == paragraphs[-2]
+    closed = [
+        *text(),
+        line("Boats leave the basin at high water."),
+        line("The gate is narrow", y=60.0, x=330.0),
+    ]
+    paragraphs = [one.paragraph for one in document_of(closed).lines()]
+    assert paragraphs[-1] == paragraphs[-2] + 1
+
+
+def test_a_table_does_not_run_into_a_heading():
+    rows = [*text(), line("Grey Heron 1,250", table="p1-t1", gap=8.0), line("LATE PAYMENT"), *text(gap=2.0)]
+    assert headings(rows) == ["LATE PAYMENT"]
+
+
+def test_a_page_without_text_and_one_where_all_is_large():
+    assert headings([]) == []
+    assert headings([line("RULES OF THE HARBOUR", size=20.0)], [line("Fees", size=20.0)]) == [
+        "RULES OF THE HARBOUR"
+    ]
+
+
+# ---- what the reader says of a line's type
+
+
+def drawn(*rows: list[tuple[str, str]]) -> list[Line]:
+    """The lines of a page on which each row is drawn as parts, each a text and the name of its font."""
+    out = BytesIO()
+    page = canvas.Canvas(out, pagesize=(612, 792))
+    for n, row in enumerate(rows):
+        x = 56.0
+        for words, font in row:
+            page.setFont(font, 10)
+            page.drawString(x, 700 - 12 * n, words)
+            x += page.stringWidth(words, font, 10)
+    page.save()
+    return convert(out.getvalue(), engines=[]).pages[0].lines
+
+
+ROMAN, BOLD, ITALIC, BOTH = "Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"
+BODY = [("The harbour master keeps a list of every vessel that enters the basin,", ROMAN)]
+
+
+def test_a_line_is_bold_or_italic_when_all_of_it_is():
+    found = drawn(
+        [("Fees for a berth", BOLD)],
+        [("Fees in winter", ITALIC)],
+        [("Fees in summer", BOTH)],
+        [("3. ", ROMAN), ("Fees for a guest", BOLD)],
+        [("Late payment. ", BOLD), ("A bill", ROMAN)],
+        [("12, 14 and ", ROMAN), ("15", BOLD)],
+        BODY,
+        [("C. ", ROMAN), ("General", BOLD)],
+        [("(ii) ", ROMAN), ("Fees in winter", ITALIC)],
+        [("A ", ROMAN), ("guest", BOLD)],
+        [("Paymen", BOLD), ("t", ROMAN), (" terms", BOLD)],
+    )
+    assert [(one.bold, one.italic) for one in found] == [
+        (True, False),
+        (False, True),
+        (True, True),
+        (True, False),
+        (False, False),
+        (False, False),
+        (False, False),
+        (True, False),
+        (False, True),
+        (False, False),
+        (True, False),
+    ]
+
+
+@pytest.mark.parametrize("font", [BOLD, ITALIC])
+def test_a_label_that_ends_in_the_next_line_is_no_line_of_its_own(font):
+    found = drawn(
+        BODY,
+        [("What the owner of a vessel pays for a berth in the north or the south basin in", font)],
+        [("winter. ", font), ("The fee is that of the table.", ROMAN)],
+        BODY,
+    )
+    assert not any(one.bold or one.italic for one in found)
+
+
+@pytest.mark.parametrize("label", ["Late payment. ", "3.1 Late payment. "])
+def test_a_heading_above_a_text_that_starts_with_a_label_is_a_line_of_its_own(label):
+    found = drawn(
+        [("Fees for a berth", BOLD)], [(label, BOLD), ("The fee is that of the table.", ROMAN)], BODY
+    )
+    assert [one.bold for one in found] == [True, False, False]
+
+
+@pytest.mark.parametrize(
+    "font, bold, italic",
+    [
+        ("ABCDEF+NewCenturySchlbk-Bold", True, False),
+        ("AvantGarde-Demi", True, False),
+        ("HelveticaLTStd-Blk", True, False),
+        ("HelveticaNeueLTStd-Bd", True, False),
+        ("HelveticaNeueLTStd-BdIt", True, True),
+        ("Arial,BoldItalic", True, True),
+        ("Helvetica-Oblique", False, True),
+        ("HelveticaNeueLTStd-It", False, True),
+        ("TimesNewRomanPS-ItalicMT", False, True),
+        ("TimesNewRomanPSMT", False, False),
+        ("Digital-Roman", False, False),
+        ("CMR10", False, False),
+        ("", False, False),
+    ],
+)
+def test_the_name_of_a_font_tells_its_look(font, bold, italic):
+    char = {"text": "a", "fontname": font}
+    assert (native.is_set_in(native.BOLD, [char]), native.is_set_in(native.ITALIC, [char])) == (bold, italic)

@@ -1,0 +1,576 @@
+"""Which lines of a PDF are headings, and how deep their numbers are.
+
+A heading is told from the text by how it looks (larger, bold, italic, in capitals) or by its number, and by how it
+stands: alone, above a text of its own. Lines that look alike and go on from one to the next are judged as one, so a
+heading of two lines is one heading and a paragraph in bold is none.
+
+What is in doubt is no heading: one that is missed stays in the text, but a wrong one cuts a section in two and gives
+its second half a wrong name. Lengths are in points, and y grows downwards.
+"""
+
+import re
+import statistics
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from itertools import groupby, takewhile
+
+from .model import Document, Line
+
+LARGER = 1.15  # type at least so many times as large as the text's is larger
+SMALLER = 0.9  # capitals in type smaller than this part of the text's are no heading
+SAME_SIZE = 0.5  # type sizes at most this far apart are one size
+CHARACTERS = 120  # a line of a heading has at most so many
+WORDS = 30  # and the whole heading so many
+SHORT = 12  # one that only its slant or its number shows, or that ends like a sentence, has at most so many
+APART = 0.3  # a gap is wider than the white between two lines of a paragraph by this part of a line's height
+ROOM = 0.1  # a line has room for another word when this part of the column's width would still be free
+MOST = 0.5  # a look that more than this share of the text has marks no heading ...
+ENOUGH_LINES = 10  # ... in a document of at least so many lines
+RUNNING = 4  # a line of running text has at least so many words
+NEAR_LINES = 6  # so many lines above and below show how wide a column is
+BESIDE = 4  # the text beside a mark starts at most so many of its heights above it
+ENTRIES = 3  # a contents list or a list of parts has at least so many entries
+ENTRY_SHARE = 1 / 3  # and in a contents list, at least this share of the lines are entries
+ALIGNED = 2.0  # what ends or is centred at most this far apart is aligned
+
+# The words that name a part of a document. In capitals at the start of a line, the first ones are enough.
+NAMED = re.compile(r"(?:CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b|SEC\.(?=\s*\d)")
+_PART = (
+    r"(?:title|chapter|(?:sub)?part|section|sec\.|article|schedule|annex(?:ure)?|appendix|exhibit|attachment)"
+    r"(?:\s*\d{1,3}|\s+(?-i:[IVXLC]{1,6}|[ivxlc]{1,6}|[A-Z]))\b(?:[.–-]\d{1,3})*(?:\([a-z\d]{1,3}\))*"
+)
+_NAMED_PART = re.compile(_PART, re.IGNORECASE)
+_PART_ALONE = re.compile(_PART + r"\W*|appendix|exhibit|attachment", re.IGNORECASE)
+_SECTION = re.compile(
+    r"(?:section|sec\.|article)\s*(?:\d{1,3}|[ivxlc]{1,6})((?:\.\d{1,3})*)\b", re.IGNORECASE
+)
+_NUMBER = re.compile(
+    r"(?:(\d{1,3}(?:\.\d{1,3})+|\d{1,3}(?=\.))\.?|(\d{1,2}))\s+(?!CFR\b|U\.?S\.?C\b)(?=\W*[^\W\d_])"
+)
+_ITEM_NUMBER = re.compile(r"\(?(?:\d{1,3}|[A-Za-z]|[ivxlcIVXLC]{1,5})[.)]\s|\.\d{1,3}\s")
+_LIST_ITEM = re.compile(r"(?:[a-z]|[ivxlcdm]{1,6})[.)](?:\s|$)")  # "b) ", "ii. ": in lower case, but a start
+_DATE = re.compile(
+    r"(?:dated?:?\s+)?\d{1,2}(?:\.|st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+    r"\.?,?\s+\d{2,4}\b",
+    re.IGNORECASE,
+)
+_SIGNS = re.compile(r"(?:by|per|its|signed|signatures?)\s*:|/s/", re.IGNORECASE)
+_TO_FILL_IN = re.compile(
+    r"(?:signed\b|signatures?\b|(?:by|per|witness|name|title|date):)|.*__", re.IGNORECASE
+)
+_LABEL = re.compile(r":(?=\s|$)")
+_ENTRY = re.compile(r"[^\W\d_].*[\s.·…_](\d{1,4})$")
+_CONTENTS = re.compile(r"(?:table\s+of\s+)?contents\W*", re.IGNORECASE)
+_QUOTED = re.compile(r"[“„«\"'‘].*[”“»\"'’]\W?")
+_BRACKETED = re.compile(r"\[.*\]")
+_QUOTE_MARKS = " \"'“”„‘’«»…."
+_DASHES = re.compile(r"[-–—=_]{3,}")
+# Words that join two parts of a title, and that end no heading.
+_LINKS = frozenset(
+    "among and as at between by for from in into of on or that the this to whereas with &".split()
+)
+_JOINS_NAMES = frozenset("and & de da del der di la van von zu bin al".split())
+_CLOSING = "\"'”’»›)]} \u00a0\u202f⁰¹²³⁴⁵⁶⁷⁸⁹"  # what may follow the last mark of a sentence
+
+LARGER_TYPE, BOLD, ITALIC, CAPITALS, PLAIN, TABLE = "larger", "bold", "italic", "capitals", "plain", "table"
+
+
+def runs_on(before: str, after: str) -> bool:
+    """Whether the text of a line goes on in another: no closing punctuation before (a comma and a dash do not
+    close), and after it a start in lower case that is not the mark of a list."""
+    return _end(before) not in tuple(".!?:;") and _starts_low(after)
+
+
+def depth(text: str) -> int:
+    """How deep the number of a heading is, and 0 when it has none: 1 for "3. Fees" and "SECTION 3. FEES", 2 for
+    "3.2 Scope of work" and ".02 Scope of work"."""
+    text = text.strip()
+    if section := _SECTION.match(text):
+        return 1 + section[1].count(".")
+    if re.match(r"\.\d{1,3}\s", text):
+        return 2
+    number = _NUMBER.match(text)
+    return (number[1] or number[2]).count(".") + 1 if number and not _DATE.match(text) else 0
+
+
+def _digits(text: str) -> str:
+    """The number at the start of a heading: "3.2" of "3.2 Scope of work"."""
+    number = _NUMBER.match(text.strip())
+    return (number[1] or number[2]) if number else ""
+
+
+def bare_number(text: str) -> int | None:
+    """The number at the start of a heading that has no full stop after it: "30 Days in May" may just have one."""
+    number = _NUMBER.match(text.strip())
+    return int(number[2]) if number and number[2] else None
+
+
+def _end(text: str) -> str:
+    return text.rstrip().rstrip(_CLOSING)[-1:]
+
+
+def _starts_low(text: str) -> bool:
+    """Whether a text starts in lower case, as the middle of a sentence does and an item of a list may."""
+    text = text.strip()
+    first = next((char for char in text if char.isalnum()), "")
+    return first.islower() and not _LIST_ITEM.match(text.lstrip("("))
+
+
+def _in_capitals(text: str) -> bool:
+    letters = [char for char in text if char.isalpha()]
+    return len(letters) > 1 and all(char.isupper() for char in letters)
+
+
+def _is_link(text: str) -> bool:
+    """Whether it only joins what stands before and after it: "BY AND BETWEEN"."""
+    words = [word.strip(".,:;").casefold() for word in text.split()]
+    return bool(words) and all(word in _LINKS for word in words)
+
+
+def _is_start(text: str) -> bool:
+    """Whether a line has a number or a name of its own, and so starts a heading of its own."""
+    text = text.strip()
+    return bool(text[:1] == "§" or depth(text) or _ITEM_NUMBER.match(text) or _NAMED_PART.match(text))
+
+
+def _height(line: Line) -> float:
+    return line.box.bottom - line.box.top
+
+
+def _is_below(line: Line, before: Line) -> bool:
+    """Whether a line stands below the one before it: otherwise it starts a new column."""
+    return line.box.top > before.box.top + APART * _height(before)
+
+
+@dataclass(frozen=True)
+class _Look:
+    kind: str
+    size: float
+    bold: bool
+    italic: bool
+
+    def is_like(self, other: "_Look") -> bool:
+        same = (self.kind, self.bold, self.italic) == (other.kind, other.bold, other.italic)
+        return same and abs(self.size - other.size) <= SAME_SIZE
+
+
+@dataclass(eq=False)
+class _Block:
+    """Lines that look alike and go on from one to the next. In the type of the text, one line."""
+
+    lines: list[Line]
+    look: _Look
+    previous: "_Block | None"
+    is_under: bool  # whether it stands below the block before it, in one column of text
+    is_apart: bool  # whether a gap, a table or the top of the column is above it
+    following: "_Block | None" = None
+    is_heading: bool = False
+    text: str = field(init=False, default="")
+
+    def __post_init__(self) -> None:
+        self.add([])
+
+    def add(self, lines: list[Line]) -> None:
+        self.lines += lines
+        self.text = " ".join(line.text.strip() for line in self.lines)
+
+    @property
+    def words(self) -> int:
+        return len(self.text.split())
+
+    @property
+    def end(self) -> str:
+        return _end(self.text)
+
+    @property
+    def is_open(self) -> bool:
+        """Whether its last word asks for more: "ADDENDUM TO"."""
+        return _is_link(self.text.split()[-1])
+
+    @property
+    def before(self) -> "_Block | None":
+        return self.previous if self.is_under else None
+
+    @property
+    def after(self) -> "_Block | None":
+        return self.following if self.following and self.following.is_under else None
+
+
+class _Marker:
+    def __init__(self, document: Document):
+        self.pages = [_without_underlines(page.lines) for page in document.pages]
+        body = [line for lines in self.pages for line in lines if line.role != "table"]
+        sizes = [
+            line.font_size for line in body if line.font_size for _ in range(max(1, len(line.text) // 20))
+        ]
+        self.size = statistics.median(sizes) if sizes else None  # of the text
+        written = sum(len(line.text) for line in body)
+
+        def marks(has_look: Callable[[Line], bool]) -> bool:
+            most = sum(len(line.text) for line in body if has_look(line)) > MOST * written
+            return not most or len(body) < ENOUGH_LINES
+
+        self.bold_marks = marks(lambda line: line.bold)
+        self.italic_marks = marks(lambda line: line.italic)
+        self.capitals_mark = marks(lambda line: _in_capitals(line.text))
+        pairs = [pair for lines in self.pages for pair in _pairs(lines)]
+        gaps = (
+            _within(pairs)
+            or sorted(after.box.top - before.box.bottom for before, after in pairs)[: len(pairs) // 2]
+        )
+        self.white = _usual(gaps) if gaps else 0.0  # between two lines of a paragraph
+        self.columns = {id: column for lines in self.pages for id, column in _columns(lines)}
+
+    def mark(self) -> set[str]:
+        pages = [self._blocks(lines) for lines in self.pages]
+        for lines, blocks in zip(self.pages, pages, strict=True):
+            listed = _entries_of_contents(lines)
+            for block in blocks:
+                block.is_heading = (
+                    block.lines[0].id not in listed
+                    and self._is_heading(block)
+                    and not _is_repeated(block, blocks)
+                )
+        _drop_repeated(pages)
+        for blocks in pages:
+            _join(blocks)
+            _drop_lists(blocks)
+        goes_on: set[str] = set()
+        for block in (block for blocks in pages for block in blocks if block.is_heading):
+            for line in block.lines:
+                line.role = "heading"
+            goes_on.update(line.id for line in block.lines[1:])
+        return goes_on
+
+    def _look(self, line: Line) -> _Look:
+        size = line.font_size or 0.0
+        if line.role == "table":
+            return _Look(TABLE, size, False, False)
+        bold, italic = line.bold and self.bold_marks, line.italic and self.italic_marks
+        if self.size and size >= LARGER * self.size:
+            kind = LARGER_TYPE
+        elif bold or italic:
+            kind = BOLD if bold else ITALIC
+        else:
+            kind = CAPITALS if self.capitals_mark and _in_capitals(line.text) else PLAIN
+        return _Look(kind, size, bold, italic)
+
+    def _blocks(self, lines: list[Line]) -> list[_Block]:
+        gaps = _within(_pairs(lines))
+        white = _usual(gaps) if len(gaps) >= ENOUGH_LINES else self.white
+        blocks: list[_Block] = []
+        for line in lines:
+            look, previous = self._look(line), blocks[-1] if blocks else None
+            above = previous.lines[-1] if previous else None
+            is_under = bool(above) and "table" not in (above.role, line.role) and _is_below(line, above)
+            gap = APART * min(_height(line), _height(above)) if is_under else 0.0
+            is_apart = not is_under or line.box.top - above.box.bottom > white + gap
+            if is_under and not is_apart and look.is_like(previous.look) and self._goes_on(previous, line):
+                previous.add([line])
+                continue
+            blocks.append(_Block([line], look, previous, is_under, is_apart))
+            if previous:
+                previous.following = blocks[-1]
+        return blocks
+
+    def _goes_on(self, block: _Block, line: Line) -> bool:
+        """Whether a line that looks like the block right above it goes on with it."""
+        above = block.lines[-1]
+        if block.look.kind in (PLAIN, TABLE) or _is_start(line.text) or _end(above.text) in tuple(".!?:"):
+            return False
+        # Centred with blanks, it is so to the width of a character.
+        off = abs(sum(_span(above)) - sum(_span(line))) / 2
+        is_centred = off <= max(ALIGNED, _character(above))
+        is_cut = _end(above.text) == "," or _starts_low(line.text) or not self._has_room(above, line)
+        return block.look.kind == LARGER_TYPE or is_centred or block.is_open or is_cut
+
+    def _has_room(self, line: Line, after: Line, spare: float = 0.0) -> bool:
+        """Whether the first word of the next line would have had room at the end of this one, with a part of the
+        column's width to spare. If not, the text goes on there for want of room."""
+        left, right = self.columns[line.id]
+        word = len(after.text.split()[0]) + 1
+        width = (after.box.x1 - after.box.x0) * word / max(word, len(after.text))
+        return line.box.x1 + width <= right - spare * (right - left)
+
+    def _is_heading(self, block: _Block) -> bool:
+        kind, text, end = block.look.kind, block.text, block.end
+        if (
+            kind == TABLE
+            or block.lines[0].source == "pdf-form"
+            or not any(char.isalpha() for char in text)
+            or max(len(line.text) for line in block.lines) > CHARACTERS
+            or block.words > WORDS
+            or _BRACKETED.fullmatch(text)
+            or _QUOTED.fullmatch(text)
+            or _interrupts(block)
+            or _stands_beside(block)
+        ):
+            return False
+        if kind == LARGER_TYPE:
+            return end != "." or block.words <= SHORT
+        if (
+            _is_link(text)
+            or _DATE.match(text)
+            or _TO_FILL_IN.match(text)
+            or len(_LABEL.findall(text)) > 1
+            or (block.after and _SIGNS.match(block.after.text))
+            or (block.words > SHORT and not block.following)
+            or (block.before and not block.is_apart and runs_on(block.before.text, text))
+        ):
+            return False
+        is_named = bool(NAMED.match(text))
+        if is_named and kind in (PLAIN, CAPITALS):
+            before = block.before
+            return (
+                block.is_apart or before.is_heading or before.words < RUNNING or before.end in tuple(".!?:;")
+            )
+        if end in tuple(",;-"):
+            return False
+        if end == ":" and not _in_capitals(text) and not (kind == BOLD and depth(text)):
+            return False
+        if (
+            end == "."
+            and not _NAMED_PART.match(text)
+            and (kind == PLAIN or block.words > SHORT or not _is_start(text))
+        ):
+            return False
+        if kind == BOLD:
+            return not _is_name(block)
+        return _stands_alone(block) and self._is_marked(block)
+
+    def _is_marked(self, block: _Block) -> bool:
+        """Whether a line in the text's own type is a heading by its capitals, its slant or its number."""
+        kind, size, before, after = block.look.kind, block.look.size, block.before, block.after
+        if after and not after.is_apart and not self._has_room(block.lines[-1], after.lines[0], ROOM):
+            return False
+        if kind == CAPITALS:
+            longest = max(sum(char.isalpha() for char in word) for word in block.text.split())
+            is_word = longest >= (4 if block.words > 1 else 5)  # not "UK", "AND" or a postcode
+            return is_word and (not self.size or not size or size >= SMALLER * self.size)
+        if not after or block.words > SHORT or _starts_low(block.text):
+            return False
+        if kind == ITALIC:
+            return after.look.kind == PLAIN or _is_start(after.text)
+        if after.look.kind != PLAIN or not depth(block.text):
+            return False
+        if _digits(after.text).startswith(_digits(block.text) + "."):  # "6 Fees" above "6.1 A fee is due ..."
+            return True
+        # In a list the next item follows at once, or the one before it was none either. Without a gap, a number that
+        # has no full stop may be that of a house.
+        is_item = depth(after.text) or (
+            before and depth(before.text) and before.end != "." and not before.is_heading
+        )
+        return not is_item and (block.is_apart or bare_number(block.text) is None)
+
+
+def _is_read(line: Line) -> bool:
+    return bool(line.box and line.text.strip()) and not (line.excluded or "").startswith("furniture")
+
+
+def _without_underlines(lines: list[Line]) -> list[Line]:
+    """The lines that are read, without the dashes that underline the one above them."""
+    read = [line for line in lines if _is_read(line)]
+    return read[:1] + [
+        line
+        for above, line in zip(read, read[1:], strict=False)
+        if not _DASHES.fullmatch(line.text.strip()) or not _is_aligned(above, line)
+    ]
+
+
+def _is_aligned(above: Line, line: Line) -> bool:
+    return max(abs(line.box.x0 - above.box.x0), abs(line.box.x1 - above.box.x1)) <= _character(above)
+
+
+def _character(line: Line) -> float:
+    """How wide a character of a line is."""
+    return (line.box.x1 - line.box.x0) / len(line.text)
+
+
+def _pairs(lines: list[Line]) -> list[tuple[Line, Line]]:
+    """The lines of the text that follow each other in one column."""
+    return [
+        (before, line)
+        for before, line in zip(lines, lines[1:], strict=False)
+        if "table" not in (before.role, line.role) and _is_below(line, before)
+    ]
+
+
+def _within(pairs: list[tuple[Line, Line]]) -> list[float]:
+    """The white between lines of one paragraph: a sentence goes on from the first to the second."""
+    return [line.box.top - before.box.bottom for before, line in pairs if runs_on(before.text, line.text)]
+
+
+def _usual(gaps: list[float]) -> float:
+    """The white between two lines of a paragraph: the wider one, where a text with wide lines holds quotes with
+    narrow ones."""
+    return sorted(gaps)[len(gaps) * 2 // 3]
+
+
+def _span(line: Line) -> tuple[float, float]:
+    return line.box.x0, line.box.x1
+
+
+def _columns(lines: list[Line]) -> Iterator[tuple[str, tuple[float, float]]]:
+    """For each line, from where to where its column goes, as the lines near it show, or those of the whole page
+    where it is wider than they are."""
+
+    def spans(line: Line, others: list[Line]) -> tuple[float, float]:
+        beside = [_span(one) for one in others if one.box.x0 <= line.box.x1 and line.box.x0 <= one.box.x1]
+        # The second widest: a line that crosses two columns may stand near.
+        return min(x0 for x0, _ in beside), sorted(x1 for _, x1 in beside)[-2:][0]
+
+    for at, line in enumerate(lines):
+        left, right = spans(line, lines[max(0, at - NEAR_LINES) : at + NEAR_LINES + 1])
+        if right < line.box.x1 - ROOM * (line.box.x1 - left):
+            left, right = spans(line, lines)
+        yield line.id, (left, max(right, line.box.x1))
+
+
+def _stands_alone(block: _Block) -> bool:
+    """Whether the text before it is complete, and the text after it does not go on with it. A word that joins the
+    names of parties, "and", asks for the one below it, and is no text that goes on with the one above it."""
+    before, after = block.before, block.after
+    if after and _starts_low(after.text) and not _is_link(after.text):
+        return False
+    if before and _is_link(before.text) and not before.look.is_like(block.look):
+        return False
+    return block.is_apart or block.before.is_heading or block.before.end in tuple(".!?")
+
+
+def _interrupts(block: _Block) -> bool:
+    """Whether a sentence of the text goes on past it: large words in the middle of a text are a quote from it."""
+    before, after = block.previous, block.following
+    if not before or not after or (before.look.kind, after.look.kind) != (PLAIN, PLAIN):
+        return False
+    return min(before.words, after.words) >= RUNNING and runs_on(before.text, after.text)
+
+
+def _is_repeated(block: _Block, blocks: list[_Block]) -> bool:
+    """Whether a sentence of the same page starts with it and goes on: large words that repeat the text are a quote
+    from it. A text that names a heading ("see Late payment of fees, below") does not start so."""
+    if block.look.kind != LARGER_TYPE or block.words < RUNNING:
+        return False
+    text = " ".join(other.text for other in blocks if other.look.kind == PLAIN)
+    words = re.compile(rf"(?:^|[.!?]\s+){re.escape(block.text.strip(_QUOTE_MARKS))}\s+(?=\S)", re.IGNORECASE)
+    return any(text[found.end()].islower() for found in words.finditer(text))
+
+
+def _stands_beside(block: _Block) -> bool:
+    """Whether it is a mark beside a paragraph, such as TIP in a picture: that text starts above its foot."""
+    first, last, after = block.lines[0], block.lines[-1], block.following
+    if not after or after.is_under or after.look.kind == TABLE:
+        return False
+    beside = after.lines[0].box
+    return beside.x0 >= last.box.x1 and beside.top > first.box.top - BESIDE * _height(last)
+
+
+def _is_name(block: _Block) -> bool:
+    """Whether bold type sets the names of people: under the last line of a letter, or with one short line below
+    them for their office."""
+    names = [
+        [word for word in name.split() if word.casefold() not in _JOINS_NAMES]
+        for name in re.split(r",|\s(?:and|&)\s", block.text)
+    ]
+    if not all(2 <= len(name) <= 3 for name in names):
+        return False
+    if not all(
+        word[0].isupper() and (len(word) <= 2 or not word.isupper()) for name in names for word in name
+    ):
+        return False
+    if block.before and block.before.end == ",":
+        return True
+    office = block.after
+    if not office or office.is_apart or office.look.kind not in (PLAIN, ITALIC) or office.words > 2 * RUNNING:
+        return False
+    return office.end not in tuple(".:") and (not office.after or office.after.is_apart)
+
+
+def _entries_of_contents(lines: list[Line]) -> set[str]:
+    """The ids of the lines of each contents list, from the one under its title to its last entry."""
+    found: set[str] = set()
+    for run in _numbered_runs(lines):
+        if len(run) < ENTRIES or len(run) < ENTRY_SHARE * (run[-1] - run[0] + 1):
+            continue
+        titles = (at for at in range(run[0] - 1, -1, -1) if _CONTENTS.fullmatch(lines[at].text.strip()))
+        found.update(line.id for line in lines[next(titles, run[0] - 1) + 1 : run[-1] + 1])
+    return found
+
+
+def _numbered_runs(lines: list[Line]) -> Iterator[list[int]]:
+    """The places of the lines that end in a page number, in runs in which the numbers never go down and end at one
+    place."""
+    run: list[int] = []
+    number = 0
+    for at, line in enumerate(lines):
+        entry = _ENTRY.search(line.text.strip())
+        if not entry:
+            continue
+        if run and (int(entry[1]) < number or abs(line.box.x1 - lines[run[-1]].box.x1) > ALIGNED):
+            yield run
+            run = []
+        run.append(at)
+        number = int(entry[1])
+    yield run
+
+
+def _drop_repeated(pages: list[list[_Block]]) -> None:
+    """The headings below a title such as "Contents" that stand again further on are the entries of the list."""
+
+    def name(block: _Block) -> str:
+        return "".join(char for char in block.text.casefold() if char.isalnum())
+
+    headings = [
+        block for blocks in pages for block in blocks if block.is_heading or _CONTENTS.fullmatch(block.text)
+    ]
+    last = {name(block): block for block in headings}
+    for at, title in enumerate(headings):
+        if _CONTENTS.fullmatch(title.text):
+            entries = list(takewhile(lambda block: last[name(block)] is not block, headings[at + 1 :]))
+            if len(entries) >= ENTRIES:
+                for block in entries:
+                    block.is_heading = False
+
+
+def _join(blocks: list[_Block]) -> None:
+    """Make one heading of a part and its name ("ARTICLE 1" above "FEES"), and of the lines of a title that a word
+    such as "BETWEEN" joins. What then still asks for more is none."""
+    for at, block in enumerate(blocks):  # which gets shorter behind this place
+        if not block.is_heading:
+            continue
+        while more := _more(block, blocks[at + 1 : at + 3]):
+            for part in more:
+                block.add(part.lines)
+            del blocks[at + 1 : at + 1 + len(more)]
+        block.is_heading = block.look.kind == LARGER_TYPE or not block.is_open
+
+
+def _more(block: _Block, following: list[_Block]) -> list[_Block]:
+    """Which of the next two blocks go on with a heading."""
+    if following and not _is_link(following[0].text):
+        following = following[:1] if block.is_open or _PART_ALONE.fullmatch(block.text) else []
+    if not following or not following[-1].is_heading or _is_start(following[-1].text):
+        return []
+    is_near = all(other.is_under and block.look.is_like(other.look) for other in following)
+    return following if is_near and block.words + sum(other.words for other in following) <= WORDS else []
+
+
+def _drop_lists(blocks: list[_Block]) -> None:
+    """Numbered headings that follow each other with no text between them are a list of the parts."""
+
+    def part(block: _Block) -> int:
+        """The kind of part it names: -1 for a chapter or a schedule, or how deep its number is."""
+        if not block.is_heading or block.look.kind == LARGER_TYPE:
+            return 0
+        return -1 if _NAMED_PART.match(block.text) else depth(block.text)
+
+    for kind, run in groupby(blocks, part):
+        run = list(run)
+        if kind and len(run) >= ENTRIES:
+            for block in run:
+                block.is_heading = False
+
+
+def mark(document: Document) -> set[str]:
+    """Give the headings of a PDF their role. Returns the ids of the lines that go on with the heading in the line
+    before them."""
+    return _Marker(document).mark()

@@ -83,7 +83,11 @@ class Line(Model):
     source: str = Field(description='"native" or "ocr:<engine>".')
     readings: list[Reading] = Field(default_factory=list)
     font_size: float | None = None
-    bold: bool = False
+    bold: bool = Field(
+        default=False,
+        description="Whether all of the line is set in bold type; a bold label at the start of a text is not.",
+    )
+    italic: bool = Field(default=False, description="Whether all of the line is set in italic type.")
     scripts: list[str] = Field(default_factory=list)
     role: Literal["heading", "body", "table"] = "body"
     level: int = Field(

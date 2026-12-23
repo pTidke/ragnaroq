@@ -660,7 +660,14 @@
         },
         "bold": {
           "default": false,
+          "description": "Whether all of the line is set in bold type; a bold label at the start of a text is not.",
           "title": "Bold",
+          "type": "boolean"
+        },
+        "italic": {
+          "default": false,
+          "description": "Whether all of the line is set in italic type.",
+          "title": "Italic",
           "type": "boolean"
         },
         "scripts": {
