@@ -9,7 +9,7 @@ import io
 from collections.abc import Callable, Sequence
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A3, A4
 from reportlab.lib.utils import ImageReader
@@ -406,17 +406,35 @@ def labels(*texts: str, step: float = 40, size=A4, **more) -> bytes:
     return _made(lambda page: _lines(page, texts, 56, size[1] - 82, step=step, **more), size)
 
 
-def scanned_form() -> bytes:
+def words_at(
+    *words: tuple[float, float, str], font: str = "Helvetica", outlines: Sequence[tuple] = ()
+) -> bytes:
+    """A page of texts, each at its place (x, y), and of printed squares, as a form has them for its boxes."""
+
+    def draw(page):
+        page.setFont(font, 10)
+        for x, y, text in words:
+            page.drawString(x, y, text)
+        for x, y, size in outlines:
+            page.rect(x, y, size, size)
+
+    return _made(draw)
+
+
+def scanned_form(marked: bool = False) -> bytes:
     """A form that was printed and scanned, and then filled in with a program: the labels are a picture, the
-    values are typed."""
+    values are typed. With `marked`, its box was ticked by hand before the scan, and not in the program."""
     image = scan_image(("Name of the vessel", "Length in metres", "Insured"), font_size=20)
+    if marked:
+        left, top, right, bottom = (v * 200 / 72 for v in (303, A4[1] - 693, 313, A4[1] - 683))
+        ImageDraw.Draw(image).line([left, top, right, bottom], fill="black", width=4)
 
     def draw(page):
         page.drawImage(_reader(image), 0, 0, *A4)
         form = page.acroForm
         form.textfield(name="vessel", value="Grey Heron", x=300, y=744, width=200, height=20)
         form.textfield(name="length", value="11.4", x=300, y=712, width=200, height=20)
-        form.checkbox(name="insured", checked=True, x=300, y=680, size=16)
+        form.checkbox(name="insured", checked=not marked, x=300, y=680, size=16)
 
     return _made(draw)
 

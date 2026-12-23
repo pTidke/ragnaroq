@@ -213,6 +213,7 @@ def _read_image(
             _scanned(page, image, engines, config)
         else:
             readings = _others(page.flags, image, engines[: config.native_crosscheck_engines], config)
+            readings = [(name, forms.apart(page.lines, read)) for name, read in readings]
             for line in page.lines:
                 if line.source != forms.SOURCE:  # the page was drawn without it
                     _attach(line, readings)

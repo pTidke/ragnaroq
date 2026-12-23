@@ -146,7 +146,8 @@ def read_page(page, number: int, config: Config) -> Page:
         )
 
     lines: list[Line] = []
-    for order, found in enumerate(page.extract_text_lines(return_chars=True)):
+    found_lines = page.extract_text_lines(return_chars=True)
+    for order, found in enumerate(found_lines):
         chars = found["chars"]
         line_box = box(found["x0"], found["top"], found["x1"], found["bottom"])
         middle_x, middle_y = (line_box.x0 + line_box.x1) / 2, (line_box.top + line_box.bottom) / 2
@@ -211,7 +212,7 @@ def read_page(page, number: int, config: Config) -> Page:
             metrics["dark_fraction"] = round(dark, 6)
             kind = "blank" if dark < config.blank_dark_fraction else "scanned"
         lines, tables = [], []
-    lines = forms.placed(lines, page, number, tables, flags)
+    lines = forms.placed(lines, found_lines, page, number, tables, flags)
     if kind == "blank" and lines:
         kind = "native"  # nothing is printed on it, but it was filled in
     return Page(

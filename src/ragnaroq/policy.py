@@ -26,6 +26,7 @@ from .crosscheck import (
     shares_words,
     without_marks,
 )
+from .forms import EMPTY
 from .forms import SOURCE as FORM
 from .model import Document, Figure, Flag, Line, Page, Reading, Resolution
 from .plausible import implausible
@@ -86,8 +87,15 @@ def decide_line(line: Line, policy: Policy, image_backed: bool, wrong_map: bool 
                     "crosscheck.disagreement",
                     f'{other.source} reads "{other.text}" ({detail}).',
                 )
-    elif exact or typed:
+    elif exact:
         pass
+    elif typed:
+        if line.text == EMPTY and image_backed:
+            _flag(
+                line,
+                "form.empty-on-scan",
+                "The box is empty in the form, but it stands on a scanned page. A mark made by hand is only there.",
+            )
     elif line.source == "native":
         if image_backed or not policy.accept_native_without_crosscheck:
             _flag(line, "crosscheck.not-run", "No independent reading was available to confirm it.")
@@ -215,7 +223,7 @@ def _decide_lines(
         if line.excluded:
             line.status = "accepted"
             continue
-        decide_line(line, policy, image_backed, wrong_map)
+        decide_line(line, policy, image_backed or scanned, wrong_map)
         if scanned and any(r.source.startswith(VLM) for r in line.readings) and settleable(line):
             near = _neighbours(ordered, i)
             _third_reader(line, [unicodedata.normalize("NFC", n.raw) for n in near], policy)

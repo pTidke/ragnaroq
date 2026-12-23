@@ -394,19 +394,6 @@ def test_a_box_before_its_label_stands_before_it():
     assert body(document) == ["Filing status", "☐", "Single", "☑", "Married", "☐", "Widowed"]
 
 
-def test_values_between_the_words_of_a_line_follow_it_together():
-    """The line is not divided, so all of them stand on one side of it, in their order."""
-
-    def tick(x: float, state: str) -> dict:
-        return {"/FT": "/Btn", "/F": 4, "/AS": state, "/Rect": [x, 758, x + 10, 768]}
-
-    pdf = cases.labels("Single            Married            Widowed", "Name of the vessel")
-    fields = [tick(44, "/Off"), tick(200, "/Off"), tick(100, "/Yes")]
-    document = read(cases.with_fields(pdf, [*fields, cases.text_field("Grey Heron", y=712)]))
-    assert body(document)[1:] == ["☐", "☑", "☐", "Name of the vessel", "Grey Heron"]
-    assert "2 form values" in flags(document)["form.inside-line"]
-
-
 def test_fields_side_by_side_are_read_from_left_to_right():
     """Their tops need not be at the same height to a point."""
     fields = [
@@ -520,6 +507,202 @@ def test_a_page_of_very_many_lines_and_values_takes_no_time(kind):
     assert time.perf_counter() - start < 5
 
 
+# ---- a field between the words of a line
+
+QUESTIONS = [
+    (56, 760, "Is the vessel insured?"),
+    (190, 760, "Yes"),
+    (240, 760, "No"),
+    (56, 720, "Length in metres"),
+    (240, 720, "Fee in kroner"),
+]
+
+
+def tick(x: float, y: float, state: str) -> dict:
+    return {"/FT": "/Btn", "/F": 4, "/AS": state, "/Rect": [x, y - 2, x + 10, y + 8]}
+
+
+def entry(text: str, x: float, y: float, width: float = 60) -> dict:
+    return cases.text_field(text, x=x, y=y - 4, width=width, height=16)
+
+
+ANSWERS = [tick(175, 760, "/Off"), tick(225, 760, "/Yes"), entry("11.4", 150, 720), entry("1,250", 320, 720)]
+
+
+def test_a_line_is_divided_at_the_fields_between_its_words():
+    """One that is not would leave it open which of the answers is ticked."""
+    document = read(cases.with_fields(cases.words_at(*QUESTIONS), ANSWERS))
+    assert body(document) == [
+        *("Is the vessel insured?", "☐", "Yes", "☑", "No"),
+        *("Length in metres", "11.4", "Fee in kroner", "1,250"),
+    ]
+    assert not flags(document)
+    (chunk,) = to_chunks(document, TRUST)
+    assert "Is the vessel insured? ☐ Yes ☑ No" in chunk["text"]
+    assert "Length in metres 11.4 Fee in kroner 1,250" in chunk["text"]
+
+
+def test_the_parts_of_a_line_lose_nothing_of_it():
+    page = cases.words_at(*QUESTIONS)
+    whole = read(page).pages[0].lines[0]
+    document = read(cases.with_fields(page, ANSWERS[:2]))
+    parts = [line for line in document.lines() if line.source == "native"][:3]
+    assert " ".join(part.raw for part in parts) == whole.raw == "Is the vessel insured? Yes No"
+    assert {(part.box.top, part.box.bottom) for part in parts} == {(whole.box.top, whole.box.bottom)}
+    assert [round(part.box.x0) for part in parts] == [56, 190, 240]
+    assert (parts[0].box.x0, parts[-1].box.x1) == (whole.box.x0, whole.box.x1)
+    for part in parts:
+        assert part.anchor.box == tuple(
+            round(v, 2) for v in (part.box.x0, part.box.top, part.box.x1, part.box.bottom)
+        )
+        assert (part.font_size, part.bold, part.role) == (whole.font_size, whole.bold, "body")
+    assert [line.id for line in document.lines()] == [f"p1-l{n}" for n in range(1, 7)]
+
+
+def test_a_hint_that_is_printed_in_a_field_stands_before_its_value():
+    words = [
+        (56, 760, "Date of the survey"),
+        (166, 760, "MM"),
+        (196, 760, "DD"),
+        (226, 760, "YYYY of this report"),
+    ]
+    fields = [entry("05", 160, 760, 24), entry("31", 190, 760, 24), entry("2026", 220, 760, 32)]
+    document = read(cases.with_fields(cases.words_at(*words), fields))
+    assert body(document) == ["Date of the survey MM", "05", "DD", "31", "YYYY", "2026", "of this report"]
+
+
+def test_the_parts_of_a_line_are_not_headings():
+    page = cases.words_at(*QUESTIONS, font="Helvetica-Bold")
+    assert {line.role for line in read(page).lines()} == {"heading"}
+    parts = read(cases.with_fields(page, ANSWERS[:2])).pages[0].lines[:5]
+    assert [part.text for part in parts] == ["Is the vessel insured?", "☐", "Yes", "☑", "No"]
+    assert {part.role for part in parts} == {"body"}
+
+
+def test_a_line_is_divided_between_its_letters_as_they_are_written():
+    """A character that is a ligature stands for several letters, and a letter with an accent can be two."""
+    from ragnaroq import forms
+
+    def found(text: str, chars: list[tuple[float, float]]) -> dict:
+        return {"text": text, "chars": [{"x0": x0, "x1": x1} for x0, x1 in chars]}
+
+    first = [(56, 62), (56, 62), (62, 68), (68, 74)]  # "fi" is one character
+    second = [(100, 106), (106, 112), (106, 112), (112, 118)]
+    lines, field = [at("file cafe\u0301", 56, 100, 62)], value("v", 80, 98, 15)
+    letters = found("file cafe\u0301", [*first, *second, (118, 118)])
+    parts = forms.woven(lines, [field], 1, [], [forms.words(letters, 0)])
+    assert [part.text for part in parts] == ["file", "v", "caf\u00e9"]
+    assert (parts[0].box.x1, parts[2].box.x0) == (74, 100)
+    unlike, said = (
+        found("file cafe\u0301", first),
+        [],
+    )  # not divided where it is unknown where the letters stand
+    parts = forms.woven([at("file cafe\u0301", 56, 100, 62)], [field], 1, said, [forms.words(unlike, 0)])
+    assert [part.text for part in parts] == ["file cafe\u0301", "v"] and said[0].rule == "form.inside-line"
+
+
+def test_values_between_the_words_of_a_scanned_line_follow_it_together():
+    """OCR does not say where the words of a line stand, so the line cannot be divided."""
+    from ragnaroq import forms
+
+    said = []
+    lines = [at("Single Married Widowed", 56, 100, 200), at("Name of the vessel", 56, 140)]
+    fields = [
+        value("☐", 44, 99, 10),
+        value("☐", 200, 99, 10),
+        value("☑", 100, 99, 10),
+        value("Heron", 220, 138),
+    ]
+    found = forms.woven(lines, fields, 1, said)
+    assert [line.text for line in found][1:] == ["☐", "☑", "☐", "Name of the vessel", "Heron"]
+    assert "2 form values" in said[0].message and said[0].rule == "form.inside-line"
+
+
+def test_a_value_beside_its_own_scanned_label_stays_there():
+    """The next line has a field between its words, and stands at the same height."""
+    lines = [at("Name", 56, 100, 40), at("Address     Post code", 250, 100, 250)]
+    fields = [value("Heron", 110, 98), value("Quay 7", 310, 98), value("0150", 510, 98)]
+    assert woven(lines, fields) == ["Name", "Heron", "Address     Post code", "Quay 7", "0150"]
+
+
+def test_lines_of_two_columns_are_not_parts_of_one():
+    """A value that stands below the first says nothing of the line at its height in the next column."""
+    from ragnaroq import forms
+
+    below = [at("Name", 56, 100, 40), value("Heron", 56, 112), at("Address", 310, 100, 60)]
+    beside = [at("Name", 56, 100, 40), value("Heron", 110, 98), at("Address", 310, 100, 60)]
+    assert forms.parts(below) == [] and [[p.text for p in row] for row in forms.parts(beside)] == [
+        ["Name", "Address"]
+    ]
+
+
+def test_values_find_their_places_between_the_parts_again():
+    """A page whose other lines are read by OCR is put together once more."""
+    from ragnaroq import forms
+
+    page = read(cases.with_fields(cases.words_at(*QUESTIONS), ANSWERS)).pages[0]
+    kept = [line for line in page.lines if line.source == "native"]
+    said = []
+    again = forms.woven(kept, [line for line in page.lines if line.source == "pdf-form"], 1, said)
+    assert [line.text for line in again] == [line.text for line in page.lines] and not said
+
+
+def row_of(document: Document) -> list[tuple[str, str, str]]:
+    return [
+        (line.text, line.readings[0].text, line.status)
+        for line in document.lines()
+        if line.source == "native"
+    ]
+
+
+def test_a_reading_of_a_divided_line_is_divided_as_the_line_is():
+    """An engine reads the row as one line. Each part is checked against its own words."""
+    row = "Length in metres Fee in 8 kroner"
+    engine = Camera(
+        ("Is the vessel insured? Yes No", scale(56, 72, 252, 84)), (row, scale(56, 112, 302, 124))
+    )
+    document = read(cases.with_fields(cases.words_at(*QUESTIONS), ANSWERS), engine)
+    assert row_of(document) == [
+        ("Is the vessel insured?", "Is the vessel insured?", "accepted"),
+        ("Yes", "Yes", "accepted"),
+        ("No", "No", "accepted"),
+        ("Length in metres", "Length in metres", "accepted"),
+        ("Fee in kroner", "Fee in 8 kroner", "flagged"),
+    ]
+    assert not any(line.readings for line in values(document))
+
+
+def test_a_reading_in_parts_goes_to_the_parts():
+    engine = Camera(
+        ("No", scale(240, 72, 252, 84)),
+        ("Is the vessel insured?", scale(56, 72, 155, 84)),
+        ("Yes [", scale(190, 72, 215, 84)),
+    )
+    document = read(cases.with_fields(cases.words_at(*QUESTIONS[:3]), ANSWERS[:2]), engine)
+    assert [read for _, read, _ in row_of(document)] == ["Is the vessel insured?", "Yes [", "No"]
+
+
+def test_a_very_long_reading_is_not_divided():
+    """To divide it would take too long. Its parts are then not confirmed, so they go to a person."""
+    engine = Camera(("Is the vessel insured? " + "a b " * 50_000, scale(56, 72, 252, 84)))
+    start = time.perf_counter()
+    document = read(cases.with_fields(cases.words_at(*QUESTIONS[:3]), ANSWERS[:2]), engine)
+    assert {status for _, _, status in row_of(document)} == {"flagged"}
+    assert time.perf_counter() - start < 60
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract is not installed")
+def test_ocr_confirms_the_parts_of_a_line_with_printed_boxes():
+    from ragnaroq.ocr.tesseract import TesseractCli
+
+    page = cases.words_at(*QUESTIONS, outlines=[(175, 758, 10), (225, 758, 10)])
+    document = read(cases.with_fields(page, ANSWERS), TesseractCli())
+    assert {(line.text, line.status) for line in document.lines()} == {
+        *((text, "accepted") for _, _, text in QUESTIONS),
+        *((text, "accepted") for text in ("☐", "☑", "11.4", "1,250")),
+    }
+
+
 # ---- tables
 
 
@@ -557,6 +740,20 @@ def test_a_value_follows_the_words_of_its_cell():
     assert cells(document)[1, 0].split() == ["Name:", "Grey", "Heron"]
 
 
+def test_values_stand_between_the_words_of_their_cell():
+    rows = [["Question", "Answer"], ["Is it insured?", "      Yes            No"]]
+    boxes = [{**tick(174, 727, "/Off")}, {**tick(219, 727, "/Yes")}]
+    document = read(cases.table_form(rows, boxes))
+    assert cells(document)[1, 1] == "☐ Yes ☑ No"
+    assert "| Is it insured? | ☐ Yes ☑ No |" in to_chunks(document, TRUST)[0]["text"]
+
+
+def test_a_value_of_several_lines_keeps_them_in_its_cell():
+    rows = [["Remarks", "Fee in euros"], ["Seen:", ""]]
+    field = in_cell("the hull\nthe mast", 0, 1, shift=40) | {"/Ff": MULTILINE}
+    assert cells(read(cases.table_form(rows, [field])))[1, 0] == "Seen: the hull\nthe mast"
+
+
 def test_a_value_in_a_cell_that_spans_others_stands_in_it():
     rows = [["Vessel", "Length", "Fee"], ["", "", "1,250"], ["Blue Tern", "8.2 m", "940"]]
     document = read(cases.table_form(rows, [in_cell("Grey Heron", 1, 1)], spans=[((0, 1), (1, 1))]))
@@ -584,7 +781,7 @@ def test_a_value_where_a_table_has_no_cell_stands_in_its_row_and_column():
     found[4].text = None
     table = Table(id="p1-t1", page=1, box=Box(x0=0, top=0, x1=300, bottom=60), rows=3, columns=3, cells=found)
     line = value("typed", 110, 23)
-    forms.into_cells([line], [table])
+    forms.into_cells([line], [table], [], (0, 0))
     assert [cell.text for cell in table.cells] == ["00", "01", "02", "10", "typed", "12", "20", "21", "22"]
     assert (line.role, line.table_id) == ("table", "p1-t1")
 
@@ -618,6 +815,39 @@ def test_a_field_that_was_not_read_is_drawn_as_before():
     top = page._pagesize[1]
     assert not ink(camera.images[0], Box(x0=200, top=top - 772, x1=400, bottom=top - 752))
     assert ink(camera.images[0], Box(x0=200, top=top - 720, x1=400, bottom=top - 700))
+
+
+def test_the_printed_outline_of_a_box_is_left_out_for_ocr():
+    """An engine reads it as a letter or a bracket, beside the words it belongs to."""
+    camera, square = Camera(), Box(x0=170, top=842 - 713, x1=190, bottom=842 - 693)
+    page = cases.words_at((56, 760, LABEL), outlines=[(175, 698, 10)])
+    read(page, camera)
+    read(cases.with_fields(page, [tick(175, 700, "/Off")]), camera)
+    assert [ink(image, square) for image in camera.images] == [True, False]
+
+
+def test_a_box_that_lies_over_its_label_does_not_hide_it_from_ocr():
+    """Some programs make the whole row a box to tick, so that a click anywhere in it counts."""
+    camera = Camera()
+    wide = {"/FT": "/Btn", "/F": 4, "/AS": "/Yes", "/Rect": [50, 690, 300, 716]}
+    page = cases.words_at((56, 760, LABEL), (70, 700, "The vessel is insured"))
+    document = read(cases.with_fields(page, [wide]), camera)
+    assert all(ink(camera.images[0], line.box) for line in document.lines() if line.source == "native")
+
+
+def test_a_box_that_stands_on_a_picture_is_drawn():
+    """The mark of a pen can be in it: a form that was filled in by hand, scanned, and made a form again."""
+    camera = Camera()
+    page = cases.scanned_form(marked=True)
+    document = read(page, camera)
+    box = values(document)[-1]
+    assert box.text == "☐" and ink(camera.images[0], box.box)
+    assert [flag.rule for flag in box.flags] == ["form.empty-on-scan"] and policy.needs_review(document)
+
+
+def test_an_empty_box_is_accepted_where_nothing_can_be_drawn_in_it():
+    document = read(cases.with_fields(cases.labels(LABEL), [tick(175, 700, "/Off")]))
+    assert [(line.text, line.status) for line in values(document)] == [("☐", "accepted")]
 
 
 def test_a_page_with_no_value_is_drawn_as_pdfplumber_draws_it(native_pdf):
