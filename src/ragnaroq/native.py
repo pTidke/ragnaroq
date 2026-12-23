@@ -9,7 +9,7 @@ from functools import lru_cache
 from pdfplumber.utils.geometry import objects_to_bbox
 from pdfplumber.utils.text import chars_to_textmap, extract_text
 
-from . import footnotes, layout
+from . import footnotes, forms, layout
 from .anchors import pdf_anchor
 from .config import Config
 from .model import Box, Cell, Flag, Line, Page, Table
@@ -44,10 +44,12 @@ def fitting_dpi(page, dpi: int, max_pixels: int) -> int:
 
 
 def render(page, dpi: int, max_pixels: int):
-    """Page image for OCR and blank detection. `page` is a pdfplumber page."""
+    """Page image for OCR and blank detection, without the values of form fields that are read as lines. `page` is
+    a pdfplumber page."""
     if pixels(page, dpi) > max_pixels:
         raise ValueError("Render exceeds the pixel budget")
-    return page.to_image(resolution=dpi, antialias=True).original.convert("RGB")
+    drawn = forms.drawing(page, dpi) or page.to_image(resolution=dpi, antialias=True).original
+    return drawn.convert("RGB")
 
 
 def source_dpi(page) -> float | None:
@@ -347,6 +349,9 @@ def read_page(page, number: int, config: Config) -> Page:
             metrics["dark_fraction"] = round(dark, 6)
             kind = "blank" if dark < config.blank_dark_fraction else "scanned"
         lines, tables = [], []
+    lines = forms.placed(lines, found_lines, page, number, tables, flags)
+    if kind == "blank" and lines:
+        kind = "native"  # nothing is printed on it, but it was filled in
     return Page(
         number=number,
         width=width,

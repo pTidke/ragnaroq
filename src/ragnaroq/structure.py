@@ -7,7 +7,7 @@ import unicodedata
 from collections import Counter
 from functools import lru_cache
 
-from . import headings
+from . import forms, headings
 from .config import Config
 from .model import Document
 
@@ -47,7 +47,7 @@ def line_script(line) -> str | None:
 def apply(document: Document, config: Config) -> None:
     goes_on = headings.mark(document)
     for page in document.pages:
-        heights = [line.box.bottom - line.box.top for line in page.lines]
+        heights = [line.box.bottom - line.box.top for line in page.lines if line.source != forms.SOURCE]
         height = statistics.median(heights) if heights else 0.0
         paragraph, previous = 0, None
         for line in page.lines:

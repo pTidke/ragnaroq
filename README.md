@@ -142,7 +142,7 @@ Every line gets one of three verdicts, by fixed rules, never by an engine's conf
 
 | Status | What it means | What to do |
 | --- | --- | --- |
-| `accepted` | It passed every rule. Text from Word, Excel and the other exact formats is the file's own text; a PDF line was confirmed by an independent OCR reading | Use it |
+| `accepted` | It passed every rule. Text from Word, Excel and the other exact formats is the file's own text; a PDF line was confirmed by an independent OCR reading, or typed into a form | Use it |
 | `flagged` | Kept, but a rule wants a person to look; `rules` names it. Without an OCR engine every text-layer PDF line gets `crosscheck.not-run` (nothing to check it against); `crosscheck.disagreement` means an OCR reading differed | Use it with care, review it, or leave it out with `--filter status=accepted` |
 | `blocked` | Not usable as it stands, such as a scanned page with no OCR engine to read it | Blocked lines are in no text chunk; a table or image judged blocked keeps its chunk, which search leaves out unless you give `--filter status=all`. Fix the cause (often: [install Tesseract](#install)) and index again |
 

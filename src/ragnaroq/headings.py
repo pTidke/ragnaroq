@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from itertools import groupby, islice, takewhile
 
+from . import forms
 from .model import Document, Line
 
 LARGER = 1.15  # type at least so many times as large as the text's is larger
@@ -205,6 +206,7 @@ class _Block:
 class _Marker:
     def __init__(self, document: Document):
         self.pages = [_without_underlines(page.lines) for page in document.pages]
+        self.entries = {id for page in document.pages for id in forms.entries(page.lines)}  # of a form
         body = [line for lines in self.pages for line in lines if line.role != "table"]
         sizes = [
             line.font_size for line in body if line.font_size for _ in range(max(1, len(line.text) // 20))
@@ -247,8 +249,8 @@ class _Marker:
 
     def _look(self, line: Line) -> _Look:
         size = line.font_size or 0.0
-        if line.role == "table":
-            return _Look(TABLE, size, False, False)
+        if line.role == "table" or line.id in self.entries:
+            return _Look(TABLE if line.role == "table" else PLAIN, size, False, False)
         bold, italic = line.bold and self.bold_marks, line.italic and self.italic_marks
         if self.size and size >= LARGER * self.size:
             kind = LARGER_TYPE
@@ -299,7 +301,7 @@ class _Marker:
         kind, text, end = block.look.kind, block.text, block.end
         if (
             kind == TABLE
-            or block.lines[0].source == "pdf-form"
+            or block.lines[0].id in self.entries
             or not any(char.isalpha() for char in text)
             or max(len(line.text) for line in block.lines) > CHARACTERS
             or block.words > WORDS
@@ -344,6 +346,8 @@ class _Marker:
     def _is_marked(self, block: _Block) -> bool:
         """Whether a line in the text's own type is a heading by its capitals, its slant or its number."""
         kind, size, before, after = block.look.kind, block.look.size, block.before, block.after
+        if after and after.lines[0].source == forms.SOURCE:  # what is typed there is an answer to it
+            return False
         if after and not after.is_apart and not self._has_room(block.lines[-1], after.lines[0], ROOM):
             return False
         if kind == CAPITALS:
@@ -540,7 +544,9 @@ def _drop_repeated(pages: list[list[_Block]]) -> None:
     while at < len(headings):
         first = at + 1
         if _CONTENTS.fullmatch(headings[at].text):
-            entries = takewhile(lambda n: last[name(headings[n])] is not headings[n], range(first, len(headings)))
+            entries = takewhile(
+                lambda n: last[name(headings[n])] is not headings[n], range(first, len(headings))
+            )
             at += len(entries := list(entries))
             if len(entries) >= ENTRIES:
                 for n in entries:

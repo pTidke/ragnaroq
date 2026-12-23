@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import __version__, policy, properties, structure, third
+from . import __version__, forms, policy, properties, structure, third
 from .anchors import Anchor, pdf_anchor
 from .config import Config
 from .crosscheck import columns_inside, lies_in, text_inside, to_points
@@ -65,7 +65,6 @@ def _preflight(
         root = reader.trailer["/Root"]
         names = root.get("/Names", {})
         names = names.get_object() if hasattr(names, "get_object") else names
-        fields = reader.get_fields() or {}
     except PyPdfError as error:
         raise ConversionError("The PDF could not be parsed.") from error
     flags = []
@@ -79,14 +78,7 @@ def _preflight(
         flags.append(
             Flag(rule="pdf.embedded-files", severity="review", message="Has attachments that were not read.")
         )
-    if fields:
-        flags.append(
-            Flag(
-                rule="pdf.form-fields",
-                severity="review",
-                message="Has form fields; their values were not read.",
-            )
-        )
+    flags += forms.of_document(reader)
     return count, flags, sizes, properties.of_pdf(reader)
 
 
@@ -196,19 +188,21 @@ def _in_rows(lines: list[Line], prefix: str, row: int = 4) -> list[Line]:
 
 
 def _scanned(page: Page, image, engines: Sequence[OcrEngine], config: Config) -> None:
-    """Lines come from the first engine. Later engines only add comparison readings."""
+    """Lines come from the first engine. Later engines only add comparison readings. The page has only the values
+    of its form so far, and they are put among those lines."""
     if not engines:
         page.flags.append(
             Flag(rule="ocr.unavailable", severity="blocking", message="A scanned page and no OCR engine.")
         )
         return
-    page.lines.extend(ocr_lines(image, engines, config, page=page.number, flags=page.flags))
-    if not page.lines:
+    read = ocr_lines(image, engines, config, page=page.number, flags=page.flags)
+    if not read:
         page.flags.append(
             Flag(
                 rule="ocr.no-text", severity="blocking", message="The page has ink but OCR returned no lines."
             )
         )
+    page.lines = forms.woven(read, page.lines, page.number, page.flags)
 
 
 def _checked(page: Page, image, engines: Sequence[OcrEngine], config: Config) -> None:
@@ -220,13 +214,15 @@ def _checked(page: Page, image, engines: Sequence[OcrEngine], config: Config) ->
     unread = _unread(page, readings[0][1]) if readings and readings[0][0] == engines[0].name else []
     if unread:
         readings += _others(page.flags, image, engines[len(checking) :], config)
-    for line in page.lines:
-        _attach(line, readings)
+    typed = [line for line in page.lines if line.source == forms.SOURCE]  # the page was drawn without them
+    layer = [line for line in page.lines if line.source != forms.SOURCE]
+    apart = [(name, forms.apart(page.lines, read)) for name, read in readings]
+    for line in layer:
+        _attach(line, apart)
     if unread:
-        page.lines = _in_rows(
-            page.lines + [_ocr_line(engines[0].name, *pair, readings[1:], page.number) for pair in unread],
-            f"p{page.number}",
-        )
+        read = [_ocr_line(engines[0].name, *pair, readings[1:], page.number) for pair in unread]
+        lines = _in_rows(layer + read, f"p{page.number}")
+        page.lines = forms.woven(lines, typed, page.number, page.flags) if typed else lines
         page.kind = "scanned"
         page.flags.append(
             Flag(
@@ -246,7 +242,8 @@ def _unread(page: Page, found: list[tuple[Box, OcrLine]]) -> list[tuple[Box, Ocr
     """What OCR found on a page outside its text layer, when that is most of the text of a scan, else nothing."""
     if not is_image_backed(page):
         return []
-    outside = [pair for pair in found if not any(lies_in(pair[0], line.box) for line in page.lines)]
+    layer = [line.box for line in page.lines if line.source != forms.SOURCE]
+    outside = [pair for pair in found if not any(lies_in(pair[0], box) for box in layer)]
     enough = max(PARTIAL_CHARACTERS, PARTIAL_TIMES * page.metrics["native_characters"])
     return outside if _characters(outside) >= enough else []
 

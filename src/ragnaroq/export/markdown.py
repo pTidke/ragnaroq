@@ -4,6 +4,7 @@ so they survive in the text without being mistaken for content."""
 import re
 
 from ..anchors import cite
+from ..forms import SOURCE as FORM
 from ..model import Document, Figure, Page
 from . import table_markdown, units
 
@@ -83,7 +84,8 @@ def to_markdown(document: Document, include: tuple[str, ...] = ("accepted", "fla
         out.append(f"## {text}" if unit.kind == "heading" else text)
         if unit.status != "accepted":
             out.append(f"<!-- {unit.status}: {', '.join(unit.rules)} -->")
-    missing = [p.number for p in document.pages if p.kind in {"failed", "scanned"} and not p.lines]
+    unread = (p for p in document.pages if p.kind in {"failed", "scanned"})
+    missing = [p.number for p in unread if all(line.source == FORM for line in p.lines)]
     if missing:
         out.append(f"<!-- no text for pages: {', '.join(map(str, missing))} -->")
     return "\n\n".join(out) + "\n"

@@ -9,7 +9,7 @@ import io
 from collections.abc import Callable, Sequence
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A3, A4
 from reportlab.lib.utils import ImageReader
@@ -342,6 +342,142 @@ def filled_form() -> bytes:
         form.checkbox(name="insured", checked=True, x=200, y=672, size=16)
 
     return _made(draw)
+
+
+def _object(value, writer, made: dict):
+    """`value` as an object of a PDF. A text that starts with "/" is a name, bytes are a string as they are, and
+    every dictionary is an object of its own, so that two can name each other."""
+    from pypdf import generic
+
+    if id(value) in made:
+        return made[id(value)][0]
+    if isinstance(value, generic.StreamObject):
+        return writer._add_object(value)
+    if isinstance(value, dict):
+        result = generic.DictionaryObject()
+        made[id(value)] = writer._add_object(result), value  # kept, so that no other gets its id
+        for key, item in value.items():
+            result[generic.NameObject(key)] = _object(item, writer, made)
+        return made[id(value)][0]
+    if isinstance(value, list):
+        return generic.ArrayObject(_object(item, writer, made) for item in value)
+    if isinstance(value, bytes):
+        return generic.ByteStringObject(value)
+    if isinstance(value, str):
+        return (generic.NameObject if value.startswith("/") else generic.TextStringObject)(value)
+    if isinstance(value, int | float):
+        return generic.FloatObject(value)
+    return value if value is not None else generic.NullObject()
+
+
+def with_fields(pdf: bytes, fields: Sequence[dict], *, tree: Sequence[dict] = (), xfa: bool = False) -> bytes:
+    """`pdf` with `fields` on its first page, each a widget's dictionary as it stands in the file. `tree` holds the
+    fields of the form that stand on no page."""
+    from pypdf import PdfReader, PdfWriter, generic
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf)))
+    made: dict = {}
+    widgets = [_object({"/Type": "/Annot", "/Subtype": "/Widget", **field}, writer, made) for field in fields]
+    page = writer.pages[0]
+    page[generic.NameObject("/Annots")] = generic.ArrayObject([*page.get("/Annots", []), *widgets])
+    form = {"/Fields": [], "/XFA": "<xdp/>"} if xfa else {"/Fields": []}
+    writer.root_object[generic.NameObject("/AcroForm")] = _object(form, writer, made)
+    named = writer.root_object["/AcroForm"]["/Fields"]
+    named.extend([*widgets, *(_object(field, writer, made) for field in tree)])
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def text_field(value, x: float = 200, y: float = 752, width: float = 200, height: float = 20, **more) -> dict:
+    """The dictionary of a text field that holds `value`; `more` are other entries, without their slash."""
+    entries = {
+        "/FT": "/Tx",
+        "/T": f"at {x} {y}",
+        "/F": 4,
+        "/V": value,
+        "/Rect": [x, y, x + width, y + height],
+    }
+    return entries | {f"/{key}": item for key, item in more.items()}
+
+
+def labels(*texts: str, step: float = 40, size=A4, **more) -> bytes:
+    """A page of `texts` below one another, as a form has its labels."""
+    return _made(lambda page: _lines(page, texts, 56, size[1] - 82, step=step, **more), size)
+
+
+def words_at(
+    *words: tuple[float, float, str],
+    font: str = "Helvetica",
+    outlines: Sequence[tuple] = (),
+    rules: Sequence[tuple] = (),
+    brace: tuple[float, float] | None = None,
+) -> bytes:
+    """A page of texts, each at its place (x, y), of printed squares, as a form has them for its boxes, of ruled
+    lines from (x0, y0) to (x1, y1), and of a brace that is as high as two lines."""
+
+    def draw(page):
+        page.setFont(font, 10)
+        for rule in rules:
+            page.line(*rule)
+        for x, y, text in words:
+            page.drawString(x, y, text)
+        for x, y, size in outlines:
+            page.rect(x, y, size, size)
+        if brace:
+            page.setFont(font, 24)
+            page.drawString(*brace, "}")
+
+    return _made(draw)
+
+
+def scanned_form(marked: bool = False) -> bytes:
+    """A form that was printed and scanned, and then filled in with a program: the labels are a picture, the
+    values are typed. With `marked`, its box was ticked by hand before the scan, and not in the program."""
+    image = scan_image(("Name of the vessel", "Length in metres", "Insured"), font_size=20)
+    if marked:
+        left, top, right, bottom = (v * 200 / 72 for v in (303, A4[1] - 693, 313, A4[1] - 683))
+        ImageDraw.Draw(image).line([left, top, right, bottom], fill="black", width=4)
+
+    def draw(page):
+        page.drawImage(_reader(image), 0, 0, *A4)
+        form = page.acroForm
+        form.textfield(name="vessel", value="Grey Heron", x=300, y=744, width=200, height=20)
+        form.textfield(name="length", value="11.4", x=300, y=712, width=200, height=20)
+        form.checkbox(name="insured", checked=not marked, x=300, y=680, size=16)
+
+    return _made(draw)
+
+
+def typed_page(rotation: int = 0, margin: float = 0) -> bytes:
+    """A page with nothing on it but one value, typed into a field. The page can be turned, and cropped by `margin`
+    on every side."""
+    width, height = A4 if rotation % 180 == 0 else A4[::-1]  # reportlab turns the paper of such a page
+
+    def draw(page):
+        page.setPageRotation(rotation)
+        page.setCropBox((margin, margin, width - margin, height - margin))
+        page.acroForm.textfield(
+            name="vessel", value="Grey Heron", x=180, y=400, width=120, height=24, borderWidth=0
+        )
+        page.showPage()  # reportlab leaves out a page on which nothing was drawn
+
+    return _made(draw)
+
+
+def table_form(rows: Sequence[Sequence[str]], fields: Sequence[dict], spans: Sequence[tuple] = ()) -> bytes:
+    """A ruled table with its top left corner at 56, 760, in columns of 110 points and rows of 20, with fields
+    over it. `spans` are the cells that are one: their first and last (column, row)."""
+
+    def draw(page):
+        table = Table(rows, colWidths=[110] * len(rows[0]), rowHeights=20)
+        merged = [("SPAN", *span) for span in spans]
+        grid = [("GRID", (0, 0), (-1, -1), 0.5, colors.black), ("FONTSIZE", (0, 0), (-1, -1), 9), *merged]
+        table.setStyle(TableStyle(grid))
+        _, height = table.wrapOn(page, 500, 700)
+        table.drawOn(page, 56, 760 - height)
+
+    return with_fields(_made(draw), fields)
 
 
 def _ruled(page, rows: list[list[str]], x: float, y: float, widths: float = 110) -> None:

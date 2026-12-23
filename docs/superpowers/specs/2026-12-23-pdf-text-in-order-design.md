@@ -160,16 +160,33 @@ The last three must stand alone: after a gap, a heading or a finished sentence, 
 
 ## L7: a wrong text layer that nothing checked
 
-New module `src/ragnaroq/plausible.py`, `implausible(texts) -> bool`, from the text alone **(call)**: `policy.decide` can then judge a stored document without anything from the reader. The signal is the share of words in Latin letters, of 3 letters or more, that hold no vowel, on pages with enough of them. The limits are set where they separate the wrong maps (letters shifted, letters exchanged, the glyph numbers of a font without a map) from every page of the open reference PDFs, with room on both sides. When the page is implausible, each text-layer line that no other reader read gets `native.text-implausible` (review), and its message says to index the file with an OCR engine.
+New module `src/ragnaroq/plausible.py`, `implausible(texts) -> bool`, from the text alone **(call)**: `policy.decide` can then judge a stored document without anything from the reader. When a page is implausible, each text-layer line that no other reader read gets `native.text-implausible` (review), and its message says to read the file with an OCR engine.
+
+The plan's signal, the share of words without a vowel, does not separate: a random exchange of letters leaves one page in sixteen with no more such words than a real page has. Letters that stand side by side do **(call)**. A page is implausible when one of these shares is over its limit:
+
+| Share | Real pages, highest | Program text and data, highest | Limit | Wrong maps |
+|---|---|---|---|---|
+| Pairs of letters that are not among the 150 most common of 34 languages, in the different words of four letters or more | 0.29 | 0.46 | 0.5 | medians 0.73 to 0.85 |
+| Marks such as `!"#$%`, where two characters that are not digits stand together | 0.06 | 0.52 | 0.6 | median 0.96 for a font whose codes start at `!` |
+| Accented letters, of all Latin letters | 0.31 | 0 | 0.7 | 1.0 for Cyrillic, Greek, Hebrew, Arabic or Thai read as Western letters |
+
+A page with fewer than 60 pairs, some twenty different words, is not judged. A word with a digit in it counts only when it stands on the page more than once, as a code does not.
+
+Measured on 938 pages of 55 open PDFs (contracts, IRS notices, forms and publications in English, Spanish and Vietnamese, laws in one to three columns), on 270 pages of program text and data, and on the Declaration of Human Rights in 310 languages with Latin letters. No real page is flagged. Seven wrong maps of the 789 pages in English and Spanish with enough words (the next letter, the third letter on, glyph numbers, letters exchanged, letters and digits exchanged, codes given by first use from `!` and from `A`) are missed on 11 of 5,523 pages, where few words are left, and 400 random exchanges on 40 of 3,200. Hindi typed in an old font that draws it from Latin letters (Kruti Dev) is caught too. Pages of protein sequences or of share symbols alone are flagged, and so is Mam, a language of Guatemala (0.504).
 
 ## F1: values typed into forms
 
 New module `src/ragnaroq/forms.py`. In the worker, from the page's annotations as pdfplumber gives them **(call:** the plan says pypdf; the worker has the time and memory limits, and knows the page's rotation and crop box**)**.
 
-- A text field or a choice with a value gives one line at the field's rectangle, `source="pdf-form"`. A checkbox or a radio button gives `☑` or `☐`. A button that only does something, a signature, a password field, and a field that is hidden or not shown on screen give none.
-- The line follows the text line that stands to its left at its height, or else the one above it, in its own region.
-- It is `accepted` when the checks for any text pass: the value is what the file holds, and there is nothing to misread. It has no OCR reading, since the page is drawn without its fields.
-- `pdf.form-fields` stays only when a field with a value was not read. A form of the XFA kind gets `form.xfa` (review).
+- A text field or a choice with a value gives a line for each line of the value, at the field's rectangle, `source="pdf-form"`. A checkbox or a radio button gives `☑` or `☐`. A button that only does something, a signature, a password field, and a field that is hidden or not shown on screen give none.
+- The line follows the text line that stands to its left at its height, or else the one above it, in its own column.
+- A text line is divided at the fields between its words **(call)**: `Insured? ☐ Yes ☑ No`. A value after the whole line would mislead: in `a … ☑ b … ☑ c … ☐`, the box of each answer seems to belong to the next one. The parts keep the top and the bottom of the line, and none is a heading. An engine reads such a row as one line, so its reading is divided too, by the letters that the two have in common (`forms.apart`), and each part is checked against its own share.
+- In a table, the value also goes between the words of its cell, since a table is shown and cut by its cells.
+- It is `accepted` when the checks for any text pass: the value is what the file holds, and there is nothing to misread. It has no OCR reading, since the page is drawn without the fields that were read. The printed square of a box to tick is painted out too, since an engine reads it as a letter; one that stands on a picture stays.
+- On a scan the values are put among the lines that OCR read (`forms.woven`). No engine says where the words of a line stand, so none is divided there: the values at its height follow it, and the page gets `form.inside-line` (review). An empty box on a scan is flagged `form.empty-on-scan`, since a mark made by hand is only in the picture.
+- `pdf.form-fields` stays only where a value was not read. It is a flag of the page now, and counts them by reason; those on no page are counted in a flag of the document. A form of the XFA kind gets `form.xfa` (review).
+
+Measured on eleven open IRS forms filled in with made-up values: each of the 1,211 values and marks that were read is what a viewer draws in its field, and the only other thing a viewer draws is the text of a button. On six of them, Tesseract confirms 65% of the characters of the text layer, and 52% before, when the values were drawn with the page. The values take 25 to 50 ms on a page with 70 to 105 of them.
 
 ## T2: a table over two pages
 

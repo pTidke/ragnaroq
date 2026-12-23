@@ -200,7 +200,6 @@ class Failing:
 
 
 @pytest.mark.parametrize("engines", [pytest.param([], id="none"), pytest.param([Failing()], id="failing")])
-@later("L7")
 def test_a_wrong_text_layer_is_flagged_when_no_ocr_read_the_page(engines):
     lines = read(cases.wrong_character_map(), *engines).pages[0].lines
     assert all("native.text-implausible" in {flag.rule for flag in line.flags} for line in lines)
@@ -274,7 +273,6 @@ def test_a_scan_too_large_to_draw_says_so():
 # ---- forms and tables
 
 
-@later("F1")
 def test_the_values_typed_into_a_form_follow_their_labels():
     assert body(read(cases.filled_form())) == [
         "Name of the vessel",

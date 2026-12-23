@@ -80,7 +80,7 @@ class Line(Model):
             "whose text it then holds."
         ),
     )
-    source: str = Field(description='"native" or "ocr:<engine>".')
+    source: str = Field(description='"native", "ocr:<engine>" or "pdf-form", a value typed into a form.')
     readings: list[Reading] = Field(default_factory=list)
     font_size: float | None = None
     bold: bool = Field(

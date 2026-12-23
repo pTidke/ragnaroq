@@ -820,6 +820,23 @@ def test_the_entries_below_a_second_title_of_the_contents_are_none():
     assert headings(contents, listed, parts) == ["Contents", "Contents", *names]
 
 
+@pytest.mark.parametrize(
+    "label",
+    [line("4. Name of the vessel"), line("NAME OF THE VESSEL"), line("Name of the vessel", italic=True)],
+)
+def test_the_label_of_a_form_field_is_no_heading(label):
+    """What is typed below it is an answer, and no text of its own."""
+    typed = line("Grey Heron", source="pdf-form", size=None)
+    assert headings(text() + [label | {"gap": 20.0}, line("It is sent to the office.")] + text()) != []
+    assert headings(text() + [label | {"gap": 20.0}, typed] + text()) == []
+
+
+def test_the_title_of_a_part_of_a_form_is_a_heading():
+    typed = line("Grey Heron", source="pdf-form", size=None)
+    part = line("Part II. The vessel", bold=True, gap=20.0)
+    assert headings(text() + [part, typed] + text()) == ["Part II. The vessel"]
+
+
 # ---- time
 
 
