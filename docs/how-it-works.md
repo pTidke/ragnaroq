@@ -19,6 +19,22 @@ The core uses no language model and makes no network call. Model stages, such as
 
 Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV files carry their own text, so their lines need no OCR: each line is the file's own text, anchored to its place in the file, and accepted unless a rule flags it ([Formats and anchors](output.md#formats-and-anchors)). Only the pictures inside them are read by OCR ([Images](output.md#images)).
 
+### The order of the text on a page
+
+A PDF says where each letter stands, not which line is read after which. So a page with a text layer is divided first, where its layout divides it, and then the lines of each part are put together. A page that nothing divides is read straight across, line by line.
+
+- **Columns.** A blank upright band is a gutter when it runs beside three lines or more on each side and is 12 points wide, or 8 where it runs beside eight lines or more. When running text stands on both sides of it, the left side is read whole before the right one. A title over both columns comes before them, and what stands below them after.
+- **Sidebars and notes in the margin.** When only one side is running text, the other is a text of its own if it is set in smaller type, or if its lines do not stand level with those beside them. It is read before the text when it stands to its left, else after it.
+- **What belongs together is read across:** the number of an item and its text, the entries of a contents list and their page numbers, a label and its value, two addresses side by side.
+- **Tables without ruled lines.** Three rows or more whose cells leave the same blank bands free, with three columns or more, are a table. A contents list, prose set in a grid, a form and an index are not.
+- **Raised digits.** A small digit that stands above its line, right after a number or a word, is a footnote mark or a power. It is written as a superscript digit: `2024⁴`, not `20244`. Dates, numbers and words are found and searched as if it were a space, and the page says how many it has (`text.superscript`).
+
+### Which lines are headings
+
+A line of a PDF is a heading when it is set in larger type than the text, or in bold where most of the text is not, or when it names a part (`ARTICLE 4`, `SCHEDULE A`). A line in capitals, in italic type or with a number in front is one only when it stands alone: after a gap or a finished sentence, and with no text that goes on from it. Lines that look alike and go on from each other are one heading. What only looks like one is left as text: a sentence in bold or in capitals, a quotation in large type, an entry of a contents list, a label of a form, a word beside a paragraph (TIP), a date, a signature and the names under it.
+
+These rules were tuned on labelled pages and measured on others ([Evaluating the layout](evaluating.md#evaluating-the-layout)).
+
 ## How it decides
 
 Rules, in `policy.py`. Nothing is decided by engine confidence, because confidence is high on exactly the errors that matter (`31st` read as `31*`, `01st` read as `015`).
@@ -31,6 +47,9 @@ Rules, in `policy.py`. Nothing is decided by engine confidence, because confiden
 - In text read from an image, a "|" standing alone is flagged (`glyph.lone-bar`): it is a printed "1", "I" or "l" both readers mistook, or a box or table border read as text. On the reference sets it was never the right text.
 - Anything else is **flagged** with the rule that caused it. PDF tables are always flagged; a table of any other file follows its cells.
 - A ruled region of a PDF page is a table only when it sets text in columns. A region of one column is a box, not a table: contracts filed on SEC EDGAR draw the page's background as one, so a page of running text used to come back as a table and none of its lines could be accepted by rule. A region where no row has text in two cells, and at least half of the text is in cells of 12 words or more, is prose set in a grid, and its lines are read as text too. A grid with text side by side, one whose entries stand one to a row but are short (a signature block), and one that is empty (a form to fill in) stay tables. Measured on 471 CUAD contracts: table lines fell from 16.6% of all lines to 1.7%, and no contract kept more than half its lines in tables ([results](../references/results/2026-12-03-pdf-tables.md)).
+- A PDF table that was found by its spacing, without ruled lines, says so (`table.borderless`).
+- Two columns read as one line have the right letters in the wrong order, so the comparison of the letters would accept them. When Tesseract finds parts of a line in different blocks, side by side with a gap of twice the line's height, the line is flagged (`layout.merged-columns`).
+- A scan can hold a little real text, such as a stamp or the header of an e-filing. When OCR finds at least 200 characters outside the text layer of a page with an image of its own size, and at least three times as many as the layer has, the page is read as a scan. The lines of the text layer are kept and checked by OCR, and the page says so (`native.partial-text-layer`).
 - A page with ink and no way to read it is **blocked**. It is never silently empty.
 - Text is never invented or edited. A flag says what looks wrong. A line the third reader settles carries the text of the OCR reader it agreed with, exactly as that reader read it.
 
@@ -47,7 +66,7 @@ Rules, in `policy.py`. Nothing is decided by engine confidence, because confiden
   - A digit that one reader saw and the other two missed is outvoted.
   - Where EasyOCR read nothing, Tesseract and the model settle the line between them.
   - Negations such as "cannot", and contractions such as "don't", are not recognised as negations (this predates 0.2.0).
-  - Superscript digits are folded into plain digits in the two-reader comparison, so "80¹" agrees with "801" there (this predates 0.2.0).
+  - An engine seldom reads a raised digit as one, so "80¹" agrees with "80", "801", "80 1" and "80*" in the two-reader comparison.
   - Pages over 16 million pixels at 300 dpi (A3 and larger; A4, Letter and Legal fit) are not read by the third reader, whose rule was measured at that resolution; their disputed lines stay with a person.
   - The per-line time limit and the budget are wall-clock limits, so on a slow or busy machine they can change which lines are read.
 

@@ -6,12 +6,12 @@ What this version does not do, or does not do well. Each part of the docs has it
 
 The rules check that the words of a line are right, not that the lines are in the right order or belong to the text. So the lines below can be `accepted`, unless an entry says otherwise.
 
-- **Columns and sidebars.** A page is read straight across. When the lines of two columns stand level, they come out as one line (`The harbour master keeps a register of Repairs to the quay begin in the spring.`). When they do not, the lines of the two columns alternate. A sidebar is woven into the text in the same way.
+- **Columns.** Columns and sidebars are read one after the other ([the order of the text](how-it-works.md#the-order-of-the-text-on-a-page)), but not everywhere. Two address blocks side by side in a letter, the short entries of an index and a cover page of small blocks are read straight across, and so are fewer than three lines beside each other. The lines of two such columns alternate, or stand in one line. With Tesseract, a line that runs over two columns is flagged `layout.merged-columns`.
 - **Headers, footers and page numbers** are read as part of the text. They can stand in the middle of a chunk, and a paragraph that runs over a page is cut in two.
 - **Words divided at the end of a line** stay divided in the chunks (`infor- mation`), so a keyword search for the whole word does not find them.
-- **Footnote marks** become part of the number or word before them: 2024 with footnote mark 4 is read as `20244`. The OCR cross-check flags such a line. With no OCR engine, `--trust-native` accepts it.
+- **Footnote marks.** Only raised digits are told from the text. A raised letter or sign (`2024a`, `2024*`) stays a part of the word before it, and so does a raised digit after a space. On a scan, OCR reads a mark as it likes, often as a plain digit: `20244`.
 - **A wrong text layer.** Some PDFs give other letters than they show. The OCR cross-check flags the lines that it reads differently. With no OCR engine nothing notices, and `--trust-native` accepts them.
-- **Headings.** A bold sentence, a bold name or a quotation in larger type can be taken for a heading. A heading in capitals, or a numbered one, is missed when it is set like the text around it. Sections, titles and the choice of a chunking strategy depend on the headings.
+- **Headings.** Which lines are headings is judged by how they look and stand ([the rules](how-it-works.md#which-lines-are-headings)). The labels of a form, a list of trade marks in capitals and a line such as `Exhibit 10.1` can be taken for headings. A numbered heading that runs over two lines, in the type of the text, is missed, and so is a heading that differs from the text by its colour only. On a scan the size and the kind of the type are not known, so only capitals and numbers make a heading there. Sections, titles and the choice of a chunking strategy depend on the headings.
 - **Forms.** The labels of a filled-in form are read, the values in its fields are not. The document is flagged `pdf.form-fields`.
 - **Pictures and charts** are not read or described. The words along the axes of a drawn chart are read as lines of text.
 - **Very large pages.** A page is drawn for OCR with at most 16 million pixels. One that would have under 100 dots per inch then (from about 40 by 40 inches) is not drawn, and is flagged `render.too-large`: a scan is blocked, and a text layer is not cross-checked.
@@ -19,7 +19,7 @@ The rules check that the words of a line are right, not that the lines are in th
 ## Tables in a PDF
 
 - **A table always needs a person.** Every line in a PDF table is flagged (`table.member`), however clean it is, so a PDF with a table is always listed as `review`.
-- **Tables without ruled lines** are not found. Their rows are read as lines of text.
+- **Tables without ruled lines** are found by their spacing, when they have at least three rows and three columns. One with two columns is read as lines of text. So is one whose cells hold sentences, or stand under each other neither at their edges nor at their middle. Two cells with less than 0.6 of the type size between them are read as one.
 - **A table that runs over two pages** is read as two tables. When the second page does not repeat the header, its first row is taken for one.
 - **Tables on scanned pages** are not found.
 - PDF tables are one chunk each, not cut into rows.
@@ -27,7 +27,8 @@ The rules check that the words of a line are right, not that the lines are in th
 
 ## Scans
 
-- **A scan with one line of real text**, such as a download stamp or an e-filing header, is taken for a page of text. Only that line is read, and it can be accepted. The scanned text is lost, and the file can be listed as `ok`: the only sign is the flag `native.image-backed` on the page in `document.json`.
+- **Columns on a scan.** The lines that OCR finds are put in rows, from left to right. Where it finds the lines of two columns level with each other, they alternate.
+- **A scan with some real text**, such as a download stamp or an e-filing header, is read as a scan when OCR finds much more text than the layer has. With no OCR engine, or with less than 200 characters outside the layer, only the text layer is read, and it can be accepted. The only sign is then the flag `native.image-backed` on the page in `document.json`.
 - **Turned scans.** A sideways or upside-down page gives nonsense. It is flagged, never accepted, but flagged text is searched too. A tilt of a few degrees does no harm; at 7 degrees, words are lost.
 
 ## Other files
