@@ -540,10 +540,12 @@ def test_a_party_that_signs_is_no_heading():
     assert headings([*text(), *rows]) == []
 
 
-def test_the_word_in_a_picture_beside_a_paragraph_is_no_heading():
+@pytest.mark.parametrize("mark", [("TIP", 12.0, 140.0), ("CAUTION", 5.0, 146.0)])
+def test_the_word_in_a_picture_beside_a_paragraph_is_no_heading(mark):
+    word, size, y = mark
     rows = [
         line("Each boat pays by itself.", gap=8.0),
-        line("TIP", size=12.0, x=55.0, y=140.0),
+        line(word, size=size, x=55.0, y=y, bold=True),
         line("If you and your neighbour each keep a boat here, you may", x=90.0, y=126.0),
         line("want to pay both fees at one time.", x=90.0),
     ]

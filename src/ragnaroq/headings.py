@@ -28,7 +28,7 @@ MOST = 0.5  # a look that more than this share of the text has marks no heading 
 ENOUGH_LINES = 10  # ... in a document of at least so many lines
 RUNNING = 4  # a line of running text has at least so many words
 NEAR_LINES = 6  # so many lines above and below show how wide a column is
-BESIDE = 4  # the text beside a mark starts at most so many of its heights above it
+BESIDE = 4  # the text beside a mark starts at most so many lines above it
 ENTRIES = 3  # a contents list or a list of parts has at least so many entries
 ENTRY_SHARE = 1 / 3  # and in a contents list, at least this share of the lines are entries
 ALIGNED = 2.0  # what ends or is centred at most this far apart is aligned
@@ -460,8 +460,9 @@ def _stands_beside(block: _Block) -> bool:
     first, last, after = block.lines[0], block.lines[-1], block.following
     if not after or after.is_under or after.look.kind == TABLE:
         return False
-    beside = after.lines[0].box
-    return beside.x0 >= last.box.x1 and beside.top > first.box.top - BESIDE * _height(last)
+    beside = after.lines[0]
+    near = first.box.top - BESIDE * max(_height(last), _height(beside))
+    return beside.box.x0 >= last.box.x1 and beside.box.top > near
 
 
 def _is_name(block: _Block) -> bool:

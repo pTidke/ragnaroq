@@ -218,6 +218,26 @@ def test_two_marks_of_one_picture_are_read_before_the_paragraph():
     assert read(layout.regions(page)) == [[TIP[0]], ["!", "CAUTION"], TIP[1:]]
 
 
+def test_a_mark_close_to_its_paragraph():
+    """The first lines are set in to make room for the picture, with 6 points between them."""
+    text = ["The berth of an owner who", "died may go to a child of", "Port Elm, or to a widow in"]
+    page = (
+        column(50, 88, ["Fees are due in", TIP[0]])
+        + put(70, 128, "!", 20)
+        + put(66.5, 134, "CAUTION", 5)
+        + column(90, 112, text)
+        + put(50, 148, "the year that follows.")
+    )
+    assert read(layout.regions(page)) == [
+        ["Fees are due in", TIP[0]],
+        ["!", "CAUTION"],
+        text,
+        ["the year that follows."],
+    ]
+    number = [char for char in page if char["size"] == 10] + put(70, 128, "7", 20)
+    assert len(layout.regions(number)) == 1
+
+
 @pytest.mark.parametrize(
     "label, lines",
     [

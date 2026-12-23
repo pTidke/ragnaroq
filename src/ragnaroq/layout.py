@@ -33,6 +33,7 @@ LEVEL = 1.0  # two lines whose feet are at most this far apart stand at one heig
 SMALL_TYPE = 0.85  # a note in the margin is set in type at most this part of the text's
 OTHER_TYPE = 0.6  # and what is set in type this much smaller is never part of the same line
 MARK_LINES, MARK_WORDS = 2, 2  # the words in a picture beside a paragraph are no more than this
+MARK_GAP = 4.0  # and the white between them and the paragraph is at least so wide
 RULE = 36.0  # a drawn line shorter than this divides nothing
 GRID_ROWS, GRID_COLUMNS = 3, 3  # a table has at least so many
 GRID_SHARE = 0.6  # and at least this share of its rows fills the same number of columns
@@ -238,13 +239,15 @@ class _Page:
         by_top = sorted(found, key=lambda p: p.top)
         top, bottom = by_top[0].top, max(p.bottom for p in found)
         size = statistics.median([p.size for p in found if p.size] or [0.0])
+        marks = [p.x1 for p in found if 0 < p.words <= MARK_WORDS and _is_other_size(p.size, size)]
         last = min(p.x0 for p in found)
         for x1 in sorted({p.x0 for p in found}):
             if x1 - last < SAME_START:
                 continue
             last = x1
             before = -1
-            for width in (GUTTERS[0][0], NARROW):
+            by_mark = any(x1 - NARROW < right <= x1 - MARK_GAP for right in marks)
+            for width in (GUTTERS[0][0], NARROW, *[MARK_GAP] * by_mark):
                 self._spend(len(found))
                 in_it = [p for p in by_top if p.x0 < x1 and p.x1 > x1 - width]
                 if len(in_it) == before:
@@ -380,20 +383,27 @@ def _is_aside(small: _Side, large: _Side, is_text: bool, gutter: bool) -> bool:
     return False
 
 
+def _is_other_size(one: float, other: float) -> bool:
+    """Whether one type is much larger than the other."""
+    small, large = sorted((one, other))
+    return 0 < small <= OTHER_TYPE * large
+
+
 def _is_other_type(left: _Side, right: _Side) -> bool:
     """Whether one side is set in much larger type than the other, as a title beside a list of the contents is."""
-    small, large = sorted((left.size(), right.size()))
-    return 0 < small <= OTHER_TYPE * large and left.has_words() and right.has_words()
+    return _is_other_size(left.size(), right.size()) and left.has_words() and right.has_words()
 
 
 def _is_mark(small: _Side, large: _Side) -> bool:
-    """Whether `small` is the word in a picture beside a paragraph, such as TIP. It stands beside the middle of
-    the paragraph, whose text runs on past it. A label stands beside the line that it names, and so does the
-    number of an item: a new sentence or item starts there."""
+    """Whether `small` is the word in a picture beside a paragraph, such as TIP. It is set in other type, or it
+    stands beside the middle of the paragraph, whose text runs on past it. A label stands beside the line that it
+    names, and so does the number of an item: a new sentence or item starts there."""
     if len(small.lines) > MARK_LINES or not (small.has_words() and large.is_wide() and large.is_one_column()):
         return False
     if any(len(line) > 1 or line[0].words > MARK_WORDS for line in small.lines):
         return False
+    if all(_is_other_size(piece.size, large.size()) for (piece,) in small.lines):
+        return True
     for (piece,) in small.lines:
         beside = next((n for n, line in enumerate(large.lines) if line[0].bottom >= piece.bottom - LEVEL), 0)
         if not beside or not _goes_on(large.lines[beside - 1][-1].last, large.lines[beside][0].first):
