@@ -11,7 +11,7 @@ OCR is optional, but without it no PDF line can be accepted by rule.
 
 `ragnaroq engines` lists the OCR engines that can run on this machine, one line each with its version, and prints nothing when there is none. With no engine:
 
-- every text-layer PDF line is **flagged** `crosscheck.not-run` ("No independent reading was available to confirm it."), so each PDF is listed as `review` and `ragnaroq index` exits `2`. The text is still written, chunked and searchable: a search returns flagged chunks unless you filter them out;
+- every text-layer PDF line is **flagged** `crosscheck.not-run` ("No independent reading was available to confirm it."), but not a value typed into a form. So each PDF is listed as `review` and `ragnaroq index` exits `2`. The text is still written, chunked and searchable: a search returns flagged chunks unless you filter them out;
 - a scanned PDF page is **blocked** (`ocr.unavailable`: "A scanned page and no OCR engine."), so its text is in no chunk;
 - a picture in another file that has no caption or alt text gets no description (`image.no-description`).
 

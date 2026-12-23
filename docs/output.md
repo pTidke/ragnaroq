@@ -52,7 +52,7 @@ Text from these files is exact: it is the file's own text, not a reading of a pi
 
 ## The files of a document
 
-**`document.json`** is the full record. For each page: its kind (`native`, `scanned`, `blank`, `failed`), and every line with its box in PDF points, the exact text the reader returned (`raw`), the NFC-normalised `text`, where it came from (`native` or `ocr:<engine>`), every other engine's reading of the same place, its `status`, and the `flags` that explain any status other than `accepted`. Tables keep every cell with its box; an empty reading is `null`, never a guessed blank.
+**`document.json`** is the full record. For each page: its kind (`native`, `scanned`, `blank`, `failed`), and every line with its box in PDF points, the exact text the reader returned (`raw`), the NFC-normalised `text`, where it came from (`native`, `ocr:<engine>`, or `pdf-form` for a value typed into a PDF form), every other engine's reading of the same place, its `status`, and the `flags` that explain any status other than `accepted`. Tables keep every cell with its box; an empty reading is `null`, never a guessed blank.
 
 **`document.md`** is Markdown in reading order. Headings become `##`, the lines of a paragraph are joined, tables become Markdown tables. Page breaks and review flags are HTML comments (`<!-- page 3 -->`, `<!-- flagged: date.ordinal-suffix -->`), so a model sees them without mistaking them for content. Slides, sheets and bodies are marked the same way (`<!-- slide 4 -->`, `<!-- sheet Rates -->`).
 
@@ -71,7 +71,7 @@ A chunk's `text` is the file's own text, raw, not escaped. Escape it before you 
 | `metadata` | No nulls, the same keys on every chunk, 33 of them: `schema_version`, `file_id`, `path`, `file_type`, `file_sha256`, `kind`, `status`, `rules`, `sources`, `cite`, `part`, `part_index`, `page_first`, `page_last`, `heading`, `title`, `chars`, `anchors_json`, `image_path`, and, new in 0.4, `strategy`, `parent_id`, `parent_cite`, `heading_path`, `dates`, `date_first`, `date_last`, `periods`, `references`, `terms`, `scripts`, `part_of`, and, new in 0.4.1, `issuer` and `parties`, which stand after `terms`. Every value is a string, integer, float or boolean, except `dates`, `periods`, `references`, `terms`, `issuer` and `parties`, which are lists of strings |
 | `metadata.cite` | A citation on every chunk: `native.pdf, p. 1`, `rates.xlsx, Rates!A1:D12`, `guide.docx, ¶18–¶24` |
 | `metadata.status`, `metadata.rules` | `accepted`, `flagged` or `blocked`, and the rules that fired (comma-separated). Filter on this |
-| `metadata.sources` | `native`, `ocr:tesseract`, … (comma-separated) |
+| `metadata.sources` | `native`, `ocr:tesseract`, `pdf-form`, … (comma-separated) |
 
 The new keys, in 0.4:
 

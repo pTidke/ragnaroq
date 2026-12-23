@@ -22,7 +22,13 @@ MULTILINE, PASSWORD, RADIO, BUTTON, COMB = 1 << 12, 1 << 13, 1 << 15, 1 << 16, 1
 
 
 def read(pdf: bytes, *engines, config: Config = TRUST) -> Document:
-    return convert(pdf, config=config, engines=list(engines))
+    """The document, of which each page was read, and each line has the id and the order of its place."""
+    document = convert(pdf, config=config, engines=list(engines))
+    for page in document.pages:
+        assert page.kind != "failed", page.flags
+        places = [(f"p{page.number}-l{order + 1}", order) for order in range(len(page.lines))]
+        assert [(line.id, line.order) for line in page.lines] == places
+    return document
 
 
 def body(document: Document) -> list[str]:
@@ -571,6 +577,29 @@ def test_a_hint_that_is_printed_in_a_field_stands_before_its_value():
     assert body(document) == ["Date of the survey MM", "05", "DD", "31", "YYYY", "2026", "of this report"]
 
 
+def test_the_label_beside_a_box_is_not_a_heading():
+    """As one it would begin the next chunk, and leave its box behind in the one before."""
+    page = cases.words_at((80, 700, "Corrected"), (56, 660, LABEL), font="Helvetica-Bold")
+    assert [line.role for line in read(page).lines()] == ["heading", "heading"]
+    document = read(cases.with_fields(page, [tick(64, 700, "/Yes")]))
+    assert [(line.text, line.role) for line in document.lines()][:2] == [("☑", "body"), ("Corrected", "body")]
+    assert "☑ Corrected" in " ".join(to_chunks(document, TRUST)[0]["text"].split())
+
+
+def test_a_brace_over_two_lines_does_not_move_a_box_from_its_label():
+    """It makes the first line reach down to the second, and so its middle is not that of its words."""
+    words = [
+        (56, 706, "Check only"),
+        (130, 706, "Head of household"),
+        (56, 690, "one box."),
+        (130, 690, "Widow"),
+    ]
+    fields = [tick(118, 706, "/Yes"), tick(118, 690, "/Off")]
+    page = cases.with_fields(cases.words_at(*words, brace=(230, 694)), fields)
+    texts = [line.text for line in read(page).lines()]
+    assert " ".join(texts) == "Check only ☑ Head of household } one box. ☐ Widow"
+
+
 def test_the_parts_of_a_line_are_not_headings():
     page = cases.words_at(*QUESTIONS, font="Helvetica-Bold")
     assert {line.role for line in read(page).lines()} == {"heading"}
@@ -590,14 +619,12 @@ def test_a_line_is_divided_between_its_letters_as_they_are_written():
     second = [(100, 106), (106, 112), (106, 112), (112, 118)]
     lines, field = [at("file cafe\u0301", 56, 100, 62)], value("v", 80, 98, 15)
     letters = found("file cafe\u0301", [*first, *second, (118, 118)])
-    parts = forms.woven(lines, [field], 1, [], [forms.words(letters, 0)])
+    parts = forms.woven(lines, [field], 1, [], [forms.Found(forms.words(letters, 0), lines[0].box, [])])
     assert [part.text for part in parts] == ["file", "v", "caf\u00e9"]
     assert (parts[0].box.x1, parts[2].box.x0) == (74, 100)
-    unlike, said = (
-        found("file cafe\u0301", first),
-        [],
-    )  # not divided where it is unknown where the letters stand
-    parts = forms.woven([at("file cafe\u0301", 56, 100, 62)], [field], 1, said, [forms.words(unlike, 0)])
+    # Not divided where it is unknown where the letters stand.
+    unlike, said, lines = found("file cafe\u0301", first), [], [at("file cafe\u0301", 56, 100, 62)]
+    parts = forms.woven(lines, [field], 1, said, [forms.Found(forms.words(unlike, 0), lines[0].box, [])])
     assert [part.text for part in parts] == ["file cafe\u0301", "v"] and said[0].rule == "form.inside-line"
 
 
@@ -781,9 +808,243 @@ def test_a_value_where_a_table_has_no_cell_stands_in_its_row_and_column():
     found[4].text = None
     table = Table(id="p1-t1", page=1, box=Box(x0=0, top=0, x1=300, bottom=60), rows=3, columns=3, cells=found)
     line = value("typed", 110, 23)
-    forms.into_cells([line], [table], [], (0, 0))
+    forms.into_cells([(line, [])], [table], forms._Characters([], (0, 0)))
     assert [cell.text for cell in table.cells] == ["00", "01", "02", "10", "typed", "12", "20", "21", "22"]
     assert (line.role, line.table_id) == ("table", "p1-t1")
+
+
+def ruled(x0: float, y0: float, x1: float, y1: float, columns: list[float], rows: list[float]) -> list[tuple]:
+    """The lines of a grid, with its inner lines at `columns` and `rows`."""
+    across = [(x0, y, x1, y) for y in (y0, *rows, y1)]
+    return [*across, *((x, y0, x, y1) for x in (x0, *columns, x1))]
+
+
+def test_the_words_beside_a_value_are_in_its_table_where_a_border_is_missing():
+    """pdfplumber finds no cell there, and a table is shown by its cells."""
+    words = [(62, 746, "Question"), (182, 746, "Answer"), (62, 726, "Is it insured?"), (202, 726, "Yes")]
+    rules = [
+        *((56, 760, 300, 760), (56, 740, 300, 740), (56, 720, 176, 720)),
+        *((56, 720, 56, 760), (176, 720, 176, 760), (300, 740, 300, 760)),
+    ]
+    document = read(cases.with_fields(cases.words_at(*words, rules=rules), [tick(186, 726, "/Yes")]))
+    assert cells(document) == {
+        (0, 0): "Question",
+        (0, 1): "Answer",
+        (1, 0): "Is it insured?",
+        (1, 1): "☑ Yes",
+    }
+
+
+def test_words_beyond_the_last_cell_of_a_row_stay_with_the_values_there():
+    words = [
+        (62, 746, "Vessel"),
+        (182, 746, "Kind"),
+        (62, 726, "Heron"),
+        (202, 726, "Sail"),
+        (262, 726, "Steam"),
+    ]
+    rules = [
+        *((56, 760, 300, 760), (56, 740, 300, 740), (56, 720, 236, 720)),
+        *((56, 720, 56, 760), (176, 720, 176, 760), (236, 720, 236, 740), (300, 740, 300, 760)),
+    ]
+    boxes = [tick(186, 726, "/Off"), tick(246, 726, "/Yes")]
+    found = cells(read(cases.with_fields(cases.words_at(*words, rules=rules), boxes)))
+    assert " ".join(found[row] for row in sorted(found)) == "Vessel Kind Heron ☐ Sail ☑ Steam"
+
+
+def test_words_in_no_cell_are_not_cut_where_a_column_of_another_row_begins():
+    """The lower row has a border only at its left. A label there begins in one column and ends in the next, and
+    the box of the last one stands before the column that its label is in."""
+    words = [(62, 746, "Vessel"), (142, 746, "Kind"), (212, 746, "Built"), (62, 726, "Heron")]
+    words += [(162, 726, "Sailing vessels"), (272, 726, "Steam")]
+    rules = [
+        *((56, 760, 320, 760), (56, 740, 320, 740), (56, 720, 136, 720)),
+        *((56, 720, 56, 760), (136, 720, 136, 760), (264, 740, 264, 760), (320, 740, 320, 760)),
+        (206, 740, 206, 760),
+    ]
+    boxes = [tick(146, 726, "/Off"), tick(256, 726, "/Yes")]
+    found = cells(read(cases.with_fields(cases.words_at(*words, rules=rules), boxes)))
+    assert {place: text for place, text in found.items() if place[0] == 1} == {
+        (1, 0): "Heron",
+        (1, 1): "☐ Sailing vessels",
+        (1, 3): "☑ Steam",
+    }
+
+
+def test_labels_side_by_side_in_a_gap_are_not_read_across():
+    """As one text they would say "Full-time ☑ Disabled student and in care"."""
+    words = [(62, 746, "Name"), (142, 746, "Studies"), (232, 746, "Health"), (62, 726, "A. Heron")]
+    words += [
+        (162, 726, "Full-time"),
+        (162, 714, "student"),
+        (252, 726, "Disabled"),
+        (252, 714, "and in care"),
+    ]
+    rules = [
+        *((56, 760, 320, 760), (56, 740, 320, 740), (56, 706, 136, 706)),
+        *((56, 706, 56, 760), (136, 706, 136, 760), (226, 740, 226, 760), (320, 740, 320, 760)),
+    ]
+    boxes = [tick(146, 726, "/Off"), tick(236, 726, "/Yes")]
+    found = cells(read(cases.with_fields(cases.words_at(*words, rules=rules), boxes)))
+    assert (found[1, 1], found[1, 2]) == ("☐ Full-time\nstudent", "☑ Disabled\nand in care")
+
+
+def test_words_far_apart_in_one_text_go_to_their_own_cells():
+    """Spaces lead from the first to the last, as in a page that was written with a typewriter."""
+    row = "Is it insured?" + 30 * " " + "Yes"
+    words = [(62, 746, "Question"), (182, 746, "Answer"), (62, 726, row)]
+    rules = [
+        *((56, 760, 300, 760), (56, 740, 300, 740), (56, 720, 176, 720)),
+        *((56, 720, 56, 760), (176, 720, 176, 760), (300, 740, 300, 760)),
+    ]
+    found = cells(read(cases.with_fields(cases.words_at(*words, rules=rules), [tick(188, 726, "/Yes")])))
+    assert (found[1, 0], found[1, 1]) == ("Is it insured?", "☑ Yes")
+
+
+def test_a_mark_stays_beside_its_label_in_a_cell_that_holds_smaller_ones():
+    """pdfplumber gives the words of the small cell to the large one too."""
+    words = [(62, 746, "Kind of vessel"), (82, 726, "Sail"), (142, 726, "Steam"), (246, 726, "1i")]
+    words += [(62, 706, "Where it was built")]
+    words += [(312, 746, "1a"), (312, 726, "1b"), (312, 706, "1c")]
+    rules = [*ruled(56, 700, 300, 760, [], []), *ruled(240, 720, 300, 740, [], [])]
+    rules += ruled(300, 700, 340, 760, [], [740, 720])
+    boxes = [tick(66, 726, "/Off"), tick(126, 726, "/Yes")]
+    found = cells(read(cases.with_fields(cases.words_at(*words, rules=rules), boxes)))
+    assert found[0, 0] == "Kind of vessel\n☐ Sail ☑ Steam 1i\nWhere it was built"
+
+
+def test_a_value_in_a_printed_box_stands_between_the_words_around_it():
+    """The box is an empty cell inside the cell with the words, for pdfplumber."""
+    words = [(62, 746, "Kind of vessel"), (182, 726, "Tonnage"), (62, 706, "Where it was built")]
+    words += [(312, 746, "1a"), (312, 726, "1b"), (312, 706, "1c")]
+    rules = [*ruled(56, 700, 300, 760, [], []), *ruled(240, 720, 300, 740, [], [])]
+    rules += ruled(300, 700, 340, 760, [], [740, 720])
+    found = cells(read(cases.with_fields(cases.words_at(*words, rules=rules), [entry("417", 244, 726, 50)])))
+    assert found[0, 0] == "Kind of vessel\nTonnage 417\nWhere it was built"
+    assert "417" not in [text for place, text in found.items() if place != (0, 0)]
+
+
+def test_words_that_run_on_over_the_border_of_their_cell_stay_whole():
+    """No cell begins behind that border, and the end of the words was in none."""
+    words = [(62, 746, "Vessel"), (182, 746, "Kind"), (242, 746, "Built"), (62, 726, "Heron")]
+    words += [(200, 726, "Steam-driven vessel")]
+    rules = [
+        *((56, 760, 320, 760), (56, 740, 320, 740), (56, 720, 236, 720)),
+        *((56, 720, 56, 760), (176, 720, 176, 760), (236, 720, 236, 760), (320, 740, 320, 760)),
+    ]
+    found = cells(read(cases.with_fields(cases.words_at(*words, rules=rules), [tick(186, 726, "/Yes")])))
+    assert {place: text for place, text in found.items() if place[0] == 1} == {
+        (1, 0): "Heron",
+        (1, 1): "☑ Steam-driven vessel",
+    }
+
+
+def test_a_box_whose_label_runs_out_of_the_table_stands_beside_it_in_the_text():
+    """The label is text, since its middle is outside the table, and its box is in none of the cells."""
+    words = [(62, 746, "Name"), (182, 746, "Relationship"), (62, 726, "A. Heron"), (200, 726, "Parent")]
+    words += [(286, 726, "Court-appointed guardian")]
+    rules = [
+        *((56, 760, 300, 760), (56, 740, 300, 740), (56, 720, 176, 720)),
+        *((56, 720, 56, 760), (176, 720, 176, 760), (300, 740, 300, 760)),
+    ]
+    boxes = [tick(186, 726, "/Off"), tick(272, 726, "/Yes")]
+    document = read(cases.with_fields(cases.words_at(*words, rules=rules), boxes))
+    assert cells(document)[1, 1] == "☐ Parent"
+    assert [(line.text, line.role) for line in document.lines()][-3:] == [
+        ("Parent", "table"),
+        ("☑", "body"),
+        ("Court-appointed guardian", "body"),
+    ]
+
+
+def test_the_words_of_a_table_line_are_all_in_its_cells():
+    """A label in the margin is part of the line beside it, and the table's with it. It was in no cell."""
+    words = [
+        (16, 726, "Refund"),
+        (62, 746, "Amount"),
+        (182, 746, "Kind"),
+        (62, 726, "417 barrels of herring"),
+        (202, 726, "Savings"),
+    ]
+    rules = ruled(56, 720, 300, 760, [176], [740])
+    document = read(cases.with_fields(cases.words_at(*words, rules=rules), [tick(186, 726, "/Yes")]))
+    assert {line.role for line in document.lines()} == {"table"}
+    assert cells(document)[1, 0] == "Refund 417 barrels of herring" and cells(document)[1, 1] == "☑ Savings"
+
+
+def test_a_line_beside_a_table_is_not_shown_twice():
+    """Its end stands in a gap of the table, but the line is text."""
+    words = [(62, 746, "Name"), (182, 746, "Age"), (62, 726, "A. Heron"), (202, 726, "Of age")]
+    words += [(286, 710, "Those who are not of age are named by their guardian")]
+    rules = [
+        *((56, 760, 300, 760), (56, 740, 300, 740), (56, 720, 176, 720), (56, 700, 176, 700)),
+        *((56, 700, 56, 760), (176, 700, 176, 760), (300, 740, 300, 760)),
+    ]
+    document = read(cases.with_fields(cases.words_at(*words, rules=rules), [tick(186, 726, "/Yes")]))
+    text = " ".join(
+        chunk["text"] for chunk in to_chunks(document, TRUST) if chunk["metadata"]["kind"] == "text"
+    )
+    assert cells(document)[1, 1] == "☑ Of age"
+    assert "Those who are" in text and (2, 1) not in cells(document)
+
+
+def test_blank_characters_in_no_cell_change_nothing():
+    words = [(62, 746, "Vessel"), (182, 746, "Kind"), (62, 726, "Heron"), (202, 726, " "), (62, 706, LABEL)]
+    rules = [
+        *((56, 760, 300, 760), (56, 740, 300, 740), (56, 720, 176, 720)),
+        *((56, 720, 56, 760), (176, 720, 176, 760), (300, 740, 300, 760)),
+    ]
+    page = cases.with_fields(cases.words_at(*words, rules=rules), [entry("II", 100, 726)])
+    document = read(page)
+    assert document.pages[0].kind == "native"
+    assert cells(document) == {(0, 0): "Vessel", (0, 1): "Kind", (1, 0): "Heron II"}
+
+
+def test_a_box_outside_a_table_stands_beside_its_label_in_it():
+    """The border runs between the two. The box after it belongs to the words that are nearer to it."""
+    words = [
+        (62, 746, "Kind"),
+        (182, 746, "Number"),
+        (62, 726, "Corporation"),
+        (182, 726, "41759"),
+        (16, 706, "Here"),
+    ]
+    rules = ruled(58, 700, 300, 760, [176], [740, 720])
+    boxes = [tick(46, 726, "/Yes"), tick(38, 706, "/Off")]
+    document = read(cases.with_fields(cases.words_at(*words, rules=rules), boxes))
+    assert cells(document)[1, 0] == "☑ Corporation"
+    assert [(line.text, line.role) for line in values(document)] == [("☑", "table"), ("☐", "body")]
+
+
+def test_a_box_between_the_words_of_a_line_stays_there_beside_a_table():
+    """The end of the line stands in the box of a table, but the line does not."""
+    words = [(56, 706, "Was the company founded in this country?"), (430, 706, "Yes"), (480, 706, "No")]
+    grid = [(336, 746, "Number"), (436, 746, "Members"), (336, 726, "17"), (436, 726, "240")]
+    page = cases.words_at(*words, *grid, rules=ruled(330, 700, 520, 760, [425], [740, 720]))
+    document = read(cases.with_fields(page, [tick(415, 706, "/Off"), tick(465, 706, "/Yes")]))
+    assert "Was the company founded in this country? ☐ Yes ☑ No" in to_chunks(document, TRUST)[0]["text"]
+
+
+def test_a_number_in_printed_boxes_follows_its_label():
+    """One ruled row without a word is no table, but the boxes for the digits of a field."""
+    words = [(56, 760, "The number of the vessel"), (300, 760, "and of its owner"), (56, 720, LABEL)]
+    rules = [rule for x in (190, 400) for rule in ruled(x, 756, x + 60, 772, [x + 15, x + 30, x + 45], [])]
+    fields = [entry("0417", 190, 760), entry("2296", 400, 760)]
+    document = read(cases.with_fields(cases.words_at(*words, rules=rules), fields))
+    assert {line.role for line in document.lines()} == {"body"}
+    chunks = [chunk["text"] for chunk in to_chunks(document, TRUST)]
+    assert "The number of the vessel 0417 and of its owner 2296" in chunks[0] and len(chunks) == 1
+
+
+def test_the_words_of_a_divided_line_that_stand_outside_the_table_are_text():
+    """The middle of the line stands in the table, so all of it was the table's, and these words in no chunk."""
+    words = [(62, 746, "Date of birth"), (182, 746, "Country"), (62, 726, "3 May"), (182, 726, "Norway")]
+    outside = [(330, 746, "Male"), (330, 726, "Female")]
+    page = cases.words_at(*words, *outside, rules=ruled(56, 720, 300, 760, [176], [740]))
+    document = read(cases.with_fields(page, [tick(316, 746, "/Off"), tick(316, 726, "/Yes")]))
+    assert [(line.text, line.role) for line in document.lines()][-2:] == [("☑", "body"), ("Female", "body")]
+    text = " ".join(to_chunks(document, TRUST)[0]["text"].split())
+    assert "| 3 May | Norway |" in text and "☐ Male" in text and "☑ Female" in text
 
 
 # ---- the page as it is drawn, and scans

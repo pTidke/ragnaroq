@@ -9,11 +9,12 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from itertools import accumulate, pairwise
 from math import inf
+from statistics import median_low
 
 from .anchors import pdf_anchor
 from .crosscheck import text_inside
@@ -235,6 +236,8 @@ def _fields(page) -> Iterator[_Field]:
 
 # ---- where a value stands
 
+_NEAR = 12  # points between a box to tick and the word that belongs to it, at most
+
 
 @dataclass(frozen=True)
 class _Column:
@@ -319,12 +322,23 @@ def _rows(values: list[Line]) -> list[Line]:
 
 @dataclass(frozen=True)
 class Word:
-    """A word of a text line: its place in the text, and on the page."""
+    """A word of a text line: its place in the text and on the page, and its characters (pdfplumber's)."""
 
     start: int
     end: int
     x0: float
     x1: float
+    chars: list[dict]
+
+
+@dataclass(frozen=True)
+class Found:
+    """What a text line is made of. Its box is as high as most of its letters: a brace over two lines would move
+    its middle."""
+
+    words: list[Word]
+    box: Box
+    chars: list[dict]
 
 
 def words(found: dict, left: float) -> list[Word]:
@@ -336,7 +350,7 @@ def words(found: dict, left: float) -> list[Word]:
         at += len(word[0])
         if letters:
             x0, x1 = min(char["x0"] for char in letters), max(char["x1"] for char in letters)
-            words.append(Word(*word.span(), x0 - left, x1 - left))
+            words.append(Word(*word.span(), x0 - left, x1 - left, letters))
     return words if at == len(chars) else []
 
 
@@ -352,57 +366,54 @@ def _part(line: Line, words: list[Word]) -> Line:
     return line.model_copy(deep=True, update={"raw": raw, "text": text, "box": box, "anchor": anchor})
 
 
-def _divided(line: Line, words: list[Word], values: list[Line]) -> list[Line]:
+_Row = list[tuple[Line, list[dict]]]  # lines, each with its characters; a value has none
+
+
+def _divided(line: Line, found: Found, values: list[Line]) -> _Row:
     """A line with the values that stand at its height between its words. A word that begins within a field, such
     as the hint "MM", stands before its value."""
-    row, at = [], 0
+    row, words, at = [], found.words, 0
     for value in [*sorted(values, key=lambda value: (value.box.x0, value.box.top)), None]:
         start = at
         while at < len(words) and (value is None or words[at].x0 < value.box.x1 - 1):
             at += 1
-        if at > start:
-            row.append(line if at - start == len(words) else _part(line, words[start:at]))
+        if at - start == len(words):
+            row.append((line, found.chars))
+        elif at > start:
+            chars = [char for word in words[start:at] for char in word.chars]
+            row.append((_part(line, words[start:at]), chars))
         if value:
-            row.append(value)
+            row.append((value, []))
     return row
 
 
-def woven(
-    lines: list[Line],
-    values: list[Line],
-    number: int,
-    flags: list[Flag],
-    found: list[list[Word]] | None = None,
-) -> list[Line]:
-    """The lines of a page with the values of its form among them, each after the last line of its column that is
-    read before it. All get the ids and the order of their places.
-
-    A line is divided at the fields between its words, so that each value stands beside the words it belongs to.
-    `found` holds the words of each line. Without them, as for a line that OCR read, all values at its height
-    follow the line, and a flag of the page says so."""
-    columns = _columns([line.box for line in lines])
+def _woven(lines: list[Line], values: list[Line], flags: list[Flag], found: list[Found] | None) -> _Row:
+    """`woven`, with the characters of each line where they are known, and without numbers."""
+    boxes = [line.box for line in (found or lines)]
+    letters = [line.chars for line in found] if found else [[] for _ in lines]
+    columns = _columns(boxes)
     after: dict[int, list[Line]] = {}  # by the number of lines before them
     for value in values:
         after.setdefault(_spot(columns, value), []).append(value)
-    rows: dict[int, list[Line]] = {}
+    rows: dict[int, _Row] = {}
     inside = 0
     for spot in sorted(after):
-        line = lines[spot - 1] if spot else None
-        between = [value for value in after[spot] if line and _goes_on(line.box, value.box)]
+        if not spot:
+            continue
+        line, box = lines[spot - 1], boxes[spot - 1]
+        between = [value for value in after[spot] if _goes_on(box, value.box)]
         if not between:
             continue
-        beside = [value for value in after[spot] if _level(line.box, value.box)]
-        after[spot] = [value for value in after[spot] if not _level(line.box, value.box)]
-        if spot == 1 or not _level(
-            lines[spot - 2].box, line.box
-        ):  # else a value before the line has its own label
+        beside = [value for value in after[spot] if _level(box, value.box)]
+        after[spot] = [value for value in after[spot] if not _level(box, value.box)]
+        if spot == 1 or not _level(boxes[spot - 2], box):  # else a value before the line has its own label
             before = after.get(spot - 1, [])
-            beside += [value for value in before if _level(line.box, value.box)]
-            after[spot - 1] = [value for value in before if not _level(line.box, value.box)]
-        if found and found[spot - 1]:
+            beside += [value for value in before if _level(box, value.box)]
+            after[spot - 1] = [value for value in before if not _level(box, value.box)]
+        if found and found[spot - 1].words:
             rows[spot] = _divided(line, found[spot - 1], beside)
         else:
-            rows[spot] = [line, *_rows(beside)]
+            rows[spot] = [(line, letters[spot - 1]), *((value, []) for value in _rows(beside))]
             inside += len({tuple(value.box.model_dump().values()) for value in between})
     if inside:
         flags.append(
@@ -413,12 +424,33 @@ def woven(
                 "line, and it is not known between which. The values follow the line, from left to right.",
             )
         )
-    placed = _rows(after.get(0, []))
+    placed: _Row = [(value, []) for value in _rows(after.get(0, []))]
     for spot, line in enumerate(lines, 1):
-        placed += [*rows.get(spot, [line]), *_rows(after.get(spot, []))]
-    for order, line in enumerate(placed):
-        line.id, line.order = f"p{number}-l{order + 1}", order
+        placed += rows.get(spot, [(line, letters[spot - 1])])
+        placed += [(value, []) for value in _rows(after.get(spot, []))]
     return placed
+
+
+def _numbered(row: _Row, number: int) -> list[Line]:
+    for order, (line, _) in enumerate(row):
+        line.id, line.order = f"p{number}-l{order + 1}", order
+    return [line for line, _ in row]
+
+
+def woven(
+    lines: list[Line],
+    values: list[Line],
+    number: int,
+    flags: list[Flag],
+    found: list[Found] | None = None,
+) -> list[Line]:
+    """The lines of a page with the values of its form among them, each after the last line of its column that is
+    read before it. All get the ids and the order of their places.
+
+    A line is divided at the fields between its words, so that each value stands beside the words it belongs to.
+    `found` holds what each line is made of. Without it, as for a line that OCR read, all values at its height
+    follow the line, and a flag of the page says so."""
+    return _numbered(_woven(lines, values, flags, found), number)
 
 
 def _goes_on(line: Box, value: Box) -> bool:
@@ -442,6 +474,31 @@ def parts(lines: list[Line]) -> list[list[Line]]:
             rows.append([line])
         apart = False
     return [row for row in rows if len(row) > 1]
+
+
+def _is_box(line: Line) -> bool:
+    return line.source == SOURCE and line.text in (TICKED, EMPTY)
+
+
+def _label(lines: list[Line], n: int) -> int | None:
+    """The place of the line with the word that a box to tick belongs to: the nearer one of the two lines that it
+    is read between."""
+    box, near = lines[n].box, []
+    for place in (n + 1, n - 1):
+        line = lines[place] if place in range(len(lines)) else lines[n]
+        away = max(line.box.x0 - box.x1, box.x0 - line.box.x1)
+        if line.source != SOURCE and away <= _NEAR and _level(line.box, box):
+            near.append((away, -place))
+    return -min(near)[1] if near else None
+
+
+def entries(lines: list[Line]) -> set[str]:
+    """The ids of the lines of a page that belong to the fields of a form, and so are no headings: the values, the
+    parts of a line that was divided, and the label beside a box to tick."""
+    found = {line.id for line in lines if line.source == SOURCE}
+    found |= {part.id for row in parts(lines) for part in row}
+    beside = [_label(lines, n) for n, line in enumerate(lines) if _is_box(line)]
+    return found | {lines[place].id for place in beside if place is not None}
 
 
 # ---- what OCR reads of a line that was divided
@@ -490,54 +547,114 @@ def _holds(box: Box, x: float, y: float) -> bool:
     return box.x0 <= x <= box.x1 and box.top <= y <= box.bottom
 
 
-def _grid(table: Table) -> tuple[list, list, dict[tuple[int, int], Cell]]:
-    """Where the rows and the columns of a table begin, and the cell at each place. A cell that spans several
-    places is at each of them; at a place where no cell was found is the one that has no box."""
+def _centre(box: Box) -> tuple[float, float]:
+    return (box.x0 + box.x1) / 2, _middle(box)
+
+
+def _letters(text: str | None) -> str:
+    return "".join((text or "").split())
+
+
+class _Characters:
+    """The characters of a page (pdfplumber's), to find those that stand in a box. `origin` is where on the page
+    its shown part begins, from which the boxes are measured."""
+
+    def __init__(self, chars: list[dict], origin: tuple[float, float]):
+        self.left, self.top = origin
+        self.chars = sorted(chars, key=lambda char: char["top"] + char["bottom"])
+        self.heights = [(char["top"] + char["bottom"]) / 2 - self.top for char in self.chars]
+
+    def box(self, found: dict) -> Box:
+        """The box of a character, a word or a line."""
+        return Box(
+            x0=found["x0"] - self.left,
+            top=found["top"] - self.top,
+            x1=found["x1"] - self.left,
+            bottom=found["bottom"] - self.top,
+        )
+
+    def found(self, line: dict) -> Found:
+        """What a text line is made of, as pdfplumber finds it."""
+        box, chars = self.box(line), line["chars"]
+        if chars:
+            top, bottom = (median_low(char[side] for char in chars) - self.top for side in ("top", "bottom"))
+            box = Box(x0=box.x0, top=top, x1=box.x1, bottom=bottom)
+        return Found(words(line, self.left), box, chars)
+
+    def level(self, box: Box) -> list[dict]:
+        return self.chars[bisect_left(self.heights, box.top) : bisect_left(self.heights, box.bottom)]
+
+    def within(self, box: Box) -> list[dict]:
+        """The characters that pdfplumber counts to a cell with this box: those whose middle stands in it."""
+        x0, x1 = box.x0 + self.left, box.x1 + self.left
+        return [char for char in self.level(box) if x0 <= (char["x0"] + char["x1"]) / 2 < x1]
+
+
+def _is_comb(table: Table) -> bool:
+    """Whether a ruled row is only the printed boxes for the digits of a field."""
+    return table.rows == 1 and not any(_letters(cell.text) for cell in table.cells)
+
+
+def _cell_at(table: Table) -> Callable[[tuple[float, float]], Cell | None]:
+    """What finds the cell at a place of a table. An empty cell inside a larger one is a box that is printed
+    between the words of the larger, and they belong together. Where a border is missing, pdfplumber finds no
+    cell: there it is the empty one of that row and column."""
     tops: dict[int, float] = {}
     lefts: dict[int, float] = {}
     for cell in table.cells:
         if cell.box:
-            tops.setdefault(cell.row, cell.box.top)
-            lefts.setdefault(cell.column, cell.box.x0)
+            tops[cell.row] = min(cell.box.top, tops.get(cell.row, inf))
+            lefts[cell.column] = min(cell.box.x0, lefts.get(cell.column, inf))
+    rows = sorted((top, row) for row, top in tops.items())
+    columns = sorted((left, column) for column, left in lefts.items())
     cells: dict[tuple[int, int], Cell] = {}
+    around: dict[tuple[int, int], Cell] = {}  # the outermost cell at each place
     for cell in sorted(table.cells, key=lambda cell: (cell.row, cell.column)):
-        row, column = cell.row, cell.column
-        if cell.box is None and row in tops and column in lefts:
-            for near in (cells.get((row, column - 1)), cells.get((row - 1, column))):
-                if near and near.box and _holds(near.box, lefts[column] + 1, tops[row] + 1):
-                    cell = near
-                    break
-        cells[row, column] = cell
-    return (
-        sorted((top, row) for row, top in tops.items()),
-        sorted((left, column) for column, left in lefts.items()),
-        cells,
-    )
+        corner = lefts.get(cell.column, -inf) + 1, tops.get(cell.row, -inf) + 1
+        near = around.get((cell.row, cell.column - 1)), around.get((cell.row - 1, cell.column))
+        outer = next((other for other in near if other and _holds(other.box, *corner)), None)
+        if outer or cell.box:
+            around[cell.row, cell.column] = outer or cell
+        cells[cell.row, cell.column] = outer if outer and not _letters(cell.text) else cell
+
+    def at(place: tuple[float, float]) -> Cell | None:
+        if not rows:
+            return None
+        row = rows[max(bisect_right(rows, (place[1], inf)) - 1, 0)][1]
+        column = max(bisect_right(columns, (place[0], inf)) - 1, 0)
+        here = row, columns[column][1]
+        for cell in (cells.get(here), around.get(here)):
+            if cell and (cell.box is None or _holds(cell.box, *place)):
+                return cell
+        after = cells.get((row, columns[column + 1][1])) if column + 1 < len(columns) else None
+        return after if after and after.box is None else cells.get(here)
+
+    return at
 
 
-def _filled(cell: Cell, values: list[Line], chars: list[dict], origin: tuple[float, float]) -> str:
-    """The text of a cell with its values between its words. `chars` are the characters that stand in it."""
-    from pdfplumber.utils.text import chars_to_textmap
+def _filled(cell: Cell, values: list[Line], loose: list[dict], page: _Characters) -> str:
+    """The text of a cell with its values between its words. `loose` are the characters that stand in no cell and
+    are put into this one."""
+    from pdfplumber.utils.text import chars_to_textmap, extract_text
 
-    left, top = origin
-    found = chars_to_textmap(chars).extract_text_lines() if chars else []
-    if "".join("".join(line["text"].split()) for line in found) != "".join((cell.text or "").split()):
-        return "\n".join(filter(None, (cell.text, *(value.text for value in values))))
+    own = page.within(cell.box) if cell.box else []
+    if _letters(extract_text(own) if own else "") != _letters(cell.text):  # not put together as it is here
+        added = [extract_text(loose) if loose else "", *(value.text for value in values)]
+        return "\n".join(filter(None, [cell.text, *added]))
+    found = chars_to_textmap(own + loose).extract_text_lines() if own or loose else []
     lines = [
         Line(
             id="",
-            page=values[0].page,
+            page=1,
             order=0,
-            box=Box(
-                x0=line["x0"] - left, top=line["top"] - top, x1=line["x1"] - left, bottom=line["bottom"] - top
-            ),
+            box=page.box(line),
             raw=line["text"],
             text=unicodedata.normalize("NFC", line["text"]),
             source="native",
         )
         for line in found
     ]
-    pieces = woven(lines, values, 1, [], [words(line, left) for line in found])
+    pieces = [piece for piece, _ in _woven(lines, values, [], [page.found(line) for line in found])]
     text = pieces[0].text
     for one, two in pairwise(pieces):
         beside = _level(one.box, two.box) and one.box != two.box  # the lines of one value have the same box
@@ -545,36 +662,97 @@ def _filled(cell: Cell, values: list[Line], chars: list[dict], origin: tuple[flo
     return text
 
 
-def into_cells(
-    values: list[Line], tables: list[Table], chars: list[dict], origin: tuple[float, float]
-) -> None:
-    """Put each value that stands in a table into its cell: a table is shown and cut by its cells. The row is the
-    last one that begins above the middle of the field, the column the last one that begins to the left of it.
-    `chars` are the characters of the page (pdfplumber's), and `origin` is where on it the shown part begins."""
-    grids: dict[str, tuple] = {}
-    held: dict[int, tuple[Cell, list[Line]]] = {}
-    for value in values:
-        x, y = (value.box.x0 + value.box.x1) / 2, _middle(value.box)
-        table = next((table for table in tables if table.box and _holds(table.box, x, y)), None)
-        if table is None:
+def _in_text(lines: list[Line], tables: dict[str, Table]) -> set[str]:
+    """Take from the tables the lines that are not theirs, now that some are divided, and give the ids of the
+    values that stand between them. A line is a table's when its middle stands in it: that holds for each part of
+    a line by itself. Nothing belongs to the boxes that are printed for the digits of a field."""
+    rows, found = parts(lines), set()
+    divided = {part.id for row in rows for part in row}
+    for line in lines:
+        table = tables.get(line.table_id or "")
+        if line.table_id and (
+            table is None or (line.id in divided and not _holds(table.box, *_centre(line.box)))
+        ):
+            line.role, line.table_id = "body", None
+    for one, two in (pair for row in rows for pair in pairwise(row)):
+        if not one.table_id and not two.table_id:
+            found |= {value.id for value in lines[one.order + 1 : two.order]}
+    return found
+
+
+# Words with one space between them, and the spaces after them: where there are more, the next words stand apart.
+_PHRASE = re.compile(r"x+(?: x+)* *")
+
+
+def _homes(
+    table: Table, at: Callable, chars: list[dict], page: _Characters
+) -> tuple[dict[int, Cell], dict[int, list[dict]]]:
+    """The cell of each character of a table's lines, and the characters that stand in none, by the cell they are
+    put into: the one that their words go on from, or that they begin in."""
+    from pdfplumber.utils.text import extract_words
+
+    homes = {id(char): cell for cell in table.cells if cell.box for char in page.within(cell.box)}
+    loose: dict[int, list[dict]] = {}
+    once = {id(char): char for char in chars}  # one that is a ligature is there for each of its letters
+    blanks = [char for char in page.level(table.box) if not char["text"].strip()]
+    for run in extract_words([*once.values(), *blanks], return_chars=True, keep_blank_chars=True):
+        marks = "".join("x" if char["text"].strip() else " " for char in run["chars"])
+        for found in _PHRASE.finditer(marks):
+            phrase = run["chars"][found.start() : found.end()]
+            box = page.box(phrase[0])
+            cell = next((homes[id(char)] for char in phrase if id(char) in homes), None)
+            cell = cell or at((box.x0 + 1, _middle(box)))
+            for char in phrase:
+                if id(char) not in homes and cell:
+                    loose.setdefault(id(cell), []).append(char)
+                    homes[id(char)] = cell
+                cell = homes.get(id(char))
+    return homes, loose
+
+
+def into_cells(row: _Row, tables: list[Table], page: _Characters) -> None:
+    """Put each value that stands in a table into its cell, since a table is shown and cut by its cells. `row` is
+    all of the page, with the values at their places. A box to tick is where its word is, unless a cell is drawn
+    around it. In a table with values, the words of its lines that stand in no cell are put into one too: they
+    are what the values belong to."""
+    known = {table.id: table for table in tables if table.box and not _is_comb(table)}
+    finders = {name: _cell_at(table) for name, table in known.items()}
+    lines = [line for line, _ in row]
+    in_text = _in_text(lines, known)
+    letters: dict[str, list[dict]] = {}
+    for line, chars in row:
+        letters.setdefault(line.table_id or "", []).extend(chars)
+
+    def table_at(x: float, y: float) -> str | None:
+        return next((name for name, table in known.items() if _holds(table.box, x, y)), None)
+
+    typed: dict[str, list[tuple[Line, Cell | None, dict | None]]] = {}
+    for n, value in enumerate(lines):
+        if value.source != SOURCE or value.id in in_text:
             continue
-        rows, columns, cells = grids.get(table.id) or grids.setdefault(table.id, _grid(table))
-        row, column = bisect_right(rows, (y, inf)) - 1, bisect_right(columns, (x, inf)) - 1
-        cell = cells.get((rows[row][1], columns[column][1])) if row >= 0 and column >= 0 else None
-        if cell is not None:
-            held.setdefault(id(cell), (cell, []))[1].append(value)
-            value.role, value.table_id = "table", table.id
-    if not held:
-        return
-    left, top = origin
-    chars = sorted(chars, key=lambda char: char["top"] + char["bottom"])
-    middles = [(char["top"] + char["bottom"]) / 2 - top for char in chars]
-    for cell, typed in held.values():
-        inside = []
-        if box := cell.box:
-            level = chars[bisect_left(middles, box.top) : bisect_left(middles, box.bottom)]
-            inside = [char for char in level if box.x0 <= (char["x0"] + char["x1"]) / 2 - left < box.x1]
-        cell.text = _filled(cell, typed, inside, origin)
+        x, y = _centre(value.box)
+        name = table_at(x, y)
+        if name is None and (name := table_at(value.box.x0 + 1, y)):
+            x = value.box.x0 + 1
+        cell, letter = finders[name]((x, y)) if name else None, None
+        beside = _label(lines, n) if _is_box(value) else None
+        if beside is not None and not (cell and cell.box and _holds(cell.box, x, y)):
+            label, chars = row[beside]
+            name, cell = label.table_id, finders[label.table_id]((x, y)) if label.table_id else None
+            letter = chars[0 if beside > n else -1] if chars else None
+        if name:
+            value.role, value.table_id = "table", name
+            typed.setdefault(name, []).append((value, cell, letter))
+    for name, there in typed.items():
+        cells = {id(cell): cell for cell in known[name].cells}
+        homes, loose = _homes(known[name], finders[name], letters.get(name, []), page)
+        beside: dict[int, list[Line]] = {}
+        for value, cell, letter in there:
+            if cell := homes.get(id(letter), cell):
+                beside.setdefault(id(cell), []).append(value)
+        for key in {**beside, **loose}:
+            if key in beside or _letters("".join(char["text"] for char in loose[key])):
+                cells[key].text = _filled(cells[key], beside.get(key, []), loose.get(key, []), page)
 
 
 # ---- the page and the document
@@ -623,8 +801,12 @@ def placed(
         flags.append(_not_read(unread))
     if not values:
         return lines
-    into_cells(values, tables, page.chars, (page.bbox[0], page.bbox[1]))
-    return woven(lines, values, number, flags, [words(line, page.bbox[0]) for line in found])
+    characters = _Characters(page.chars, page.bbox[:2])
+    # A page with too little text for a text layer keeps none of its lines.
+    row = _woven(lines, values, flags, [characters.found(line) for line in found[: len(lines)]])
+    lines = _numbered(row, number)
+    into_cells(row, tables, characters)
+    return lines
 
 
 def drawing(page, dpi: int):

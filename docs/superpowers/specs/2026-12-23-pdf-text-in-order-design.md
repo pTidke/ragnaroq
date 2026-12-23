@@ -123,10 +123,15 @@ Measured on 938 pages of 55 open PDFs (contracts, IRS notices, forms and publica
 
 New module `src/ragnaroq/forms.py`. In the worker, from the page's annotations as pdfplumber gives them **(call:** the plan says pypdf; the worker has the time and memory limits, and knows the page's rotation and crop box**)**.
 
-- A text field or a choice with a value gives one line at the field's rectangle, `source="pdf-form"`. A checkbox or a radio button gives `☑` or `☐`. A button that only does something, a signature, a password field, and a field that is hidden or not shown on screen give none.
-- The line follows the text line that stands to its left at its height, or else the one above it, in its own region.
-- It is `accepted` when the checks for any text pass: the value is what the file holds, and there is nothing to misread. It has no OCR reading, since the page is drawn without its fields.
-- `pdf.form-fields` stays only when a field with a value was not read. A form of the XFA kind gets `form.xfa` (review).
+- A text field or a choice with a value gives a line for each line of the value, at the field's rectangle, `source="pdf-form"`. A checkbox or a radio button gives `☑` or `☐`. A button that only does something, a signature, a password field, and a field that is hidden or not shown on screen give none.
+- The line follows the text line that stands to its left at its height, or else the one above it, in its own column.
+- A text line is divided at the fields between its words **(call)**: `Insured? ☐ Yes ☑ No`. A value after the whole line would mislead: in `a … ☑ b … ☑ c … ☐`, the box of each answer seems to belong to the next one. The parts keep the top and the bottom of the line, and none is a heading. An engine reads such a row as one line, so its reading is divided too, by the letters that the two have in common (`forms.apart`), and each part is checked against its own share.
+- In a table, the value also goes between the words of its cell, since a table is shown and cut by its cells.
+- It is `accepted` when the checks for any text pass: the value is what the file holds, and there is nothing to misread. It has no OCR reading, since the page is drawn without the fields that were read. The printed square of a box to tick is painted out too, since an engine reads it as a letter; one that stands on a picture stays.
+- On a scan the values are put among the lines that OCR read (`forms.woven`). No engine says where the words of a line stand, so none is divided there: the values at its height follow it, and the page gets `form.inside-line` (review). An empty box on a scan is flagged `form.empty-on-scan`, since a mark made by hand is only in the picture.
+- `pdf.form-fields` stays only where a value was not read. It is a flag of the page now, and counts them by reason; those on no page are counted in a flag of the document. A form of the XFA kind gets `form.xfa` (review).
+
+Measured on eleven open IRS forms filled in with made-up values: each of the 1,211 values and marks that were read is what a viewer draws in its field, and the only other thing a viewer draws is the text of a button. On six of them, Tesseract confirms 65% of the characters of the text layer, and 52% before, when the values were drawn with the page. The values take 25 to 50 ms on a page with 70 to 105 of them.
 
 ## T2: a table over two pages
 

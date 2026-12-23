@@ -407,16 +407,26 @@ def labels(*texts: str, step: float = 40, size=A4, **more) -> bytes:
 
 
 def words_at(
-    *words: tuple[float, float, str], font: str = "Helvetica", outlines: Sequence[tuple] = ()
+    *words: tuple[float, float, str],
+    font: str = "Helvetica",
+    outlines: Sequence[tuple] = (),
+    rules: Sequence[tuple] = (),
+    brace: tuple[float, float] | None = None,
 ) -> bytes:
-    """A page of texts, each at its place (x, y), and of printed squares, as a form has them for its boxes."""
+    """A page of texts, each at its place (x, y), of printed squares, as a form has them for its boxes, of ruled
+    lines from (x0, y0) to (x1, y1), and of a brace that is as high as two lines."""
 
     def draw(page):
         page.setFont(font, 10)
+        for rule in rules:
+            page.line(*rule)
         for x, y, text in words:
             page.drawString(x, y, text)
         for x, y, size in outlines:
             page.rect(x, y, size, size)
+        if brace:
+            page.setFont(font, 24)
+            page.drawString(*brace, "}")
 
     return _made(draw)
 
