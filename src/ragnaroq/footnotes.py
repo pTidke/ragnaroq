@@ -2,7 +2,7 @@
 
 On a page such a digit is an ordinary digit in small type that stands higher than its line. Read as it is, it
 becomes a part of what stands before it: "20244". The PDF reader writes it as a superscript digit instead, and
-whatever looks for numbers or words reads past it."""
+whatever looks for numbers reads past it. A search has it as a word of its own after a number."""
 
 import re
 from collections.abc import Sequence
@@ -13,6 +13,9 @@ RAISED = str.maketrans(DIGITS, SUPERSCRIPT)
 _BLANK = str.maketrans(SUPERSCRIPT, " " * len(SUPERSCRIPT))
 # One mark, or several with commas or a dash between them: "³", "¹,³", "²–⁴".
 MARK = re.compile(rf"[{SUPERSCRIPT}]+(?:[,–-][{SUPERSCRIPT}]+)*")
+_AFTER_DIGIT = re.compile(rf"(?<=[0-9]){MARK.pattern}")
+_RUN = re.compile(rf"[{SUPERSCRIPT}]*")
+_LOWERED = str.maketrans(SUPERSCRIPT, DIGITS)
 # Measured on public PDFs: every digit in smaller type right after a larger character was a mark, of 0.6 to 0.7
 # of its size, with its foot 0.4 of the size higher or more. One that stands on the line comes out 0.1 higher at
 # most, since a box reaches below the baseline in proportion to the type.
@@ -24,6 +27,17 @@ _FRACTION = "/⁄∕"
 def blanked(text: str) -> str:
     """`text` with a space for each superscript digit: every other character keeps its place."""
     return text.translate(_BLANK)
+
+
+def raised_at(text: str, place: int) -> str:
+    """The raised digits that stand at `place`, as ordinary ones: "99" for the end of "$5⁹⁹"."""
+    return _RUN.match(text, place)[0].translate(_LOWERED)
+
+
+def apart(text: str) -> str:
+    """`text` for a search: the raised digits after a digit are a number of their own, such as the cents of "$5⁹⁹" or
+    the power of "10⁶". Those after a letter or a mark are left out."""
+    return blanked(_AFTER_DIGIT.sub(lambda mark: f" {mark[0].translate(_LOWERED)} ", text))
 
 
 def _is_raised(char: dict, base: dict) -> bool:
