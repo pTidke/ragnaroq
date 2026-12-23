@@ -225,6 +225,47 @@ Set A failed the gate: two wrong parties, and 35% of the parties. The wrong valu
 
 `references/names/README.md` says how the labels were written and how each set was made.
 
+## Evaluating the layout
+
+A PDF says where each piece of text stands on the page, not which line is read after which. `ragnaroq evaluate --layout` measures how well the lines of a page are put in order, which of them are taken for headings, whether tables are seen where there are none, and whether running headers and page numbers stay in the text.
+
+```bash
+ragnaroq evaluate --layout references/layout/tuning --out results/layout
+```
+
+The set takes the place of `FOLDER`, and `--names` and `--chunking` cannot be given with it.
+
+### The labelled pages
+
+A layout set is a folder of short PDFs and a `labels.jsonl` with one line a page. It names the PDF, its SHA-256 and the page, and gives the printed lines in the order a person reads them:
+
+```json
+{"file": "leaflet.pdf", "sha256": "c0ffee", "page": 1, "kind": "generated", "layout": "two columns", "lines": [{"text": "Opening hours", "box": [56, 70, 128, 82], "role": "body", "heading": true, "level": 1}, {"text": "Monday to Friday, 9 to 5", "box": [56, 86, 190, 98], "role": "body", "heading": false}, {"text": "The office is on the first floor.", "box": [310, 70, 480, 82], "role": "body", "heading": false}, {"text": "7", "box": [295, 800, 301, 812], "role": "furniture", "heading": false}]}
+```
+
+A line has its text, its box in points from the top left of the page, and a role: `body`, `table`, `note` or `furniture`, which is a running header or footer, a page number or a printer's mark. `heading` is `null` where a careful editor could say either; such a line counts for nothing. A line of the file with a mistake (not JSON, a missing field, a box that is none, a page labelled twice) is refused, naming the line. So is a PDF that is not the one that was labelled.
+
+### How the layout is scored
+
+Each PDF is converted once from its text layer, with no OCR. A line that the reader gives is the labelled line whose box holds its centre and whose letters and digits are the same; spaces, punctuation and case are left aside. A line that matches none, such as two columns read as one line or half of a line, belongs nowhere.
+
+| Score | What it counts |
+| --- | --- |
+| Order | Of all pairs of neighbouring labelled lines, the share that the reader gives as neighbours in the same order. A line that belongs nowhere breaks the pair it stands between. Furniture, and a line that the reader left out, are passed over and break none. |
+| Headings found | The share of the labelled headings that the reader calls headings. |
+| Headings right | Of the lines the reader calls headings and the labels say are or are not, the share that are. |
+| False tables | The tables given on pages that have none. |
+| Furniture left out | The share of the furniture that the reader keeps out of the text (`excluded` in `document.json`). |
+| Body lines left out | The other lines it left out by mistake. |
+
+The counts are added up over the pages before a share is taken, so a page with many lines weighs more than one with few.
+
+### What the layout report says
+
+`layout.md` and `layout.json` go to `--out`, and the command prints the totals as JSON. The report gives the scores of all pages together, of the generated and of the real ones, and of each page, and the first five pairs that broke on each page that keeps less than 98% of them. `layout.json` has every pair that broke. The same set and the same version give the same files.
+
+The exit code is `0` when the set was scored, whatever the scores are: the command judges nothing. It is `1`, with nothing scored, when the folder or its labels are missing, the labels have a mistake, or a PDF is missing, changed or cannot be read.
+
 ## Timing tests
 
 A few tests of the suite measure time, to catch code that has become slower than linear. Some compare ratios, not seconds: the time for a large input over the time for a small one, each input timed as the fastest of three or more runs and several with Python's garbage collector off, with a bound well above what linear code measures and well below quadratic. Two HTML tests compare one read with twice the time to parse a plain page plus half a second. The others have an absolute ceiling of one to ten seconds, set at several times what the test takes on an idle machine. A slow machine alone seldom fails the ratio tests (two of them also have a ceiling of 10 or 20 seconds), and a machine that is heavily loaded while they run can still make one fail by chance; run that test again by itself before looking for a cause.
