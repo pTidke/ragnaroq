@@ -10,7 +10,7 @@ Every number of this run is also in [2026-12-model-stages.json](2026-12-model-st
 
 ## How long each takes
 
-Each stage ran alone on the machine, in a process of its own. The time to load the model, which includes checking its files, is not in the time a piece. The OCR stages were timed on part of their tuning sets: IRS Publication 15 in all four profiles, and the clean scan of the code table.
+Each stage ran alone on the machine, in a process of its own. The time to load the model, which includes checking its files, is not in the time a piece. The OCR stages were timed on part of their tuning sets: IRS Publication 15 in all four profiles, and the clean scan of the code table, on which the third reader was not timed.
 
 | Stage | Model | Ran on | Mean | Median | Slowest | Load (s) | Peak memory (MiB) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
