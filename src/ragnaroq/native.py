@@ -12,6 +12,10 @@ from .anchors import pdf_anchor
 from .config import Config
 from .model import Box, Cell, Flag, Line, Page, Table
 
+# A scan with a stamp: OCR finds at least so many characters that the text layer does not have, and at least so
+# many times as many as it has. A picture under real text can seem to hold some.
+PARTIAL_CHARACTERS, PARTIAL_TIMES = 200, 3
+
 
 def pixels(page, dpi: int) -> float:
     """How many pixels the page has when it is drawn at `dpi`."""
@@ -52,6 +56,17 @@ def source_dpi(page) -> float | None:
             area = width_pt * height_pt
             best = min(pixels[0] / (width_pt / 72), pixels[1] / (height_pt / 72))
     return best
+
+
+def is_image_backed(page: Page) -> bool:
+    """Whether the page has a text layer over an image of its own size."""
+    return any(flag.rule == "native.image-backed" for flag in page.flags)
+
+
+def may_be_stamped(page: Page) -> bool:
+    """Whether the page may be a scan whose text layer is only a stamp. The cross-check shows whether it is one
+    (`pipeline._checked`). Its image is then the text that is kept, so it is drawn as large as a scan's."""
+    return is_image_backed(page) and page.metrics["native_characters"] < PARTIAL_CHARACTERS
 
 
 def visible(page):

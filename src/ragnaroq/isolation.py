@@ -203,7 +203,7 @@ def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
     image = None
     if page.kind == "scanned" or (page.kind == "native" and crosscheck):
         dpi = config.dpi
-        if page.kind == "scanned":
+        if page.kind == "scanned" or native.may_be_stamped(page):
             found = native.source_dpi(raw)
             if found is not None:
                 page.metrics["source_dpi"] = round(found, 1)

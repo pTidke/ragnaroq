@@ -215,7 +215,6 @@ def test_trust_native_with_an_engine_still_cross_checks():
 # ---- scans
 
 
-@later("L4")
 @needs_tesseract
 def test_a_scan_with_one_line_of_real_text_is_read_as_a_scan():
     document = read(cases.stamped_scan(), TesseractCli())

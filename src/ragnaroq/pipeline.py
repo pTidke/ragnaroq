@@ -15,13 +15,14 @@ from pathlib import Path
 from . import __version__, policy, structure, third
 from .anchors import Anchor, pdf_anchor
 from .config import Config
-from .crosscheck import text_inside, to_points
+from .crosscheck import columns_inside, lies_in, text_inside, to_points
 from .export.chunks import to_chunks, to_jsonl
 from .export.markdown import to_markdown
 from .isolation import KILLED, NO_ROOM, NOT_STARTED, BudgetExceeded, PageRead, PageReader, no_room, say
 from .jobs import Pages, Slots
 from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
+from .native import PARTIAL_CHARACTERS, PARTIAL_TIMES, is_image_backed
 from .ocr import EngineTimeout, LineReader, OcrEngine, OcrLine, available
 from .semantic.overrides import Override
 from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identity, run_stage
@@ -156,25 +157,39 @@ def ocr_lines(
     `flags`; the first engine's failure is raised, for the caller to place."""
     first, *rest = engines
     others = _others(flags if flags is not None else [], image, rest, config, points=points, what=what)
-    row = 4 if points else 12
-    found = sorted(
-        _ocr(first, image, config, points), key=lambda pair: (round(pair[0].top / row), pair[0].x0)
+    found = _ocr(first, image, config, points)
+    lines = [_ocr_line(first.name, box, read, others, page, anchor) for box, read in found]
+    return _in_rows(lines, prefix or f"p{page}", 4 if points else 12)
+
+
+def _ocr_line(
+    engine: str,
+    box: Box,
+    read: OcrLine,
+    others: list[tuple[str, list[tuple]]],
+    page: int,
+    anchor: Anchor | None = None,
+) -> Line:
+    """A line that `engine` read, with what the others read there. `_in_rows` numbers it."""
+    line = Line(
+        id="",
+        page=page,
+        order=0,
+        box=box,
+        anchor=anchor or pdf_anchor(page, box.x0, box.top, box.x1, box.bottom),
+        raw=read.text,
+        text=unicodedata.normalize("NFC", read.text),
+        source=f"ocr:{engine}",
     )
-    prefix = prefix or f"p{page}"
-    lines = []
-    for order, (box, read) in enumerate(found):
-        line = Line(
-            id=f"{prefix}-l{order + 1}",
-            page=page,
-            order=order,
-            box=box,
-            anchor=anchor or pdf_anchor(page, box.x0, box.top, box.x1, box.bottom),
-            raw=read.text,
-            text=unicodedata.normalize("NFC", read.text),
-            source=f"ocr:{first.name}",
-        )
-        _attach(line, others, read)
-        lines.append(line)
+    _attach(line, others, read)
+    return line
+
+
+def _in_rows(lines: list[Line], prefix: str, row: int = 4) -> list[Line]:
+    """The lines from top to bottom and from left to right, numbered in this order."""
+    lines = sorted(lines, key=lambda line: (round(line.box.top / row), line.box.x0))
+    for order, line in enumerate(lines):
+        line.id, line.order = f"{prefix}-l{order + 1}", order
     return lines
 
 
@@ -194,6 +209,46 @@ def _scanned(page: Page, image, engines: Sequence[OcrEngine], config: Config) ->
         )
 
 
+def _checked(page: Page, image, engines: Sequence[OcrEngine], config: Config) -> None:
+    """Check the text layer of a page with the first engine. When this shows that the layer holds only a little of
+    a scan's text, such as a stamp, the page is a scan: its other lines are those that OCR read. What the text
+    layer has is kept as it is, and checked."""
+    checking = engines[: config.native_crosscheck_engines]
+    readings = _others(page.flags, image, checking, config)
+    unread = _unread(page, readings[0][1]) if readings and readings[0][0] == engines[0].name else []
+    if unread:
+        readings += _others(page.flags, image, engines[len(checking) :], config)
+    for line in page.lines:
+        _attach(line, readings)
+    if unread:
+        page.lines = _in_rows(
+            page.lines + [_ocr_line(engines[0].name, *pair, readings[1:], page.number) for pair in unread],
+            f"p{page.number}",
+        )
+        page.kind = "scanned"
+        page.flags.append(
+            Flag(
+                rule="native.partial-text-layer",
+                severity="review",
+                message=f"The text layer holds only {page.metrics['native_characters']:.0f} characters of this "
+                f"scanned page. OCR read the other {_characters(unread)}.",
+            )
+        )
+
+
+def _characters(found: list[tuple[Box, OcrLine]]) -> int:
+    return sum(len(read.text.strip()) for _, read in found)
+
+
+def _unread(page: Page, found: list[tuple[Box, OcrLine]]) -> list[tuple[Box, OcrLine]]:
+    """What OCR found on a page outside its text layer, when that is most of the text of a scan, else nothing."""
+    if not is_image_backed(page):
+        return []
+    outside = [pair for pair in found if not any(lies_in(pair[0], line.box) for line in page.lines)]
+    enough = max(PARTIAL_CHARACTERS, PARTIAL_TIMES * page.metrics["native_characters"])
+    return outside if _characters(outside) >= enough else []
+
+
 def _attach(line: Line, readings: list[tuple[str, list[tuple]]], own: OcrLine | None = None) -> None:
     if own is not None:
         line.readings.append(Reading(source=line.source, text=own.text, confidence=own.confidence))
@@ -204,6 +259,7 @@ def _attach(line: Line, readings: list[tuple[str, list[tuple]]], own: OcrLine | 
                 source=f"ocr:{name}",
                 text=other.text if other else "",
                 confidence=other.confidence if other else None,
+                columns=columns_inside(line.box, lines),
             )
         )
 
@@ -218,9 +274,7 @@ def _read_image(
         if page.kind == "scanned":
             _scanned(page, image, engines, config)
         else:
-            readings = _others(page.flags, image, engines[: config.native_crosscheck_engines], config)
-            for line in page.lines:
-                _attach(line, readings)
+            _checked(page, image, engines, config)
         return page
     except EngineTimeout as error:  # of the first engine, on a scan: only there is it raised
         message = f"ocr:{engines[0].name} did not read the page: {error}."

@@ -13,6 +13,7 @@ from .ocr import OcrLine
 NEGATIONS = {"not", "no", "nor", "never", "without", "except", "unless", "neither", "none"}
 EDGE = ".,;:'\"“”‘’"
 TYPOGRAPHY = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "−": "-", "…": "..."})
+COLUMN_GAP = 2  # two blocks side by side are columns when at least so many line heights lie between them
 # Leaders and fill lines: ". . . . 24", "Name ________". Layout, not content.
 LEADERS = re.compile(r"(?:[._-]\s?){3,}")
 
@@ -165,21 +166,43 @@ def to_points(line: OcrLine, dpi: int) -> Box:
     return Box(x0=x0, top=top, x1=x1, bottom=bottom)
 
 
-def text_inside(box: Box, readings: list[tuple[Box, OcrLine]], margin: float = 2.0) -> OcrLine | None:
+def lies_in(other: Box, box: Box, margin: float = 2.0) -> bool:
+    """Whether the centre of `other` falls in `box`."""
+    return (
+        box.x0 - margin <= (other.x0 + other.x1) / 2 <= box.x1 + margin
+        and box.top - margin <= (other.top + other.bottom) / 2 <= box.bottom + margin
+    )
+
+
+def _inside(box: Box, readings: list[tuple[Box, OcrLine]]) -> list[tuple[Box, OcrLine]]:
+    """The OCR lines whose centre falls in `box`, from left to right."""
+    return sorted((pair for pair in readings if lies_in(pair[0], box)), key=lambda pair: pair[0].x0)
+
+
+def text_inside(box: Box, readings: list[tuple[Box, OcrLine]]) -> OcrLine | None:
     """The other engine's reading of the same line: OCR lines whose centre falls in `box`,
     joined left to right. None when the other engine found nothing there."""
-    inside = [
-        (other, line)
-        for other, line in readings
-        if box.x0 - margin <= (other.x0 + other.x1) / 2 <= box.x1 + margin
-        and box.top - margin <= (other.top + other.bottom) / 2 <= box.bottom + margin
-    ]
+    inside = _inside(box, readings)
     if not inside:
         return None
-    inside.sort(key=lambda pair: pair[0].x0)
     scores = [line.confidence for _, line in inside if line.confidence is not None]
     return OcrLine(
         text=" ".join(line.text for _, line in inside),
         box=(0, 0, 0, 0),
         confidence=round(sum(scores) / len(scores), 1) if scores else None,
     )
+
+
+def columns_inside(box: Box, readings: list[tuple[Box, OcrLine]]) -> int:
+    """In how many columns the other engine found this line: 1 unless it has parts of different blocks, side by
+    side, with a gap of twice the line's height between them. A part of one word is none: a number or a label in
+    front of its text belongs to it, although an engine may give it a block of its own."""
+    count, before, end = 1, None, 0.0
+    for other, line in _inside(box, readings):
+        if sum(any(ch.isalnum() for ch in word) for word in line.text.split()) < 2:
+            continue
+        apart = other.x0 - end >= COLUMN_GAP * (box.bottom - box.top)
+        if before is not None and line.block not in (None, before) and apart:
+            count += 1
+        before, end = line.block, max(end, other.x1)
+    return count

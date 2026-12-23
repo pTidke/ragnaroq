@@ -38,6 +38,7 @@ class OcrLine:
     text: str
     box: tuple[float, float, float, float]  # x0, top, x1, bottom in image pixels
     confidence: float | None = None  # an engine signal, never a reason to accept
+    block: int | None = None  # the block of text it stands in, by the engine's own count, if it names them
 
 
 @runtime_checkable

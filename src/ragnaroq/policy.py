@@ -84,6 +84,13 @@ def decide_line(line: Line, policy: Policy, image_backed: bool) -> None:
             _flag(line, "crosscheck.not-run", "No independent reading was available to confirm it.")
     elif not policy.accept_single_ocr_reading:
         _flag(line, "ocr.single-reading", "Read by one OCR engine only.")
+    split = max(others, key=lambda r: r.columns, default=None)
+    if split and split.columns > 1 and line.role != "table":
+        _flag(
+            line,
+            "layout.merged-columns",
+            f"{split.source} finds this line in {split.columns} columns: it may run from one into the next.",
+        )
     if any(flag.severity == "blocking" for flag in line.flags):
         line.status = "blocked"
     else:

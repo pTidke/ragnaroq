@@ -1013,6 +1013,12 @@
           ],
           "default": null,
           "title": "Confidence"
+        },
+        "columns": {
+          "default": 1,
+          "description": "In how many blocks, side by side with a wide gap, this reader found the line's text.",
+          "title": "Columns",
+          "type": "integer"
         }
       },
       "required": [

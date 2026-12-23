@@ -40,6 +40,10 @@ class Reading(Model):
     source: str
     text: str
     confidence: float | None = None
+    columns: int = Field(
+        default=1,
+        description="In how many blocks, side by side with a wide gap, this reader found the line's text.",
+    )
 
 
 class Resolution(Model):

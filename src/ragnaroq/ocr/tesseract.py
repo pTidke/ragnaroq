@@ -27,7 +27,7 @@ def parse_tsv(tsv: str) -> list[OcrLine]:
             (cells[11], left, top, left + width, top + height, float(cells[10]))
         )
     lines = []
-    for words in groups.values():
+    for (_, block, _, _), words in groups.items():
         scores = [w[5] for w in words if w[5] >= 0]
         lines.append(
             OcrLine(
@@ -39,6 +39,7 @@ def parse_tsv(tsv: str) -> list[OcrLine]:
                     max(w[4] for w in words),
                 ),
                 confidence=round(sum(scores) / len(scores), 1) if scores else None,
+                block=int(block),
             )
         )
     return lines

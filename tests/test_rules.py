@@ -96,6 +96,7 @@ def test_tesseract_rows_become_lines_in_order():
     lines = parse_tsv("\n".join([header, *rows]))
     assert [line.text for line in lines] == ["Circular No.", "2026"]
     assert lines[0].box == (10, 10, 140, 30) and lines[0].confidence == 94.0
+    assert [line.block for line in lines] == [1, 1]
 
 
 @pytest.mark.parametrize(
