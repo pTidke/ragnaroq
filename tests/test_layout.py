@@ -103,6 +103,21 @@ def test_a_few_lines_under_a_gutter_that_divides_the_page_elsewhere_are_columns_
     assert read(layout.regions(page)) == [LEFT, RIGHT, [between], LEFT[:3], RIGHT[:2], [title]]
 
 
+def test_a_table_without_lines_ends_the_columns_like_a_ruled_one():
+    """Its cells leave the gutter free, so the white band goes on through it and into the text below."""
+    rows = [
+        ["Basin", "Side", "Depth", "Fee"],
+        ["North", "West quay", "6 m", "1,250"],
+        ["South", "Pontoon", "4 m", "940"],
+    ]
+    grid = table(rows * 2, y=190, places=(0, 100, 190, 270))
+    page = column(50, 100, LEFT) + column(230, 100, RIGHT) + grid
+    page += column(50, 300, LEFT) + column(230, 300, RIGHT[:3])
+    left, right, middle, lower_left, lower_right = layout.regions(page)
+    assert read([left, right, lower_left, lower_right]) == [LEFT, RIGHT, LEFT, RIGHT[:3]]
+    assert ["".join(row) for row in rows * 2] == read([middle])[0] and len(layout.grids(middle)) == 1
+
+
 def test_a_drawn_line_across_the_page_ends_the_columns_above_it():
     page = column(50, 100, LEFT) + column(230, 100, RIGHT) + column(50, 172, LEFT) + column(230, 172, RIGHT)
     assert read(layout.regions(page)) == [LEFT * 2, RIGHT * 2]
@@ -137,10 +152,100 @@ def test_a_note_in_the_margin_in_smaller_type_is_a_text_of_its_own(x, first):
     assert read(layout.regions(page))[1 - first] == ["Fees due."]
 
 
+TITLE = ["Rules for", "Harbours", "and their", "Basins"]
+CONTENTS = [
+    "What is new",
+    "Who must pay",
+    "How to ask for a berth",
+    "Fees",
+    "When a berth is lost",
+    "Where to write",
+]
+
+
+def test_a_title_beside_small_type_is_a_text_of_its_own():
+    """As on a cover, beside a list of the contents: no line holds both."""
+    title = [char for n, text in enumerate(TITLE) for char in put(50, 100 + 32 * n, text, 28)]
+    contents = [
+        char
+        for n, text in enumerate(CONTENTS)
+        for char in put(300, 90 + 22 * n, text, 9) + put(480, 90 + 22 * n, str(n + 1), 9)
+    ]
+    regions = layout.regions(title + contents)
+    assert read(regions) == [TITLE, [f"{text}{n}" for n, text in enumerate(CONTENTS, start=1)]]
+    assert [layout.grids(region) for region in regions] == [[], []]
+
+
+def test_a_large_number_beside_its_line_is_read_across():
+    page = put(50, 112, "42", 28) + column(
+        120, 100, ["berths in the north basin", "are free from May to June"]
+    )
+    assert len(layout.regions(page)) == 1
+
+
 def test_line_numbers_in_the_margin_stay_with_their_lines():
     page = column(50, 100, LEFT + RIGHT) + [
         char for n in range(10) for char in put(30, 100 + 12 * n, str(n + 1), 7)
     ]
+    assert len(layout.regions(page)) == 1
+
+
+TIP = [
+    "Each boat pays by itself.",
+    "If you and your neighbour each",
+    "keep a boat here, you may want",
+    "to pay both fees at one time.",
+]
+
+
+@pytest.mark.parametrize("height", [12, 18, 24])  # level with a line of the paragraph, or between two
+def test_a_word_beside_a_paragraph_is_read_before_it(height):
+    """The word in a picture, such as TIP, beside the middle of the text it belongs to."""
+    paragraph = column(90, 112, TIP[1:])
+    page = (
+        put(50, 100, TIP[0])
+        + put(55, 112 + height, "TIP", 6)
+        + paragraph
+        + put(50, 148, "The clerk knows more.")
+    )
+    assert read(layout.regions(page)) == [[TIP[0]], ["TIP"], TIP[1:], ["The clerk knows more."]]
+
+
+def test_two_marks_of_one_picture_are_read_before_the_paragraph():
+    page = (
+        put(50, 100, TIP[0]) + put(60, 126, "!", 15) + put(52, 135, "CAUTION", 5) + column(90, 112, TIP[1:])
+    )
+    assert read(layout.regions(page)) == [[TIP[0]], ["!", "CAUTION"], TIP[1:]]
+
+
+@pytest.mark.parametrize(
+    "label, lines",
+    [
+        (
+            "2.",
+            [
+                "goes on from the page before it",
+                "the second item of the list is",
+                "as long as the first one was",
+            ],
+        ),
+        (
+            "Vessel",
+            ["the title to a berth;", "means any ship or boat that is", "longer than four metres and"],
+        ),
+        (
+            "Address",
+            ["Harbour Board of Port Elm", "12 Quay Street, on the first", "floor of the old customs house"],
+        ),
+        (
+            "(b)",
+            ["the owner of the vessel, or", "the master who is in command", "of it when it enters the port"],
+        ),
+    ],
+)
+def test_a_label_stays_with_the_line_it_names(label, lines):
+    """What stands above that line, set in like it, goes on from the column before."""
+    page = put(50, 112, label) + column(100, 100, lines)
     assert len(layout.regions(page)) == 1
 
 
@@ -359,6 +464,29 @@ def test_columns_may_be_set_to_either_side(side):
         for x, cell in zip((50, 180, 310), row, strict=True):
             page += put(x + side * (60 - len(cell) * 5), 100 + 12 * n, cell)
     assert cells(page) == [FEES]
+
+
+OTHER_SIZES = [
+    ["Rules", "Grey Heron", "1,250"],
+    ["for the", "Blue Tern", "940"],
+    ["Harbour", "Old Puffin", "1,100"],
+    ["and its", "Red Kite", "760"],
+    ["Basins", "Black Swan", "880"],
+]
+
+
+def test_the_cells_of_a_table_are_set_in_the_same_type():
+    """A title is no column of the list beside it, even where its lines stand level with those of the list."""
+    title, *beside = [list(row) for row in zip(*OTHER_SIZES, strict=True)]
+    page = [
+        char
+        for n, row in enumerate(OTHER_SIZES)
+        for x, size, cell in zip((50, 200, 300), (22, 9, 9), row, strict=True)
+        for char in put(x, 100 + 24 * n, cell, size)
+    ]
+    regions = layout.regions(page)
+    assert read(regions) == [title, ["".join(row) for row in zip(*beside, strict=True)]]
+    assert [layout.grids(region) for region in regions] == [[], []]
 
 
 def test_prose_in_a_grid_is_no_table():

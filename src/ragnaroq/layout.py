@@ -32,6 +32,7 @@ SAME_START = 0.5  # two pieces that start at most this far apart start at one pl
 LEVEL = 1.0  # two lines whose feet are at most this far apart stand at one height
 SMALL_TYPE = 0.85  # a note in the margin is set in type at most this part of the text's
 OTHER_TYPE = 0.6  # and what is set in type this much smaller is never part of the same line
+MARK_LINES, MARK_WORDS = 2, 2  # the words in a picture beside a paragraph are no more than this
 RULE = 36.0  # a drawn line shorter than this divides nothing
 GRID_ROWS, GRID_COLUMNS = 3, 3  # a table has at least so many
 GRID_SHARE = 0.6  # and at least this share of its rows fills the same number of columns
@@ -60,7 +61,8 @@ class Piece:
     first: str = ""  # its first and its last visible character
     last: str = ""
     chars: list[dict] = field(default_factory=list)
-    table: bool = False  # a ruled table, which nothing cuts through
+    table: bool = False  # a table, which nothing cuts through
+    cells: list["Piece"] = field(default_factory=list)  # the pieces of a table without ruled lines
 
 
 @dataclass(slots=True)
@@ -183,8 +185,10 @@ class _Side:
     def is_text(self) -> bool:
         """Whether it is running text: long lines, of which some end a sentence or go on in the next. Those of an
         address, of a place to sign or of a contents list do neither."""
-        if len(self.lines) < TEXT_LINES or not self.is_wide():
-            return False
+        return len(self.lines) >= TEXT_LINES and self.is_wide() and self.runs_on()
+
+    def runs_on(self) -> bool:
+        """Whether some of its lines end a sentence or go on in the next."""
         after = [line[0].first for line in self.lines[1:]]
         like_text = sum(
             _goes_on(line[-1].last, first) or (line[-1].last in CLOSING and line[-1].words >= TEXT_WORDS)
@@ -208,7 +212,7 @@ def _goes_on(last: str, first: str) -> bool:
 
 Band = tuple[float, float, float, float]  # x0, x1, top, bottom
 Rank = tuple[int, int, int, float]
-COLUMNS, ASIDE = 2, 1
+COLUMNS, ASIDE, MARK = 3, 2, 1
 NONE: Rank = (0, 0, 0, 0.0)
 
 
@@ -263,11 +267,33 @@ class _Page:
         while waiting:
             part = waiting.pop()
             gutter = self._gutter(part) if len(part) > 1 else None
-            if gutter:
+            whole = self._whole_tables(part, [gutter[:2]] if gutter else self.known)
+            if whole:
+                waiting.append(whole)
+            elif gutter:
                 waiting += [group for group in reversed(_divided(part, gutter)) if group]
             elif any(piece.chars for piece in part):
                 parts.append(part)
         return parts
+
+    def _whole_tables(self, found: list[Piece], gutters: list[tuple[float, float]]) -> list[Piece]:
+        """`found` with each table without ruled lines that stands across one of the gutters as one piece, or
+        nothing when there is none. A table inside a column has the text of another column beside it."""
+        merged: list[Piece] = []
+        rows = _table_rows(found) if gutters else []
+        for table in rows:
+            cells = [piece for row in table for piece in row]
+            for x0, x1 in gutters:
+                left = [piece for piece in cells if piece.x1 <= x0 + LEVEL]
+                right = [piece for piece in cells if piece.x0 >= x1 - LEVEL]
+                sides = _Side(left), _Side(right)
+                if min(len(side.lines) for side in sides) >= GRID_ROWS and not any(
+                    side.is_wide() and side.runs_on() for side in sides
+                ):
+                    merged.append(_table(cells))
+                    break
+        inside = {id(piece) for table in merged for piece in table.cells}
+        return [*(piece for piece in found if id(piece) not in inside), *merged] if merged else []
 
     def _gutter(self, found: list[Piece]) -> Band | None:
         """The band that divides the text best: columns before sidebars, and the one beside the most lines."""
@@ -286,6 +312,20 @@ class _Page:
         if best and best_rank[0] == COLUMNS:
             self.gutters.append(best[:2])
         return best
+
+
+def _table(cells: list[Piece]) -> Piece:
+    """A table without ruled lines as one piece."""
+    return Piece(
+        min(p.x0 for p in cells),
+        min(p.top for p in cells),
+        max(p.x1 for p in cells),
+        max(p.bottom for p in cells),
+        words=1,
+        chars=[char for piece in cells for char in piece.chars],
+        table=True,
+        cells=cells,
+    )
 
 
 def _divided(found: list[Piece], band: Band) -> tuple[list[Piece], ...]:
@@ -319,7 +359,9 @@ def _rank(left: _Side, right: _Side, width: float, known: bool) -> Rank:
         return COLUMNS, *score
     if _is_aside(left, right, texts[1], gutter) or _is_aside(right, left, texts[0], gutter):
         return ASIDE, *score
-    return NONE
+    if gutter and _is_other_type(left, right):
+        return ASIDE, *score
+    return (MARK, *score) if _is_mark(left, right) else NONE
 
 
 def _is_aside(small: _Side, large: _Side, is_text: bool, gutter: bool) -> bool:
@@ -336,6 +378,27 @@ def _is_aside(small: _Side, large: _Side, is_text: bool, gutter: bool) -> bool:
             level = sum(any(abs(line[0].bottom - foot) <= LEVEL for foot in feet) for line in small.lines)
             return level * 2 < len(small.lines)
     return False
+
+
+def _is_other_type(left: _Side, right: _Side) -> bool:
+    """Whether one side is set in much larger type than the other, as a title beside a list of the contents is."""
+    small, large = sorted((left.size(), right.size()))
+    return 0 < small <= OTHER_TYPE * large and left.has_words() and right.has_words()
+
+
+def _is_mark(small: _Side, large: _Side) -> bool:
+    """Whether `small` is the word in a picture beside a paragraph, such as TIP. It stands beside the middle of
+    the paragraph, whose text runs on past it. A label stands beside the line that it names, and so does the
+    number of an item: a new sentence or item starts there."""
+    if len(small.lines) > MARK_LINES or not (small.has_words() and large.is_wide() and large.is_one_column()):
+        return False
+    if any(len(line) > 1 or line[0].words > MARK_WORDS for line in small.lines):
+        return False
+    for (piece,) in small.lines:
+        beside = next((n for n, line in enumerate(large.lines) if line[0].bottom >= piece.bottom - LEVEL), 0)
+        if not beside or not _goes_on(large.lines[beside - 1][-1].last, large.lines[beside][0].first):
+            return False
+    return True
 
 
 def regions(chars: Sequence[dict], tables: Iterable[Box] = (), rules: Iterable[Box] = ()) -> list[Region]:
@@ -369,7 +432,7 @@ def regions(chars: Sequence[dict], tables: Iterable[Box] = (), rules: Iterable[B
     divided = []
     for part in parts:
         held = sorted((char for piece in part for char in piece.chars), key=lambda c: place.pop(id(c)))
-        divided.append(Region(held, part))
+        divided.append(Region(held, [cell for piece in part for cell in piece.cells or [piece]]))
     # What is not upright, and spaces on a line of their own.
     rest = [char for char in chars if id(char) in place]
     return [*divided, Region(rest, [])] if rest else divided
@@ -394,10 +457,20 @@ _PAGE_NUMBER = re.compile(r"\d{1,4}|[ivxlc]+", re.IGNORECASE)
 
 
 def grids(region: Region) -> list[Grid]:
-    """The tables of a region that have no ruled lines: rows of pieces that leave the same bands free."""
+    """The tables of a region that have no ruled lines."""
+    return [grid for _, grid in _grids(region.pieces)]
+
+
+def _table_rows(pieces: list[Piece]) -> list[list[list[Piece]]]:
+    """The rows of pieces of each table without ruled lines."""
+    return [rows for rows, _ in _grids(pieces)]
+
+
+def _grids(pieces: list[Piece]) -> list[tuple[list[list[Piece]], Grid]]:
+    """Each run of rows that leave the same bands free, with the table that it is."""
     rows = _rows(
         piece
-        for piece in region.pieces
+        for piece in pieces
         if piece.words and not piece.table and any(char["text"] not in _LEADER for char in piece.chars)
     )
     found, start, work = [], 0, 0
@@ -414,7 +487,7 @@ def grids(region: Region) -> list[Grid]:
             columns, end = wider, end + 1
         grid = _grid(rows[start:end], columns)
         if grid:
-            found.append(grid)
+            found.append((rows[start:end], grid))
         start = end if grid else start + 1
         if work > WORK:
             break
@@ -482,6 +555,9 @@ def _grid(rows: list[list[Piece]], columns: list[tuple[float, float]]) -> Grid |
         return None  # running text
     if not all(map(_is_aligned, by_column[1:])):  # the first column may name rows and, set in, their parts
         return None
+    sizes = [statistics.median(piece.size for cell in column for piece in cell) for column in by_column]
+    if min(sizes) <= OTHER_TYPE * max(sizes):
+        return None  # a title beside something smaller
     texts = [[_text(cell) for cell in column] for column in by_column]
     if _is_contents(texts) or any(_is_labels(column) for column in texts):
         return None
