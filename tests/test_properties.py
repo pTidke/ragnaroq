@@ -208,6 +208,10 @@ def test_dates_are_iso_8601_or_left_out(given, read):
         (codecs.BOM_UTF16_BE + "Rules\u2028of the\ufeff harbour".encode("utf-16-be"), "Rules of the harbour"),
         (codecs.BOM_UTF16_BE + b"\x00A\xd8\x00\x00B", "A\ufffdB"),  # half of a pair
         (codecs.BOM_UTF16_BE + b"\x00A\x00", "A"),  # cut inside a character
+        (codecs.BOM_UTF8 + "Le pré".encode()[:-1], "Le pr\ufffd"),
+        # An escape says in which language the text after it is (ISO 32000-1, 7.9.2.2)
+        (codecs.BOM_UTF16_BE + b"\0\x1benUS\0\x1b" + "Rules".encode("utf-16-be"), "Rules"),
+        (codecs.BOM_UTF8 + "Rules\x1bfr\x1bRègles".encode(), "Rules Règles"),
         (b"", None),
         (b" \t ", None),
         (b"\x00\x00\x00", None),

@@ -20,7 +20,9 @@ VALUE_LIMIT = 1000  # characters of a value
 XMP_LIMIT = 1_000_000  # bytes of XMP, unpacked
 _NAMESPACE_LIMIT = 1000  # characters of a namespace's name, which the parser repeats for every element in it
 
-_GAPS = re.compile(r"[\s\x00-\x1f\x7f-\x9f\ufeff]+")
+# White space, control characters, and the escapes with which a string of a PDF says which language follows
+# (ISO 32000-1, 7.9.2.2).
+_GAPS = re.compile(r"(?:\x1b[^\x1b]{1,4}\x1b|[\s\x00-\x1f\x7f-\x9f\ufeff])+")
 _LONE = re.compile("[\ud800-\udfff]")
 # "D:20240131120000+05'30'" of a PDF and "2024-01-31T12:00:00+05:30" of XMP: all after the year may be missing.
 _DATE = re.compile(
@@ -131,10 +133,12 @@ def _decoded(raw: bytes) -> str:
     even = raw[: len(raw) & ~1]  # some are cut inside a character
     if raw.startswith((codecs.BOM_UTF16_BE, codecs.BOM_UTF16_LE)):
         return even.decode("utf-16", "replace")
+    if raw.startswith(codecs.BOM_UTF8):
+        return raw.decode("utf-8", "replace")
     if raw[:1] == b"\0" or raw[1:2] == b"\0":
         return even.decode("utf-16-be" if raw[:1] == b"\0" else "utf-16-le", "replace")
     try:
-        return raw.decode("utf-8-sig")
+        return raw.decode("utf-8")
     except UnicodeDecodeError:
         return raw.decode("latin-1").translate(_PDF_DOC)
 
