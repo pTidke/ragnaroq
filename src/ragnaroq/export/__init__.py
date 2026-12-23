@@ -4,8 +4,9 @@ from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from ..anchors import PdfAnchor
 from ..model import Cell, Document, Figure, Line, Page, Table
-from ..structure import runs_on, same_script
+from ..structure import header_row, runs_on, same_script
 
 
 @dataclass
@@ -112,7 +113,7 @@ def _due(figures: deque[Figure], position: int) -> list[Figure]:
 def units(document: Document) -> Iterator[Unit]:
     """Headings, paragraphs, tables and figures in page order. Excluded lines are skipped.
     A figure comes just before the line at its `order`, or after the last line. In a PDF, a paragraph
-    that goes on over a page is one unit, with the page of its first line."""
+    or a table that goes on over a page is one unit, with the page of its first line."""
     if document.source.format == "pdf":  # a slide and a sheet are pages too, and nothing runs over them
         yield from _over_pages(document.pages)
     else:
@@ -160,9 +161,11 @@ SAME_TYPE = 0.1  # a note at the foot of a page is set smaller than the text by 
 
 
 def _over_pages(pages: list[Page]) -> Iterator[Unit]:
-    """The units of a PDF, the first text of a page joined to the last text before it where that goes on."""
+    """The units of a PDF, the first text of a page joined to the last text before it where that goes on, and a
+    table to the one that it goes on."""
     found: list[list[Unit]] = []  # each unit, as the parts of it that the pages hold
     last: list[Unit] | None = None  # the last of them with text
+    tables: dict[str, list[Unit]] = {}  # and those that are tables, by the id of each part
     for page in pages:
         if not page.lines and page.kind != "blank":
             last = None  # nobody knows what the page says
@@ -171,11 +174,17 @@ def _over_pages(pages: list[Page]) -> Iterator[Unit]:
             if unit.figure:
                 found.append([unit])
                 continue
-            if first and last and _goes_on(last[-1], unit):
+            begun = tables.get(unit.table.continues) if unit.table else None
+            if begun and _blocked(begun[-1]) == _blocked(unit):
+                last = begun
+                last.append(unit)
+            elif first and last and _goes_on(last[-1], unit):
                 last.append(unit)
             else:
                 last = [unit]
                 found.append(last)
+            if unit.table:
+                tables[unit.table.id] = last
             first = False
     yield from map(_one, found)
 
@@ -199,7 +208,39 @@ def _blocked(unit: Unit) -> bool:
 
 
 def _one(parts: list[Unit]) -> Unit:
-    """The parts of a paragraph as one unit."""
+    """The parts of a paragraph or of a table as one unit."""
     if len(parts) == 1:
         return parts[0]
-    return Unit(parts[0].kind, parts[0].page, [line for part in parts for line in part.lines])
+    lines = [line for part in parts for line in part.lines]
+    return Unit(parts[0].kind, parts[0].page, lines, _one_table([part.table for part in parts if part.table]))
+
+
+def _one_table(parts: list[Table]) -> Table | None:
+    """The rows of every part under the header row of the first; a part that repeats it does not show it again.
+    Each cell names the page it stands on in its anchor."""
+    if not parts:
+        return None
+    header = header_row(parts[0])
+    cells: list[Cell] = []
+    rows = 0
+    for part in parts:
+        repeated = int(part is not parts[0] and header_row(part) == header)
+        for cell in part.cells:
+            if cell.row >= repeated:
+                moved = {"row": rows + cell.row - repeated}
+                if cell.box:
+                    box = (cell.box.x0, cell.box.top, cell.box.x1, cell.box.bottom)
+                    moved["anchor"] = PdfAnchor(page=part.page, box=box)
+                cells.append(cell.model_copy(update=moved))
+        rows += part.rows - repeated
+    states = {part.status for part in parts}
+    return Table(
+        id=parts[0].id,
+        page=parts[0].page,
+        box=parts[0].box,
+        rows=rows,
+        columns=parts[0].columns,
+        cells=cells,
+        status="blocked" if "blocked" in states else "flagged" if "flagged" in states else "accepted",
+        flags=[flag for part in parts for flag in part.flags],
+    )

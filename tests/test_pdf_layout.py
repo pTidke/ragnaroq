@@ -266,7 +266,6 @@ def test_a_table_without_ruled_lines_is_not_read_column_by_column():
     assert body(read(cases.borderless_table())) == [" ".join(row) for row in cases.FEES]
 
 
-@later("T2")
 @pytest.mark.parametrize("repeat_header", [True, False])
 def test_a_table_over_two_pages_is_one_table(repeat_header):
     chunks = to_chunks(read(cases.table_over_two_pages(repeat_header)), TRUST)

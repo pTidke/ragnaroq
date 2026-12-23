@@ -118,6 +118,9 @@ class Table(Model):
     rows: int
     columns: int
     cells: list[Cell]
+    continues: str | None = Field(
+        default=None, description="In a PDF, the id of the table on an earlier page that this one continues."
+    )
     status: Status = "flagged"
     flags: list[Flag] = Field(default_factory=list)
 

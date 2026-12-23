@@ -129,7 +129,16 @@ New module `src/ragnaroq/forms.py`. In the worker, from the page's annotations a
 
 ## T2: a table over two pages
 
-`structure.join_tables(document)`: the first table of a page continues the last table of the page before when nothing but furniture lies between them, they have the same number of columns, and their column edges are within 3 points of each other. It gets `continues`. In `export.units` the tables of such a chain are one unit: the rows of the later parts follow, without a header row that repeats the first one, and each cell and line keeps the page it is on. The chunker finds a table's unit by the id of its first part.
+`structure.join_tables(document)`, the last step of `structure.apply`: the first thing on a page is a table, the last thing on the page before is one too, nothing but furniture lies between them, they have the same number of columns, and their column edges are within 3 points of each other. Word makes every table as wide as the text, so two tables with a page break between them often look like that. So one of these must hold as well **(call)**:
+
+- The later table's first row says the same as the earlier one's: its header stands there again.
+- The page cut the rows. The later table's first row had no room between the earlier table and the end of its page, and it stands where text begins, at most 36 points lower. Both places come from the pages of that size: text begins at the median of where it begins on them, and a page ends as far down as a quarter of them reach, but not above three quarters of its height. The median would be the wrong measure of the end: most pages of a paper are not full when each of its parts begins on a new page.
+
+Then the later table names the earlier one in `continues`. In `export.units` the tables of such a chain are one unit: the rows of the later parts follow, without a header row that repeats the first one, and each cell and line keeps the page it is on. A part with a blocked line stays a table of its own, because it would take the rows of every page out of the chunks **(call)**. The chunker finds a table's unit by the id of its first part. It makes one summary of a chain. When the chain is longer than `max_chars` it is cut at its pages, each page's rows under the header row, so that no chunk grows with the table **(call)**.
+
+The 36 real documents hold three such tables, all in `rp-24-40.pdf`, none with its header on the second page. All three are joined, and nothing else is. Tables of 30 to 60 rows that reportlab and LibreOffice broke over 3 to 15 pages are joined too, whether or not the header is repeated.
+
+Not joined: a table with a line such as "Table 3 (continued)" above its next part; one whose next page holds only rows with fewer columns; and one that is cut within a row where no rule is drawn at the cut, as Chrome does it, because the text of that row then stands outside the table on both pages. Taken for one: two tables that have the same columns, one down to the end of its page and the other at the top of the next, with nothing between them.
 
 ## M2 and A2: what the file and the engine say of themselves
 

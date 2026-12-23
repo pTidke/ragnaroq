@@ -10,7 +10,8 @@ from ragnaroq import Config
 from ragnaroq.export import units
 from ragnaroq.export.chunks import to_chunks
 from ragnaroq.export.markdown import to_markdown
-from ragnaroq.model import Box, Document, Engine, Figure, Line, Page, Source
+from ragnaroq.model import Box, Cell, Document, Engine, Figure, Flag, Line, Page, Source, Table
+from ragnaroq.semantic.describe import describe
 from ragnaroq.semantic.paragraphs import locate, paragraphs
 from ragnaroq.structure import apply, runs_on
 
@@ -408,3 +409,373 @@ def test_words_are_joined_in_time_in_line_with_the_text(line):
 
     few, many = (500, 4_000) if len(line) < 100 else (5, 40)
     assert seconds(many) < 24 * max(seconds(few), 0.01)
+
+
+# ---- a table over several pages
+
+HEAD = ["Vessel", "Length", "Fee"]
+EDGES = (56.0, 166.0, 276.0, 386.0)  # where the columns begin, and where the last one ends
+
+
+def berths(first: int, last: int) -> list[list[str]]:
+    return [[f"Vessel {n}", f"{n + 5}.0 m", f"{n * 110:,}"] for n in range(first, last + 1)]
+
+
+def grid(page: Page, rows: list[list[str | None]], top: float, edges=EDGES) -> float:
+    """Put a table on a page as the reader of PDFs does, a line for each row and a box for each cell. None is a cell
+    that the one on its left spans. The height where it ends."""
+    table = Table(id=f"p{page.number}-t{len(page.tables) + 1}", page=page.number, rows=0, columns=0, cells=[])
+    table.rows, table.columns = len(rows), len(edges) - 1
+    table.box = Box(x0=edges[0], top=top, x1=edges[-1], bottom=top + 20 * len(rows))
+    for r, row in enumerate(rows):
+        y = top + 20 * r
+        for c, text in enumerate(row):
+            box = Box(x0=edges[c], top=y, x1=edges[c + 1], bottom=y + 20)
+            table.cells.append(Cell(row=r, column=c, text=text, box=None if text is None else box))
+        text = " ".join(filter(None, row))
+        if text:
+            order, box = len(page.lines), Box(x0=edges[0] + 6, top=y + 5, x1=edges[-1] - 6, bottom=y + 15)
+            page.lines.append(
+                Line(
+                    id=f"p{page.number}-l{order + 1}",
+                    page=page.number,
+                    order=order,
+                    box=box,
+                    raw=text,
+                    text=text,
+                    source="native",
+                    font_size=9.0,
+                    role="table",
+                    table_id=table.id,
+                )
+            )
+    page.tables.append(table)
+    return top + 20 * len(rows)
+
+
+def tabled(*pages, top: float = 100, edges=EDGES, form: str = "pdf") -> Document:
+    """A document whose pages hold these tables (lists of rows) and lines, from `top` down. A number says how far down
+    what follows it stands, and a tuple where the columns of the tables after it stand."""
+    document = made(*([] if isinstance(page, list) else page for page in pages), form=form)
+    for page, given in zip(document.pages, pages, strict=True):
+        y, at = float(top), edges
+        for one in given if isinstance(given, list) else []:
+            if isinstance(one, tuple):
+                at = one
+            elif isinstance(one, int):
+                y = float(one)
+            elif isinstance(one, list):
+                y = grid(page, one, y, at)
+            else:
+                order = len(page.lines)
+                page.lines.append(
+                    Line(
+                        id=f"p{page.number}-l{order + 1}",
+                        page=page.number,
+                        order=order,
+                        box=Box(x0=56, top=y + 5, x1=56 + 5 * len(one), bottom=y + 15),
+                        raw=one,
+                        text=one,
+                        source="native",
+                        font_size=10.0,
+                    )
+                )
+                y += 20
+    apply(document, Config())
+    return document
+
+
+def continued(document: Document) -> list[str | None]:
+    return [table.continues for page in document.pages for table in page.tables]
+
+
+def tables_of(document: Document) -> list[Table]:
+    return [unit.table for unit in units(document) if unit.table]
+
+
+FULL = [HEAD, *berths(1, 30)]  # from 100 to 720 of a page of 842
+WHOLE = "The clerk keeps the register of the port, and every owner may read it there."
+
+
+def test_a_table_goes_on_from_the_page_before():
+    document = tabled([FULL], [berths(31, 60)], [berths(61, 64)])
+    assert continued(document) == [None, "p1-t1", "p2-t1"]
+    (table,) = tables_of(document)
+    assert (table.id, table.page, table.rows, table.columns) == ("p1-t1", 1, 65, 3)
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        ([FULL, "Fees are due in May."], [berths(31, 40)]),
+        ([FULL], ["Fees of small vessels", berths(31, 40)]),
+        ([FULL], [WHOLE], [berths(31, 40)]),
+        ([FULL], "failed", [berths(31, 40)]),
+        ([FULL], [EDGES[:-1], [row[:2] for row in berths(31, 40)]]),
+        ([FULL], [(56.0, 166.0, 280.0, 386.0), berths(31, 40)]),
+        ([FULL], [(56.0, 166.0, 276.0, 390.0), berths(31, 40)]),
+        ([FULL], [(60.0, 170.0, 280.0, 390.0), berths(31, 40)]),
+    ],
+)
+def test_another_table_is_a_table_of_its_own(pages):
+    """A line between them, a page that says something else or cannot be read, other columns."""
+    document = tabled(*pages)
+    assert not any(continued(document)) and len(tables_of(document)) == 2
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        ([FULL], "blank", [berths(31, 40)]),
+        ([FULL], [(58.9, 163.1, 279.0, 386.0), berths(31, 40)]),
+        ([[*FULL, ["", "", ""]]], [berths(31, 40)]),
+    ],
+)
+def test_a_table_goes_on_all_the_same(pages):
+    """Over a page with nothing on it, with columns that stand within three points, after an empty row."""
+    assert continued(tabled(*pages)) == [None, "p1-t1"]
+
+
+def test_running_headers_do_not_end_a_table():
+    def page(number: int, *held):
+        return [20, "Rules for the use of the harbour", 100, *held, 800, f"Page {number}"]
+
+    document = tabled(page(1, FULL), page(2, berths(31, 60)), page(3, berths(61, 64)))
+    assert continued(document) == [None, "p1-t1", "p2-t1"]
+    document = tabled(page(1, FULL), page(2, berths(31, 60)))
+    apply(document, Config(drop_furniture=False))
+    assert continued(document) == [None, None]
+
+
+@pytest.mark.parametrize(
+    "ends, begins, on",
+    [
+        (700, 100, True),  # as far down as the text of the other pages
+        (640, 100, False),  # there was room for more rows, so the table ended there
+        (300, 100, False),
+        (700, 120, True),
+        (700, 400, False),  # below a picture, or in the middle of its page
+    ],
+)
+def test_the_page_must_be_what_cuts_a_table_without_a_header_on_each_page(ends, begins, on):
+    """Word makes every table as wide as the text, so two that follow each other can have the same columns."""
+    text = [WHOLE for _ in range(31)]
+    rows = (ends - 100) // 20
+    document = tabled(text, text, [berths(1, rows)], [begins, berths(rows + 1, rows + 9)], text)
+    assert continued(document) == [None, "p3-t1" if on else None]
+
+
+def test_a_table_that_ends_in_the_middle_of_its_page_was_not_cut_there():
+    """Also where no page is full, and nothing shows how far down the text of one goes."""
+    assert continued(tabled([berths(1, 9)], [berths(10, 12)])) == [None, None]
+    assert continued(tabled([berths(1, 28)], [berths(29, 31)])) == [None, "p1-t1"]
+
+
+def test_pages_that_end_early_do_not_say_how_much_room_a_page_has():
+    """Most pages of a paper are not full when each of its parts begins on a page of its own."""
+    full, short = [WHOLE for _ in range(31)], [WHOLE for _ in range(27)]
+    document = tabled(full, full, short, short, short, [berths(1, 27)], [berths(28, 36)])
+    assert continued(document) == [None, None]
+
+
+def test_a_row_that_had_no_room_goes_to_the_next_page():
+    """The row is so high that the page before ends far above the others."""
+    text = [WHOLE for _ in range(31)]
+    document = tabled(text, text, [berths(1, 10)], [berths(11, 12)], text)
+    assert continued(document) == [None, None]
+    for cell in document.pages[3].tables[0].cells:
+        cell.box.bottom += 500
+    apply(document, Config())
+    assert continued(document) == [None, "p3-t1"]
+
+
+def test_a_header_that_stands_there_again_says_that_a_table_goes_on():
+    """Wherever the page before ended: under one header, or under two that say the same, the rows mean the same."""
+    text = [WHOLE for _ in range(31)]
+    document = tabled(text, text, [[HEAD, *berths(1, 5)]], [[HEAD, *berths(6, 9)]], text)
+    assert continued(document) == [None, "p3-t1"]
+    empty = ["", "", ""]
+    document = tabled(text, text, [[empty, *berths(1, 5)]], [[empty, *berths(6, 9)]], text)
+    assert continued(document) == [None, None]
+
+
+def test_a_page_is_compared_with_the_pages_of_its_size():
+    """A table on two pages that lie on their side, in a paper whose other pages stand: their text ends elsewhere."""
+    text = [WHOLE for _ in range(33)]
+    document = tabled(text, text, text, [berths(1, 19)], [berths(20, 30)])
+    assert continued(document) == [None, None]
+    for page in document.pages[3:]:
+        page.width, page.height = 842, 595
+    apply(document, Config())
+    assert continued(document) == [None, "p4-t1"]
+
+
+def test_only_a_pdf_has_tables_that_go_on():
+    document = tabled([FULL], [berths(31, 40)], form="docx")
+    assert not any(continued(document)) and len(tables_of(document)) == 2
+
+
+def test_joining_tables_again_gives_the_same():
+    document = tabled([FULL], [berths(31, 60)], [WHOLE, berths(61, 64)])
+    once = document.model_dump_json()
+    document.pages[2].tables[0].continues = "p9-t9"
+    apply(document, Config())
+    assert document.model_dump_json() == once
+
+
+@pytest.mark.parametrize("header", [True, False])
+def test_the_rows_of_every_page_stand_under_one_header(header):
+    more = [[" Vessel", "Length ", "Fee"]] if header else []
+    document = tabled([FULL], [[*more, *berths(31, 60)]], [[*more, *berths(61, 64)]])
+    (unit,) = [unit for unit in units(document) if unit.table]
+    rows: dict[int, list] = {}
+    for cell in unit.table.cells:
+        rows.setdefault(cell.row, []).append(cell)
+    assert [[cell.text for cell in rows[row]] for row in sorted(rows)] == [HEAD, *berths(1, 64)]
+    assert unit.table.rows == 65
+    # each cell and each line keeps the page it stands on, the line of a repeated header too
+    pages = [{cell.anchor.page for cell in rows[row]} for row in (0, 1, 30, 31, 60, 61)]
+    assert pages == [{1}, {1}, {1}, {2}, {2}, {3}]
+    assert all(
+        cell.anchor.box == (cell.box.x0, cell.box.top, cell.box.x1, cell.box.bottom) for cell in rows[31]
+    )
+    assert [line.id for line in unit.lines] == [line.id for line in document.lines()]
+
+
+def test_a_row_like_the_header_is_dropped_only_where_a_page_begins():
+    document = tabled([FULL], [[*berths(31, 32), HEAD, *berths(33, 34)]])
+    (table,) = tables_of(document)
+    assert table.rows == 36 and [cell.text for cell in table.cells if cell.row == 33] == HEAD
+
+
+def test_the_document_keeps_its_tables_as_they_were_read():
+    document = tabled([FULL], [[HEAD, *berths(31, 40)]])
+    before = document.model_dump_json()
+    list(units(document)), describe(document), to_chunks(document, Config()), to_markdown(document)
+    assert document.model_dump_json() == before
+
+
+def test_a_table_over_two_pages_is_one_chunk_with_one_summary():
+    # with text enough around it that the document is not one chunk
+    text = [WHOLE for _ in range(24)]
+    document = tabled([*text, [HEAD, *berths(1, 6)]], [berths(7, 9), *text])
+    chunks = to_chunks(document, Config())
+    table, summary = (chunk for chunk in chunks if chunk["metadata"]["kind"] != "text")
+    assert (table["metadata"]["kind"], summary["metadata"]["kind"]) == ("table", "summary")
+    assert table["text"].count("\n") == 10 and "| Vessel 9 | 14.0 m | 990 |" in table["text"]
+    assert "Length: 14.0 m; " in table["embedding_text"] and "Fee: 990" in table["embedding_text"]
+    assert ": 9 rows; columns Vessel, Length, Fee; range pp. 1–2" in summary["text"]
+    for chunk in (table, summary):
+        assert chunk["metadata"]["cite"] == "rules.pdf, pp. 1–2"
+        assert (chunk["metadata"]["page_first"], chunk["metadata"]["page_last"]) == (1, 2)
+        assert [(anchor["page"], len(anchor["line_ids"])) for anchor in chunk["anchors"]] == [(1, 7), (2, 3)]
+
+
+@pytest.mark.parametrize("header", [True, False])
+def test_a_table_longer_than_a_chunk_is_cut_at_its_pages(header):
+    more = [HEAD] if header else []
+    document = tabled([FULL], [[*more, *berths(31, 60)]], [[*more, *berths(61, 64)]])
+    document.pages[0].lines[0].flags = [Flag(rule="crosscheck.disagree", severity="review", message="")]
+    *tables, summary = to_chunks(document, Config())
+    assert [chunk["metadata"]["cite"] for chunk in tables] == [f"rules.pdf, p. {page}" for page in (1, 2, 3)]
+    assert [chunk["text"].splitlines()[0] for chunk in tables] == ["| Vessel | Length | Fee |"] * 3
+    assert [chunk["text"].count("| Vessel ") for chunk in tables] == [31, 31, 5]
+    assert (
+        "Vessel: Vessel 61; " in tables[2]["embedding_text"] and "Fee: 6,710" in tables[2]["embedding_text"]
+    )
+    # each holds the lines of its own page, and says what is wrong with the header that it shows
+    for page, chunk in zip(document.pages, tables, strict=True):
+        (anchor,) = chunk["anchors"]
+        assert anchor["page"] == page.number and anchor["line_ids"] == [line.id for line in page.lines]
+        assert chunk["metadata"]["rules"] == "crosscheck.disagree"
+    assert "64 rows; columns Vessel, Length, Fee; range pp. 1–3" in summary["text"]
+    assert len({chunk["metadata"]["parent_id"] for chunk in tables}) == 1
+
+
+@pytest.mark.parametrize("header", [True, False])
+def test_a_header_alone_on_its_page_goes_with_the_rows_of_the_next(header):
+    more = [HEAD] if header else []
+    document = tabled(
+        [*(WHOLE for _ in range(30)), [HEAD]], [[*more, *berths(1, 31)]], [[*more, *berths(32, 60)]]
+    )
+    tables = [chunk for chunk in to_chunks(document, Config()) if chunk["metadata"]["kind"] == "table"]
+    assert [chunk["metadata"]["cite"] for chunk in tables] == ["rules.pdf, pp. 1–2", "rules.pdf, p. 3"]
+    assert [chunk["text"].count("| Vessel ") for chunk in tables] == [32, 30]
+    assert [anchor["page"] for chunk in tables for anchor in chunk["anchors"]] == [1, 2, 3]
+
+
+def test_a_page_with_nothing_but_the_header_again_is_no_chunk():
+    document = tabled([FULL], [[HEAD, *berths(31, 60)]], [[HEAD]])
+    tables = [chunk for chunk in to_chunks(document, Config()) if chunk["metadata"]["kind"] == "table"]
+    assert [chunk["metadata"]["cite"] for chunk in tables] == ["rules.pdf, p. 1", "rules.pdf, pp. 2–3"]
+    assert [chunk["text"].count("| Vessel ") for chunk in tables] == [31, 31]
+
+
+def test_the_markdown_shows_the_table_once_and_every_page():
+    document = tabled([[HEAD, *berths(1, 4)]], [[HEAD, *berths(5, 6)], "The clerk collects the fees."])
+    shown = to_markdown(document)
+    assert shown.count("| Vessel | Length | Fee |") == 1 and shown.count("\n| ---") == 1
+    order = ["<!-- page 1 -->", "| Vessel 1 |", "| Vessel 6 |", "<!-- page 2 -->", "The clerk collects"]
+    assert [shown.index(one) for one in order] == sorted(shown.index(one) for one in order)
+    assert all(shown.count(one) == 1 for one in order)
+
+
+def test_the_metadata_counts_the_table_once_and_finds_what_it_says():
+    dated = [["Vessel 31", "36.0 m", "4 May 2026"]]
+    found = describe(tabled([FULL], [[*dated, *berths(32, 40)]]))
+    assert found.structure.tables == 1
+    (date,) = found.dates
+    assert date.value == "2026-05-04" and date.line_ids == ["p2-l1"] and date.cite == "p. 2"
+
+
+def test_a_part_with_a_blocked_line_stands_alone():
+    """As one table, the line would take the rows of every page out of the chunks."""
+    text = [WHOLE for _ in range(20)]
+    document = tabled(
+        [*text, [HEAD, *berths(1, 9)]], [[HEAD, *berths(10, 39)]], [[HEAD, *berths(40, 41)], *text]
+    )
+    document.pages[1].lines[1].status = "blocked"
+    assert continued(document) == [None, "p1-t1", "p2-t1"]
+    assert [table.id for table in tables_of(document)] == ["p1-t1", "p2-t1", "p3-t1"]
+    tables = [chunk for chunk in to_chunks(document, Config()) if chunk["metadata"]["kind"] == "table"]
+    assert [chunk["metadata"]["cite"] for chunk in tables] == ["rules.pdf, p. 1", "rules.pdf, p. 3"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"p1-t1": "p1-t1"},
+        {"p1-t1": "p2-t1", "p2-t1": "p1-t1"},
+        {"p1-t1": "p3-t1"},
+        {"p2-t1": "p9-t9"},
+        {"p2-t1": "p1-t1", "p3-t1": "p1-t1"},
+    ],
+)
+def test_a_damaged_document_still_shows_every_row_once(said):
+    document = tabled([[HEAD, *berths(1, 4)]], [berths(5, 6), WHOLE], [WHOLE, berths(7, 8)])
+    for page in document.pages:
+        for table in page.tables:
+            table.continues = said.get(table.id)
+    shown = to_markdown(document) + "".join(chunk["text"] for chunk in to_chunks(document, Config()))
+    assert [len(re.findall(rf"\| Vessel {n} \|", shown)) for n in range(1, 9)] == [2] * 8
+    assert describe(document).structure.tables
+
+
+@pytest.mark.parametrize("head", [["Vessel", "Length"], ["Term", "Definition"]])
+def test_a_table_over_many_pages_takes_time_in_line_with_its_rows(head):
+    """Its cells hold two lines, so that none is a line of the page, or of the Markdown."""
+
+    def seconds(pages: int) -> float:
+        rows = [[f"Vessel\n{n}", f"it is\n{n} m long"] for n in range(30 * pages)]
+        rows[0] = head
+        document = tabled(*([EDGES[:-1], rows[30 * page : 30 * page + 30]] for page in range(pages)))
+        assert len(tables_of(document)) == 1
+        times = []
+        for _ in range(3):
+            start = time.perf_counter()
+            apply(document, Config())
+            describe(document), to_chunks(document, Config()), to_markdown(document)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    assert seconds(120) < 24 * max(seconds(15), 0.01)

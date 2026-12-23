@@ -2,9 +2,11 @@
 mentions, the structure counts, length, scripts and trust. Values come from lines that are not
 excluded; each names the lines it came from."""
 
+from bisect import bisect_left
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..export import units
 from ..export.citing import citation
 from ..model import Document, Flag, Line, Status
 from ..structure import script_of
@@ -47,10 +49,13 @@ def _grounded(text: str, value: str | dict, lines: list[Line]) -> Grounded:
 
 
 def _table_lines(document: Document) -> dict[str, list[Line]]:
+    """The lines of each table, by the id of the table; those of a table over several pages by that of its first
+    part, as the paragraphs name it."""
     found: dict[str, list[Line]] = {}
-    for line in document.lines():
-        if line.role == "table" and line.table_id and not line.excluded and line.text.strip():
-            found.setdefault(line.table_id, []).append(line)
+    for unit in units(document):
+        if unit.table:
+            lines = (line for line in unit.lines if line.role == "table" and not line.excluded)
+            found.setdefault(unit.table.id, []).extend(line for line in lines if line.text.strip())
     return found
 
 
@@ -85,14 +90,15 @@ def mentions(document: Document) -> list[Grounded]:
 def _row_lines(para: Para, tables: dict[str, list[Line]]) -> dict[tuple[int, int], Line]:
     """The line of each cell of a table, found by reading the lines and cells in order."""
     lines = tables.get(para.table.id, []) if para.table else []
+    places: dict[str, list[int]] = {}
+    for k, line in enumerate(lines):
+        places.setdefault(line.text.strip(), []).append(k)
     found, cursor = {}, 0
     for cell in para.table.cells if para.table else []:
-        text = (cell.text or "").strip()
-        for k in range(cursor, len(lines)):
-            if lines[k].text.strip() == text:
-                found[(cell.row, cell.column)] = lines[k]
-                cursor = k + 1
-                break
+        same = places.get((cell.text or "").strip(), [])
+        if (at := bisect_left(same, cursor)) < len(same):
+            found[(cell.row, cell.column)] = lines[same[at]]
+            cursor = same[at] + 1
     return found
 
 
