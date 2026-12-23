@@ -174,7 +174,6 @@ class Failing:
 
 
 @pytest.mark.parametrize("engines", [pytest.param([], id="none"), pytest.param([Failing()], id="failing")])
-@later("L7")
 def test_a_wrong_text_layer_is_flagged_when_no_ocr_read_the_page(engines):
     lines = read(cases.wrong_character_map(), *engines).pages[0].lines
     assert all("native.text-implausible" in {flag.rule for flag in line.flags} for line in lines)

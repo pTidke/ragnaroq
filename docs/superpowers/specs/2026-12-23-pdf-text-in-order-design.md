@@ -105,7 +105,19 @@ In `structure.apply`. A line stands alone when the line before it and the line a
 
 ## L7: a wrong text layer that nothing checked
 
-New module `src/ragnaroq/plausible.py`, `implausible(texts) -> bool`, from the text alone **(call)**: `policy.decide` can then judge a stored document without anything from the reader. The signal is the share of words in Latin letters, of 3 letters or more, that hold no vowel, on pages with enough of them. The limits are set where they separate the wrong maps (letters shifted, letters exchanged, the glyph numbers of a font without a map) from every page of the open reference PDFs, with room on both sides. When the page is implausible, each text-layer line that no other reader read gets `native.text-implausible` (review), and its message says to index the file with an OCR engine.
+New module `src/ragnaroq/plausible.py`, `implausible(texts) -> bool`, from the text alone **(call)**: `policy.decide` can then judge a stored document without anything from the reader. When a page is implausible, each text-layer line that no other reader read gets `native.text-implausible` (review), and its message says to read the file with an OCR engine.
+
+The plan's signal, the share of words without a vowel, does not separate: a random exchange of letters leaves one page in sixteen with no more such words than a real page has. Letters that stand side by side do **(call)**. A page is implausible when one of these shares is over its limit:
+
+| Share | Real pages, highest | Program text and data, highest | Limit | Wrong maps |
+|---|---|---|---|---|
+| Pairs of letters that are not among the 150 most common of 34 languages, in the different words of four letters or more | 0.29 | 0.46 | 0.5 | medians 0.73 to 0.85 |
+| Marks such as `!"#$%`, where two characters that are not digits stand together | 0.06 | 0.52 | 0.6 | median 0.96 for a font whose codes start at `!` |
+| Accented letters, of all Latin letters | 0.31 | 0 | 0.7 | 1.0 for Cyrillic, Greek, Hebrew, Arabic or Thai read as Western letters |
+
+A page with fewer than 60 pairs, some twenty different words, is not judged. A word with a digit in it counts only when it stands on the page more than once, as a code does not.
+
+Measured on 938 pages of 55 open PDFs (contracts, IRS notices, forms and publications in English, Spanish and Vietnamese, laws in one to three columns), on 270 pages of program text and data, and on the Declaration of Human Rights in 310 languages with Latin letters. No real page is flagged. Seven wrong maps of the 789 pages in English and Spanish with enough words (the next letter, the third letter on, glyph numbers, letters exchanged, letters and digits exchanged, codes given by first use from `!` and from `A`) are missed on 11 of 5,523 pages, where few words are left, and 400 random exchanges on 40 of 3,200. Hindi typed in an old font that draws it from Latin letters (Kruti Dev) is caught too. Pages of protein sequences or of share symbols alone are flagged, and so is Mam, a language of Guatemala (0.504).
 
 ## F1: values typed into forms
 

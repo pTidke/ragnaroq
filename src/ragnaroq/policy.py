@@ -26,7 +26,8 @@ from .crosscheck import (
     shares_words,
     without_marks,
 )
-from .model import Document, Figure, Flag, Line, Reading, Resolution
+from .model import Document, Figure, Flag, Line, Page, Reading, Resolution
+from .plausible import implausible
 
 # Text read straight from a file's content: no second reader exists, and none is needed.
 EXACT_SOURCES = {"docx", "xlsx", "pptx", "html", "md", "json", "xml", "csv"}
@@ -56,7 +57,13 @@ def _others(line: Line) -> list[Reading]:
     return [r for r in line.readings if r.source != line.source and not r.source.startswith(VLM)]
 
 
-def decide_line(line: Line, policy: Policy, image_backed: bool) -> None:
+def _wrong_map(page: Page) -> bool:
+    """Whether the text layer of a page does not read like words, where a line of it has no other reading."""
+    native = [line for line in page.lines if line.source == "native"]
+    return not all(map(_others, native)) and implausible(line.text for line in native)
+
+
+def decide_line(line: Line, policy: Policy, image_backed: bool, wrong_map: bool = False) -> None:
     exact = line.source in EXACT_SOURCES
     line.flags.extend(validators.run(line.text, ocr=not exact and line.source != "native"))
     others = _others(line)
@@ -82,6 +89,13 @@ def decide_line(line: Line, policy: Policy, image_backed: bool) -> None:
     elif line.source == "native":
         if image_backed or not policy.accept_native_without_crosscheck:
             _flag(line, "crosscheck.not-run", "No independent reading was available to confirm it.")
+        if wrong_map:
+            _flag(
+                line,
+                "native.text-implausible",
+                "The text layer of this page does not read like words: its character map is likely wrong. "
+                "Read the file with an OCR engine to check it.",
+            )
     elif not policy.accept_single_ocr_reading:
         _flag(line, "ocr.single-reading", "Read by one OCR engine only.")
     if any(flag.severity == "blocking" for flag in line.flags):
@@ -191,13 +205,15 @@ def _neighbours(ordered: list[Line], i: int) -> list[Line]:
     return found
 
 
-def _decide_lines(lines: list[Line], scanned: bool, image_backed: bool, policy: Policy) -> None:
+def _decide_lines(
+    lines: list[Line], scanned: bool, image_backed: bool, policy: Policy, wrong_map: bool = False
+) -> None:
     ordered = sorted(lines, key=lambda line: line.order)
     for i, line in enumerate(ordered):
         if line.excluded:
             line.status = "accepted"
             continue
-        decide_line(line, policy, image_backed)
+        decide_line(line, policy, image_backed, wrong_map)
         if scanned and any(r.source.startswith(VLM) for r in line.readings) and settleable(line):
             near = _neighbours(ordered, i)
             _third_reader(line, [unicodedata.normalize("NFC", n.raw) for n in near], policy)
@@ -251,7 +267,7 @@ def decide(document: Document, policy: Policy) -> None:
                 )
             )
             table.status = "flagged"
-        _decide_lines(page.lines, page.kind == "scanned", image_backed, policy)
+        _decide_lines(page.lines, page.kind == "scanned", image_backed, policy, _wrong_map(page))
         for table in page.tables:
             if not table.flags:
                 states = {line.status for line in members.get(table.id, [])}
