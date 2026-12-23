@@ -354,6 +354,15 @@ def test_a_two_column_term_definition_table_gives_one_definition_per_row():
     assert s.tables == 1
 
 
+def test_only_the_rows_with_a_cell_are_looked_through_for_definitions():
+    """A sheet's table spans the row numbers that are written in it, and a damaged one says anything."""
+    text = "| Term | Definition |\n| --- | --- |\n| Assessee | A person. |\n| Year | Twelve months. |\n"
+    (table,) = (document := md(text)).pages[0].tables
+    table.rows = 10**13
+    next(cell for cell in table.cells if cell.text == "Year").row = 10**12
+    assert [d.term for d in shape_of(document).definitions] == ["Assessee", "Year"]
+
+
 def test_a_word_meaning_header_is_case_insensitive():
     table = "| WORD | meaning |\n| --- | --- |\n| Cat | An animal. |\n"
     assert [d.term for d in shape_of(md(table)).definitions] == ["Cat"]

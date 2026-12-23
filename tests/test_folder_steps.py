@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import zipfile
 from dataclasses import replace
 
 import pytest
@@ -12,7 +13,7 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
 
-from test_folder import an_interrupt_after_installing, entries, file_folder, run
+from test_folder import an_interrupt_after_installing, count_reads, entries, file_folder, run
 from test_folder_retry import Late, a_root, as_0_6_1, register
 
 from ragnaroq import Config, folder, isolation
@@ -195,6 +196,42 @@ def test_a_damaged_document_is_found_only_when_it_is_cut(root, damage, jobs):
     assert told(report.steps)["note.md"] == ("read", LOST) and report.manifest == whole
 
 
+def test_a_sheet_whose_rows_have_huge_numbers_is_cut_again_and_not_read(root, monkeypatch):
+    """A sheet's table spans the row numbers that are written in it, whatever they are: only a table without cells
+    is laid out over the size it says it has."""
+    with zipfile.ZipFile(root / "far.xlsx", "w") as book:
+        for name, text in far_sheet(200_000_000).items():
+            book.writestr(name, text)
+    entry = entries(run(root, ONE, engines=[Late()]))["far.xlsx"]
+    document = json.loads((file_folder(root, entry) / "document.json").read_bytes())
+    assert document["pages"][0]["tables"][0]["rows"] == 200_000_000 and entry.status == "ok"
+    reads = count_reads(monkeypatch)
+    report = run(root, replace(ONE, chunk_chars=600), engines=[Late()])
+    assert told(report.steps)["far.xlsx"] == ("cut", RECUT) and reads.paths == []
+
+
+def far_sheet(last: int) -> dict[str, str]:
+    """The parts of an .xlsx file with one value in row 1 and one in the row `last`."""
+    office = "http://schemas.openxmlformats.org"
+    main, rel = f"{office}/spreadsheetml/2006/main", f"{office}/officeDocument/2006/relationships"
+    types = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    cell = '<row r="{0}"><c r="A{0}" t="inlineStr"><is><t>{1}</t></is></c></row>'
+    return {
+        "[Content_Types].xml": f'<Types xmlns="{office}/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        f'<Override PartName="/xl/workbook.xml" ContentType="{types}.sheet.main+xml"/>'
+        f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{types}.worksheet+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{office}/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>'
+        '<sheet name="Berths" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{office}/package/2006/relationships">'
+        f'<Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{main}"><sheetData>{cell.format(1, "Name")}'
+        f"{cell.format(last, 'Anna')}</sheetData></worksheet>",
+    }
+
+
 def test_a_failure_that_may_pass_is_tried_again(root, monkeypatch):
     def missing(data, name, config, **kwargs):
         raise ReaderUnavailable("The reader needs a library.")
@@ -219,6 +256,24 @@ def test_what_was_left_unread_is_tried_once_more(root):
 def test_the_index_of_0_6_1_is_reused(root):
     as_0_6_1(root, run(root, ONE, engines=[Late()]))
     assert steps_of(root) == AS_BEFORE
+
+
+def test_a_skipped_entry_does_not_hide_the_file_of_its_path(root):
+    """0.6.1 named a folder that it could not open by the last part of its path. For `old/note.md` that is the path,
+    and so the id, of the file `note.md`, which was then taken for new and read again."""
+    as_0_6_1(root, run(root, ONE, engines=[Late()]))
+    stored = root / STATE / "manifest.json"
+    manifest = json.loads(stored.read_bytes())
+    (note,) = (entry for entry in manifest["files"] if entry["path"] == "note.md")
+    same = {name: note[name] for name in ("path", "file_id")}
+    manifest["files"].append({**same, "status": "skipped", "skipped": "unreadable folder"})
+    stored.write_text(json.dumps(manifest), encoding="utf8")
+    assert steps_of(root) == AS_BEFORE
+    # And a dry run did not say so when the file was gone.
+    stored.write_text(json.dumps(manifest), encoding="utf8")
+    (root / "note.md").unlink()
+    assert plan(root, ONE, engines=[Late()]).removed == ["note.md"]
+    assert run(root, ONE, engines=[Late()]).changes.removed == [note["file_id"]]
 
 
 def test_a_folder_with_no_usable_manifest_is_new(root):

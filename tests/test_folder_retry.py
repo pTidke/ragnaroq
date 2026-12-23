@@ -47,7 +47,9 @@ def register(pages: int) -> bytes:
 
 class Late(Bars):
     """`Bars` that finds the line where `register` has it, and runs out of time on the pages in `late`, or fails
-    on them with `error`."""
+    on them with `error`. It stands for the Tesseract that the commands make."""
+
+    by_setting = True
 
     def __init__(self, *late, error=None):
         self.late = set(late)
@@ -694,16 +696,16 @@ def test_an_engine_without_a_time_limit_leaves_an_index_that_can_be_read(limit, 
 # ---- an index that 0.6.1 made
 
 
-def as_0_6_1(root: Path, report, edit=lambda document: None) -> None:
+def as_0_6_1(root: Path, report, edit=lambda document: None, engines=None) -> None:
     """Give the index the keys 0.6.1 gave it, and its documents what `edit` says."""
+    engines = [Late()] if engines is None else engines
     old = []
     for entry in report.manifest.files:
         if entry.status == "skipped":
             old.append(entry)
             continue
-        config, engines = Config(jobs=1), [Late()]
         was = entry.model_copy(update={"retry": "", "attempts": 0, "ocr_limit": 0})
-        was.settings = folder._key_0_6_1(folder._settings(config, engines, None), entry.format)
+        was.settings = folder._key_0_6_1(folder._settings(Config(jobs=1), engines, None), entry.format)
         place = file_folder(root, entry)
         document = json.loads((place / "document.json").read_bytes())
         edit(document)
@@ -757,19 +759,36 @@ def test_a_0_6_1_entry_with_ocr_reader_failed_gets_one_more_try(tmp_path, monkey
     assert reads.paths == []
 
 
-@pytest.mark.parametrize("told", [False, True])
-@pytest.mark.parametrize("seconds", [5, 120, 300])
-def test_a_0_6_1_entry_gets_one_more_try_whatever_its_engine_allows(seconds, told, tmp_path, monkeypatch):
-    """0.6.1 did not store how long the engine had. Taken for the 120 seconds of its Tesseract, an engine of the
-    caller's own with less seemed to allow less than was not enough. The caller may have `told` the settings of
-    its limit, too."""
-    root, engine = a_root(tmp_path, bad_pdf=register(3)), Late(2)
-    engine.timeout = seconds
-    as_0_6_1(root, run(root, ONE, engines=[engine]))
-    reads, config = count_reads(monkeypatch), replace(ONE, ocr_timeout_seconds=seconds) if told else ONE
-    engine.late.clear()
-    assert tried(entries(run(root, config, engines=[engine]))["bad.pdf"])[:2] == ("ok", "")
-    run(root, config, engines=[engine])
+@pytest.mark.parametrize(
+    ("setting", "seconds", "commands"),
+    [
+        (120, (5,), False),
+        (5, (5,), False),
+        (120, (120,), False),
+        (120, (300,), False),
+        (300, (300,), False),
+        (60, (None,), False),  # an engine that does not say when it stops
+        (300, (None,), False),
+        (120, (120, 60), True),  # beside the Tesseract of the commands
+        (120, (120, 300), True),
+    ],
+)
+def test_a_0_6_1_entry_gets_one_more_try_whatever_its_engines_allow(
+    setting, seconds, commands, tmp_path, monkeypatch
+):
+    """0.6.1 did not store how long an engine had. An engine of the caller's own had what it has now, whether the
+    caller has told the setting or not. Taken for the 120 seconds of the commands' Tesseract, less than that seemed
+    to be less than was not enough, and more seemed to be a new limit, with two more tries."""
+    engines = [Late(2) for _ in seconds]
+    for number, (engine, own) in enumerate(zip(engines, seconds, strict=True)):
+        engine.name, engine.by_setting = f"bars {number}", commands and not number
+        if own:
+            engine.timeout = own
+    root, config = a_root(tmp_path, bad_pdf=register(3)), replace(ONE, ocr_timeout_seconds=setting)
+    as_0_6_1(root, run(root, ONE, engines=engines), engines=engines)
+    reads = count_reads(monkeypatch)
+    assert tried(entries(run(root, config, engines=engines))["bad.pdf"])[1:3] == ("ocr", 2)
+    run(root, config, engines=engines)
     assert reads.paths == ["bad.pdf"]
 
 

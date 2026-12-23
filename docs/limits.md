@@ -62,6 +62,7 @@ Word, Excel and PowerPoint files with macros and templates (`.docm`, `.xlsm`, `.
 
 - **Renamed and moved files.** A file is known by its path. When the path changes, the file is read again, OCR included, and all its chunks get new ids. `changes.json` lists the old ones as removed and the new ones as added.
 - **Copies.** Each copy of a file is read, and a search can return the same text once for each.
+- **Ctrl-C has to be pressed again, very rarely.** With more than one job, an interrupt that comes at the instant at which a page or a file is handed over can leave the run waiting. A second Ctrl-C ends it. The index stays as it was, as with any run that is stopped.
 
 ## Titles, chunks and metadata
 

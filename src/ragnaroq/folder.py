@@ -75,7 +75,6 @@ from .jobs import FILES_A_JOB, Line, Slots, free_files
 from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
-from .ocr.tesseract import TesseractCli
 from .pipeline import CROWDED_OUT, ConversionError, convert, ran_out_of_time, write
 from .policy import VLM, needs_review, unchecked_pages
 from .readers import (
@@ -149,9 +148,11 @@ UNREAD = {
 _NO_MEMORY = (KILLED, "Reading the file ran out of memory.")
 # Seconds that are as good as no limit, some 23 days. No infinity is stored: JSON has none.
 _NO_LIMIT = 2_000_000
-# More rows, or columns, than a table can have: each takes a byte of its file, and none over 100 MiB is read.
+# More rows, or columns, than a table without cells can have: each takes a byte of its file, and none over 100 MiB
+# is read. One with cells may say more: a sheet's rows have the numbers that are written in it.
 _MOST_ROWS = 2**27
-# Up to 0.6.1 Tesseract had this many seconds for a page, always, and a flag said only that they were over.
+# Up to 0.6.1 the Tesseract of the commands had this many seconds for a page, always, and a flag said only that they
+# were over.
 _OCR_LIMIT_IN_0_6_1, _LATE_IN_0_6_1 = 120.0, "TimeoutExpired"
 # And it filed a reader that a limit or the system had stopped under rules for what is the file's own fault. Its
 # words tell them apart.
@@ -1140,7 +1141,8 @@ def _write_stored(
 ) -> _Made:
     """The same from a stored `document.json`. Raises if it is not valid."""
     document = Document.model_validate_json(data)
-    if any(max(table.rows, table.columns) > _MOST_ROWS for page in document.pages for table in page.tables):
+    empty = [table for page in document.pages for table in page.tables if not table.cells]
+    if any(max(table.rows, table.columns) > _MOST_ROWS for table in empty):
         raise ValueError("a table is larger than a file can hold")  # to lay it out would take all the memory
     structure.levels(document)  # a 0.3 PDF's headings gain their levels from their font sizes
     return _write_document(document, out, config, override, path, failed)
@@ -1446,7 +1448,7 @@ class _Planner:
     config: Config
     settings: dict  # what the reading keys are made of (`_settings`)
     chosen: Settings
-    before: dict[str, FileEntry]  # the last run's entries, by file id
+    before: dict[str, FileEntry]  # the last run's entries but the skipped ones, by file id
     fresh: bool
     ocr_limit_in_0_6_1: float  # see `_ocr_limit_in_0_6_1`
 
@@ -1469,7 +1471,7 @@ class _Planner:
         def again(why: str) -> _Todo:
             return _Todo("read", why, read, task)
 
-        if previous is None or previous.status == "skipped":
+        if previous is None:
             return again(NEW)
         if not previous.sha256:
             return again(FAILED)  # it could not even be opened
@@ -1581,12 +1583,13 @@ def _as_the_engines_allow(config: Config, engines: Sequence[OcrEngine]) -> Confi
     return replace(config, ocr_timeout_seconds=float(limit))
 
 
-def _ocr_limit_in_0_6_1(setting: float, engines: Sequence[OcrEngine]) -> float:
-    """The seconds that OCR had for a page or an image in 0.6.1, which did not store it. The Tesseract that has
-    the `setting` now had 120, always. An engine of the caller's own may have had less."""
-    limits = _limits_of(engines)
-    own = [limit for who, limit in limits if not (isinstance(who, TesseractCli) and limit == setting)]
-    return min(_OCR_LIMIT_IN_0_6_1, max(own, default=_OCR_LIMIT_IN_0_6_1))
+def _ocr_limit_in_0_6_1(now: float, engines: Sequence[OcrEngine]) -> float:
+    """The seconds that OCR had for a page or an image in 0.6.1, which did not store it: 120 for a Tesseract that
+    has the time of the setting `now`, and what it has now for an engine of the caller's own."""
+    if not any(getattr(engine, "by_setting", False) for engine in engines):
+        return now
+    own = [limit for who, limit in _limits_of(engines) if not getattr(who, "by_setting", False)]
+    return max([_OCR_LIMIT_IN_0_6_1, *own])
 
 
 def _waits(entry: FileEntry) -> bool:
@@ -1840,6 +1843,8 @@ def _sweep(held: _State, live: set[str]) -> None:
 
 
 def _present(manifest: Manifest | None) -> dict[str, FileEntry]:
+    """The entries of the files that were not skipped, by id. A skipped one can have the path of another, and so
+    its id: a name that is not UTF-8 is shown as another file may be called."""
     return {e.file_id: e for e in manifest.files if e.status != "skipped"} if manifest else {}
 
 
@@ -2163,10 +2168,10 @@ def plan(
         if engines is None:
             engines = available(config.languages, timeout=config.ocr_timeout_seconds)
         engines = list(engines)
-        setting, config = config.ocr_timeout_seconds, _as_the_engines_allow(config, engines)
+        config = _as_the_engines_allow(config, engines)
         settings = _settings(config, engines, third_reader, describer)
-        before = {entry.file_id: entry for entry in old.files} if old else {}
-        had = _ocr_limit_in_0_6_1(setting, engines)
+        before = _present(old)
+        had = _ocr_limit_in_0_6_1(config.ocr_timeout_seconds, engines)
         planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh, had)
         steps = []
         for found in walk(root_fd):
@@ -2174,7 +2179,7 @@ def plan(
             steps.append(Step(path=found.path, action=todo.action, why=todo.why))
         steps.sort(key=lambda step: step.path)
         indexed = {step.path for step in steps if step.action != "skipped"}
-        was = sorted(entry.path for entry in before.values() if entry.status != "skipped")
+        was = sorted(entry.path for entry in before.values())
         if namer is not None:
             _unapplied_notes(chosen, indexed, notes)
         else:
@@ -2514,12 +2519,12 @@ def _run(
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
-    setting, config = config.ocr_timeout_seconds, _as_the_engines_allow(config, engines)
+    config = _as_the_engines_allow(config, engines)
     old = _load_manifest(held, notes)
     leftover = set() if old else _leftover_ids(held)
-    before = {entry.file_id: entry for entry in old.files} if old else {}
+    before = _present(old)
     settings = _settings(config, engines, third_reader, describer)
-    had = _ocr_limit_in_0_6_1(setting, engines)
+    had = _ocr_limit_in_0_6_1(config.ocr_timeout_seconds, engines)
     planner = _Planner(held, real_root, config, settings, chosen, before, fresh, had)
     entries: list[FileEntry] = []
     steps: list[Step] = []

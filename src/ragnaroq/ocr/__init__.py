@@ -64,8 +64,10 @@ def available(
     from .easyocr import EasyOcr
     from .tesseract import TesseractCli
 
+    tesseract = TesseractCli(timeout=timeout)
+    tesseract.by_setting = True
     found: list[OcrEngine] = []
-    for engine in (TesseractCli(timeout=timeout), EasyOcr(easyocr_models, easyocr_download)):
+    for engine in (tesseract, EasyOcr(easyocr_models, easyocr_download)):
         try:
             engine.version()
             prepare = getattr(engine, "prepare", None)

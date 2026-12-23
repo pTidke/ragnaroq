@@ -61,6 +61,7 @@ def _encoded(image) -> bytes:
 class TesseractCli:
     name = "tesseract"
     parallel = True  # each call is a program of its own
+    by_setting = False  # whether its `timeout` is the setting `ocr_timeout_seconds`, as `available` makes it
 
     def __init__(self, binary: str = "tesseract", psm: int = 3, timeout: float | None = 120.0):
         self.binary, self.psm, self.timeout = binary, psm, timeout

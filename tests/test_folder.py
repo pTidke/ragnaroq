@@ -427,6 +427,21 @@ def test_a_path_that_is_not_utf8_is_skipped_and_named_safely(tmp_path):
     assert found["a.json"].status in ("ok", "review")
 
 
+def test_a_file_named_as_another_is_shown_is_read_only_once(tmp_path, monkeypatch):
+    """A name that is not UTF-8 is shown with a backslash, and a file can have just that name."""
+    root = tmp_path / "f"
+    root.mkdir()
+    small(root, **{"bad\\xff.json": '{"a": 1}'})
+    try:
+        os.close(os.open(os.fsencode(root) + b"/bad\xff.json", os.O_CREAT | os.O_WRONLY))
+    except OSError:
+        pytest.skip("this filesystem does not allow such names")
+    was, name = run(root).manifest, "bad\\xff.json"
+    assert sorted((e.path, e.status) for e in was.files) == [(name, "ok"), (name, "skipped")]
+    reads = count_reads(monkeypatch)
+    assert run(root).manifest == was and reads.paths == []
+
+
 def test_an_interrupted_run_leaves_the_last_manifest_and_the_next_run_recovers(demo):
     first = run(demo)
     manifest = (demo / STATE / "manifest.json").read_bytes()

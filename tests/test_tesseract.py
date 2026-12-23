@@ -10,7 +10,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 from test_jobs import a_program
 
-from ragnaroq.ocr import tesseract
+from ragnaroq.ocr import available, tesseract
 from ragnaroq.ocr.tesseract import TesseractCli
 
 needs_tesseract = pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract is not installed")
@@ -59,6 +59,12 @@ def test_a_time_limit_longer_than_the_system_can_wait_is_no_limit(tmp_path, seco
         TesseractCli(a_program(tmp_path, "tesseract", nothing), timeout=seconds).read(a_page(), ("eng",))
         == []
     )
+
+
+@needs_tesseract
+def test_only_the_tesseract_that_the_commands_make_has_the_time_of_the_setting():
+    (made, *_), own = available(timeout=60), TesseractCli(timeout=60)
+    assert (made.timeout, made.by_setting, own.by_setting) == (60, True, False)
 
 
 @needs_tesseract
