@@ -10,7 +10,7 @@ from functools import lru_cache
 
 from . import furniture
 from .config import Config
-from .model import Document, Line, Page, Table
+from .model import Box, Document, Line, Page, Table
 
 HEADING_WORD = re.compile(r"^(CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b")
 SCRIPTS = {"LATIN": "Latn", "DEVANAGARI": "Deva"}
@@ -152,31 +152,65 @@ def header_row(table: Table) -> list[str]:
 
 
 def _same_columns(one: Table, other: Table) -> bool:
-    a, b = _edges(one), _edges(other)
-    return bool(a) and a.keys() == b.keys() and all(abs(a[k] - b[k]) <= SAME_EDGE for k in a)
+    """Whether the columns of two tables stand under each other: each edge where it was or, without ruled lines, the
+    words of each column. A cell is as wide as its words then, and they begin, end or are centred at one place."""
+    a, b = _columns(one), _columns(other)
+    if not a or a.keys() != b.keys():
+        return False
+    if _is_ruled(a) or _is_ruled(b):
+        return all(abs(x - y) <= SAME_EDGE for x, y in zip(_edges(a), _edges(b), strict=True))
+    pairs = zip(_places(a), _places(b), strict=True)
+    return all(any(abs(x - y) <= SAME_EDGE for x, y in zip(p, q, strict=True)) for p, q in pairs)
 
 
-def _edges(table: Table) -> dict[int, float]:
-    """Where each column of a table begins and, as column -1, where the last one ends."""
-    edges: dict[int, float] = {}
+def _columns(table: Table) -> dict[int, list[Box]]:
+    """The boxes of the cells of each column, from left to right."""
+    found: dict[int, list[Box]] = defaultdict(list)
     for cell in table.cells:
         if cell.box:
-            edges[cell.column] = min(cell.box.x0, edges.get(cell.column, cell.box.x0))
-            edges[-1] = max(cell.box.x1, edges.get(-1, cell.box.x1))
-    return edges
+            found[cell.column].append(cell.box)
+    return dict(sorted(found.items()))
+
+
+def _edges(columns: dict[int, list[Box]]) -> list[float]:
+    """Where each column begins, and where the last one ends. A cell may reach into the columns after its own."""
+    starts = [min(box.x0 for box in boxes) for boxes in columns.values()]
+    return [*starts, max(box.x1 for boxes in columns.values() for box in boxes)]
+
+
+def _is_ruled(columns: dict[int, list[Box]]) -> bool:
+    """Whether a cell ends where the next column begins. Without a line between them there is white space."""
+    nexts = _edges(columns)[1:-1]
+    return any(
+        abs(box.x1 - x) < 1 for boxes, x in zip(columns.values(), nexts, strict=False) for box in boxes
+    )
+
+
+def _places(columns: dict[int, list[Box]]) -> list[tuple[float, ...]]:
+    """Where the words of each column mostly begin and end, and where their middle mostly is. The first column has
+    its left edge as well: it names the rows, and those that are parts of another are set in."""
+    found = []
+    for boxes in columns.values():
+        sides = (
+            [box.x0 for box in boxes],
+            [box.x1 for box in boxes],
+            [(box.x0 + box.x1) / 2 for box in boxes],
+        )
+        found.append(tuple(map(statistics.median, sides)))
+    return [(*found[0], _edges(columns)[0]), *found[1:]]
 
 
 def _cut_by_the_page(table: Table, end: float, rest: Table, top: float) -> bool:
     """Whether the first row of the rest had no room between a table and the end of its page, and the rest begins
     where text does. Otherwise somebody ended the page between two tables, and these can have the same columns:
     Word makes every table as wide as the text."""
-    rows = [cell.box.bottom - cell.box.top for cell in rest.cells if cell.row == 0 and cell.box]
-    return bool(
-        table.box
-        and rest.box
-        and rest.box.top <= top + NEAR_THE_TOP
-        and end - table.box.bottom <= min(rows, default=0.0) + SAME_EDGE
-    )
+    first = [cell.box for cell in rest.cells if cell.row == 0 and cell.box]
+    second = [cell.box.top for cell in rest.cells if cell.row == 1 and cell.box]
+    if not (table.box and rest.box and first):
+        return False
+    # to where the next row begins: without ruled lines a row is higher than its words
+    row = min(second or [box.bottom for box in first]) - min(box.top for box in first)
+    return rest.box.top <= top + NEAR_THE_TOP and end - table.box.bottom <= row + SAME_EDGE
 
 
 def title(document: Document) -> str | None:

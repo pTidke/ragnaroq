@@ -234,13 +234,11 @@ def _one_table(parts: list[Table]) -> Table | None:
                 cells.append(cell.model_copy(update=moved))
         rows += part.rows - repeated
     states = {part.status for part in parts}
-    return Table(
-        id=parts[0].id,
-        page=parts[0].page,
-        box=parts[0].box,
-        rows=rows,
-        columns=parts[0].columns,
-        cells=cells,
-        status="blocked" if "blocked" in states else "flagged" if "flagged" in states else "accepted",
-        flags=[flag for part in parts for flag in part.flags],
-    )
+    whole = {
+        "rows": rows,
+        "cells": cells,
+        "continues": None,
+        "status": "blocked" if "blocked" in states else "flagged" if "flagged" in states else "accepted",
+        "flags": [flag for part in parts for flag in part.flags],
+    }
+    return parts[0].model_copy(update=whole)

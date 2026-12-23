@@ -263,7 +263,7 @@ def test_the_changelog_of_0_6_1_says_what_it_fixed_and_changed():
         "5 of the 911 chunks listed, in a run of 3 seconds",
     ):
         assert phrase in changed, phrase
-    assert '"chunks_added": 911' in README  # the chunks of the Quick start's sample, which its test pins
+    assert '"chunks_added": 897' in README  # the chunks of the Quick start's sample, which its test pins
 
 
 def test_the_post_release_changed_only_the_page_on_pypi():

@@ -33,7 +33,7 @@ review   generated/consultancy-rao.pdf
 48 files in 8.7 s: 48 read.
 25 need review: ragnaroq status ./my-folder says why.
 192 pages read were not cross-checked: no second reader read them.
-{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
+{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 897, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
 ```
 
 [output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds. Each file of the folder is in exactly one of the counts of the first line:

@@ -485,6 +485,28 @@ def tabled(*pages, top: float = 100, edges=EDGES, form: str = "pdf") -> Document
     return document
 
 
+def without_lines(document: Document) -> Document:
+    """The document with tables that have no ruled lines: each cell is as large as its words. The first column
+    begins at its left edge, and the others end at their right one."""
+    for table in (table for page in document.pages for table in page.tables):
+        for cell in table.cells:
+            box, width = cell.box, 5 * len(cell.text)
+            box.top, box.bottom = box.top + 5, box.bottom - 5
+            if cell.column:
+                box.x0 = box.x1 - width
+            else:
+                box.x1 = box.x0 + width
+        boxes = [cell.box for cell in table.cells]
+        table.box = Box(
+            x0=min(box.x0 for box in boxes),
+            top=min(box.top for box in boxes),
+            x1=max(box.x1 for box in boxes),
+            bottom=max(box.bottom for box in boxes),
+        )
+    apply(document, Config())
+    return document
+
+
 def continued(document: Document) -> list[str | None]:
     return [table.continues for page in document.pages for table in page.tables]
 
@@ -547,6 +569,7 @@ def test_running_headers_do_not_end_a_table():
     assert continued(document) == [None, None]
 
 
+@pytest.mark.parametrize("ruled", [True, False])
 @pytest.mark.parametrize(
     "ends, begins, on",
     [
@@ -557,12 +580,49 @@ def test_running_headers_do_not_end_a_table():
         (700, 400, False),  # below a picture, or in the middle of its page
     ],
 )
-def test_the_page_must_be_what_cuts_a_table_without_a_header_on_each_page(ends, begins, on):
+def test_the_page_must_be_what_cuts_a_table_without_a_header_on_each_page(ends, begins, on, ruled):
     """Word makes every table as wide as the text, so two that follow each other can have the same columns."""
     text = [WHOLE for _ in range(31)]
     rows = (ends - 100) // 20
     document = tabled(text, text, [berths(1, rows)], [begins, berths(rows + 1, rows + 9)], text)
+    if not ruled:
+        without_lines(document)
     assert continued(document) == [None, "p3-t1" if on else None]
+
+
+@pytest.mark.parametrize(
+    "edges, on",
+    [
+        (EDGES, True),
+        ((58.0, 163.5, 278.5, 384.0), True),
+        ((56.0, 166.0, 286.0, 386.0), False),  # the second column stands elsewhere
+        ((60.0, 166.0, 276.0, 386.0), False),  # and here the first begins elsewhere
+    ],
+)
+def test_columns_without_lines_are_the_same_when_their_words_stand_under_each_other(edges, on):
+    """A fee of six signs begins further left than one of five, and ends where that does."""
+    document = without_lines(tabled([FULL], [edges, berths(91, 120)]))
+    assert continued(document) == [None, "p1-t1" if on else None]
+
+
+def test_the_names_of_rows_may_be_set_in():
+    """Most rows of the second page are parts of one above them."""
+    document = without_lines(tabled([FULL], [berths(91, 120)]))
+    for cell in document.pages[1].tables[0].cells:
+        if cell.column == 0 and cell.row % 3:
+            cell.box.x0, cell.box.x1 = cell.box.x0 + 12, cell.box.x1 + 12
+    apply(document, Config())
+    assert continued(document) == [None, "p1-t1"]
+
+
+def test_columns_without_lines_may_be_centred():
+    document = without_lines(tabled([FULL], [berths(91, 120)]))
+    for page in document.pages:
+        for cell in page.tables[0].cells:
+            if cell.column == 2:
+                cell.box.x0, cell.box.x1 = 331 - 2.5 * len(cell.text), 331 + 2.5 * len(cell.text)
+    apply(document, Config())
+    assert continued(document) == [None, "p1-t1"]
 
 
 def test_a_table_that_ends_in_the_middle_of_its_page_was_not_cut_there():
@@ -584,6 +644,7 @@ def test_a_row_that_had_no_room_goes_to_the_next_page():
     document = tabled(text, text, [berths(1, 10)], [berths(11, 12)], text)
     assert continued(document) == [None, None]
     for cell in document.pages[3].tables[0].cells:
+        cell.box.top += 500 if cell.row else 0
         cell.box.bottom += 500
     apply(document, Config())
     assert continued(document) == [None, "p3-t1"]
@@ -632,7 +693,7 @@ def test_the_rows_of_every_page_stand_under_one_header(header):
     for cell in unit.table.cells:
         rows.setdefault(cell.row, []).append(cell)
     assert [[cell.text for cell in rows[row]] for row in sorted(rows)] == [HEAD, *berths(1, 64)]
-    assert unit.table.rows == 65
+    assert unit.table.rows == 65 and unit.table.continues is None
     # each cell and each line keeps the page it stands on, the line of a repeated header too
     pages = [{cell.anchor.page for cell in rows[row]} for row in (0, 1, 30, 31, 60, 61)]
     assert pages == [{1}, {1}, {1}, {2}, {2}, {3}]
