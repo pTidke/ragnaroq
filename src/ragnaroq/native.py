@@ -4,7 +4,8 @@ import math
 import statistics
 import unicodedata
 
-from pdfplumber.utils.text import chars_to_textmap
+from pdfplumber.utils.geometry import objects_to_bbox
+from pdfplumber.utils.text import chars_to_textmap, extract_text
 
 from . import layout
 from .anchors import pdf_anchor
@@ -103,18 +104,20 @@ def dark_fraction(image) -> float:
     return sum(histogram[:240]) / max(1, sum(histogram))
 
 
-def text_lines(page, tables: list[tuple[float, float, float, float]]) -> list[dict]:
-    """The page's lines in reading order, as pdfplumber finds them: over the whole page when it is one column,
-    and in each region by itself when it is not. `tables` are the boxes of its ruled tables."""
+def text_of(page, ruled: list[layout.Box]) -> tuple[list[dict], list[layout.Grid]]:
+    """The page's lines in reading order, and the tables among them that have no ruled lines. The lines are those
+    pdfplumber finds: on the whole page when it is one column, and in each region by itself when it is not.
+    `ruled` are the boxes of its ruled tables."""
     rules = {
         (edge["x0"], edge["top"], edge["x1"], edge["bottom"])
         for edge in page.edges
         if edge["orientation"] == "h"
     }
-    regions = layout.regions(page.chars, tables, sorted(rules))
+    regions = layout.regions(page.chars, ruled, sorted(rules))
+    grids = [grid for region in regions for grid in layout.grids(region)]
     if len(regions) == 1:
-        return page.extract_text_lines(return_chars=True)
-    return [line for region in regions for line in chars_to_textmap(region.chars).extract_text_lines()]
+        return page.extract_text_lines(return_chars=True), grids
+    return [line for region in regions for line in chars_to_textmap(region.chars).extract_text_lines()], grids
 
 
 def read_page(page, number: int, config: Config) -> Page:
@@ -131,7 +134,7 @@ def read_page(page, number: int, config: Config) -> Page:
         return Box(x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom))
 
     tables: list[Table] = []
-    ruled: list[tuple[float, float, float, float]] = []
+    ruled: list[layout.Box] = []
     for found in page.find_tables():
         matrix = found.extract()
         rows, columns = len(matrix), max((len(row) for row in matrix), default=0)
@@ -151,18 +154,33 @@ def read_page(page, number: int, config: Config) -> Page:
                     )
                 )
         tables.append(
-            Table(
-                id=f"p{number}-t{len(tables) + 1}",
-                page=number,
-                box=box(*found.bbox),
-                rows=rows,
-                columns=columns,
-                cells=cells,
-            )
+            Table(id="", page=number, box=box(*found.bbox), rows=rows, columns=columns, cells=cells)
         )
 
+    found_lines, grids = text_of(page, ruled)
+    for grid in grids:
+        cells = [
+            Cell(
+                row=r,
+                column=c,
+                text=extract_text(chars) if chars else None,
+                box=box(*objects_to_bbox(chars)) if chars else None,
+            )
+            for r, row in enumerate(grid.rows)
+            for c, chars in enumerate(row)
+        ]
+        bounds = box(*objects_to_bbox([char for row in grid.rows for chars in row for char in chars]))
+        rows, columns = len(grid.rows), len(grid.rows[0])
+        tables.append(
+            Table(id="", page=number, box=bounds, rows=rows, columns=columns, cells=cells, borderless=True)
+        )
+    if grids:
+        tables.sort(key=lambda table: table.box.top)
+    for place, table in enumerate(tables, start=1):
+        table.id = f"p{number}-t{place}"
+
     lines: list[Line] = []
-    for order, found in enumerate(text_lines(page, ruled)):
+    for order, found in enumerate(found_lines):
         chars = found["chars"]
         line_box = box(found["x0"], found["top"], found["x1"], found["bottom"])
         middle_x, middle_y = (line_box.x0 + line_box.x1) / 2, (line_box.top + line_box.bottom) / 2

@@ -35,6 +35,8 @@ OTHER_TYPE = 0.6  # and what is set in type this much smaller is never part of t
 RULE = 36.0  # a drawn line shorter than this divides nothing
 GRID_ROWS, GRID_COLUMNS = 3, 3  # a table has at least so many
 GRID_SHARE = 0.6  # and at least this share of its rows fills the same number of columns
+GRID_ALIGNED = 0.6, 1.5  # this share of a column's cells starts, ends or is centred within so many points
+SAME_ROW = 0.2  # the feet of a row's cells are at most this part of the type size apart
 GRID_STEP = 2.5  # with at most this many times the type size of white between two rows
 PROSE_WORDS = 12  # a column whose cells hold more words than this is running text
 # How much work a page may be. An ordinary page needs less than a tenth of it. Pages are not chosen by us, and one
@@ -393,11 +395,11 @@ _PAGE_NUMBER = re.compile(r"\d{1,4}|[ivxlc]+", re.IGNORECASE)
 
 def grids(region: Region) -> list[Grid]:
     """The tables of a region that have no ruled lines: rows of pieces that leave the same bands free."""
-    rows = []
-    for line in lines(region.pieces):
-        cells = [piece for piece in line if any(char["text"] not in _LEADER for char in piece.chars)]
-        if cells:
-            rows.append(cells)
+    rows = _rows(
+        piece
+        for piece in region.pieces
+        if piece.words and not piece.table and any(char["text"] not in _LEADER for char in piece.chars)
+    )
     found, start, work = [], 0, 0
     while start + GRID_ROWS <= len(rows):
         columns: list[tuple[float, float]] = []
@@ -417,6 +419,20 @@ def grids(region: Region) -> list[Grid]:
         if work > WORK:
             break
     return found
+
+
+def _rows(found: Iterable[Piece]) -> list[list[Piece]]:
+    """Pieces as the rows of a table: those on one baseline, with the marks that are raised above it."""
+    rows: list[list[Piece]] = []
+    for piece in sorted(found, key=lambda p: (p.bottom, p.x0)):
+        if not rows or piece.bottom - rows[-1][0].bottom > SAME_ROW * piece.size:
+            rows.append([])
+        rows[-1].append(piece)
+    for above, row in zip(rows, rows[1:], strict=False):
+        if above and _type(above) <= SMALL_TYPE * _type(row) and _white(above, row) < 0:
+            row += above
+            above.clear()
+    return [sorted(row, key=lambda p: p.x0) for row in rows if row]
 
 
 def _white(above: list[Piece], below: list[Piece]) -> float:
@@ -448,30 +464,60 @@ def _grid(rows: list[list[Piece]], columns: list[tuple[float, float]]) -> Grid |
         for piece in row:
             cells[next(n for n, (x0, x1) in enumerate(columns) if x0 <= piece.x0 <= x1)].append(piece)
         placed.append(cells)
-    filled = [sum(bool(cell) for cell in row) for row in placed]
-    while filled and filled[-1] < 2:  # what follows the table, or stands above it, within one of its columns
-        filled.pop()
+    # A row with one cell at either end is a line of the text around the table, which stands in one column.
+    while placed and sum(map(bool, placed[-1])) < 2:
         placed.pop()
-    while filled and filled[0] < 2:
-        filled.pop(0)
+    while placed and sum(map(bool, placed[0])) < 2:
         placed.pop(0)
-    if len(placed) < GRID_ROWS:
+    used = [n for n in range(len(columns)) if any(row[n] for row in placed)]
+    if len(placed) < GRID_ROWS or len(used) < GRID_COLUMNS:
         return None
-    most, times = Counter(filled).most_common(1)[0]
+    placed = [[row[n] for n in used] for row in placed]
+    most, times = Counter(sum(map(bool, row)) for row in placed).most_common(1)[0]
     if most < GRID_COLUMNS or times < GRID_SHARE * len(placed):
         return None
-    texts = [[_text(row[n]) for row in placed if row[n]] for n in range(len(columns))]
-    words = [
-        statistics.median(sum(p.words for p in row[n]) for row in placed if row[n])
-        for n in range(len(columns))
-    ]
-    if max(words[1:]) > PROSE_WORDS or min(words) >= TEXT_WORDS or _is_contents(texts):
+    by_column = [[cell for cell in column if cell] for column in zip(*placed, strict=True)]
+    words = [statistics.median(sum(piece.words for piece in cell) for cell in column) for column in by_column]
+    if max(words[1:]) > PROSE_WORDS or min(words) >= TEXT_WORDS:
+        return None  # running text
+    if not all(map(_is_aligned, by_column[1:])):  # the first column may name rows and, set in, their parts
         return None
+    texts = [[_text(cell) for cell in column] for column in by_column]
+    if _is_contents(texts) or any(_is_labels(column) for column in texts):
+        return None
+    if min(words) >= 2 and len({_kind(column) for column in texts}) == 1:
+        return None  # a list that is set in columns, such as an index or names
     return Grid([[[char for piece in cell for char in piece.chars] for cell in row] for row in placed])
 
 
 def _text(cell: list[Piece]) -> str:
     return "".join(char["text"] for piece in cell for char in piece.chars).strip()
+
+
+def _is_aligned(column: list[list[Piece]]) -> bool:
+    """Whether the cells stand under each other: to the left, to the right or in the middle."""
+    share, most = GRID_ALIGNED
+    starts, ends = [cell[0].x0 for cell in column], [max(p.x1 for p in cell) for cell in column]
+    centres = [(x0 + x1) / 2 for x0, x1 in zip(starts, ends, strict=True)]
+    for places in (starts, ends, centres):
+        middle = statistics.median(places)
+        if sum(abs(place - middle) <= most for place in places) >= share * len(places):
+            return True
+    return False
+
+
+def _kind(column: list[str]) -> tuple[str, str]:
+    """What most cells of a column start and end with: a letter, a number or a sign."""
+
+    def kind(char: str) -> str:
+        return "letter" if char.isalpha() else "number" if char.isdigit() else "sign"
+
+    return Counter((kind(cell[0]), kind(cell[-1])) for cell in column).most_common(1)[0][0]
+
+
+def _is_labels(column: list[str]) -> bool:
+    """Whether the column only names what stands beside it, as in a form or a place to sign: "Name:", "Date:"."""
+    return 2 * sum(cell.endswith(":") for cell in column) > len(column)
 
 
 def _is_contents(columns: list[list[str]]) -> bool:

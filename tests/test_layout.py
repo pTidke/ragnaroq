@@ -296,6 +296,71 @@ def test_what_is_no_table(rows):
     assert cells(table(rows)) == []
 
 
+def test_places_to_sign_side_by_side_are_no_table():
+    names = ["By:", "/s/ Alex Marsh", "By:", "/s/ Kim Heron"], ["Name:", "Alex Marsh", "Name:", "Kim Heron"]
+    rows = [*names, ["Title:", "Chair", "Title:", "Clerk"], ["Date:", "7 May", "Date:", "9 May"]]
+    assert cells(table(rows)) == []
+
+
+def test_a_column_that_only_the_text_around_a_table_fills_is_none_of_its_own():
+    """A short line above the table that starts to the right of all its columns."""
+    page = put(400, 86, "In rupees") + table(FEES)
+    assert cells(page) == [FEES]
+
+
+def test_the_cells_of_a_column_stand_under_each_other():
+    """Those of an index, whose entries, sub-entries and second lines are set in further and further, do not."""
+    indents = ((0, 0, 8), (0, 8, 16), (8, 16, 0), (16, 0, 8), (0, 8, 0), (8, 0, 16))
+    page = []
+    for n, row in enumerate(indents):
+        for x, indent, cell in zip(
+            (50, 180, 310), row, ("Berths 2", "Fees due 11", "Log of 1998"), strict=True
+        ):
+            page += put(x + indent, 100 + 12 * n, cell)
+    assert cells(page) == []
+
+
+def test_the_cells_of_a_row_stand_on_one_line():
+    """Three columns whose lines stand at three heights are no table."""
+    page = [
+        char
+        for x, y, texts in ((50, 100, "abcdef"), (150, 104, "123456"), (250, 108, "uvwxyz"))
+        for char in column(x, y, texts)
+    ]
+    assert cells(page) == []
+
+
+def test_a_raised_mark_is_part_of_its_cell():
+    page = table(FEES) + put(50 + 200 + 26, 100 + 14 - 4, "3", 6)
+    assert cells(page) == [[FEES[0], [*FEES[1][:2], "1,2503"], FEES[2]]]
+
+
+def test_a_list_set_in_columns_is_no_table():
+    """An index, or names: every column holds the same kind of thing. A table has a column of its own kind."""
+    index = [
+        ["Berths 2", "Fees due 11", "Log book 3"],
+        ["Boats 3, 9", "Fuel 12", "Moorings 9"],
+        ["Cranes 7", "Keys 6", "Quay 10"],
+    ]
+    names = [
+        ["Alex Marsh", "Kim Heron", "Sam Adler"],
+        ["Jo Quill", "Lee Berg", "Max Stone"],
+        ["Ravi Dale", "Uma Finch", "Zoe Tern"],
+    ]
+    assert cells(table(index * 2)) == [] and cells(table(names * 2)) == []
+    berths = [["North basin", "42 berths", "6 m deep"], ["South basin", "18 berths", "4 m deep"]] * 2
+    assert cells(table(berths)) == [berths]
+
+
+@pytest.mark.parametrize("side", [0, 0.5, 1])  # to the left, in the middle, to the right
+def test_columns_may_be_set_to_either_side(side):
+    page = []
+    for n, row in enumerate(FEES):
+        for x, cell in zip((50, 180, 310), row, strict=True):
+            page += put(x + side * (60 - len(cell) * 5), 100 + 12 * n, cell)
+    assert cells(page) == [FEES]
+
+
 def test_prose_in_a_grid_is_no_table():
     long = "every vessel that enters the basin is listed with the name of its owner and berth"
     rows = [["(a)", "1.", long], ["(b)", "2.", long], ["(c)", "3.", long]]

@@ -118,6 +118,9 @@ class Table(Model):
     rows: int
     columns: int
     cells: list[Cell]
+    borderless: bool = Field(
+        default=False, description="Whether the table was found by its spacing, not by ruled lines."
+    )
     status: Status = "flagged"
     flags: list[Flag] = Field(default_factory=list)
 

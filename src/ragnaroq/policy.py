@@ -250,6 +250,15 @@ def decide(document: Document, policy: Policy) -> None:
                     message="Check headers, merged cells, units and footnotes against the page.",
                 )
             )
+            if table.borderless:
+                table.flags.append(
+                    Flag(
+                        rule="table.borderless",
+                        severity="review",
+                        message="The table has no ruled lines: its rows and columns were found by the space "
+                        "between them.",
+                    )
+                )
             table.status = "flagged"
         _decide_lines(page.lines, page.kind == "scanned", image_backed, policy)
         for table in page.tables:

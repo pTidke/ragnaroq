@@ -256,10 +256,18 @@ def test_the_values_typed_into_a_form_follow_their_labels():
     ]
 
 
-@later("T1")
 def test_a_table_without_ruled_lines_is_a_table():
-    (table,) = read(cases.borderless_table()).pages[0].tables or [None]
-    assert table is not None and (table.rows, table.columns) == (5, 3)
+    (page,) = read(cases.borderless_table()).pages
+    (table,) = page.tables
+    assert (table.id, table.rows, table.columns, table.borderless) == ("p1-t1", 5, 3, True)
+    assert [[cell.text for cell in table.cells if cell.row == row] for row in range(5)] == cases.FEES
+    assert {flag.rule for flag in table.flags} == {"table.structure-unverified", "table.borderless"}
+    assert {(line.role, line.table_id, line.status) for line in page.lines} == {("table", "p1-t1", "flagged")}
+
+
+def test_a_ruled_table_is_not_said_to_be_without_lines():
+    (table,) = read(cases.two_columns_with_table()).pages[0].tables
+    assert not table.borderless and {flag.rule for flag in table.flags} == {"table.structure-unverified"}
 
 
 def test_a_table_without_ruled_lines_is_not_read_column_by_column():

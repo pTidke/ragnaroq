@@ -1121,6 +1121,12 @@
           "title": "Cells",
           "type": "array"
         },
+        "borderless": {
+          "default": false,
+          "description": "Whether the table was found by its spacing, not by ruled lines.",
+          "title": "Borderless",
+          "type": "boolean"
+        },
         "status": {
           "default": "flagged",
           "enum": [
