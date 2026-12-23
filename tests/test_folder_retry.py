@@ -3,6 +3,7 @@ more: `FileEntry.retry`, `.attempts` and `.ocr_limit`."""
 
 import io
 import json
+import math
 import shutil
 import time
 from collections.abc import Callable
@@ -675,7 +676,19 @@ def test_the_limit_of_an_engine_that_the_caller_gives_is_the_one_that_counts(tmp
     engine.timeout, engine.late = 60, set()
     plan = folder.plan(root, ONE, engines=[engine])
     assert [step.action for step in plan.steps if step.path == "scan.pdf"] == ["read"]
-    assert tried(entries(run(root, ONE, engines=[engine]))["scan.pdf"]) == ("review", "", 0, 0)
+    assert tried(entries(run(root, ONE, engines=[engine]))["scan.pdf"]) == ("review", "", 1, 0)
+
+
+@pytest.mark.parametrize("limit", [math.inf, math.nan, 10**400], ids=["none", "no number", "a huge one"])
+def test_an_engine_without_a_time_limit_leaves_an_index_that_can_be_read(limit, tmp_path):
+    """JSON has no infinity. The next run found no manifest that it could read, and read every file again."""
+    root, engine = a_root(tmp_path, scan_pdf=bars(2)), Late(1)
+    engine.timeout = limit
+    for attempts in (1, 2):
+        report = run(root, ONE, engines=[engine])
+        assert not any("could not be read" in note for note in report.notes)
+        assert tried(entries(report)["scan.pdf"]) == ("review", "ocr", attempts, 120)
+    assert run(root, ONE, engines=[engine]).notes == []
 
 
 # ---- an index that 0.6.1 made
@@ -742,6 +755,20 @@ def test_a_0_6_1_entry_with_ocr_reader_failed_gets_one_more_try(tmp_path, monkey
     reads.paths.clear()
     run(root, ONE, engines=[engine])
     assert reads.paths == []
+
+
+@pytest.mark.parametrize("seconds", [5, 120, 300])
+def test_a_0_6_1_entry_gets_one_more_try_whatever_its_engine_allows(seconds, tmp_path, monkeypatch):
+    """0.6.1 did not store how long the engine had. Taken for the 120 seconds of its Tesseract, an engine of the
+    caller's own with less seemed to allow less than was not enough."""
+    root, engine = a_root(tmp_path, bad_pdf=register(3)), Late(2)
+    engine.timeout = seconds
+    as_0_6_1(root, run(root, ONE, engines=[engine]))
+    reads = count_reads(monkeypatch)
+    engine.late.clear()
+    assert tried(entries(run(root, ONE, engines=[engine]))["bad.pdf"])[:2] == ("ok", "")
+    run(root, ONE, engines=[engine])
+    assert reads.paths == ["bad.pdf"]
 
 
 def test_a_0_6_1_entry_that_read_everything_is_not_read_again(tmp_path, monkeypatch):

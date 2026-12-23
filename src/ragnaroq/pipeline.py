@@ -253,8 +253,10 @@ def _start_page(
         page = got.page
     except BudgetExceeded as error:
         got, page = None, _failed(size, number, error.rule, error.message)
+    except MemoryError:  # of this process, which other pages use too
+        got, page = None, _without_memory(size, number)
     except Exception as error:  # one bad page must not lose the others
-        got, page = None, _failed(size, number, "page.failed", str(error))
+        got, page = None, _failed(size, number, "page.failed", str(error) or say(error, " while reading"))
     if got is not None and got.hidden:
         page.flags.append(
             Flag(
@@ -267,7 +269,15 @@ def _start_page(
     if got is None or got.image is None:
         done()
         return lambda: page
-    return pages.run(_read_image, got, size, engines, config, done)
+    result = pages.run(_read_image, got, size, engines, config, done)
+
+    def its_image_read() -> Page:
+        try:
+            return result()
+        except MemoryError:  # its thread ended for want of memory
+            return _without_memory(size, number)
+
+    return its_image_read
 
 
 def _missing(page: Page) -> tuple[bool, int]:
@@ -372,6 +382,10 @@ def _failed(size: tuple[float, float], number: int, rule: str, message: str) -> 
         kind="failed",
         flags=[Flag(rule=rule, severity="blocking", message=message)],
     )
+
+
+def _without_memory(size: tuple[float, float], number: int) -> Page:
+    return _failed(size, number, KILLED, "No memory was left to read this page.")
 
 
 def write(

@@ -293,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
             metavar="N",
             help="How many pages of a PDF, and files of a folder, to read at once (default: one for each processor "
             f"and each {MEMORY_A_JOB // 1024**2} MB of memory, up to {MOST}). The result is the same. Each may use "
-            "up to --page-memory-mb",
+            f"up to {f'{Config().page_memory_mb:,} MB' if command is check else '--page-memory-mb'}",
         )
         command.add_argument(
             "--third-reader",
@@ -716,6 +716,11 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
         )
     except (folder.FolderError, EngineUnavailable, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    except MemoryError:
+        print(
+            json.dumps({"error": "No memory was left, so the run stopped before its end."}), file=sys.stderr
+        )
         return 1
     update, failure = None, None
     if embedder is not None:  # the chunks are written: their vectors now

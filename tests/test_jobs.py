@@ -113,8 +113,8 @@ def ours() -> list[threading.Thread]:
 
 def children() -> list[str]:
     """The processes this one started that still run."""
-    found = subprocess.run(["ps", "-o", "stat=,args=", "--ppid", str(os.getpid())], capture_output=True)
-    lines = found.stdout.decode().splitlines()
+    ask = ["ps", "-ww", "-o", "stat=,args=", "--ppid", str(os.getpid())]  # -ww: whole lines, always
+    lines = subprocess.run(ask, capture_output=True).stdout.decode().splitlines()
     return [line for line in lines if "ragnaroq" in line and not line.startswith("Z")]
 
 
@@ -614,7 +614,7 @@ def test_an_interrupt_does_not_wait_for_tesseract(what, config, tmp_path):
         else:
             index(root, config, [engine])
     assert time.monotonic() - started < 30
-    alive = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True).stdout
+    alive = subprocess.run(["ps", "-ww", "-A", "-o", "args="], capture_output=True, text=True).stdout
     assert not ours() and not children() and str(tmp_path) not in alive
 
 

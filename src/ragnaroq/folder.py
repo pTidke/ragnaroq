@@ -143,8 +143,10 @@ UNREAD = {
     "ocr.timeout": "ocr time",
     "ocr.reader-failed": "ocr",  # "ocr time" when it ran out of time
 }
-# How a file fails for which this process has no memory. Beside other files, that may be theirs.
-_NO_MEMORY = ("file.memory", "Reading the file ran out of memory.")
+# How a file fails for which this process has no memory. Another run may have it.
+_NO_MEMORY = (KILLED, "Reading the file ran out of memory.")
+# Seconds that are as good as no limit, some 23 days. No infinity is stored: JSON has none.
+_NO_LIMIT = 2_000_000
 # Up to 0.6.1 Tesseract had this many seconds for a page, always, and a flag said only that they were over.
 _OCR_LIMIT_IN_0_6_1, _LATE_IN_0_6_1 = 120.0, "TimeoutExpired"
 # And it filed a reader that a limit or the system had stopped under rules for what is the file's own fault. Its
@@ -184,7 +186,8 @@ class FileEntry(Model):
     error: str = ""
     skipped: str = ""
     rule: str = ""  # for a failed file, the rule of its blocking flag
-    attempts: int = 0  # how many times in a row it was read, unchanged, because something was left unread
+    # How many times in a row it was read, unchanged, under the same limits. 0: once, and nothing was left unread.
+    attempts: int = 0
     limit: float = 0  # for file.timeout the seconds, for file.memory the MB, it failed under
     # What was left unread of a file that was read: "page" when a page broke a time or memory limit, "ocr" when
     # OCR did not read a page or an image. `ocr_limit` is the OCR time limit in seconds, when it was not enough.
@@ -294,12 +297,12 @@ def _unless_full(error: Exception) -> Exception:
     return error
 
 
-def _unless_short(error: Exception, jobs: int) -> None:
+def _unless_short(error: Exception) -> None:
     """Raise `error` when it is no fault of the stored output that could not be used: this process can open no more
-    files, or the other jobs leave no room, and the file is done again once they have ended. Taken for damaged, it
-    would be read again, OCR included."""
-    _unless_full(error)
-    if jobs > 1 and no_room(error):
+    files, or has no memory left. Beside other jobs the file is done again once they have ended; a run with one
+    job stops, and leaves the index as it was. Taken for damaged, the file would be read again, OCR included, and
+    find no room either: that failure would take the place of all that was read of it."""
+    if isinstance(error, (MemoryError, OSError)) and no_room(error):
         raise error
 
 
@@ -443,7 +446,8 @@ def _kept_answer(held: _State, file_id: str) -> bytes | None:
         return None
     try:
         data = _read_at("names.json", folder, NAMES_LIMIT + 1)
-    except OSError:
+    except OSError as error:
+        _unless_full(error)
         return None
     finally:
         os.close(folder)
@@ -724,7 +728,8 @@ def _read_file(found: Found, root: int, real_root: str, config: Config) -> Read:
             fmt, failure = _kind(found.path, head)
             if not fmt:
                 return Read(skip="unsupported", size=before.st_size)
-            data = head + handle.read(limit + 1 - len(head))
+            # `read` sets aside at once all that it is asked for. A file that has grown is noticed below.
+            data = head + handle.read(max(1, before.st_size + 1 - len(head)))
             after = os.fstat(fd)
         if len(data) > limit:
             return Read(skip="over the size limit", size=len(data))
@@ -1011,7 +1016,7 @@ class _Made:
     review: bool  # whether a person must look at it
     chunk_ids: list[str]
     strategy: str
-    unread: dict[str, list[int]]  # see `_unread_in`
+    unread: dict[str, list[int]]  # see `unread_in`
     unchecked: int  # pages that no second reader read
     crowded: str = ""  # the first flag that says that the system had no room to read something of it
     undescribed: int = 0  # images the describer failed on
@@ -1032,7 +1037,7 @@ def _rule_of_0_6_1(rule: str, message: str) -> str:
     return next(found, rule) if rule in _FAULTS_IN_0_6_1 else rule
 
 
-def _unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]:
+def unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]:
     """The pages of a document that a limit or OCR left unread, wholly or in part, by what stopped them (see
     `UNREAD`). 0 stands for an image of a file that has no pages. In a `stored` document, which 0.6.1 may have
     made, `page.failed` counts: there it stood for a page too large to draw, and for OCR that ran out of time."""
@@ -1107,7 +1112,7 @@ def _write_document(
         review=needs_review(document),
         chunk_ids=ids,
         strategy=strategy,
-        unread=_unread_in(document),
+        unread=unread_in(document),
         unchecked=unchecked_pages(document),
         crowded=_crowded_out(document),
     )
@@ -1293,7 +1298,7 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
         made, failure = _make(context, found, read, out, task.override)
     crowded = made.crowded if made is not None else ""
     if failure is not None:
-        if failure[0] in CROWDED_OUT or failure == _NO_MEMORY:
+        if failure[0] in CROWDED_OUT:
             crowded = failure[1]
             if context.slots.jobs > 1:
                 return _Done(None, crowded=crowded)
@@ -1313,8 +1318,9 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     entry.retry = _retry(unread)
     if "ocr time" in unread:
         entry.ocr_limit = float(config.ocr_timeout_seconds)
-    # A file that this try read whole keeps the count: it tells its output from the one of the try before.
-    if _waits(entry) or task.tries:
+    # A file that this try read whole keeps the count: it tells its output from the one of the try before, some of
+    # whose chunks have the same ids and other verdicts.
+    if _waits(entry) or task.tries or task.last is not None:
         entry.attempts = task.tries + 1
     note = _partly_read(entry, unread, config, context.slots.jobs) if unread else ""
     if made is None:
@@ -1352,7 +1358,7 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
     if last.ocr_limit:
         entry.ocr_limit = float(config.ocr_timeout_seconds)  # which was not enough either
     why = f"This try {why}, so the earlier reading is kept."
-    unread = _unread_in(document, stored=True)
+    unread = unread_in(document, stored=True)
     note = _partly_read(entry, unread, config, context.slots.jobs, last.ocr_limit, why)
     return _Done(entry, note=note, unchecked=unchecked_pages(document))
 
@@ -1363,7 +1369,7 @@ def _cut_one(context: _Context, task: _Task, carried: FileEntry, data: bytes, ou
         return _Done(_rechunk(context, carried, data, out, task.override), cut=True)
     except Exception as error:
         context.slots.check()
-        _unless_short(error, context.slots.jobs)
+        _unless_short(error)
         shutil.rmtree(out, ignore_errors=True)
         return _read_one(context, task, out)
 
@@ -1436,6 +1442,7 @@ class _Planner:
     chosen: Settings
     before: dict[str, FileEntry]  # the last run's entries, by file id
     fresh: bool
+    ocr_limit_in_0_6_1: float  # see `_ocr_limit_in_0_6_1`
 
     def todo(self, found: Found) -> _Todo:
         config, settings = self.config, self.settings
@@ -1476,7 +1483,7 @@ class _Planner:
         carried = _stored(self.held, found, sha, recorded, older)
         newer = carried is not None and not _one_reading(previous, carried)
         if carried is not None and carried.settings != recorded:
-            carried = _recalled(self.held, carried)
+            carried = _recalled(self.held, carried, self.ocr_limit_in_0_6_1)
         task.tries = _tries(carried or previous, config)
         if self.fresh:
             return again(FRESH)
@@ -1523,9 +1530,10 @@ def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str
     return entry
 
 
-def _recalled(held: _State, stored: FileEntry) -> FileEntry | None:
+def _recalled(held: _State, stored: FileEntry, ocr_limit: float) -> FileEntry | None:
     """The `stored` entry of an older release, with what that did not record: what its document says was left
-    unread, so that the file gets one more try. None when the document cannot be read."""
+    unread, so that the file gets one more try, and the time limit that OCR had. None when the document cannot be
+    read."""
     entry = stored.model_copy()
     folder = _existing_dir(entry.file_id, held.files)
     if folder is None:
@@ -1537,7 +1545,7 @@ def _recalled(held: _State, stored: FileEntry) -> FileEntry | None:
             entry.attempts = 1
         if not any(f'"{rule}"'.encode() in data for rule in (*UNREAD, *_FAULTS_IN_0_6_1, "page.failed")):
             return entry  # nearly every file: its document is not parsed
-        unread = _unread_in(Document.model_validate_json(data), stored=True)
+        unread = unread_in(Document.model_validate_json(data), stored=True)
     except (OSError, ValueError) as error:
         _unless_full(error)
         return None
@@ -1546,15 +1554,28 @@ def _recalled(held: _State, stored: FileEntry) -> FileEntry | None:
     if unread:
         entry.retry, entry.attempts = _retry(unread), 1
     if "ocr time" in unread:
-        entry.ocr_limit = _OCR_LIMIT_IN_0_6_1
+        entry.ocr_limit = ocr_limit
     return entry
 
 
 def _as_the_engines_allow(config: Config, engines: Sequence[OcrEngine]) -> Config:
     """The settings of a run, with the time that its engines really take for a page or an image at most: one that
-    the caller made stops at its own `timeout`, whatever the setting says."""
-    own = [engine.timeout for engine in engines if isinstance(getattr(engine, "timeout", None), (int, float))]
-    return replace(config, ocr_timeout_seconds=float(max(own))) if own else config
+    the caller made stops at its own `timeout`, whatever the setting says. One without a limit says nothing."""
+    own = [getattr(engine, "timeout", None) for engine in engines]
+    own = [seconds for seconds in own if isinstance(seconds, (int, float)) and seconds < _NO_LIMIT]
+    limit = max(own, default=config.ocr_timeout_seconds)
+    if not limit < _NO_LIMIT:  # the setting itself
+        limit = _NO_LIMIT
+    if limit == config.ocr_timeout_seconds:
+        return config
+    return replace(config, ocr_timeout_seconds=float(limit))
+
+
+def _ocr_limit_in_0_6_1(setting: float, allowed: float) -> float:
+    """The seconds that OCR had for a page or an image in 0.6.1, which had no `setting` for it and did not store
+    it. An engine of the caller's own, which takes something else than the setting now, may have had less than
+    Tesseract."""
+    return _OCR_LIMIT_IN_0_6_1 if allowed == setting else min(_OCR_LIMIT_IN_0_6_1, allowed)
 
 
 def _waits(entry: FileEntry) -> bool:
@@ -2131,10 +2152,11 @@ def plan(
         if engines is None:
             engines = available(config.languages, timeout=config.ocr_timeout_seconds)
         engines = list(engines)
-        config = _as_the_engines_allow(config, engines)
+        setting, config = config.ocr_timeout_seconds, _as_the_engines_allow(config, engines)
         settings = _settings(config, engines, third_reader, describer)
         before = {entry.file_id: entry for entry in old.files} if old else {}
-        planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh)
+        had = _ocr_limit_in_0_6_1(setting, config.ocr_timeout_seconds)
+        planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh, had)
         steps = []
         for found in walk(root_fd):
             todo = planner.todo(found)
@@ -2421,7 +2443,8 @@ def _name_one(
             document = Document.model_validate_json(_read_at("document.json", folder, 1 << 30))
             try:
                 cached = Cached.from_json(_read_at("names.json", folder, NAMES_LIMIT))
-            except OSError:  # none there, or not a plain file: nothing is cached
+            except OSError as error:  # none there, or not a plain file: nothing is cached
+                _unless_full(error)
                 cached = None
         finally:
             os.close(folder)
@@ -2480,12 +2503,13 @@ def _run(
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
-    config = _as_the_engines_allow(config, engines)
+    setting, config = config.ocr_timeout_seconds, _as_the_engines_allow(config, engines)
     old = _load_manifest(held, notes)
     leftover = set() if old else _leftover_ids(held)
     before = {entry.file_id: entry for entry in old.files} if old else {}
     settings = _settings(config, engines, third_reader, describer)
-    planner = _Planner(held, real_root, config, settings, chosen, before, fresh)
+    had = _ocr_limit_in_0_6_1(setting, config.ocr_timeout_seconds)
+    planner = _Planner(held, real_root, config, settings, chosen, before, fresh, had)
     entries: list[FileEntry] = []
     steps: list[Step] = []
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
@@ -2602,10 +2626,12 @@ def _run(
                     try:
                         return install(made.entry, out, required=True), step
                     except Exception as error:
-                        _unless_short(error, slots.jobs)
+                        _unless_short(error)
                         # what was just written cannot be used: read the file, here and now
                         again = private.new()
                         made = timed(step, lambda context: _read_one(context, task, again))()
+                        if made.entry is None:  # nor is there room for that
+                            raise MemoryError(made.crowded) from None
                 else:  # the stored document was not valid
                     again = out
                 step.action, step.why = "read", LOST
@@ -2617,6 +2643,7 @@ def _run(
             """Or None and the result, when the file needs no work."""
             identity, task, carried = file_id(path), todo.task, todo.carried
             step = Step(path=path, action=todo.action, why=todo.why)
+            said.pop(identity, None)  # of an earlier try, which found no room
             if todo.action == "skipped":
                 size = todo.read.size
                 left = FileEntry(path=path, file_id=identity, bytes=size, status="skipped", skipped=todo.why)
@@ -2636,7 +2663,7 @@ def _run(
                     if carried.chunk_ids and todo.newer:
                         altered.add(identity)  # by a run that was interrupted before it could list it
             except Exception as error:  # its stored output cannot be used: the file is read again
-                _unless_short(error, slots.jobs)
+                _unless_short(error)
                 step.action, step.why = "read", LOST
                 return reading(task, step)
             if todo.action == "cut":
@@ -2672,6 +2699,22 @@ def _run(
 
             return work, finish_or_again
 
+        def listed() -> Iterator[Found]:
+            """`walk`, begun again when a folder cannot be opened beside the files of the other jobs. (An error that
+            comes of a file it gives is not raised in here.)"""
+            given: set[tuple[str, str]] = set()  # two files can be shown as one path: see `_shown`
+            while True:
+                try:
+                    for found in walk(held.root):
+                        if (found.path, found.skipped) not in given:
+                            given.add((found.path, found.skipped))
+                            yield found
+                    return
+                except OSError as error:
+                    if slots.jobs == 1 or not no_room(error):
+                        raise
+                    make_room(slots.jobs, say(error))
+
         def look_at(found: Found) -> _Todo:
             while True:
                 try:
@@ -2688,7 +2731,7 @@ def _run(
             else:
                 line.add(work, finish)
 
-        for found in walk(held.root):
+        for found in listed():
             line.room()  # before its bytes are read, so no more files are held than are worked on
             start(found)
 

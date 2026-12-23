@@ -13,6 +13,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+import ragnaroq
 from ragnaroq import Config, convert, evaluate, reference
 from ragnaroq.cli import main
 
@@ -340,6 +341,33 @@ def test_a_cached_reading_is_reused_and_scored_again(clean_reference, tmp_path):
         engine.read = unreadable
     again = evaluate.run(folder, engines=engines, cache=tmp_path / "cache")
     assert again.total.lines == first.total.lines == 3
+
+
+@pytest.mark.parametrize(
+    ("version", "rule", "lines"),
+    [
+        (ragnaroq.__version__, "ocr.timeout", 3),
+        ("0.6.1", "page.failed", 3),  # how it stored a page too large to draw
+        (ragnaroq.__version__, "page.failed", 0),  # it would fail again, and again be read for nothing
+    ],
+)
+def test_a_stored_reading_with_something_left_unread_is_made_again(
+    version, rule, lines, clean_reference, tmp_path
+):
+    """Else the score would count what a busy machine, or an older release, could not read, for as long as the
+    folder is used."""
+    folder, _, truth_path = clean_reference
+    engines, cache = _readers(reference.load(truth_path), LINES, LINES), tmp_path / "cache"
+    first = evaluate.run(folder, engines=engines, cache=cache)
+    [stored] = cache.glob("*.json")
+    document = json.loads(stored.read_text(encoding="utf8"))
+    flag = {"rule": rule, "severity": "blocking", "message": "ValueError while reading."}
+    document["pages"][0].update(kind="failed", lines=[], flags=[flag])
+    document["engine"]["version"] = version
+    stored.write_text(json.dumps(document), encoding="utf8")
+    again = evaluate.run(folder, engines=engines, cache=cache)
+    assert first.total.lines == 3 and again.total.lines == lines and list(cache.glob("*.json")) == [stored]
+    assert json.loads(stored.read_text(encoding="utf8"))["engine"]["version"] == ragnaroq.__version__
 
 
 def test_evaluate_caches_by_the_floor(clean_reference, tmp_path):

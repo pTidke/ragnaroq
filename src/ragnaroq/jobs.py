@@ -238,14 +238,14 @@ class Pool(Executor):
             done = wait(futures, max(0.0, min(left, LOOK)), FIRST_COMPLETED).done
             if done or left <= LOOK:
                 return done
-            self._bury()
+            self.bury()
 
     def result(self, future: Future):
         """What the work returned, or the error it raised."""
         self.first([future])
         return future.result()
 
-    def _bury(self) -> None:
+    def bury(self) -> None:
         """Give an error to the work of the threads that have ended, and to what waits for one when none is left."""
         lost = [thread for thread in self._threads if thread.gone()]
         for thread in lost:
@@ -359,10 +359,11 @@ class Slots:
 
     # ---- turns
 
-    def _wait_for(self, what) -> None:
-        """Take a lock or a place, unless the run stops first."""
+    def _wait_for(self, what, look: Callable[[], None] = lambda: None) -> None:
+        """Take a lock or a place, unless the run stops first. `look` is called now and then until it is taken."""
         while not what.acquire(timeout=_POLL):
             self.check()
+            look()
         if self._stopping.is_set():
             what.release()
             raise Stopped
@@ -412,9 +413,9 @@ class Slots:
                 self._versions[id(thing)] = (thing, thing.version())
         return self._versions[id(thing)][1]
 
-    def image(self) -> Callable[[], None]:
-        """See `Pages.image`."""
-        self._wait_for(self._images)
+    def image(self, look: Callable[[], None] = lambda: None) -> Callable[[], None]:
+        """See `Pages.image`, and for `look` see `_wait_for`."""
+        self._wait_for(self._images, look)
         held = threading.Lock()  # whoever gets it is the one that gives the place back
 
         def done() -> None:
@@ -495,7 +496,10 @@ class Pages:
     def image(self) -> Callable[[], None]:
         """Wait for a place for one drawn page. What it returns gives the place back: once, however often it is
         called."""
-        done = self._slots.image()
+        if self._pool is None:
+            done = self._slots.image()
+        else:  # the places may be those of pages whose threads have ended
+            done = self._slots.image(self._pool.bury)
         self._places.append(done)
         return done
 
@@ -505,7 +509,8 @@ class Pages:
         if self._pool is None:
             result = function(*args)
             return lambda: result
-        future = self._pool.submit(function, *args)
+        future, done = self._pool.submit(function, *args), self._places[-1]
+        future.add_done_callback(lambda _: done())  # when the work could not do it: no memory was left for it
         return lambda: self._pool.result(future)
 
     def end(self) -> None:

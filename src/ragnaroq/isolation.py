@@ -162,6 +162,8 @@ def _drawn(page: Page, raw, dpi: int, config: Config):
     limit = f"the limit of {config.max_render_pixels:,}"
     if fits < least:
         scanned = page.kind == "scanned"
+        if scanned:
+            page.kind = "failed"  # nothing was read of it
         page.flags.append(
             Flag(
                 rule="render.too-large",

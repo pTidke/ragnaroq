@@ -127,13 +127,14 @@ def test_the_floor_decides_whether_a_page_is_drawn():
 # ---- a scan
 
 
-def test_a_scan_too_large_to_draw_is_blocked_and_did_not_fail():
+def test_a_scan_too_large_to_draw_is_a_page_that_failed():
+    """As any other scan of which nothing was read. Its kind is what `pages_failed` counts."""
     for side in (14_400, 1_000_000):  # the second has too many pixels even at one dot an inch
         document = convert(cases.huge_page("scan", side), engines=[Blind()])
         (page,) = document.pages
-        assert page.kind == "scanned" and page.lines == []
+        assert page.kind == "failed" and page.lines == []
         assert rules(page) == {"render.too-large": "blocking"} and needs_review(document)
-        assert document.summary["pages_failed"] == 0
+        assert (document.summary["pages_failed"], document.summary["pages_scanned"]) == (1, 0)
 
 
 def test_a_blank_page_of_any_size_is_blank():
@@ -185,6 +186,15 @@ def test_a_failed_page_says_why(monkeypatch):
     replies.seek(0)
     assert isolation._receive(replies) == ("ready", 1)
     assert isolation._receive(replies) == ("error", flag.message)
+
+
+def test_a_page_that_failed_by_an_error_without_words_names_it(monkeypatch):
+    def read(*_):
+        raise KeyError
+
+    monkeypatch.setattr(isolation.PageReader, "read", read)
+    (page,) = convert(cases.a0_page(), engines=[]).pages
+    assert [flag.message for flag in page.flags] == ["KeyError while reading"]
 
 
 def test_a_page_an_engine_fails_on_says_why():

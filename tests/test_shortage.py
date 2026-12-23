@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -278,6 +279,26 @@ def test_an_answer_that_finds_no_memory_is_not_called_a_crash(config, failed, mo
     flags = [flag for page in pages for flag in page.flags if flag.rule.startswith(("page.", "reader."))]
     assert [flag.rule for flag in flags] == ["reader.killed"] * failed
     assert all(flag.message.endswith("no memory was left to take its answer.") for flag in flags)
+
+
+@pytest.mark.parametrize("config, rules", [(ONE, ["reader.killed"]), (FOUR, [])], ids=["one job", "four"])
+def test_a_page_for_which_no_memory_is_left_here_is_no_broken_page(config, rules, monkeypatch):
+    """This process ran out of it while it waited for the page. Filed as broken, it would never be read again."""
+    real, asked = isolation._Worker._reply, []
+
+    def reply(worker, seconds):
+        asked.append(1)
+        if len(asked) == 3:  # the first is that to the opening of the file
+            raise MemoryError
+        return real(worker, seconds)
+
+    monkeypatch.setattr(isolation._Worker, "_reply", reply)
+    document = convert(bars(3), config=config, engines=[Bars(parallel=True)])
+    flags = [flag for page in document.pages for flag in page.flags]
+    assert [flag.rule for flag in flags] == rules
+    assert all(flag.message == "No memory was left to read this page." for flag in flags)
+    if not rules:
+        assert texts(document) == expected(3)
 
 
 # ---- a run whose jobs find no room beside each other
@@ -593,6 +614,25 @@ def test_a_file_with_no_room_is_tried_once_more_by_the_next_run(tmp_path):
     assert index(root, FOUR, [engine]).manifest.files[1].retry == "ocr"  # as after a time-out
 
 
+def test_what_is_said_of_a_file_is_what_its_last_reading_says(tmp_path, monkeypatch):
+    """Of a first one, whose output found no room, nothing is left."""
+    root, late = tmp_path / "root", [1]
+    root.mkdir()
+    (root / "scan.pdf").write_bytes(bars(4))
+
+    def before(number):
+        if number == 2 and late:
+            late.pop()
+            raise EngineTimeout("it took longer than 120 seconds")
+
+    left = short_of(monkeypatch, "_install", NO_ROOM["open files"])
+    report = index(root, FOUR, [Bars(before, parallel=True)])
+    [entry] = report.manifest.files
+    assert not left and not late and (entry.retry, entry.counts["pages_failed"]) == ("", 0)
+    [note] = report.notes
+    assert note.startswith("The system had no room for 4 jobs at once")
+
+
 @pytest.mark.parametrize("what", ["the version of the engine", "the output"])
 @pytest.mark.parametrize("error", NO_ROOM.values(), ids=NO_ROOM)
 def test_a_file_that_was_read_is_not_lost_for_want_of_room(error, what, tmp_path, monkeypatch):
@@ -618,7 +658,7 @@ def test_a_file_that_was_read_is_not_lost_for_want_of_room(error, what, tmp_path
             assert report.failed == 0 and "The system had no room for 4 jobs at once" in report.notes[0]
         else:
             (failed,) = [entry for entry in report.manifest.files if entry.status == "failed"]
-            assert failed.rule in ("reader.not-started", "file.memory")
+            assert failed.rule in ("reader.not-started", "reader.killed")
             index(one, replace(ONE, page_memory_mb=4096), [Bars(parallel=True)])
         assert state(folder_).keys() == state(whole).keys()
     assert state(root) == state(whole)
@@ -659,6 +699,42 @@ def test_a_file_for_which_memory_ran_out_beside_others_is_read_alone(tmp_path, m
     monkeypatch.setattr(isolation, "read_file", read)
     assert index(root, FOUR).failed == 0
     assert state(root) == state(whole)
+
+
+def test_a_file_that_this_process_had_no_memory_for_is_tried_once_more(tmp_path, monkeypatch):
+    """Up to 0.6.1 it stayed as it was until it changed."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "note.md").write_text("# Note\n\nThe harbour.\n", encoding="utf8")
+
+    def tries(times: int) -> list[tuple]:
+        """What becomes of the file in that many runs, of which the first two would have no memory for it."""
+        full, found = [1, 1], []
+
+        def read(*args, **named):
+            if full:
+                full.pop()
+                raise MemoryError
+            return real(*args, **named)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(isolation, "read_file", read)
+            for run in range(times):
+                report = index(root, ONE, fresh=not run)
+                [entry], [step] = report.manifest.files, report.steps
+                found.append((step.action, entry.status, entry.rule, entry.attempts))
+        return found
+
+    real = isolation.read_file
+    assert tries(3) == [
+        ("read", "failed", "reader.killed", 1),
+        ("read", "failed", "reader.killed", 2),
+        ("reused", "failed", "reader.killed", 2),
+    ]
+    index(root, ONE, fresh=True)
+    assert tries(1) == [("read", "failed", "reader.killed", 1)]
+    [entry] = index(root, ONE).manifest.files
+    assert (entry.status, entry.error, len(entry.chunk_ids)) == ("ok", "", 1)
 
 
 @pytest.mark.parametrize(
@@ -805,16 +881,51 @@ def test_what_is_only_cut_again_is_not_read_for_want_of_room(name, error, tmp_pa
     assert state(root) == state(whole)
 
 
+@pytest.mark.parametrize("error", [NO_FILES, MemoryError("full")], ids=["files", "memory"])
 @pytest.mark.parametrize("name", ["_copy_stored", "_rechunk"])
-def test_a_run_that_can_open_no_file_cuts_nothing_and_loses_nothing(name, tmp_path, monkeypatch):
+def test_a_run_with_no_room_to_cut_a_file_loses_nothing(name, error, tmp_path, monkeypatch):
+    """Read again instead, the file would find no room either, and its chunks would leave the index."""
     root = a_note_and_a_scan(tmp_path / "root")
     index(root, ONE)
     before = state(root)
     with monkeypatch.context() as patched:
-        short_of(patched, name, NO_FILES)
-        with pytest.raises(OSError, match="Too many open files"):
+        short_of(patched, name, error)
+        with pytest.raises(type(error)):
             index(root, replace(ONE, chunk_chars=500))
     assert state(root) == before
+
+
+def test_a_file_that_is_read_for_what_was_just_cut_may_find_no_room(tmp_path, monkeypatch):
+    """Two things go wrong with it, one after the other: what was cut cannot be read back, and no memory is left
+    to read the file instead."""
+    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
+    again = replace(FOUR, chunk_chars=500)
+    for one, config in ((whole, ONE), (whole, replace(ONE, chunk_chars=500)), (root, ONE)):
+        index(one, config)
+    load, cut, lost = folder._load_outputs, folder._cut_one, []
+
+    def cut_one(*args):
+        lost.append(1)
+        return cut(*args)
+
+    def load_outputs(*args):
+        return None if lost and lost.pop() and not short else load(*args)
+
+    monkeypatch.setattr(folder, "_cut_one", cut_one)
+    monkeypatch.setattr(folder, "_load_outputs", load_outputs)
+    short = []
+    real = folder._make
+
+    def make(*args, **named):
+        if not short:
+            short.append(1)
+            raise MemoryError
+        return real(*args, **named)
+
+    monkeypatch.setattr(folder, "_make", make)
+    report = index(root, again)
+    assert short and report.failed == 0 and "The system had no room for 4 jobs" in report.notes[0]
+    assert state(root) == state(whole)
 
 
 @pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four"])
@@ -882,6 +993,29 @@ def test_private_folders_are_removed_when_the_rest_of_the_program_lets_go_of_a_f
         soon.start()
     soon.join()
     assert not out.parent.exists()
+
+
+def test_a_folder_that_cannot_be_listed_beside_the_other_jobs_is_listed_when_they_are_done(
+    tmp_path, monkeypatch
+):
+    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
+    for one in (whole, root):
+        for name in ("a", "b", "b/c"):
+            (one / name).mkdir()
+            (one / name / "note.md").write_text(f"# Below {name}", encoding="utf8")
+    index(whole, ONE)
+    real, full = os.open, ["b"]
+
+    def open_(name, *args, **named):
+        if full and name == full[0]:
+            full.pop()
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(name, *args, **named)
+
+    monkeypatch.setattr(os, "open", open_)
+    report = index(root, FOUR)
+    assert not full and "The system had no room for 4 jobs" in report.notes[0]
+    assert state(root) == state(whole) and len({step.path for step in report.steps}) == len(report.steps)
 
 
 def test_a_folder_that_cannot_be_listed_for_want_of_descriptors_stops_the_run(tmp_path, monkeypatch):
@@ -1027,6 +1161,19 @@ def test_a_run_that_can_open_hardly_any_files_judges_none(tmp_path):
     first, second, unchanged = ran.stdout.decode().splitlines()
     assert first == second and "(ulimit -n)" in first, ran.stderr.decode()
     assert unchanged == "True"
+
+
+def test_a_file_takes_the_memory_of_its_size_and_not_of_the_largest_that_is_read(tmp_path):
+    (tmp_path / "a.md").write_text("# A\n\nThe harbour was closed.\n")
+    root = os.open(tmp_path, os.O_RDONLY)
+    tracemalloc.start()
+    try:
+        [read] = [folder._read_file(found, root, str(tmp_path), Config()) for found in folder.walk(root)]
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        os.close(root)
+    assert read.data == (tmp_path / "a.md").read_bytes() and most < 1_000_000
 
 
 SECOND_RUN = """

@@ -62,7 +62,7 @@ class TesseractCli:
     name = "tesseract"
     parallel = True  # each call is a program of its own
 
-    def __init__(self, binary: str = "tesseract", psm: int = 3, timeout: float = 120.0):
+    def __init__(self, binary: str = "tesseract", psm: int = 3, timeout: float | None = 120.0):
         self.binary, self.psm, self.timeout = binary, psm, timeout
 
     def version(self) -> str:
@@ -89,7 +89,7 @@ class TesseractCli:
     def _run(self, command: Sequence[str], data: bytes) -> tuple[int, bytes, bytes]:
         """Its exit code, stdout and stderr: `subprocess.run`, but the program also ends when the run stops."""
         # subprocess cannot wait longer than 2,147,483 seconds, so more than that is as good as no limit.
-        limit = self.timeout if self.timeout < 2_000_000 else None
+        limit = self.timeout if self.timeout is not None and self.timeout < 2_000_000 else None
         pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
         # Its own threads wait for each other more than they work: one gives the same text as fast, and leaves
         # the other processors to other pages.

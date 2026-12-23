@@ -9,10 +9,10 @@ import time
 from pathlib import Path
 
 import pytest
-from test_jobs import ONE, Bars, bars, children, index, ours, state
-from test_shortage import a_mixed_folder
+from test_jobs import ONE, Bars, bars, children, expected, index, ours, state, texts
+from test_shortage import a_mixed_folder, free_places
 
-from ragnaroq import Config, convert, isolation, jobs
+from ragnaroq import Config, convert, isolation, jobs, pipeline
 from ragnaroq.threads import Helper
 
 
@@ -248,6 +248,41 @@ def test_the_work_of_a_thread_that_finds_no_memory_has_an_error(size, monkeypatc
     assert within(5, lambda: pool.result(pool.submit(abs, -7))) == 7
     within(5, pool.shutdown)
     assert not ours()
+
+
+@pytest.mark.parametrize("ending", [{2}, {2, 3}, {1, 2, 5}], ids=str)
+@pytest.mark.parametrize("config", [Config(jobs=2), Config(jobs=4)], ids=["two jobs", "four"])
+def test_a_long_document_is_whole_though_threads_end_over_its_pages(config, ending, monkeypatch, quiet):
+    """A page is drawn once one before it has given its place back, which the thread that ended does not do."""
+    real, calls, slots = jobs._do, [], jobs.Slots(config.jobs)
+
+    def do(*item):
+        calls.append(1)
+        if len(calls) in ending:
+            raise MemoryError
+        real(*item)
+
+    monkeypatch.setattr(jobs, "_do", do)
+    engine = Bars(parallel=True)
+    document = within(30, lambda: convert(bars(12), config=config, engines=[engine], slots=slots))
+    assert texts(document) == expected(12) and not [flag for page in document.pages for flag in page.flags]
+    assert free_places(slots) == config.jobs + 1 and not ours()
+
+
+def test_a_page_whose_work_found_no_memory_to_begin_gives_its_place_back(monkeypatch):
+    """Not even for the call of what gives it back."""
+    real, calls, slots = pipeline._read_image, [], jobs.Slots(2)
+
+    def read(*args):
+        calls.append(1)
+        if len(calls) <= 3:
+            raise MemoryError
+        return real(*args)
+
+    monkeypatch.setattr(pipeline, "_read_image", read)
+    engine = Bars(parallel=True)
+    document = within(30, lambda: convert(bars(9), config=Config(jobs=2), engines=[engine], slots=slots))
+    assert texts(document) == expected(9) and free_places(slots) == 3
 
 
 RUN = """

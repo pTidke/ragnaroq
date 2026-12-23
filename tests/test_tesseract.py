@@ -51,7 +51,7 @@ def test_a_page_is_sent_as_its_own_pixels(tmp_path, page, start):
         assert got.convert(page.mode).tobytes() == page.tobytes()
 
 
-@pytest.mark.parametrize("seconds", [9_999_999, math.inf])
+@pytest.mark.parametrize("seconds", [9_999_999, math.inf, None])
 def test_a_time_limit_longer_than_the_system_can_wait_is_no_limit(tmp_path, seconds):
     """poll() counts milliseconds in an int, so nothing waits longer than some 24 days."""
     nothing = "import sys; sys.stdin.buffer.read()"

@@ -127,6 +127,28 @@ def test_a_run_with_no_namer_is_not_changed_by_a_run_before_it_that_had_one(root
         )
 
 
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_the_answers_of_the_model_are_not_lost_for_want_of_descriptors(root, jobs, monkeypatch):
+    """Taken for missing, the model would be asked again: minutes a file on a processor."""
+    namer, config = FakeNamer(EVERY), Config(jobs=jobs)
+    run(root, config, namer=namer)
+    asked, real, full = len(namer.calls), os.open, [1]
+
+    def open_(path, *args, **named):
+        if path == "names.json" and full:
+            full.pop()
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(path, *args, **named)
+
+    monkeypatch.setattr(os, "open", open_)
+    again = Config(jobs=jobs, chunk_chars=500)
+    if jobs == 1:
+        with pytest.raises(OSError, match="Too many open files"):
+            run(root, again, namer=namer)
+    run(root, again, namer=namer)
+    assert not full and len(namer.calls) == asked and entry_of(root, "contract.md").names
+
+
 # ---------------------------------------------------------------- turning it on
 
 

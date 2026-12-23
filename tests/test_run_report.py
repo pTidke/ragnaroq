@@ -323,6 +323,22 @@ def test_a_name_with_control_characters_is_safe_in_every_line(tmp_path, capsys):
         assert "a\\x1b[31m.json" in printed.err and "\x1b" not in printed.err + printed.out
 
 
+def test_a_run_that_finds_no_memory_says_so_in_one_line(tmp_path, monkeypatch, capsys):
+    def no_memory(*args, **named):
+        raise MemoryError
+
+    (tmp_path / "note.md").write_text("# Note\n\nThe harbour.\n", encoding="utf8")
+    monkeypatch.setattr(folder, "_rechunk", no_memory)
+    assert main(["index", str(tmp_path), "--ocr", "none", "--jobs", "1"]) == 0
+    capsys.readouterr()
+    assert main(["index", str(tmp_path), "--ocr", "none", "--jobs", "1", "--chunk-chars", "500"]) == 1
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert json.loads(err.splitlines()[-1]) == {
+        "error": "No memory was left, so the run stopped before its end."
+    }
+
+
 def test_a_closed_stderr_never_stops_a_run(demo, monkeypatch, capsys):
     class Closed:
         def write(self, text):
