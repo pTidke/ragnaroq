@@ -322,8 +322,8 @@ def test_a_page_is_read_though_the_thread_that_was_free_for_it_ended(monkeypatch
 
     def other_file(number):
         if number == 1:  # it takes the place of this page, too
-            threading.Thread(target=take, daemon=True).start()
-            time.sleep(0.2)
+            taker.start()
+            time.sleep(0.25)  # not a multiple of `_POLL`, at which the next page asks for a place again
 
     def take():
         slots._images.acquire()
@@ -332,8 +332,10 @@ def test_a_page_is_read_though_the_thread_that_was_free_for_it_ended(monkeypatch
         for done in held[:2]:
             done()
 
+    taker = threading.Thread(target=take, daemon=True)
     engine = Bars(other_file, parallel=True)
     document = within(30, lambda: convert(bars(2), config=Config(jobs=2), engines=[engine], slots=slots))
+    taker.join(10)
     assert texts(document) == expected(2) and free_places(slots) == 3 and not ours()
 
 

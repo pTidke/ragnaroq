@@ -17,6 +17,7 @@ import warnings
 import weakref
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image, ImageDraw
@@ -26,8 +27,12 @@ from reportlab.pdfgen import canvas
 from ragnaroq import Config, convert, figures, folder, isolation, jobs
 from ragnaroq.cli import main
 from ragnaroq.jobs import Line, Slots, Stopped
-from ragnaroq.ocr import OcrLine
+from ragnaroq.ocr import EngineUnavailable, OcrLine, describe, paddle_vl
+from ragnaroq.ocr.describe import SmolVlm
+from ragnaroq.ocr.easyocr import EasyOcr
+from ragnaroq.ocr.paddle_vl import PaddleOcrVl
 from ragnaroq.ocr.tesseract import TesseractCli
+from ragnaroq.threads import Helper
 
 FOUR, ONE = replace(Config(), jobs=4), replace(Config(), jobs=1)
 
@@ -150,6 +155,36 @@ libc.malloc_info(0, file), libc.fclose(file)
 """
 
 
+def heaps_after(command: str, folder: Path, own: dict[str, str]) -> int:
+    """How many heaps ten threads have in a process in which this command has read a scan of two pages."""
+    root = folder / "root"
+    root.mkdir()
+    (root / "a.pdf").write_bytes(bars(2))
+    what = [root / "a.pdf", "--out", folder / "out", "--ocr", "none"] if command == "convert" else [root]
+    environment = {name: v for name, v in os.environ.items() if not name.startswith(("MALLOC_", "GLIBC_"))}
+    program = [sys.executable, "-c", ARENAS, folder / "seen.xml", command, *what]
+    subprocess.run(program, env=environment | own, check=True, capture_output=True, timeout=60)
+    return (folder / "seen.xml").read_text().count("<heap nr=")
+
+
+EASYOCR = """
+__version__ = "1.7"
+class Reader:
+    def __init__(self, languages, **options):
+        pass
+    def readtext(self, image, **options):
+        return []
+"""
+
+
+@pytest.mark.skipif(platform.libc_ver()[0] != "glibc", reason="another allocator")
+def test_the_threads_of_a_model_keep_heaps_of_their_own(tmp_path):
+    """They ask for memory at the same time, all the time: in one heap EasyOCR takes a third longer for a page."""
+    (tmp_path / "easyocr.py").write_text(EASYOCR)
+    path = os.pathsep.join([str(tmp_path), *filter(None, [os.environ.get("PYTHONPATH")])])
+    assert heaps_after("index", tmp_path, {"PYTHONPATH": path}) > 1
+
+
 @pytest.mark.skipif(platform.libc_ver()[0] != "glibc", reason="another allocator")
 @pytest.mark.parametrize(
     "command, own, arenas",
@@ -163,14 +198,7 @@ libc.malloc_info(0, file), libc.fclose(file)
 )
 def test_the_threads_of_a_command_that_reads_share_one_heap(command, own, arenas, tmp_path):
     """glibc gives each thread its own, and each keeps tens of megabytes of the pages that were drawn in it."""
-    root = tmp_path / "root"
-    root.mkdir()
-    (root / "a.pdf").write_bytes(bars(2))
-    what = [root / "a.pdf", "--out", tmp_path / "out", "--ocr", "none"] if command == "convert" else [root]
-    environment = {name: v for name, v in os.environ.items() if not name.startswith(("MALLOC_", "GLIBC_"))}
-    program = [sys.executable, "-c", ARENAS, tmp_path / "seen.xml", command, *what]
-    subprocess.run(program, env=environment | own, check=True, capture_output=True, timeout=60)
-    assert (tmp_path / "seen.xml").read_text().count("<heap nr=") == arenas
+    assert heaps_after(command, tmp_path, own) == arenas
 
 
 # ---- how many
@@ -517,6 +545,133 @@ def test_an_engine_that_is_not_parallel_is_never_called_twice_at_once():
     )
 
 
+class Models:
+    """What the models of a run share here: how many of them are being called, by which threads, and what other
+    OCR runs meanwhile (`program`)."""
+
+    def __init__(self):
+        self._lock, self.inside, self.most, self.beside = threading.Lock(), 0, 0, []
+        self.callers, self.living = [], 0
+        self.program = Bars(lambda number: (self.beside.append(self.inside), time.sleep(0.05)), parallel=True)
+
+    def call(self) -> None:
+        with self._lock:
+            self.inside += 1
+            self.most = max(self.most, self.inside)
+            self.callers.append(threading.current_thread())
+            self.living = max(self.living, len({thread for thread in self.callers if lives(thread)}))
+        time.sleep(0.05)
+        with self._lock:
+            self.beside.append(self.program.inside)
+            self.inside -= 1
+
+
+def lives(thread) -> bool:
+    return not thread.gone() if isinstance(thread, Helper) else thread.is_alive()
+
+
+class Model(Bars):
+    """`Bars` as a model in this process would be, such as EasyOCR. It misreads the pages in `wrong`."""
+
+    name = "model"
+
+    def __init__(self, models: Models, wrong=()):
+        super().__init__(lambda number: models.call())
+        self.wrong = wrong
+
+    def read(self, image, languages):
+        (line,) = super().read(image, languages)
+        number = int(line.text.split()[1])
+        return [replace(line, text=line.text.replace("Page", "Rage 7")) if number in self.wrong else line]
+
+
+class LineModel:
+    """The third reader, or the image describer, as such a model."""
+
+    name, parallel = "lines", False
+
+    def __init__(self, models: Models):
+        self.models, self.calls = models, 0
+
+    def version(self) -> str:
+        return "1"
+
+    def prepare(self) -> None:
+        pass
+
+    def read_line(self, image, max_new_tokens, seconds):
+        self.calls += 1
+        self.models.call()
+        return "Page 2 of the register."
+
+    def describe(self, image, seconds):
+        self.calls += 1
+        self.models.call()
+        return "A bar on white paper."
+
+
+def test_a_model_is_called_by_one_thread_which_then_ends():
+    """OpenMP, on which such models compute, keeps threads for every thread that has called it, for as long as
+    that lives. When they are more than the processors, EasyOCR takes 40 seconds for a page instead of 25."""
+    models = Models()
+    model, third = Model(models, wrong={2}), LineModel(models)
+    document = convert(bars(8), config=FOUR, engines=[models.program, model], third_reader=third)
+    assert texts(document) == expected(8) and (model.calls, third.calls) == (8, 1)
+    assert models.living == 1 and not any(map(lives, models.callers)) and not ours()
+
+
+def test_no_other_ocr_runs_beside_a_model():
+    """Beside one Tesseract, EasyOCR takes more than twice as long. The time limits of the third reader and of
+    the describer go by the clock, so they would do less in it."""
+    models = Models()
+    document = convert(bars(8), config=FOUR, engines=[models.program, Model(models)])
+    assert texts(document) == expected(8) and models.beside == [0] * 16
+    assert models.program.most > 1  # while no model reads, the programs of several pages still do
+
+
+def test_turns_come_in_the_order_in_which_threads_ask():
+    slots, order, go = Slots(2), [], threading.Event()
+
+    def ask(name, what):
+        with slots.turn(what):
+            order.append(name)
+            go.wait(5)
+
+    program, model = Bars(parallel=True), Bars()
+    asking = [("first", model), ("second", program), *[(f"later {n}", model) for n in range(6)]]
+    threads = [threading.Thread(target=ask, args=one) for one in asking]
+    for thread in threads:
+        thread.start()
+        time.sleep(0.05)
+    go.set()
+    for thread in threads:
+        thread.join(10)
+    assert order == [name for name, _ in asking]
+
+
+@pytest.mark.parametrize("model", [EasyOcr, PaddleOcrVl, SmolVlm])
+def test_a_model_is_loaded_by_a_thread_that_then_ends(model, tmp_path, monkeypatch):
+    """Loading computes too, and what OpenMP keeps for the main thread would stay for the whole run."""
+    callers = []
+
+    def load(*args, **options):
+        callers.append(threading.current_thread())
+        raise OSError("a damaged file")
+
+    kinds, cuda = SimpleNamespace(from_pretrained=load), SimpleNamespace(is_available=lambda: False)
+    monkeypatch.setitem(sys.modules, "easyocr", SimpleNamespace(Reader=load))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace(AutoProcessor=kinds))
+    for module in (describe, paddle_vl):
+        monkeypatch.setattr(module, "verify", lambda folder: None)
+        for name in module.FILES:
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text("x")
+    with pytest.raises(EngineUnavailable, match="could not (be )?load"):
+        model(str(tmp_path)).prepare(*[("eng",)] * (model is EasyOcr))
+    assert len(callers) == 1 and not lives(callers[0]) and not ours()
+
+
 def test_no_more_images_are_held_than_jobs_and_one(monkeypatch):
     alive, most, guard, real = 0, 0, threading.Lock(), isolation.read_one
     full = threading.Event()
@@ -556,9 +711,10 @@ def test_one_failing_page_does_not_lose_the_others_with_four_jobs():
     assert (flag.rule, flag.severity) == ("ocr.reader-failed", "blocking")
 
 
-def test_one_job_starts_no_thread(monkeypatch):
+@pytest.mark.parametrize("parallel", [True, False], ids=["a program", "a model"])
+def test_one_job_starts_no_thread(parallel, monkeypatch):
     here = threading.current_thread()
-    engine = Bars(lambda number: seen.add(threading.current_thread()), parallel=True)
+    engine = Bars(lambda number: seen.add(threading.current_thread()), parallel=parallel)
     seen = set()
     monkeypatch.setattr(jobs, "Pool", None)  # it would fail
     assert texts(convert(bars(3), config=ONE, engines=[engine])) == expected(3)
@@ -755,6 +911,18 @@ def test_files_share_the_ocr_slots_and_the_engines(tmp_path, native_pdf):
     index(root, FOUR, [bold, shy])
     assert 1 < bold.most <= 4 and shy.most == 1
     assert bold.calls > shy.calls == sum(scans.values()) + 3  # only the first engine checks a text layer
+
+
+def test_the_models_of_a_run_are_never_called_at_once(tmp_path):
+    """One for the pages of a file, one for a disputed line of another and one for the pictures of a third."""
+    root, models = tmp_path / "root", Models()
+    pages_with_images(root, 4)
+    for name, pages in {"a.pdf": 3, "b.pdf": 2, "z.pdf": 5}.items():
+        (root / name).write_bytes(bars(pages))
+    model, third, describer = Model(models, wrong={2}), LineModel(models), LineModel(models)
+    index(root, FOUR, [models.program, model], third_reader=third, describer=describer)
+    assert (model.calls, third.calls, describer.calls) == (14, 3, 4)
+    assert (models.most, models.living) == (1, 1) and set(models.beside) == {0} and not ours()
 
 
 def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):

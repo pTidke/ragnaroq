@@ -33,14 +33,23 @@ Python runs one thread at a time in a process, so threads alone would still do t
 
 `src/ragnaroq/jobs.py`, a new module, has one class, `Slots(jobs)`. `convert` makes one for itself, or is given the one of an `index` run.
 
-- **OCR slots**: at most `jobs` pages or files are in OCR at once, over the whole run.
+- **Turns**: whoever calls an engine, the image describer or the third reader has its turn first. At most `jobs` pages or files have theirs at once, over the whole run, and they get them in the order in which they asked.
+- **Alone**: a reader says with `parallel` how it may be called: `True`, several times at once (`TesseractCli`); `False`, from any thread but once at a time (`EasyOcr`, `PaddleOcrVl`, `SmolVlm`). A turn with one of the second kind is had alone: see below. One that says nothing, as an engine that a user wrote for 0.6.1, may go by the order of its calls or belong to one thread, so with it everything is read with one job **(call, after review)**. What a class says counts only for the `read` it writes itself: a subclass that writes its own says it again.
 - **Images**: at most `jobs + 1` drawn pages are held at once, over the whole run. A place is taken before a page is read, and given back when the page has no image or its OCR is done.
-- **One at a time**: a reader (an engine, the image describer, the third reader) says with `parallel` how it may be called: `True`, several times at once (`TesseractCli`); `False`, from any thread but once at a time (`EasyOcr`, `PaddleOcrVl`, `SmolVlm`). One that says nothing, as an engine that a user wrote for 0.6.1, may go by the order of its calls or belong to one thread, so with it everything is read with one job **(call, after review)**. What a class says counts only for the `read` it writes itself: a subclass that writes its own says it again.
 - **Stop**: `stop()` makes every wait for a turn end, kills the worker processes that are reading, and lets no new page or file start.
 
-A thread takes these in one order: image, then the locks of its engines, then an OCR slot. Nothing is waited for while a slot is held, so there is no deadlock.
+A thread takes a place for an image first, and then its turn. It waits for no other thread of the run while it has its turn, so there is no deadlock.
 
-An engine's own time limit starts when it has its slot. For a file that is not a PDF, the whole step that reads its images takes its locks and one slot first, once, and the time it waited is added to the file's deadline.
+An engine's own time limit starts with its turn. For a file that is not a PDF, the whole step that reads its images is one turn, and the time it waited is added to the file's deadline.
+
+### A model in this process
+
+EasyOCR, the third reader and the describer compute on every processor. At first the thread that read a page called them, one thread at a time, with Tesseract beside it. That made 0.6.2 slower than 0.6.1 for a scan that EasyOCR reads too, 163 s for four pages instead of 117 to 129, for two reasons:
+
+- OpenMP, on which these models compute, keeps threads of its own for each thread that has called it, for as long as that thread lives. Once they are more than the processors, it lets them sleep between any two steps. A page took 40 s from the thread of a page, and 25 s from the main thread.
+- Beside one Tesseract the same page took 58 s.
+
+So a model has its turn alone, and is called in a thread of that turn, which ends with it. It is loaded in a thread that ends as well, because loading computes too **(call, after a measurement)**. Where there is no memory or no thread for that, the thread that has the turn calls it itself. As turns come in the order in which they were asked for, the models of up to `jobs` pages come one after the other, and then the Tesseracts of these pages all at once. The four pages then took 86 to 110 s ([measured](../../../references/results/2026-12-faster-reading.md#with-easyocr)). With one job a model is called where 0.6.1 called it.
 
 ## Pages
 
@@ -70,7 +79,7 @@ A kill while a file is installed leaves its old folder, no folder or the new one
 
 Private folders are left in the system's temporary folder, as today.
 
-Ctrl-C reaches the main thread. It calls `stop()`, waits for the jobs to end and raises. A second Ctrl-C shortens that wait to 3 seconds, then the private folders are removed; a job that is still running cannot make one again. In a terminal Tesseract gets the same signal and ends at once; if only the main process is signalled, as by the stop button of a notebook, `stop()` kills it. Only a model that is reading in this process (EasyOCR, the third reader) is waited for. No job outlives `index()` or `convert()`.
+Ctrl-C reaches the main thread. It calls `stop()`, waits for the jobs to end and raises. A second Ctrl-C shortens that wait to 3 seconds, then the private folders are removed; a job that is still running cannot make one again. In a terminal Tesseract gets the same signal and ends at once; if only the main process is signalled, as by the stop button of a notebook, `stop()` kills it. Only a model that is reading in this process (EasyOCR, the third reader) is waited for, and one that is being fetched or loaded for 3 seconds. No job outlives `index()` or `convert()`.
 
 ## Memory
 
@@ -80,7 +89,7 @@ The default number of jobs goes by memory as well as by processors, one for each
 
 Linux ends the process that has most memory, which may be the run. So each worker, and each Tesseract, has itself ended first (`oom_score_adj`) **(call, after review)**: a run whose worker is ended does that work again, with fewer jobs.
 
-The threads of a command share one heap **(call, after review)**. glibc gives each thread its own and keeps there most of what is freed: over eight A4 scans of six pages the main process grew to 900 MB with four jobs, and to 380 MB in one heap, in the same time. Handing large blocks back to the system at once (`M_MMAP_THRESHOLD`) took 300 MB, and a tenth more time. Only the commands set this. A program that calls the library has an allocator of its own to look after.
+The threads of a command share one heap **(call, after review)**. glibc gives each thread its own and keeps there most of what is freed: over eight A4 scans of six pages the main process grew to 900 MB with four jobs, and to 380 MB in one heap, in the same time. Handing large blocks back to the system at once (`M_MMAP_THRESHOLD`) took 300 MB, and a tenth more time. Only the commands set this. A program that calls the library has an allocator of its own to look after. A command that reads with a model in this process does not set it either: in one heap the threads of EasyOCR wait for each other, and a page takes a third longer **(call, after a measurement)**. The names model and the embedding model, which run when all is read, do not mind.
 
 ## When the system has no room
 
@@ -111,6 +120,8 @@ Four jobs need more processes, threads, open files and memory than one, so a con
 - `test_the_document_is_the_same_for_one_job_and_four`, apart from `created_at`.
 - `test_an_engine_that_is_not_parallel_is_never_called_twice_at_once`, over pages and over files.
 - `test_a_parallel_engine_is_called_by_as_many_as_there_are_jobs`, and never by more, over several PDFs.
+- `test_a_model_is_called_by_one_thread_which_then_ends`, `test_no_other_ocr_runs_beside_a_model`, and `test_the_models_of_a_run_are_never_called_at_once` over a folder.
+- `test_turns_come_in_the_order_in_which_threads_ask`, and `test_a_model_is_loaded_by_a_thread_that_then_ends`.
 - `test_no_more_images_are_held_than_jobs_and_one`.
 - `test_one_failing_page_does_not_lose_the_others_with_four_jobs`.
 - `test_four_jobs_write_the_same_state_as_one`: every file of `.ragnaroq`, apart from `created_at`, over the demo folder with a fake engine; again after a changed `--chunk-chars`.
@@ -125,7 +136,7 @@ Four jobs need more processes, threads, open files and memory than one, so a con
 - `test_no_more_files_are_held_than_there_are_jobs`.
 - `test_what_ends_a_program_in_an_engine_ends_the_run`: a `SystemExit` raised in a page's thread leaves `index()` as itself.
 - `test_a_second_interrupt_leaves_no_document_behind`, and `test_a_job_that_outlives_its_run_writes_nothing`.
-- `test_the_threads_of_a_command_that_reads_share_one_heap`.
+- `test_the_threads_of_a_command_that_reads_share_one_heap`, and `test_the_threads_of_a_model_keep_heaps_of_their_own`.
 
 `tests/test_engines_of_your_own.py`: what an engine sees that says nothing of `parallel`, that says `False`, and that inherits its `read`.
 

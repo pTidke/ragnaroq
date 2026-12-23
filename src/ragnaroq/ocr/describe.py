@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..crosscheck import NEGATIONS
+from ..jobs import apart
 from . import EngineUnavailable, disable_xet
 
 REPO = "HuggingFaceTB/SmolVLM-500M-Instruct"
@@ -287,8 +288,10 @@ class SmolVlm:
         self._found = self._locate()
 
     def prepare(self) -> None:
-        if self._loaded:
-            return
+        if not self._loaded:
+            apart(self._load)
+
+    def _load(self) -> None:
         self._missing(self._folder())
         torch = self._torch()
         try:

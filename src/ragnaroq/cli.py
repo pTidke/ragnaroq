@@ -29,7 +29,7 @@ from . import __version__, evaluate, folder, isolation, reference, status
 from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
 from .isolation import BudgetExceeded
-from .jobs import MEMORY_A_JOB, MOST
+from .jobs import MEMORY_A_JOB, MOST, says_parallel
 from .model import Document
 from .ocr import EngineUnavailable, available
 from .ocr.easyocr import EasyOcr
@@ -110,7 +110,10 @@ def _budget(text: str) -> float:
 def _one_heap() -> None:
     """Let the threads of this command share one heap, as one thread would use it. glibc gives each its own, and
     much of what is freed in one stays there: four jobs kept some 900 MB of pages that were long done, and in
-    one heap less than half. Where there is no glibc nothing happens, and a setting of the user's own stays."""
+    one heap less than half. Where there is no glibc nothing happens, and a setting of the user's own stays.
+
+    It is not for a command that reads with a model in this process. The threads that a model computes with ask
+    for memory all the time: in one heap they wait for each other, and EasyOCR takes a third longer for a page."""
     if "MALLOC_ARENA_MAX" in os.environ or "arena_max" in os.environ.get("GLIBC_TUNABLES", ""):
         return
     with contextlib.suppress(AttributeError, OSError, TypeError):
@@ -427,6 +430,13 @@ def main(argv: list[str] | None = None) -> int:
                 found.append(engine)
         return found
 
+    def readers(config):
+        """The OCR engines for a command that reads, which is about to begin."""
+        engines = engines_here(config) if getattr(args, "ocr", "auto") == "auto" else []
+        if all(map(says_parallel, [*engines, *filter(None, [third_reader, describer])])):
+            _one_heap()
+        return engines
+
     if args.command == "schema":
         if args.metadata:
             from .semantic.model import DocumentMetadata
@@ -458,7 +468,6 @@ def main(argv: list[str] | None = None) -> int:
         return _search(args)
     if args.command == "serve":
         return _serve(args)
-    _one_heap()
     if args.command == "index" and not folder.supported():
         # Said before any model is checked: a check may import torch and download a model for nothing.
         print(json.dumps({"error": folder.UNSUPPORTED}), file=sys.stderr)
@@ -542,7 +551,7 @@ def main(argv: list[str] | None = None) -> int:
             report = evaluate.run(
                 args.folder,
                 config=config,
-                engines=engines_here(config),
+                engines=readers(config),
                 progress=lambda done, total, name: _say(f"[{done}/{total}] {name}"),
                 cache=None if args.fresh else Path(args.out) / "cache",
                 third_reader=third_reader,
@@ -565,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
         too_high = limit is not None and (rates["critical_false_accept_rate"] or 0) > limit
         return 3 if too_high else 1 if failed else 0
     if args.command == "index":
-        return _index(args, with_budget, engines_here, third_reader, describer, namer, embedder)
+        return _index(args, with_budget, readers, third_reader, describer, namer, embedder)
     config = _output_options(
         args,
         Config(
@@ -590,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         images = None
         if fmt == "pdf" or (fmt is None and suffix == "pdf"):  # the latter: convert says why it is not
-            engines = engines_here(config) if args.ocr == "auto" else []
+            engines = readers(config)
             document = convert(data, config=config, engines=engines, filename=name, third_reader=third_reader)
         else:  # a name that says a supported format goes to its reader, which may refuse the bytes
             result = isolation.read_file(data, name, config, base=None)
@@ -693,7 +702,7 @@ def _say(line: str) -> None:
         print(_plain(line), file=sys.stderr)
 
 
-def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None, embedder=None) -> int:
+def _index(args, with_budget, readers, third_reader, describer=None, namer=None, embedder=None) -> int:
     config = Config(
         dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
     )
@@ -703,7 +712,7 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
     config = with_budget(config)
     try:
         reading = {
-            "engines": engines_here(config) if args.ocr == "auto" else [],
+            "engines": readers(config),
             "third_reader": third_reader,
             "describer": describer,
             "namer": namer,

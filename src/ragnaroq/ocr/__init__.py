@@ -7,7 +7,8 @@ Pages and files can be read at once, in threads, when every engine says how it m
 then, with an attribute `parallel`:
 
 - `True`: from any thread, and several times at once. Its calls share nothing.
-- `False`: from any thread and in any order, but once at a time.
+- `False`: from any thread and in any order, but once at a time. No other OCR runs beside it, because a
+  model in this process computes on every processor.
 
 An engine that says nothing is called page after page, in their order, in the thread that
 called `convert` or `index`, so everything is read one after another. What a parent class says

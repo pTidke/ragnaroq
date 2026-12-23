@@ -15,6 +15,7 @@ import re
 import time
 from pathlib import Path
 
+from ..jobs import apart
 from . import EngineUnavailable, LineUnreadable, disable_xet
 
 REPO = "PaddlePaddle/PaddleOCR-VL-1.6"
@@ -167,8 +168,10 @@ class PaddleOcrVl:
         self.version()
 
     def prepare(self) -> None:
-        if self._loaded:
-            return
+        if not self._loaded:
+            apart(self._load)
+
+    def _load(self) -> None:
         folder = self._folder()
         missing = self._missing(folder)
         torch = self._torch()

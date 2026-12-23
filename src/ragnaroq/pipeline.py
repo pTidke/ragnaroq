@@ -372,7 +372,7 @@ def convert(
     structure.apply(document, config)
     policy.decide(document, config.policy)
     if third_reader is not None:
-        with slots.alone(third_reader):  # its time budget starts when its turn has come
+        with slots.turn(third_reader):  # its time budget starts when its turn has come
             third.read_disputed(document, data, config, slots.guard(third_reader), third_cache)
         policy.decide(document, config.policy)
     document.title = structure.title(document)  # a settled line may now carry other text

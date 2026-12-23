@@ -13,6 +13,7 @@ page.
 
 from collections.abc import Sequence
 
+from ..jobs import apart
 from . import EngineUnavailable, OcrLine
 
 CODES = {"eng": "en", "hin": "hi"}
@@ -66,7 +67,7 @@ class EasyOcr:
 
     def prepare(self, languages: Sequence[str]) -> None:
         """Load the models now. Raises EngineUnavailable when they are not there."""
-        self._reader(languages)
+        apart(self._reader, languages)
 
     def read(self, image, languages: Sequence[str]) -> list[OcrLine]:
         import numpy

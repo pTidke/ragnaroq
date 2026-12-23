@@ -1,10 +1,10 @@
 """Doing several pages and files at once, within limits that the whole run shares.
 
-The pages of a PDF wait for OCR, which is a program of its own (Tesseract) or releases the interpreter
-(EasyOCR), so threads are enough for them. The files of a folder are read and written by processes
-(isolation.py), and a thread for each waits for them. `Slots` is what the threads of one run share: how many
-may be in OCR at once, how many drawn pages may be held, and which engines may not be called twice at once.
-Nothing here changes what is read: `Config.jobs` is in no hash and in no key.
+The pages of a PDF wait for OCR, which is a program of its own (Tesseract), so threads are enough for them. A
+model in this process (EasyOCR, the third reader, the image describer) computes on every processor, so no other
+OCR runs beside it. The files of a folder are read and written by processes (isolation.py), and a thread for each
+waits for them. `Slots` is what the threads of one run share: whose turn it is to call an engine, and how many
+drawn pages may be held. Nothing here changes what is read: `Config.jobs` is in no hash and in no key.
 """
 
 import errno
@@ -244,6 +244,15 @@ class Pool(Executor):
         self.first([future])
         return future.result()
 
+    def do(self, function: Callable, *args):
+        """What `function(*args)` returns, done by a thread of the pool, or here when there is no memory to hand
+        it on."""
+        try:
+            future = self.submit(function, *args)
+        except MemoryError:
+            return function(*args)
+        return self.result(future)
+
     def _let_go(self) -> None:
         """Forget the threads that have ended, and give an error to the work that they did."""
         for thread in [thread for thread in self._threads if thread.gone()]:
@@ -288,8 +297,17 @@ def _do(future: Future, function: Callable, args: tuple, named: dict) -> None:
             future.set_exception(error)
 
 
+def apart(function: Callable, *args):
+    """What `function(*args)` returns, done by a thread that then ends. Models are loaded so: see `Slots.ask`."""
+    pool = Pool(1, "ragnaroq-load")
+    try:
+        return pool.do(function, *args)
+    finally:
+        pool.shutdown(seconds=PATIENCE)  # Ctrl-C does not wait for the end of a download
+
+
 class _Guarded:
-    """An engine or a model reader, as it is, but for a call that would start once the run is stopping."""
+    """An engine or a model reader, as it is, but for its calls: see `Slots.ask`."""
 
     def __init__(self, thing, slots: "Slots"):
         self._thing, self._slots = thing, slots
@@ -297,25 +315,23 @@ class _Guarded:
     def __getattr__(self, name: str):
         return getattr(self._thing, name)
 
-    def read(self, *args):
-        with self._slots.call():
-            return self._thing.read(*args)
+    def read(self, *args) -> list[OcrLine]:
+        # A generator would do its work after the call, and in another thread.
+        return self._slots.ask(self._thing, lambda: list(self._thing.read(*args)))
 
     def read_line(self, *args):
-        with self._slots.call():
-            return self._thing.read_line(*args)
+        return self._slots.ask(self._thing, self._thing.read_line, *args)
 
     def describe(self, *args):
-        with self._slots.call():
-            return self._thing.describe(*args)
+        return self._slots.ask(self._thing, self._thing.describe, *args)
 
 
 class _Shared(_Guarded):
     """An OCR engine whose `read` waits for its turn."""
 
     def read(self, image, languages: Sequence[str]) -> list[OcrLine]:
-        with self._slots.turn(self._thing), self._slots.call():
-            return list(self._thing.read(image, languages))  # a generator would do its work after the turn
+        with self._slots.turn(self._thing):
+            return super().read(image, languages)
 
 
 # The run for which this thread calls an engine or a model, while it does.
@@ -339,14 +355,15 @@ def ended_with_the_run(program) -> Iterator[None]:
 class Slots:
     """What the pages and the files of one run share.
 
-    A thread takes what it needs in one order: a place for an image, then the locks of what may not be
-    called twice at once, then an OCR slot. It waits for nothing while it holds a slot, so no two threads
-    can wait for each other. An engine's own time limit starts once it has its slot."""
+    A thread takes a place for an image first, and then its turn. It waits for no other thread of the run while
+    it has its turn, so no two of them can wait for each other. An engine's own time limit starts with its turn."""
 
     def __init__(self, jobs: int):
+        self._lock = threading.Lock()  # for who waits and who reads
+        self._moved = threading.Condition(self._lock)
         self._allow(jobs)
-        self._locks: dict[int, tuple[object, threading.Lock]] = {}  # by id(); the thing itself keeps it valid
-        self._versions: dict[int, tuple[object, str]] = {}  # the same
+        self._model: Pool | None = None  # the thread that calls the models of this turn, once there is one
+        self._versions: dict[int, tuple[object, str]] = {}  # by id(); the thing itself keeps it valid
         self._watched: list = []
         self._guard = threading.Lock()
         self._stopping = threading.Event()
@@ -354,7 +371,8 @@ class Slots:
 
     def _allow(self, jobs: int) -> None:
         self.jobs = jobs
-        self._ocr = threading.BoundedSemaphore(jobs)
+        self._waiting: deque[object] = deque()  # one for each thread that waits for its turn, as they came
+        self._reading = 0  # how many have it; a model counts as all of them
         self._images = threading.BoundedSemaphore(jobs + 1)
 
     def narrow(self) -> None:
@@ -363,44 +381,65 @@ class Slots:
 
     # ---- turns
 
-    def _wait_for(self, what, look: Callable[[], None] = lambda: None) -> None:
-        """Take a lock or a place, unless the run stops first. `look` is called now and then until it is taken."""
-        while not what.acquire(timeout=_POLL):
-            self.check()
-            look()
-        if self._stopping.is_set():
-            what.release()
-            raise Stopped
-
-    def _locks_of(self, things) -> list[threading.Lock]:
-        """The locks of those of `things` that may not be called twice at once, always in the order in which
-        the run first met them."""
-        alone = {id(thing): thing for thing in things if not says_parallel(thing)}
-        with self._guard:
-            for key, thing in alone.items():
-                self._locks.setdefault(key, (thing, threading.Lock()))
-            return [lock for key, (_, lock) in self._locks.items() if key in alone]
-
     @contextmanager
-    def _holding(self, wanted) -> Iterator[float]:
-        started, held = time.monotonic(), []
+    def turn(self, *things) -> Iterator[float]:
+        """A context in which `things` are this thread's to call. It gives the seconds the thread waited.
+
+        As many threads have their turn at once as there are jobs. One that calls a model, or anything else that
+        may not be called twice at once, has it alone: beside one Tesseract, EasyOCR takes twice as long, and a
+        model whose time limit goes by the clock would do less in it. Turns come in the order in which threads
+        ask for them. So none waits for ever, and the models of several pages come one after the other, and then
+        the programs of these pages all at once."""
+        me, started, taken = object(), time.monotonic(), 0
+        alone = not all(says_parallel(thing) for thing in things)
         try:
-            for one in wanted:
-                self._wait_for(one)
-                held.append(one)
+            with self._lock:
+                self._waiting.append(me)
+                try:
+                    while self._waiting[0] is not me or self._reading > (0 if alone else self.jobs - 1):
+                        self.check()
+                        self._moved.wait(_POLL)
+                    self.check()  # nothing new starts, free or not
+                    taken = self.jobs if alone else 1
+                    self._reading += taken
+                finally:
+                    self._waiting.remove(me)
+                    self._moved.notify_all()
             yield time.monotonic() - started
         finally:
-            for one in reversed(held):
-                one.release()
+            if taken:
+                model, self._model = self._model, None
+                try:
+                    if model is not None:
+                        model.shutdown()
+                finally:
+                    with self._lock:
+                        self._reading -= taken
+                        self._moved.notify_all()
 
-    def turn(self, *things):
-        """A context in which `things` are this thread's to call, one OCR slot included. It gives the seconds
-        the thread waited."""
-        return self._holding([*self._locks_of(things), self._ocr])
+    def ask(self, thing, function: Callable, *args):
+        """What `function(*args)` returns, which is a call of `thing`, for a thread that has its turn. It is not
+        made once the run is stopping.
 
-    def alone(self, *things):
-        """The same without an OCR slot, for a model that is no OCR engine."""
-        return self._holding(self._locks_of(things))
+        With several jobs a model is called by a thread of its own, which ends with the turn. So of the threads
+        that live, one has called a model. OpenMP, on which they compute, keeps threads of its own for each
+        thread that has called it. Once these are more than the processors, it lets them sleep between any two
+        steps, and EasyOCR takes 40 seconds for a page instead of 25."""
+        # A thing that says nothing of threads may belong to this one.
+        if self.jobs == 1 or says_parallel(thing) is not False:
+            return self._call(function, *args)
+        if self._model is None:
+            self._model = Pool(1, "ragnaroq-model")
+        return self._model.do(self._call, function, *args)
+
+    def _call(self, function: Callable, *args):
+        """See `ended_with_the_run`."""
+        self.check()
+        before = _calling.set(self)
+        try:
+            return function(*args)
+        finally:
+            _calling.reset(before)
 
     def share(self, engine: OcrEngine) -> OcrEngine:
         """`engine`, whose `read` now waits for its turn."""
@@ -413,13 +452,18 @@ class Slots:
     def version(self, thing) -> str:
         """What `thing.version()` says, asked once a run, and never while another thread has its turn."""
         if id(thing) not in self._versions:
-            with self.alone(thing):
+            with self.turn(thing):
                 self._versions[id(thing)] = (thing, thing.version())
         return self._versions[id(thing)][1]
 
     def image(self, look: Callable[[], None] = lambda: None) -> Callable[[], None]:
-        """See `Pages.image`, and for `look` see `_wait_for`."""
-        self._wait_for(self._images, look)
+        """See `Pages.image`. `look` is called now and then until there is a place."""
+        while not self._images.acquire(timeout=_POLL):
+            self.check()
+            look()
+        if self._stopping.is_set():
+            self._images.release()
+            raise Stopped
         held = threading.Lock()  # whoever gets it is the one that gives the place back
 
         def done() -> None:
@@ -433,16 +477,6 @@ class Slots:
     def check(self) -> None:
         if self._stopping.is_set():
             raise Stopped
-
-    @contextmanager
-    def call(self) -> Iterator[None]:
-        """A call of an engine or a model, by a thread that has its turn. See `ended_with_the_run`."""
-        self.check()
-        before = _calling.set(self)
-        try:
-            yield
-        finally:
-            _calling.reset(before)
 
     @contextmanager
     def watch(self, worker) -> Iterator[None]:
