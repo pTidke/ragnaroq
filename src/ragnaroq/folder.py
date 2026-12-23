@@ -771,13 +771,6 @@ def _identity(thing) -> list[str]:
         return [getattr(thing, "name", "?"), "unknown"]
 
 
-def _engine_identity(engine: OcrEngine, languages: Sequence[str]) -> list:
-    """An OCR engine's, with the data it reads the languages with where it says so: with other data it reads
-    something else, whatever its version."""
-    data = data_of(engine, languages)
-    return [*_identity(engine), *([data] if data else [])]
-
-
 # Where each setting goes in a reading key (see `_body`). One that none of these names is in every key, so a new
 # setting that nobody placed makes every file be read again; left out, a change of it would go unseen.
 _IN_NO_KEY = (
@@ -823,13 +816,19 @@ _WITHOUT_IMAGES = {"csv", "json", "xml"}
 
 
 def _settings(
-    config: Config, engines: Sequence[OcrEngine], third_reader: LineReader | None, describer=None
+    config: Config,
+    engines: Sequence[OcrEngine],
+    third_reader: LineReader | None,
+    describer=None,
+    data=data_of,
 ) -> dict:
-    """What the reading keys of a run are made from: the settings that are in one, and what reads images."""
+    """What the reading keys of a run are made from: the settings that are in one, and what reads images. To the
+    name and version of an OCR engine comes the `data` that it says it reads with: with other data it reads
+    something else."""
     given = {**asdict(config), **asdict(config.policy)}
     return {
         "given": {name: value for name, value in given.items() if name not in _IN_NO_KEY},
-        "ocr": [_engine_identity(engine, config.languages) for engine in engines],
+        "ocr": [[*_identity(engine), *filter(None, [data(engine, config.languages)])] for engine in engines],
         "third": _identity(third_reader) if third_reader is not None else None,
         "describe": _identity(describer) if describer is not None else None,
     }
@@ -2534,7 +2533,9 @@ def _run(
     old = _load_manifest(held, notes)
     leftover = set() if old else _leftover_ids(held)
     before = _present(old)
-    settings = _settings(config, engines, third_reader, describer)
+    readers = [reader for reader in (*engines, third_reader, describer) if reader is not None]
+    slots = Slots(jobs_for(config, readers))
+    settings = _settings(config, engines, third_reader, describer, slots.data)
     had = _ocr_limit_in_0_6_1(config.ocr_timeout_seconds, engines)
     planner = _Planner(held, real_root, config, settings, chosen, before, fresh, had)
     entries: list[FileEntry] = []
@@ -2570,8 +2571,6 @@ def _run(
                 said.setdefault(entry.file_id, []).append(note)
         return entry
 
-    readers = [reader for reader in (*engines, third_reader, describer) if reader is not None]
-    slots = Slots(jobs_for(config, readers))
     # With isolation off, PDFs are read in this process, by a library that takes one thread at a time.
     jobs = slots.jobs if config.isolate_pages else 1
 

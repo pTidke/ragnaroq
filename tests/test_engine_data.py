@@ -3,7 +3,6 @@ reads are read again, as they are with another version of it."""
 
 import errno
 import json
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from PIL import Image, ImageDraw
@@ -180,18 +179,6 @@ def test_an_engine_that_is_wrapped_for_the_threads_still_says_it(tmp_path):
         assert data_of(wrapped, ("eng",)) == {"eng": sha(FAST)}
 
 
-def test_an_engine_is_asked_when_it_may_be_called_and_one_without_data_not_at_all():
-    slots, engine, versed = Slots(2), Bars(parallel=False), VersedBars(lambda languages: {"eng": "1"})
-    versed.parallel = False
-    with ThreadPoolExecutor(1) as thread:
-        with slots.turn(engine):  # the model computes
-            assert thread.submit(slots.data, engine, ("eng",)).result(5) == {}
-            asked = thread.submit(slots.data, versed, ("eng",))
-            with pytest.raises(TimeoutError):
-                asked.result(0.3)
-        assert asked.result(5) == {"eng": "1"}
-
-
 # ---- the reading keys
 
 
@@ -258,14 +245,29 @@ def test_an_index_of_0_6_1_is_read_again_only_where_the_data_is_missing(tmp_path
 
 
 @pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four jobs"])
-def test_a_run_asks_once_for_its_keys_and_once_for_its_documents(config, tmp_path):
+def test_a_run_asks_once_whatever_it_reads(config, tmp_path):
     root = tmp_path / "root"
     pages_with_images(root, 3)
     for name in "abc":
         (root / f"{name}.pdf").write_bytes(bars(3))
     index(root, config, [with_data(tmp_path, eng=FAST)])
     asked = (tmp_path / "asked").read_text().split()
-    assert asked.count("stdin") == 9 + 3 and asked.count("--list-langs") == 2
+    assert asked.count("stdin") == 9 + 3 and asked.count("--list-langs") == 1
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four jobs"])
+def test_the_documents_of_a_run_name_the_data_that_their_keys_hold(config, tmp_path):
+    """Asked once more for them, an engine may have no answer: a busy system can kill Tesseract, or let it wait too
+    long. They would say "unknown", and go on saying it: nothing reads a file again whose key is right."""
+    asked = []
+
+    def ask(languages):
+        asked.append(languages)
+        return {"eng": "1" if len(asked) == 1 else ""}
+
+    root = a_mixed_folder(tmp_path / "root")
+    said = ocr_of(root, index(root, config, [VersedBars(ask)]))
+    assert said["scan.pdf"]["ocr:bars:eng"] == said["with-1.html"]["ocr:bars:eng"] == "1"
 
 
 # ---- no room
@@ -281,29 +283,6 @@ def test_a_run_that_has_no_room_to_ask_reads_nothing(tmp_path):
         with pytest.raises(OSError, match="Too many open files"):
             run(root, ONE, [engine])
     assert state(root) == before
-
-
-@pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four jobs"])
-def test_a_file_that_found_no_room_to_ask_is_not_lost(config, tmp_path):
-    asked = []
-
-    def ask(languages):
-        asked.append(languages)  # first by the run, for the reading keys
-        if len(asked) == 2:
-            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
-        return {"eng": "1"}
-
-    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
-    index(whole, ONE, [VersedBars(lambda languages: {"eng": "1"})])
-    failed = index(root, config, [VersedBars(ask)]).failed
-    assert failed == (config is ONE)
-    index(root, ONE, [VersedBars(ask)])
-    assert state(root).keys() == state(whole).keys()
-    documents = [
-        {path: data for path, data in state(one).items() if path.endswith("document.json")}
-        for one in (root, whole)
-    ]
-    assert documents[0] == documents[1]
 
 
 def test_a_document_finds_out_before_it_is_read_that_there_is_no_room_to_ask():

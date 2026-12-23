@@ -365,7 +365,6 @@ class Slots:
         self._model: Pool | None = None  # the thread that calls the models of this turn, once there is one
         self._versions: dict[int, tuple[object, str]] = {}  # by id(); the thing itself keeps it valid
         self._data: dict[int, tuple[object, dict[str, str]]] = {}  # the same
-        self._asking = threading.Lock()  # for the data: the files that a run starts with ask all at once
         self._watched: list = []
         self._guard = threading.Lock()
         self._stopping = threading.Event()
@@ -459,13 +458,10 @@ class Slots:
         return self._versions[id(thing)][1]
 
     def data(self, engine: OcrEngine, languages: Sequence[str]) -> dict[str, str]:
-        """What `data_of` says of an engine, asked in the same way."""
-        if not hasattr(engine, "data"):  # nothing to ask, so nothing to wait for
-            return {}
+        """What `data_of` says of an engine, asked once a run: the documents name the data that the reading keys
+        hold. It is asked before anything is read, so no thread has a turn yet."""
         if id(engine) not in self._data:
-            with self.turn(engine), self._asking:
-                if id(engine) not in self._data:
-                    self._data[id(engine)] = (engine, data_of(engine, languages))
+            self._data[id(engine)] = (engine, data_of(engine, languages))
         return self._data[id(engine)][1]
 
     def image(self, look: Callable[[], None] = lambda: None) -> Callable[[], None]:
