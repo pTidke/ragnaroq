@@ -328,6 +328,25 @@ def test_an_upgrade_reads_and_lists_every_file_and_asks_the_model_of_none(upgrad
     assert own_entries(root) == manifest_of(root) and all(entries(report)[path].names for path in READ)
 
 
+def test_an_upgrade_leaves_the_chunks_of_files_other_than_pdfs_as_they_were(upgraded):
+    def rows():
+        return {
+            chunk["id"]: chunk
+            for path in (upgraded.root / STATE / "files").glob("*/chunks.jsonl")
+            for chunk in map(json.loads, path.read_text(encoding="utf8").splitlines())
+            if chunk["metadata"]["file_type"] != "pdf"
+        }
+
+    before = rows()
+    assert {chunk["metadata"]["path"] for chunk in before.values()} == {
+        "contract.docx",
+        "notice.md",
+        "rates.csv",
+    }
+    run(upgraded.root, namer=upgraded.namer)
+    assert rows() == before
+
+
 def test_the_run_after_an_upgrade_does_nothing(upgraded, monkeypatch):
     root, namer = upgraded.root, upgraded.namer
     upgraded.excel = True

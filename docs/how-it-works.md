@@ -35,6 +35,22 @@ A line of a PDF is a heading when it is set in larger type than the text, or in 
 
 These rules were tuned on labelled pages and measured on others ([Evaluating the layout](evaluating.md#evaluating-the-layout)).
 
+### Running headers and footers
+
+A line in the top or the bottom 12% of a page is a running header or footer when it stands at the same height with the same words, but for its numbers, on at least three pages that follow each other closely, or on at least half of the pages of a document of two to five. A number that goes up with the pages, alone or as in `Page 3 of 12`, is a page number. Text printed upright along the edge of the paper is judged in the same way.
+
+These lines are left out of the chunks, of `document.md` and of the metadata. They stay in `document.json`, where `excluded` says what each is, and the document says how many there are (`pdf.headers-footers`). `--keep-furniture` keeps them as text.
+
+Because a line of the text that is left out is worse than a header that stays, a line is kept when anything speaks against it: the first row of a table, the title of a slide, the letterhead of the first page, what somebody typed into a form, a line that ends as a sentence does. A number of four digits or more that stands in no other line, such as that of the document, is kept once, with its line.
+
+### Over the end of a line or a page
+
+- **Words.** A word divided at the end of a line is one word in the chunks and in `document.md`. Whether its hyphen stays (`well-known`) or goes (`infor-` and `mation`) follows from how the document writes the word elsewhere, and, where it does not, from whether the document divides words at all. A chunk with a word that lost its hyphen lists `chunk.joined-word`.
+- **Paragraphs.** A paragraph that goes on over the end of a page is one paragraph: when its last line on the page does not end as a sentence does, and the first line of the text on the next page begins in lower case.
+- **Tables.** So is a table with the same columns on both pages, when the second part repeats the header or the end of the page cut the rows.
+
+The lines keep their text, their page and their place in `document.json`, and the citation of a chunk names all of its pages (`pp. 2–3`).
+
 ## How it decides
 
 Rules, in `policy.py`. Nothing is decided by engine confidence, because confidence is high on exactly the errors that matter (`31st` read as `31*`, `01st` read as `015`).

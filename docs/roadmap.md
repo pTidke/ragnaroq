@@ -120,7 +120,8 @@ Decisions are written to `review.json` and become readings by a person. They als
 | 0.5 | Review UI | The local review UI, where a person settles the flagged lines; hosted models optional. Still to come. |
 | **0.6** ✓ | Serve, local first | Done in 0.6.0, on your machine: `ragnaroq search` with filters, from the command line and Python; an optional local embedding model (bge-small-en-v1.5) and a vector index beside the chunks, kept up to date incrementally; hybrid search; and `ragnaroq serve`, a read-only MCP server over stdio with four tools. Measured on a held-out question set scored once: hybrid MRR 0.513 against BM25's 0.425. 0.6 came before 0.5. Next, as 0.6.x: the remote half, an HTTP transport, logins, several folders behind one server and a container recipe; then store adapters. |
 | **0.6.2** ✓ | Faster, with the same output | Done in 0.6.2: up to four pages or files read at once, more than three times as fast on a 60-page PDF with 4 CPUs; a keyword search over 50,000 chunks in under 1 s instead of 6 to 8; larger pages (A3 at 300 dots per inch, A0); a second try for what a time limit left unread; a summary of each run, `--dry-run` and `ragnaroq status`. |
-| Later | Harder PDFs | Scan recovery, tables on scans, very long documents, more languages (see `porting-from-the-lab.md`). |
+| **0.7.0** ✓ | PDFs in the order they are read | Done in 0.7.0: columns and sidebars one after the other; running headers, footers and page numbers out of the chunks; divided words, paragraphs and tables joined over lines and pages; tables without ruled lines; headings by how they look; the values typed into forms. Measured on [labelled pages](evaluating.md#evaluating-the-layout), half of them held out. |
+| Later | Harder PDFs | Scan recovery, turned scans, tables on scans, tables that can be accepted, very long documents, more languages (see `porting-from-the-lab.md`). |
 
 ## Open questions
 
