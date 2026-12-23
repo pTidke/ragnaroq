@@ -1,6 +1,7 @@
 """Which lines of a PDF are headings (`headings.mark`), the paragraphs and the title that come of it
 (`structure.apply`), and their levels (`structure.levels`). The pages are built line by line."""
 
+import time
 from io import BytesIO
 
 import pytest
@@ -808,3 +809,54 @@ def test_a_heading_above_a_text_that_starts_with_a_label_is_a_line_of_its_own(la
 def test_the_name_of_a_font_tells_its_look(font, bold, italic):
     char = {"text": "a", "fontname": font}
     assert (native.is_set_in(native.BOLD, [char]), native.is_set_in(native.ITALIC, [char])) == (bold, italic)
+
+
+def test_the_entries_below_a_second_title_of_the_contents_are_none():
+    """A cover sheet can name the list as well."""
+    names = ["Fees for a berth", "Quiet hours", "Repairs on deck"]
+    contents = [line("Contents", bold=True, gap=20.0)]
+    listed = contents + [line(name, bold=True, gap=20.0) for name in names]
+    parts = [row for name in names for row in (line(name, bold=True, gap=20.0), *text())]
+    assert headings(contents, listed, parts) == ["Contents", "Contents", *names]
+
+
+# ---- time
+
+
+def mixed(count: int, *rows: dict) -> list[dict]:
+    return [dict(row) for _ in range(count) for row in rows]
+
+
+LARGE = {"size": 20.0}
+SLOW = {
+    "one long line": lambda n: mixed(n // 100, line("a-" * 20_000)),
+    "long capitals": lambda n: mixed(n // 100, line("A " * 20_000)),
+    "a number before blanks": lambda n: mixed(
+        n // 100, line("3. Fees", gap=20.0), line("1." + " " * 40_000 + "!")
+    ),
+    "one title": lambda n: mixed(n, line("The register of berths,", **LARGE)),
+    "many titles": lambda n: mixed(n, line("The register of all berths", **LARGE), line("It is kept.")),
+    "one part": lambda n: mixed(n, line("ARTICLE 1", gap=20.0), line("FEES")),
+    "contents lists": lambda n: mixed(n, line("CONTENTS", gap=20.0), line("FEES FOR ALL", gap=20.0)),
+    "a few wide lines": lambda n: mixed(n, *mixed(6, line("A berth", x1=200)), line("A berth", x1=500)),
+    "short lists": lambda n: mixed(n, *(line(f"Berth {k} .... {k}") for k in (1, 2, 3)), line("Berth 9 . 1")),
+}
+
+
+@pytest.mark.parametrize("shape", SLOW)
+def test_the_time_grows_with_the_text(shape):
+    """Nothing limits the time of this step, so no file may be made to take hours."""
+
+    def seconds(count: int) -> float:
+        document = document_of(SLOW[shape](count))
+        times = []
+        for _ in range(3):
+            for one in document.lines():
+                one.role = "body"
+            start = time.perf_counter()
+            structure.apply(document, Config())
+            structure.levels(document)
+            times.append(time.perf_counter() - start)
+        return min(times)
+
+    assert seconds(4_000) < 24 * max(seconds(500), 0.01)

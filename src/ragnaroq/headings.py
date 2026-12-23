@@ -10,9 +10,11 @@ its second half a wrong name. Lengths are in points, and y grows downwards.
 
 import re
 import statistics
+from bisect import bisect_left
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
-from itertools import groupby, takewhile
+from dataclasses import dataclass
+from functools import cached_property
+from itertools import groupby, islice, takewhile
 
 from .model import Document, Line
 
@@ -32,6 +34,9 @@ BESIDE = 4  # the text beside a mark starts at most so many lines above it
 ENTRIES = 3  # a contents list or a list of parts has at least so many entries
 ENTRY_SHARE = 1 / 3  # and in a contents list, at least this share of the lines are entries
 ALIGNED = 2.0  # what ends or is centred at most this far apart is aligned
+# Nothing limits the time of this step, so what is compared with more than its neighbours has a limit of its own.
+FAR_LINES = 100  # so many lines above and below are looked at where the near ones do not show a column
+QUOTES = 50  # and so many large texts of a page are looked for in its sentences
 
 # The words that name a part of a document. In capitals at the start of a line, the first ones are enough.
 NAMED = re.compile(r"(?:CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b|SEC\.(?=\s*\d)")
@@ -45,7 +50,7 @@ _SECTION = re.compile(
     r"(?:section|sec\.|article)\s*(?:\d{1,3}|[ivxlc]{1,6})((?:\.\d{1,3})*)\b", re.IGNORECASE
 )
 _NUMBER = re.compile(
-    r"(?:(\d{1,3}(?:\.\d{1,3})+|\d{1,3}(?=\.))\.?|(\d{1,2}))\s+(?!CFR\b|U\.?S\.?C\b)(?=\W*[^\W\d_])"
+    r"(?:(\d{1,3}(?:\.\d{1,3})+|\d{1,3}(?=\.))\.?|(\d{1,2}))\s++(?!CFR\b|U\.?S\.?C\b)(?=\W*+[^\W\d_])"
 )
 _ITEM_NUMBER = re.compile(r"\(?(?:\d{1,3}|[A-Za-z]|[ivxlcIVXLC]{1,5})[.)]\s|\.\d{1,3}\s")
 _LIST_ITEM = re.compile(r"(?:[a-z]|[ivxlcdm]{1,6})[.)](?:\s|$)")  # "b) ", "ii. ": in lower case, but a start
@@ -59,7 +64,8 @@ _TO_FILL_IN = re.compile(
     r"(?:signed\b|signatures?\b|(?:by|per|witness|name|title|date):)|.*__", re.IGNORECASE
 )
 _LABEL = re.compile(r":(?=\s|$)")
-_ENTRY = re.compile(r"[^\W\d_].*[\s.·…_](\d{1,4})$")
+_ENTRY = re.compile(r"[\s.·…_](\d{1,4})$")  # with a letter before it
+_LETTER = re.compile(r"[^\W\d_]")
 _CONTENTS = re.compile(r"(?:table\s+of\s+)?contents\W*", re.IGNORECASE)
 _QUOTED = re.compile(r"[“„«\"'‘].*[”“»\"'’]\W?")
 _BRACKETED = re.compile(r"\[.*\]")
@@ -165,14 +171,14 @@ class _Block:
     is_apart: bool  # whether a gap, a table or the top of the column is above it
     following: "_Block | None" = None
     is_heading: bool = False
-    text: str = field(init=False, default="")
-
-    def __post_init__(self) -> None:
-        self.add([])
 
     def add(self, lines: list[Line]) -> None:
         self.lines += lines
-        self.text = " ".join(line.text.strip() for line in self.lines)
+        self.__dict__.pop("text", None)
+
+    @cached_property
+    def text(self) -> str:
+        return " ".join(line.text.strip() for line in self.lines)
 
     @property
     def words(self) -> int:
@@ -180,12 +186,12 @@ class _Block:
 
     @property
     def end(self) -> str:
-        return _end(self.text)
+        return _end(self.lines[-1].text)
 
     @property
     def is_open(self) -> bool:
         """Whether its last word asks for more: "ADDENDUM TO"."""
-        return _is_link(self.text.split()[-1])
+        return _is_link(self.lines[-1].text.split()[-1])
 
     @property
     def before(self) -> "_Block | None":
@@ -226,11 +232,8 @@ class _Marker:
         for lines, blocks in zip(self.pages, pages, strict=True):
             listed = _entries_of_contents(lines)
             for block in blocks:
-                block.is_heading = (
-                    block.lines[0].id not in listed
-                    and self._is_heading(block)
-                    and not _is_repeated(block, blocks)
-                )
+                block.is_heading = block.lines[0].id not in listed and self._is_heading(block)
+            _drop_quotes(blocks)
         _drop_repeated(pages)
         for blocks in pages:
             _join(blocks)
@@ -411,7 +414,7 @@ def _span(line: Line) -> tuple[float, float]:
 
 
 def _columns(lines: list[Line]) -> Iterator[tuple[str, tuple[float, float]]]:
-    """For each line, from where to where its column goes, as the lines near it show, or those of the whole page
+    """For each line, from where to where its column goes, as the lines near it show, or many more of the page's
     where it is wider than they are."""
 
     def spans(line: Line, others: list[Line]) -> tuple[float, float]:
@@ -422,7 +425,7 @@ def _columns(lines: list[Line]) -> Iterator[tuple[str, tuple[float, float]]]:
     for at, line in enumerate(lines):
         left, right = spans(line, lines[max(0, at - NEAR_LINES) : at + NEAR_LINES + 1])
         if right < line.box.x1 - ROOM * (line.box.x1 - left):
-            left, right = spans(line, lines)
+            left, right = spans(line, lines[max(0, at - FAR_LINES) : at + FAR_LINES + 1])
         yield line.id, (left, max(right, line.box.x1))
 
 
@@ -445,14 +448,18 @@ def _interrupts(block: _Block) -> bool:
     return min(before.words, after.words) >= RUNNING and runs_on(before.text, after.text)
 
 
-def _is_repeated(block: _Block, blocks: list[_Block]) -> bool:
-    """Whether a sentence of the same page starts with it and goes on: large words that repeat the text are a quote
-    from it. A text that names a heading ("see Late payment of fees, below") does not start so."""
-    if block.look.kind != LARGER_TYPE or block.words < RUNNING:
-        return False
-    text = " ".join(other.text for other in blocks if other.look.kind == PLAIN)
-    words = re.compile(rf"(?:^|[.!?]\s+){re.escape(block.text.strip(_QUOTE_MARKS))}\s+(?=\S)", re.IGNORECASE)
-    return any(text[found.end()].islower() for found in words.finditer(text))
+def _drop_quotes(blocks: list[_Block]) -> None:
+    """Large words with which a sentence of the same page starts and goes on are a quote from it. A text that names
+    a heading ("see Late payment of fees, below") does not start so."""
+    large = (
+        one for one in blocks if one.is_heading and one.look.kind == LARGER_TYPE and one.words >= RUNNING
+    )
+    quotes = list(islice(large, QUOTES))
+    text = " ".join(block.text for block in blocks if block.look.kind == PLAIN) if quotes else ""
+    for block in quotes:
+        words = rf"(?:^|[.!?]\s+){re.escape(block.text.strip(_QUOTE_MARKS))}\s+(?=\S)"
+        starts = re.finditer(words, text, re.IGNORECASE)
+        block.is_heading = not any(text[found.end()].islower() for found in starts)
 
 
 def _stands_beside(block: _Block) -> bool:
@@ -489,11 +496,15 @@ def _is_name(block: _Block) -> bool:
 def _entries_of_contents(lines: list[Line]) -> set[str]:
     """The ids of the lines of each contents list, from the one under its title to its last entry."""
     found: set[str] = set()
+    titles = [at for at, line in enumerate(lines) if _CONTENTS.fullmatch(line.text.strip())]
+    done = 0
     for run in _numbered_runs(lines):
         if len(run) < ENTRIES or len(run) < ENTRY_SHARE * (run[-1] - run[0] + 1):
             continue
-        titles = (at for at in range(run[0] - 1, -1, -1) if _CONTENTS.fullmatch(lines[at].text.strip()))
-        found.update(line.id for line in lines[next(titles, run[0] - 1) + 1 : run[-1] + 1])
+        above = bisect_left(titles, run[0])
+        first = titles[above - 1] + 1 if above else run[0]
+        found.update(line.id for line in lines[max(first, done) : run[-1] + 1])
+        done = run[-1] + 1
     return found
 
 
@@ -503,8 +514,9 @@ def _numbered_runs(lines: list[Line]) -> Iterator[list[int]]:
     run: list[int] = []
     number = 0
     for at, line in enumerate(lines):
-        entry = _ENTRY.search(line.text.strip())
-        if not entry:
+        text = line.text.strip()
+        entry = _ENTRY.search(text)
+        if not entry or not _LETTER.search(text, 0, entry.start()):
             continue
         if run and (int(entry[1]) < number or abs(line.box.x1 - lines[run[-1]].box.x1) > ALIGNED):
             yield run
@@ -524,25 +536,34 @@ def _drop_repeated(pages: list[list[_Block]]) -> None:
         block for blocks in pages for block in blocks if block.is_heading or _CONTENTS.fullmatch(block.text)
     ]
     last = {name(block): block for block in headings}
-    for at, title in enumerate(headings):
-        if _CONTENTS.fullmatch(title.text):
-            entries = list(takewhile(lambda block: last[name(block)] is not block, headings[at + 1 :]))
+    at = 0
+    while at < len(headings):
+        first = at + 1
+        if _CONTENTS.fullmatch(headings[at].text):
+            entries = takewhile(lambda n: last[name(headings[n])] is not headings[n], range(first, len(headings)))
+            at += len(entries := list(entries))
             if len(entries) >= ENTRIES:
-                for block in entries:
-                    block.is_heading = False
+                for n in entries:
+                    headings[n].is_heading = False
+        at += 1
 
 
 def _join(blocks: list[_Block]) -> None:
     """Make one heading of a part and its name ("ARTICLE 1" above "FEES"), and of the lines of a title that a word
     such as "BETWEEN" joins. What then still asks for more is none."""
-    for at, block in enumerate(blocks):  # which gets shorter behind this place
+    joined, at = [], 0
+    while at < len(blocks):
+        block = blocks[at]
+        at += 1
+        joined.append(block)
         if not block.is_heading:
             continue
-        while more := _more(block, blocks[at + 1 : at + 3]):
+        while more := _more(block, blocks[at : at + 2]):
             for part in more:
                 block.add(part.lines)
-            del blocks[at + 1 : at + 1 + len(more)]
+            at += len(more)
         block.is_heading = block.look.kind == LARGER_TYPE or not block.is_open
+    blocks[:] = joined
 
 
 def _more(block: _Block, following: list[_Block]) -> list[_Block]:
