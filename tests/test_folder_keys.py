@@ -14,6 +14,7 @@ from ragnaroq import Config, folder, isolation
 from ragnaroq.config import RULE_VERSIONS, NamesSettings, Policy, ThirdReaderSettings
 from ragnaroq.folder import STATE, FileEntry, Manifest
 from ragnaroq.isolation import BudgetExceeded
+from ragnaroq.model import Document
 from ragnaroq.readers import ReaderUnavailable
 from ragnaroq.semantic import stage
 
@@ -293,7 +294,8 @@ def upgraded(tmp_path, monkeypatch):
 
 def outputs(root) -> dict[str, bytes]:
     """What the folders of the files hold, but for the entries, and the time a file was read. A file that
-    failed is tried again by this release, which has another version and whose settings have another hash."""
+    failed is tried again by this release, which has another version and whose settings have another hash. It
+    also writes the fields that documents have gained since."""
     found = {}
     for path in sorted((root / STATE / "files").rglob("*")):
         if path.is_file() and path.name != "entry.json":
@@ -301,6 +303,7 @@ def outputs(root) -> dict[str, bytes]:
             if path.name == "document.json":
                 document = {**json.loads(data), "created_at": ""}
                 if not document["summary"]:
+                    document = json.loads(Document.model_validate(document).model_dump_json())
                     document["engine"] = {}
                 data = json.dumps(document).encode()
             found[str(path.relative_to(root / STATE / "files"))] = data
