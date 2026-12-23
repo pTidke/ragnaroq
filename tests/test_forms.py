@@ -1,0 +1,713 @@
+"""The values typed into the fields of a PDF form: which are read, what they say and where they stand."""
+
+import io
+import shutil
+import time
+from dataclasses import replace
+
+import pdf_cases as cases
+import pytest
+from conftest import FakeEngine, echo_engine
+
+from ragnaroq import Config, convert, policy
+from ragnaroq.config import Policy
+from ragnaroq.export.chunks import to_chunks
+from ragnaroq.export.markdown import to_markdown
+from ragnaroq.model import Box, Document, Line
+
+TRUST = replace(Config(), policy=Policy(accept_native_without_crosscheck=True))
+HIDDEN, NO_VIEW = 2, 32  # flags of an annotation (PDF 32000-1, table 165)
+LABEL = "The register of the harbour office"  # a page with fewer than 20 characters is taken for a scan
+MULTILINE, PASSWORD, RADIO, BUTTON, COMB = 1 << 12, 1 << 13, 1 << 15, 1 << 16, 1 << 24  # flags of a field
+
+
+def read(pdf: bytes, *engines, config: Config = TRUST) -> Document:
+    return convert(pdf, config=config, engines=list(engines))
+
+
+def body(document: Document) -> list[str]:
+    return [line.text for line in document.lines()]
+
+
+def values(document: Document) -> list[Line]:
+    return [line for line in document.lines() if line.source == "pdf-form"]
+
+
+def typed(*fields: dict, **more) -> list[str]:
+    """What is read of `fields` on a page of one label."""
+    return [line.text for line in values(read(cases.with_fields(cases.labels(LABEL), fields, **more)))]
+
+
+def flags(document: Document) -> dict[str, str]:
+    found = [*document.flags, *(flag for page in document.pages for flag in page.flags)]
+    return {flag.rule: flag.message for flag in found}
+
+
+class Camera(FakeEngine):
+    """An engine that keeps the pages it is given, and reads the lines it was made with."""
+
+    def __init__(self, *lines):
+        super().__init__("camera", lines)
+        self.images = []
+
+    def read(self, image, languages):
+        self.images.append(image.copy())
+        return super().read(image, languages)
+
+
+def ink(image, box: Box, dpi: int = 200) -> bool:
+    """Whether anything dark is drawn in `box`, which is in points."""
+    scale = dpi / 72
+    region = image.convert("L").crop([round(v * scale) for v in (box.x0, box.top, box.x1, box.bottom)])
+    return region.getextrema()[0] < 128
+
+
+# ---- what a value is
+
+
+def test_a_value_is_a_line_at_its_field():
+    first, second, box = values(read(cases.filled_form()))
+    assert (first.text, first.raw, second.text, box.text) == ("Grey Heron", "Grey Heron", "11.4", "☑")
+    assert (first.box.x0, first.box.x1, first.box.bottom - first.box.top) == (200, 400, 20)
+    assert first.anchor.page == 1 and first.anchor.box == (200, 69.89, 400, 89.89)
+    assert {line.role for line in (first, second, box)} == {"body"}
+
+
+def test_a_value_needs_no_second_reading_and_the_labels_still_do():
+    lines = {line.text: line for line in read(cases.filled_form(), config=Config()).lines()}
+    assert lines["Grey Heron"].status == lines["☑"].status == "accepted"
+    assert [flag.rule for flag in lines["Insured"].flags] == ["crosscheck.not-run"]
+
+
+def test_no_engine_reads_a_value():
+    """An engine that reads other words at every line has read the labels only."""
+    form = cases.filled_form()
+    engine = echo_engine(read(form), 200, change=lambda text: text + "s")
+    document = read(form, engine)
+    assert [len(line.readings) for line in document.lines()] == [1, 0, 1, 0, 1, 0]
+    assert {line.status for line in values(document)} == {"accepted"}
+
+
+@pytest.mark.parametrize("text", ["31* March 2025", "45 March 2025"])
+def test_the_checks_of_any_text_hold_for_a_value(text):
+    (line,) = values(read(cases.with_fields(cases.labels(LABEL), [cases.text_field(text)])))
+    assert line.status == "flagged" and line.flags[0].rule.startswith("date.")
+
+
+def test_the_checks_for_misread_characters_are_not_run_on_a_value():
+    """A code that looks misread, and a lone bar, are what was typed."""
+    fields = [cases.text_field("AB12O4 | 0O"), cases.text_field("80IA", y=700)]
+    assert {line.status for line in values(read(cases.with_fields(cases.labels(LABEL), fields)))} == {
+        "accepted"
+    }
+
+
+def test_judged_again_from_the_stored_document_a_value_keeps_its_verdict():
+    document = read(cases.filled_form(), config=Config())
+    before = document.model_dump_json()
+    policy.decide(document, Config().policy)
+    assert document.model_dump_json() == before
+
+
+@pytest.mark.parametrize("text", ["SECTION 8", "PART B", "Annexure"])
+def test_a_value_is_never_a_heading(text):
+    pdf = cases.with_fields(cases.labels(LABEL, "is kept there"), [cases.text_field(text)])
+    document = read(pdf)
+    assert [line.role for line in values(document)] == ["body"]
+    assert document.title != text
+
+
+# ---- text as a PDF writes it
+
+
+@pytest.mark.parametrize(
+    ("stored", "text"),
+    [
+        ("हरिद्वार कार्यालय", "हरिद्वार कार्यालय"),
+        ("Łódź, 12 zł", "Łódź, 12 zł"),
+        ("𝟙 vessel 🚢", "𝟙 vessel 🚢"),
+        (b"\xef\xbb\xbf" + "Größe über 5 m".encode(), "Größe über 5 m"),
+        (b"\xff\xfe" + "Größe".encode("utf-16-le"), "Größe"),
+        (b"Fee \xa0 12 \x85 \x8dpaid\x8e, \x95\xf3d\x9e", "Fee € 12 – “paid”, Łódž"),
+        (b"\xfe\xff\x00\x1benUS\x00\x1b" + "Heron".encode("utf-16-be"), "Heron"),
+        (("\ufeff\x1ben-GB\x1b" + "Heron").encode("utf-16-be"), "Heron"),
+        ("e\u0301te\u0301", "été"),
+    ],
+    ids=[
+        "hindi",
+        "polish",
+        "beyond-16-bits",
+        "utf-8",
+        "utf-16-le",
+        "pdfdoc",
+        "language",
+        "language-2",
+        "composed",
+    ],
+)
+def test_a_value_is_decoded_as_the_file_wrote_it(stored, text):
+    assert typed(cases.text_field(stored)) == [text]
+
+
+@pytest.mark.parametrize("stored", [b"Gr\x7fy", b"\xfe\xff\x00G\xd8\x00\x00y", b"Grey\x01 Heron"])
+def test_what_cannot_be_decoded_is_flagged(stored):
+    (line,) = values(read(cases.with_fields(cases.labels(LABEL), [cases.text_field(stored)])))
+    assert "\ufffd" in line.text and [flag.rule for flag in line.flags] == ["encoding.unmapped"]
+
+
+def test_a_value_can_be_a_number_a_name_or_a_stream():
+    from pypdf.generic import StreamObject
+
+    long = StreamObject()
+    long.set_data(b"The vessel lay at the outer quay.")
+    fields = [cases.text_field(v, y=y) for v, y in ((11.5, 700), ("/Heron", 660), (long, 620))]
+    assert typed(*fields) == ["11.5", "Heron", "The vessel lay at the outer quay."]
+
+
+def test_each_line_of_a_value_is_a_line():
+    field = cases.text_field("12 Mill Lane\r\nHarbour Town\r\rAB1 2CD\n", height=60, y=700, Ff=MULTILINE)
+    document = read(cases.with_fields(cases.labels(LABEL), [field]))
+    assert [line.text for line in values(document)] == ["12 Mill Lane", "Harbour Town", "AB1 2CD"]
+    assert len({line.anchor.box for line in values(document)}) == 1
+    assert len({line.id for line in document.lines()}) == len({line.order for line in document.lines()}) == 4
+
+
+def test_the_digits_of_a_comb_are_one_value():
+    assert typed(cases.text_field("109338287", Ff=COMB, MaxLen=9)) == ["109338287"]
+
+
+@pytest.mark.parametrize("empty", ["", "  \r\n ", None])
+def test_an_empty_field_gives_nothing(empty):
+    document = read(cases.with_fields(cases.labels(LABEL), [cases.text_field(empty)]))
+    assert body(document) == [LABEL] and not flags(document)
+
+
+def test_a_value_of_thousands_of_characters_is_read_whole():
+    text = " ".join(f"Entry {n} names the owner and the berth of vessel {n}." for n in range(400))
+    document = read(cases.with_fields(cases.labels(LABEL), [cases.text_field(text, height=300, y=400)]))
+    assert [line.text for line in values(document)] == [text]
+    chunks = " ".join(chunk["text"] for chunk in to_chunks(document, TRUST))
+    assert all(f"berth of vessel {n}." in chunks for n in range(400))
+
+
+def test_values_beyond_the_limit_of_a_page_are_left_out_and_counted():
+    """The page's own text is not lost for it."""
+    texts = ("Grey Heron", "x" * 250_000, "11.4")
+    fields = [cases.text_field(text, y=700 - 40 * n) for n, text in enumerate(texts)]
+    document = read(cases.with_fields(cases.labels(LABEL), fields))
+    assert body(document) == [LABEL, "Grey Heron", "11.4"]
+    assert "1 too long" in flags(document)["pdf.form-fields"]
+
+
+# ---- boxes, buttons and lists
+
+
+def test_a_box_is_ticked_by_the_look_it_has():
+    look = {"/N": {"/Yes": {}, "/Off": {}}}
+    boxes = [
+        {"/AS": "/Yes", "/AP": look},
+        {"/AS": "/Off", "/AP": look},
+        {"/AS": "/Off", "/V": "/Yes", "/AP": look},  # what is shown counts, as in a viewer
+        {"/V": "/Yes", "/AP": look},
+        {"/V": "/Off", "/AP": look},
+        {},
+    ]
+    fields = [
+        {"/FT": "/Btn", "/F": 4, "/Rect": [200, y, 216, y + 16], **box}
+        for y, box in zip(range(700, 400, -40), boxes, strict=False)
+    ]
+    assert typed(*fields) == ["☑", "☐", "☐", "☑", "☐", "☐"]
+
+
+@pytest.mark.parametrize("shown", [True, False], ids=["with-looks", "from-the-value"])
+def test_of_several_radio_buttons_the_chosen_one_is_ticked(shown):
+    group = {"/FT": "/Btn", "/Ff": RADIO, "/T": "status", "/V": "/2"}
+    fields = [
+        {
+            "/Parent": group,
+            "/F": 4,
+            "/Rect": [200, 740 - 40 * n, 216, 756 - 40 * n],
+            "/AP": {"/N": {f"/{n}": {}}},
+        }
+        | ({"/AS": f"/{n}" if n == 2 else "/Off"} if shown else {})
+        for n in range(1, 4)
+    ]
+    assert typed(*fields) == ["☐", "☑", "☐"]
+
+
+def test_a_choice_is_read_as_it_is_shown():
+    """The value that is stored is often a code."""
+    options = [["GB", "United Kingdom"], ["IN", "India"], ["PL", "Poland"]]
+    fields = [
+        cases.text_field("IN", y=700, FT="/Ch", Ff=1 << 17, Opt=options),
+        cases.text_field("Norway", y=660, FT="/Ch", Ff=3 << 17, Opt=options),  # typed, not chosen
+        cases.text_field(["PL", "GB"], y=600, height=40, FT="/Ch", Ff=1 << 21, Opt=options),
+        cases.text_field("Poland", y=560, FT="/Ch", Opt=["India", "Poland"]),
+    ]
+    assert typed(*fields) == ["India", "Norway", "Poland", "United Kingdom", "Poland"]
+
+
+def test_of_two_options_with_one_code_the_chosen_one_is_read():
+    options = [["1", "Annual"], ["1", "Monthly"]]
+    assert typed(cases.text_field("1", FT="/Ch", Opt=options, I=[1])) == ["Monthly"]
+
+
+def test_a_button_that_only_does_something_gives_nothing():
+    document = read(cases.with_fields(cases.labels(LABEL), [cases.text_field("Send", FT="/Btn", Ff=BUTTON)]))
+    assert body(document) == [LABEL] and not flags(document)
+
+
+# ---- fields and their parents
+
+
+def test_a_value_can_stand_above_its_field_and_be_shown_twice():
+    top = {"/T": "form", "/FT": "/Tx"}
+    name = {"/T": "vessel", "/Parent": top, "/V": "Grey Heron"}
+    fields = [{"/Parent": name, "/F": 4, "/Rect": [200, y, 400, y + 20]} for y in (752, 600)]
+    document = read(cases.with_fields(cases.labels("Name of the vessel", "Length in metres"), fields))
+    assert body(document) == ["Name of the vessel", "Grey Heron", "Length in metres", "Grey Heron"]
+
+
+def test_a_field_named_twice_on_its_page_is_read_once():
+    from pypdf import PdfReader, PdfWriter
+
+    pdf = cases.with_fields(cases.labels(LABEL), [cases.text_field("Grey Heron")])
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf)))
+    annotations = writer.pages[0]["/Annots"]
+    annotations.append(annotations[0])  # the same object, not a copy of it
+    out = io.BytesIO()
+    writer.write(out)
+    assert body(read(out.getvalue())) == [LABEL, "Grey Heron"]
+
+
+def test_parents_that_form_a_ring_end():
+    first, second = {"/FT": "/Tx"}, {"/V": "Grey Heron"}
+    first["/Parent"], second["/Parent"] = second, first
+    first["/Kids"], second["/Kids"] = [second], [first]
+    document = read(
+        cases.with_fields(
+            cases.labels(LABEL), [{"/Parent": first, "/F": 4, "/Rect": [200, 752, 400, 772]}], tree=[first]
+        )
+    )
+    assert body(document) == [LABEL, "Grey Heron"]
+
+
+def test_a_damaged_field_costs_nothing_but_itself():
+    good = cases.text_field("11.4", y=700)
+    bad = [
+        {},
+        {"/FT": "/Tx", "/V": "no place"},
+        {"/FT": "/Tx", "/V": "three", "/Rect": [1, 2, 3]},
+        {"/FT": "/Tx", "/V": "words", "/Rect": ["a", "b", "c", "d"]},
+        {"/FT": "/Tx", "/V": {"/Odd": 1}, "/Rect": [200, 600, 300, 620]},
+        {"/FT": "/Ch", "/V": [["x"], None, 5], "/Opt": [[], 3, ["only"]], "/Rect": [200, 560, 300, 580]},
+        {"/FT": "/Btn", "/AS": 7, "/AP": 3, "/Rect": [200, 520, 216, 536]},
+        {"/FT": 9, "/V": "of no kind", "/Rect": [200, 480, 300, 500]},
+        {"/FT": "/Tx", "/V": "x", "/F": "/Print", "/Ff": "none", "/Parent": 4, "/Rect": [200, 440, 300, 460]},
+    ]
+    document = read(cases.with_fields(cases.labels(LABEL), [*bad, good]))
+    assert document.pages[0].kind == "native"
+    assert body(document)[:2] == [LABEL, "11.4"]
+    assert "damaged" in flags(document)["pdf.form-fields"]
+
+
+def test_an_object_that_names_itself_ends():
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, NameObject, NullObject
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(cases.labels(LABEL))))
+    itself = writer._add_object(NullObject())
+    writer._objects[itself.idnum - 1] = itself
+    writer.pages[0][NameObject("/Annots")] = ArrayObject([itself, itself])
+    out = io.BytesIO()
+    writer.write(out)
+    start = time.perf_counter()
+    assert body(read(out.getvalue())) == [LABEL]
+    assert time.perf_counter() - start < 20
+
+
+# ---- what is not read
+
+
+@pytest.mark.parametrize(
+    ("field", "why"),
+    [
+        (cases.text_field("secret", F=HIDDEN), "1 not shown"),
+        (cases.text_field("printed only", F=4 | NO_VIEW), "1 not shown"),
+        (cases.text_field("off the page", x=2000), "1 not shown"),
+        (cases.text_field("no size", width=0, height=0), "1 not shown"),
+        (cases.text_field("hunter2", Ff=PASSWORD), "1 password"),
+        (cases.text_field({"/Type": "/Sig", "/Name": "A. Porter"}, FT="/Sig"), "1 signature"),
+    ],
+    ids=["hidden", "no-view", "off-page", "no-size", "password", "signed"],
+)
+def test_a_value_that_was_not_read_is_counted_on_its_page(field, why):
+    document = read(cases.with_fields(cases.labels(LABEL), [field, cases.text_field("11.4", y=700)]))
+    assert body(document) == [LABEL, "11.4"]
+    assert why in flags(document)["pdf.form-fields"]
+    assert not document.flags and [flag.severity for flag in document.pages[0].flags] == ["review"]
+
+
+def test_a_form_whose_values_were_all_read_is_not_flagged():
+    unsigned = {"/FT": "/Sig", "/F": 4, "/Rect": [200, 400, 400, 440]}
+    hidden = cases.text_field("", F=HIDDEN)
+    document = read(cases.with_fields(cases.filled_form(), [unsigned, hidden]))
+    assert not flags(document) and not policy.needs_review(document)
+
+
+def test_a_value_on_no_page_is_counted_for_the_document():
+    """A program that took pages out of a form can leave their values in the file."""
+    gone = {"/T": "page 2", "/FT": "/Tx", "/V": "Blue Tern", "/Kids": [{"/Rect": [0, 0, 9, 9]}]}
+    empty = {"/T": "page 3", "/FT": "/Tx"}
+    document = read(
+        cases.with_fields(cases.labels(LABEL), [cases.text_field("Grey Heron")], tree=[gone, empty])
+    )
+    assert body(document) == [LABEL, "Grey Heron"]
+    assert [(flag.rule, "1 " in flag.message) for flag in document.flags] == [("pdf.form-fields", True)]
+
+
+def test_an_xfa_form_is_flagged():
+    document = read(cases.with_fields(cases.labels(LABEL), [cases.text_field("Grey Heron")], xfa=True))
+    assert body(document) == [LABEL, "Grey Heron"]
+    assert [(flag.rule, flag.severity) for flag in document.flags] == [("form.xfa", "review")]
+
+
+# ---- places
+
+
+def test_a_value_below_its_label_follows_it():
+    fields = [
+        cases.text_field("Grey Heron", x=56, y=736, height=16),
+        cases.text_field("11.4", x=56, y=696, height=16),
+    ]
+    document = read(cases.with_fields(cases.labels("Name of the vessel", "Length in metres"), fields))
+    assert body(document) == ["Name of the vessel", "Grey Heron", "Length in metres", "11.4"]
+
+
+def test_a_box_before_its_label_stands_before_it():
+    def tick(y: float, state: str) -> dict:
+        return {"/FT": "/Btn", "/F": 4, "/AS": state, "/Rect": [40, y - 2, 50, y + 8]}
+
+    fields = [tick(740, "/Off"), tick(720, "/Yes"), tick(700, "/Off")]
+    page = cases.labels("Filing status", "Single", "Married", "Widowed", step=20)
+    document = read(cases.with_fields(page, fields))
+    assert body(document) == ["Filing status", "☐", "Single", "☑", "Married", "☐", "Widowed"]
+
+
+def test_values_between_the_words_of_a_line_follow_it_together():
+    """The line is not divided, so all of them stand on one side of it, in their order."""
+
+    def tick(x: float, state: str) -> dict:
+        return {"/FT": "/Btn", "/F": 4, "/AS": state, "/Rect": [x, 758, x + 10, 768]}
+
+    pdf = cases.labels("Single            Married            Widowed", "Name of the vessel")
+    fields = [tick(44, "/Off"), tick(200, "/Off"), tick(100, "/Yes")]
+    document = read(cases.with_fields(pdf, [*fields, cases.text_field("Grey Heron", y=712)]))
+    assert body(document)[1:] == ["☐", "☑", "☐", "Name of the vessel", "Grey Heron"]
+    assert "2 form values" in flags(document)["form.inside-line"]
+
+
+def test_fields_side_by_side_are_read_from_left_to_right():
+    """Their tops need not be at the same height to a point."""
+    fields = [
+        cases.text_field("third", x=400, y=753, width=80),
+        cases.text_field("first", x=200, y=751, width=80),
+        cases.text_field("second", x=300, y=752, width=80),
+        cases.text_field("below", x=200, y=728, width=80),
+    ]
+    document = read(cases.with_fields(cases.labels(LABEL), fields))
+    assert body(document) == [LABEL, "first", "second", "third", "below"]
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("margin", [0, 60], ids=["whole", "cropped"])
+def test_a_value_has_its_box_where_the_page_shows_it(rotation, margin):
+    import pypdfium2
+
+    pdf = cases.typed_page(rotation, margin)
+    page = read(pdf).pages[0]
+    (line,) = page.lines
+    drawing = pypdfium2.PdfDocument(pdf)
+    drawing.init_forms()
+    image = drawing[0].render(scale=200 / 72).to_pil().convert("L")
+    assert image.size == pytest.approx((page.width * 200 / 72, page.height * 200 / 72), abs=2)
+    x0, top, x1, bottom = (value * 72 / 200 for value in image.point(lambda v: 255 * (v < 128)).getbbox())
+    assert line.box.x0 - 1 <= x0 and line.box.top - 1 <= top and x1 <= line.box.x1 + 1
+    assert bottom <= line.box.bottom + 1
+    size = round(line.box.x1 - line.box.x0), round(line.box.bottom - line.box.top)
+    assert size == ((120, 24) if rotation % 180 == 0 else (24, 120))
+
+
+def at(
+    text: str, x0: float, top: float, width: float = 150, source: str = "native", height: float = 10
+) -> Line:
+    box = Box(x0=x0, top=top, x1=x0 + width, bottom=top + height)
+    return Line(id="", page=1, order=0, box=box, raw=text, text=text, source=source)
+
+
+def value(text: str, x0: float, top: float, width: float = 60, height: float = 14) -> Line:
+    return at(text, x0, top, width, "pdf-form", height)
+
+
+def woven(lines: list[Line], fields: list[Line]) -> list[str]:
+    from ragnaroq import forms
+
+    found = forms.woven(lines, fields, 1, [])
+    assert [line.order for line in found] == list(range(len(found)))
+    assert [line.id for line in found] == [f"p1-l{n}" for n in range(1, len(found) + 1)]
+    return [line.text for line in found]
+
+
+def two_columns() -> list[Line]:
+    """The lines of two columns under a title, read one column after the other."""
+    left = [at(f"left {n}", 56, 100 + 20 * n) for n in range(5)]
+    right = [at(f"right {n}", 310, 95 + 20 * n) for n in range(5)]
+    return [at("title", 56, 60, 400), *left, *right, at("foot", 56, 220, 400)]
+
+
+@pytest.mark.parametrize(
+    ("field", "before"),
+    [
+        (value("v", 310, 126), "right 1"),  # under a line of the right column, beside one of the left
+        (value("v", 56, 111, height=8), "left 0"),
+        (value("v", 480, 154), "right 3"),  # to the right of its label
+        (value("v", 240, 139), "left 2"),  # nearer to the right column, but behind a label of the left
+        (value("v", 56, 206), "left 4"),
+        (value("v", 310, 200), "right 4"),
+        (value("v", 56, 236), "foot"),
+        (value("v", 56, 20), None),
+    ],
+)
+def test_a_value_stands_in_its_own_column(field, before):
+    found = woven(two_columns(), [field])
+    assert (found[found.index("v") - 1] if found[0] != "v" else None) == before
+    assert [text for text in found if text != "v"] == [line.text for line in two_columns()]
+
+
+def test_a_value_in_a_tall_field_follows_the_words_beside_it():
+    lines = [
+        at("Remarks", 56, 100),
+        at("(go on overleaf", 56, 114),
+        at("if needed)", 56, 128),
+        at("Date", 56, 190),
+    ]
+    assert woven(lines, [value("all is well", 220, 98, 200, 80)])[3:] == ["all is well", "Date"]
+
+
+def test_a_tall_mark_does_not_part_a_value_from_its_line():
+    """A brace over two lines is read before the second of them, and its middle is lower than theirs."""
+    lines = [
+        at("c Resident", 43, 171),
+        at("}", 213, 178, 6, height=28),
+        at("d Dependent", 43, 183, 400),
+        at("e", 43, 205),
+    ]
+    assert woven(lines, [value("☑", 52, 182, 8, 8)]) == ["c Resident", "}", "d Dependent", "☑", "e"]
+
+
+@pytest.mark.parametrize("kind", ["one column", "a column for each line", "lines at one height"])
+def test_a_page_of_very_many_lines_and_values_takes_no_time(kind):
+    count = 6000
+    tops = {
+        "one column": [2.0 * n for n in range(count)],
+        "a column for each line": [12.0 * (count - n) for n in range(count)],
+    }
+    heights = tops.get(kind, [100.0] * count)
+    lines = [at(str(n), 56 + n % 7, top) for n, top in enumerate(heights)]
+    fields = [value("v", 300, 2.0 * n, height=400) for n in range(count)]
+    start = time.perf_counter()
+    assert len(woven(lines, fields)) == 2 * count
+    assert time.perf_counter() - start < 5
+
+
+# ---- tables
+
+
+ROWS = [["Vessel", "Length", "Fee"], ["Grey Heron", "", "1,250"], ["Blue Tern", "8.2 m", ""]]
+
+
+def in_cell(text: str, column: int, row: int, shift: float = 0) -> dict:
+    return cases.text_field(text, 60 + 110 * column + shift, 742 - 20 * row, 100 - shift, 16)
+
+
+def cells(document: Document) -> dict[tuple[int, int], str]:
+    (table,) = document.pages[0].tables
+    return {(cell.row, cell.column): cell.text for cell in table.cells if cell.text}
+
+
+def test_a_value_in_a_table_stands_in_its_cell():
+    document = read(cases.table_form(ROWS, [in_cell("11.4 m", 1, 1), in_cell("940", 2, 2)]))
+    assert cells(document)[1, 1] == "11.4 m" and cells(document)[2, 2] == "940"
+    first, second = values(document)
+    assert first.role == second.role == "table" and first.table_id == document.pages[0].tables[0].id
+    assert [flag.rule for flag in first.flags] == ["table.member"]
+    chunk = to_chunks(document, TRUST)[0]
+    assert (
+        "| Grey Heron | 11.4 m | 1,250 |" in chunk["text"] and "| Blue Tern | 8.2 m | 940 |" in chunk["text"]
+    )
+    assert "pdf-form" in chunk["metadata"]["sources"]
+
+
+def test_a_value_follows_the_words_of_its_cell():
+    document = read(
+        cases.table_form(
+            [["Vessel and owner", "Fee in euros"], ["Name:", ""]], [in_cell("Grey Heron", 0, 1, shift=40)]
+        )
+    )
+    assert cells(document)[1, 0].split() == ["Name:", "Grey", "Heron"]
+
+
+def test_a_value_in_a_cell_that_spans_others_stands_in_it():
+    rows = [["Vessel", "Length", "Fee"], ["", "", "1,250"], ["Blue Tern", "8.2 m", "940"]]
+    document = read(cases.table_form(rows, [in_cell("Grey Heron", 1, 1)], spans=[((0, 1), (1, 1))]))
+    assert cells(document)[1, 0] == "Grey Heron" and (1, 1) not in cells(document)
+
+
+def test_a_value_where_a_table_has_no_cell_stands_in_its_row_and_column():
+    """Where a line of the grid is missing, pdfplumber finds no cell."""
+    from ragnaroq import forms
+    from ragnaroq.model import Cell, Table
+
+    def box(row: int, column: int) -> Box:
+        return Box(x0=100 * column, top=20 * row, x1=100 * (column + 1), bottom=20 * (row + 1))
+
+    found = [
+        Cell(
+            row=row,
+            column=column,
+            text=f"{row}{column}",
+            box=None if (row, column) == (1, 1) else box(row, column),
+        )
+        for row in range(3)
+        for column in range(3)
+    ]
+    found[4].text = None
+    table = Table(id="p1-t1", page=1, box=Box(x0=0, top=0, x1=300, bottom=60), rows=3, columns=3, cells=found)
+    line = value("typed", 110, 23)
+    forms.into_cells([line], [table])
+    assert [cell.text for cell in table.cells] == ["00", "01", "02", "10", "typed", "12", "20", "21", "22"]
+    assert (line.role, line.table_id) == ("table", "p1-t1")
+
+
+# ---- the page as it is drawn, and scans
+
+
+def test_the_page_is_drawn_without_the_values_that_were_read():
+    """pdfplumber draws the fields of a form with the page. An engine would read them beside their labels, which
+    the text layer does not have, and each such label would go to a person."""
+    camera = Camera()
+    signature = {"/FT": "/Sig", "/F": 4, "/Rect": [200, 600, 400, 640]}
+    document = read(cases.with_fields(cases.filled_form(), [signature]), camera)
+    (image,) = camera.images
+    assert [ink(image, line.box) for line in document.lines()] == [True, False] * 3
+
+
+def test_a_field_that_was_not_read_is_drawn_as_before():
+    from reportlab.pdfgen import canvas
+
+    out = io.BytesIO()
+    page = canvas.Canvas(out, invariant=1)
+    page.drawString(56, 760, "Name of the vessel")
+    page.acroForm.textfield(name="vessel", value="Grey Heron", x=200, y=752, width=200, height=20)
+    page.acroForm.textfield(
+        name="secret", value="hunter2", x=200, y=700, width=200, height=20, fieldFlags="password"
+    )
+    page.save()
+    camera = Camera()
+    read(out.getvalue(), camera)
+    top = page._pagesize[1]
+    assert not ink(camera.images[0], Box(x0=200, top=top - 772, x1=400, bottom=top - 752))
+    assert ink(camera.images[0], Box(x0=200, top=top - 720, x1=400, bottom=top - 700))
+
+
+def test_a_page_with_no_value_is_drawn_as_pdfplumber_draws_it(native_pdf):
+    import pdfplumber
+
+    camera = Camera()
+    read(native_pdf.read_bytes(), camera)
+    with pdfplumber.open(native_pdf) as pdf:
+        drawn = pdf.pages[0].to_image(resolution=200, antialias=True).original.convert("RGB")
+    assert camera.images[0].tobytes() == drawn.tobytes()
+
+
+def scale(*box: float) -> tuple[float, ...]:
+    return tuple(v * 200 / 72 for v in box)
+
+
+def test_a_scanned_form_keeps_its_values_beside_the_labels_that_ocr_reads():
+    engine = Camera(
+        ("Name of the vessel", scale(72, 80, 240, 100)),
+        ("Length in metres", scale(72, 112, 240, 132)),
+        ("Insured", scale(72, 144, 150, 164)),
+    )
+    document = read(cases.scanned_form(), engine)
+    page = document.pages[0]
+    assert page.kind == "scanned"
+    assert body(document) == ["Name of the vessel", "Grey Heron", "Length in metres", "11.4", "Insured", "☑"]
+    assert [line.id for line in page.lines] == [f"p1-l{n}" for n in range(1, 7)]
+    assert {line.status for line in values(document)} == {"accepted"}
+    assert not any(ink(engine.images[0], line.box) for line in values(document))
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract is not installed")
+def test_a_scanned_form_is_read_with_nothing_twice():
+    from ragnaroq.ocr.tesseract import TesseractCli
+
+    document = read(cases.scanned_form(), TesseractCli())
+    assert body(document) == ["Name of the vessel", "Grey Heron", "Length in metres", "11.4", "Insured", "☑"]
+
+
+def test_a_scanned_form_with_no_engine_keeps_its_values_and_says_what_was_not_read():
+    document = read(cases.scanned_form())
+    assert body(document) == ["Grey Heron", "11.4", "☑"]
+    assert "ocr.unavailable" in flags(document) and policy.needs_review(document)
+    assert "no text for pages: 1" in to_markdown(document)
+
+
+def test_ocr_that_reads_nothing_on_a_scanned_form_is_still_reported():
+    document = read(cases.scanned_form(), Camera())
+    assert body(document) == ["Grey Heron", "11.4", "☑"]
+    assert "ocr.no-text" in flags(document) and "no text for pages: 1" in to_markdown(document)
+
+
+def test_values_do_not_make_a_scan_a_page_of_text():
+    """The page has a picture, and more typed characters than a page of text needs."""
+    long = cases.text_field("The owner lives at the outer quay, beside the crane.", y=600)
+    document = read(cases.with_fields(cases.scanned_form(), [long]))
+    assert document.pages[0].kind == "scanned"
+    assert document.pages[0].metrics["native_characters"] == 0
+
+
+def test_values_on_an_empty_page_are_read():
+    document = read(cases.typed_page())
+    assert body(document) == ["Grey Heron"] and document.pages[0].kind == "native"
+
+
+def test_a_page_of_values_alone_is_not_unchecked():
+    assert policy.unchecked_pages(read(cases.typed_page())) == 0
+    assert policy.unchecked_pages(read(cases.filled_form())) == 1
+
+
+# ---- everything after the reader
+
+
+def test_the_chunks_and_what_is_found_in_them_hold_the_values():
+    fields = [cases.text_field("12 March 2026"), cases.text_field("EUR 1,250.00", y=712)]
+    pdf = cases.with_fields(cases.labels("Agreement dated", "Total amount due"), fields)
+    document = read(pdf)
+    chunks = to_chunks(document, TRUST)
+    text = " ".join(chunk["text"] for chunk in chunks)
+    assert "Agreement dated 12 March 2026" in text and "Total amount due EUR 1,250.00" in text
+    from ragnaroq.semantic.describe import describe
+
+    meta = describe(document)
+    assert "2026-03-12" in meta.model_dump_json() and "1250" in meta.model_dump_json().replace(",", "")
+
+
+def test_the_height_of_the_fields_does_not_move_the_paragraphs_of_the_text():
+    """Four lines of text at 16 points, and a column of fields three times as high as a line."""
+    texts = ("The register is open", "to the public on", "the first day of", "every month.")
+    plain = cases.labels(*texts, step=20)
+    fields = [cases.text_field(f"value {n}", x=400, y=500 - 40 * n, height=36) for n in range(8)]
+    alone = [line.paragraph for line in read(plain).lines()]
+    assert [line.paragraph for line in read(cases.with_fields(plain, fields)).lines()][:4] == alone

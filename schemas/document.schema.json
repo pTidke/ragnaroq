@@ -635,7 +635,7 @@
           "type": "string"
         },
         "source": {
-          "description": "\"native\" or \"ocr:<engine>\".",
+          "description": "\"native\", \"ocr:<engine>\" or \"pdf-form\", a value typed into a form.",
           "title": "Source",
           "type": "string"
         },

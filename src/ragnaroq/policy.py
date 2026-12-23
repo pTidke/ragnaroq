@@ -26,6 +26,7 @@ from .crosscheck import (
     shares_words,
     without_marks,
 )
+from .forms import SOURCE as FORM
 from .model import Document, Figure, Flag, Line, Page, Reading, Resolution
 from .plausible import implausible
 
@@ -65,7 +66,8 @@ def _wrong_map(page: Page) -> bool:
 
 def decide_line(line: Line, policy: Policy, image_backed: bool, wrong_map: bool = False) -> None:
     exact = line.source in EXACT_SOURCES
-    line.flags.extend(validators.run(line.text, ocr=not exact and line.source != "native"))
+    typed = line.source == FORM  # the file holds what was typed: nothing in it was read from an image
+    line.flags.extend(validators.run(line.text, ocr=not exact and not typed and line.source != "native"))
     others = _others(line)
     if line.role == "table" and not exact:
         _flag(line, "table.member", "Part of a table; table structure is never accepted by rule.")
@@ -84,7 +86,7 @@ def decide_line(line: Line, policy: Policy, image_backed: bool, wrong_map: bool 
                     "crosscheck.disagreement",
                     f'{other.source} reads "{other.text}" ({detail}).',
                 )
-    elif exact:
+    elif exact or typed:
         pass
     elif line.source == "native":
         if image_backed or not policy.accept_native_without_crosscheck:
@@ -325,7 +327,8 @@ def needs_review(document: Document) -> bool:
 
 def unchecked_pages(document: Document) -> int:
     """How many pages of a PDF hold text of which no second reader read a line. The text of any other file is
-    exact."""
+    exact, and so are the values typed into a form."""
     if document.source.format != "pdf":
         return 0
-    return sum(bool(page.lines) and not any(map(_others, page.lines)) for page in document.pages)
+    texts = [[line for line in page.lines if line.source != FORM] for page in document.pages]
+    return sum(bool(lines) and not any(map(_others, lines)) for lines in texts)

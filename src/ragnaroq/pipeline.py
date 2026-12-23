@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import __version__, policy, structure, third
+from . import __version__, forms, policy, structure, third
 from .anchors import Anchor, pdf_anchor
 from .config import Config
 from .crosscheck import text_inside, to_points
@@ -62,7 +62,6 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
         root = reader.trailer["/Root"]
         names = root.get("/Names", {})
         names = names.get_object() if hasattr(names, "get_object") else names
-        fields = reader.get_fields() or {}
     except PyPdfError as error:
         raise ConversionError("The PDF could not be parsed.") from error
     flags = []
@@ -76,14 +75,7 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
         flags.append(
             Flag(rule="pdf.embedded-files", severity="review", message="Has attachments that were not read.")
         )
-    if fields:
-        flags.append(
-            Flag(
-                rule="pdf.form-fields",
-                severity="review",
-                message="Has form fields; their values were not read.",
-            )
-        )
+    flags += forms.of_document(reader)
     return count, flags, sizes
 
 
@@ -179,19 +171,21 @@ def ocr_lines(
 
 
 def _scanned(page: Page, image, engines: Sequence[OcrEngine], config: Config) -> None:
-    """Lines come from the first engine. Later engines only add comparison readings."""
+    """Lines come from the first engine. Later engines only add comparison readings. The page has only the values
+    of its form so far, and they are put among those lines."""
     if not engines:
         page.flags.append(
             Flag(rule="ocr.unavailable", severity="blocking", message="A scanned page and no OCR engine.")
         )
         return
-    page.lines.extend(ocr_lines(image, engines, config, page=page.number, flags=page.flags))
-    if not page.lines:
+    read = ocr_lines(image, engines, config, page=page.number, flags=page.flags)
+    if not read:
         page.flags.append(
             Flag(
                 rule="ocr.no-text", severity="blocking", message="The page has ink but OCR returned no lines."
             )
         )
+    page.lines = forms.woven(read, page.lines, page.number, page.flags)
 
 
 def _attach(line: Line, readings: list[tuple[str, list[tuple]]], own: OcrLine | None = None) -> None:
@@ -220,7 +214,8 @@ def _read_image(
         else:
             readings = _others(page.flags, image, engines[: config.native_crosscheck_engines], config)
             for line in page.lines:
-                _attach(line, readings)
+                if line.source != forms.SOURCE:  # the page was drawn without it
+                    _attach(line, readings)
         return page
     except EngineTimeout as error:  # of the first engine, on a scan: only there is it raised
         message = f"ocr:{engines[0].name} did not read the page: {error}."

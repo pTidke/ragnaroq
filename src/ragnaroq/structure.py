@@ -8,6 +8,7 @@ import unicodedata
 from functools import lru_cache
 
 from .config import Config
+from .forms import SOURCE as FORM
 from .model import Document
 
 HEADING_WORD = re.compile(r"^(CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b")
@@ -53,7 +54,7 @@ def apply(document: Document, config: Config) -> None:
     ]
     body_size = statistics.median(sizes) if sizes else None
     for page in document.pages:
-        heights = [line.box.bottom - line.box.top for line in page.lines]
+        heights = [line.box.bottom - line.box.top for line in page.lines if line.source != FORM]
         height = statistics.median(heights) if heights else 0.0
         paragraph, previous = 0, None
         for line in page.lines:
@@ -61,7 +62,7 @@ def apply(document: Document, config: Config) -> None:
             if line.scripts and config.exclude_scripts and set(line.scripts) <= set(config.exclude_scripts):
                 line.excluded = "script:" + "+".join(line.scripts)
             text = line.text.strip()
-            if line.role == "body" and text and len(text) <= 120:
+            if line.role == "body" and line.source != FORM and text and len(text) <= 120:
                 larger = bool(body_size and line.font_size and line.font_size >= body_size * 1.15)
                 bold_title = line.bold and not text.endswith((".", ",", ";", ":"))
                 if larger or bold_title or HEADING_WORD.match(text):

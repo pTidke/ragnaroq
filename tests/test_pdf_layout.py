@@ -248,7 +248,6 @@ def test_a_scan_too_large_to_draw_says_so():
 # ---- forms and tables
 
 
-@later("F1")
 def test_the_values_typed_into_a_form_follow_their_labels():
     assert body(read(cases.filled_form())) == [
         "Name of the vessel",
