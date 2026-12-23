@@ -19,7 +19,8 @@ Works of the United States government
   them as answers.
   The files named cfr-*.pdf, fr-*.pdf, irs-*.pdf and plaw-*.pdf under references/layout/ are pages cut out
   of documents from www.govinfo.gov and www.irs.gov, which are works of the United States government and are
-  in the public domain.
+  in the public domain. The pages under references/layout/heldout/ that were not drawn for it are in the
+  public domain as well. That folder is closed, and the list of their sources is inside it.
 
 references/names/README.md and references/chunking/README.md give the source and SHA-256 of each of these
 files, and references/layout/README.md gives those of the documents its pages were cut out of.

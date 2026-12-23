@@ -18,6 +18,10 @@ from ragnaroq import layouteval
 
 LAYOUT = Path(__file__).resolve().parent.parent / "references" / "layout"
 HALVES = ("tuning", "heldout")
+# What the held-out half holds besides its pages: all that says more about them, and two files that keep
+# searches and diffs out.
+CLOSED = {"SOURCES.md", "fetch.py", "make.py", ".gitattributes", ".ignore"}
+HELDOUT_LABELS = "414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87"
 
 
 @pytest.fixture
@@ -33,8 +37,15 @@ def pages_of(half):
     """The labelled pages of a half as (file, sha256, page, kind), so that no failure can print a line."""
     folder = LAYOUT / half
     if half == "heldout" and not folder.exists():
-        pytest.skip("the held-out half is not in this repository yet")
+        pytest.skip("the held-out half is left out of this checkout")
     return [(page.file, page.sha256, page.page, page.kind) for page in layouteval.load_truth(folder)]
+
+
+def sizes_of(half):
+    """How many PDFs, lines and headings a half holds, as numbers alone."""
+    pages = layouteval.load_truth(LAYOUT / half)
+    marks = [line.heading for page in pages for line in page.lines]
+    return len({page.file for page in pages}), len(marks), marks.count(True)
 
 
 @pytest.mark.parametrize("half", HALVES)
@@ -42,7 +53,8 @@ def test_each_half_holds_the_files_that_are_labelled_and_no_other(half):
     pages = pages_of(half)
     folder = LAYOUT / half
     hashes = {file: sha256 for file, sha256, _, _ in pages}
-    assert sorted(path.name for path in folder.iterdir()) == sorted([*hashes, "labels.jsonl"])
+    names = {path.name for path in folder.iterdir()} - (CLOSED if half == "heldout" else set())
+    assert sorted(names) == sorted([*hashes, "labels.jsonl"])
     for file, sha256 in hashes.items():
         assert hashlib.sha256((folder / file).read_bytes()).hexdigest() == sha256, file
         count = len(PdfReader(folder / file).pages)
@@ -60,6 +72,18 @@ def test_the_tuning_half_has_its_sizes():
     sources = [page.source for page in layouteval.load_truth(LAYOUT / "tuning") if page.kind == "real"]
     assert all(source.startswith(("https://www.govinfo.gov/", "https://www.irs.gov/")) for source in sources)
     assert sum(path.stat().st_size for path in (LAYOUT / "tuning").iterdir()) < 3_000_000
+
+
+def test_the_heldout_half_is_the_one_the_readme_names():
+    """Its labels hold the hash of each PDF, so one hash pins all of it."""
+    folder = LAYOUT / "heldout"
+    assert Counter(kind for *_, kind in pages_of("heldout")) == {"generated": 15, "real": 11}
+    assert sizes_of("heldout") == (20, 1788, 138)
+    assert hashlib.sha256((folder / "labels.jsonl").read_bytes()).hexdigest() == HELDOUT_LABELS
+    assert sum(path.stat().st_size for path in folder.iterdir()) < 3_000_000
+    readme = (LAYOUT / "README.md").read_text(encoding="utf8")
+    assert "| `heldout/` | 15 generated pages and 11 real ones, in 20 PDFs |" in readme
+    assert "1,788 labelled lines, 138 of them headings" in readme and f"`{HELDOUT_LABELS}`" in readme
 
 
 def test_the_generated_pages_are_made_again_byte_for_byte(scripts, tmp_path):

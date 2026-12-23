@@ -268,7 +268,7 @@ The exit code is `0` when the set was scored, whatever the scores are: the comma
 
 ### The layout reference set
 
-`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. The held-out half is not in the repository yet. It is closed until a release gate names it, and is scored once ([README](../references/layout/README.md#the-closed-half)).
+`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. The held-out half, `references/layout/heldout/`, is closed until a release gate names it, and is scored once ([README](../references/layout/README.md#the-closed-half)).
 
 0.6.2 reads a page straight across, so the eight real pages in columns keep at most 4% of their pairs ([report](../references/results/2026-12-layout-before.md)):
 

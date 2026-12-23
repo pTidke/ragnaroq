@@ -5,13 +5,15 @@ Pages whose lines are written down in the order a person reads them. They measur
 | Half | What it holds | Use |
 | --- | --- | --- |
 | `tuning/` | 15 generated pages and 10 real ones, in 14 PDFs | The rules are tuned on it. |
-| `heldout/` | Not in the repository yet | **Closed.** A release gate scores it once. |
+| `heldout/` | 15 generated pages and 11 real ones, in 20 PDFs | **Closed.** A release gate scores it once. |
 
 ## The closed half
 
-`references/layout/heldout/` is closed from the day it is added until a release gate names it, as `CLAUDE.md` says of all held-out data. No command and no script may open, copy, list or index it, and nobody who works on the rules may read it. The gate scores it once, after the rules are frozen. The test of this set, `tests/test_layout_refs.py`, takes only names, counts and hashes from it.
+`references/layout/heldout/` is closed until a release gate names it, as `CLAUDE.md` says of all held-out data. No command and no script may open, copy, list or index it, and nobody who works on the rules may read it. The gate scores it once, after the rules are frozen. The test of this set, `tests/test_layout_refs.py`, takes only names, counts and hashes from it.
 
-Two things open it without meaning to. A search of the whole repository does, so leave the folder out: `rg PATTERN -g '!heldout.questions.jsonl' -g '!**/layout/heldout/**' .` And the report of a run quotes the lines at which the order broke, so a report on this half shows some of what it holds.
+It was made on 2026-12-23, and nothing has read it yet: neither a reader of this project nor the scorer has been run on its pages. It holds 1,788 labelled lines, 138 of them headings. The SHA-256 of its `labels.jsonl`, which has the SHA-256 of each of its PDFs, is `414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87`. A change to the closed half changes that hash. Whatever would tell more about its pages, such as its scripts and its sources, is inside the folder and closed with it.
+
+Two things open it without meaning to. A search of the whole repository does, so leave the folder out: `rg PATTERN -g '!heldout.questions.jsonl' -g '!**/layout/heldout/**' .` An `.ignore` file in the folder keeps `rg` and `ruff` out as well, and its files are left out of diffs, but `grep -r` reads them all. And the report of a run quotes the lines at which the order broke, so a report on this half shows some of what it holds.
 
 ## The format
 
@@ -123,16 +125,16 @@ Fetched on 2026-12-23. `fetch_real.py` stops when a PDF is not the one that was 
 | `plaw-118-5.pdf` | https://www.govinfo.gov/content/pkg/PLAW-118publ5/pdf/PLAW-118publ5.pdf | `10744eeb112c588510e6420b9c8b6aad93204c9f6acf15a77bc67d328adcd55e` |
 | `irs-p501-2025.pdf` | https://www.irs.gov/pub/irs-prior/p501--2025.pdf | `288b62a4917f3bc3df0bade7a22c23a8ae648ba9eb5086df5b8b50e881148ff6` |
 
-## Making the other half
+## Making more pages
 
-The tools take any folder, so the held-out half can be made with them and score the same way:
+The tools take any folder, and the held-out half was made with them:
 
 - `drawing.drawn` gives a PDF and its labels from functions that draw pages, and `publisher.label` does so from a `publisher.Document`. `labels.save(folder, "generated", rows)` and `labels.save(folder, "real", rows)` write them.
 - `python references/layout/look.py SET OUT` draws every page with its boxes and numbers. Look at each before you accept its labels.
 
 What to watch for:
 
-- A script that draws or frames the held-out pages shows what they hold. Keep it out of the repository, or close it with the folder.
+- A script that draws or frames closed pages shows what they hold. Keep it inside their folder, so that it is closed with them.
 - Look for text that is not seen: white marks along the margins, and lines outside the page. They must be labelled as furniture, or a reader that leaves them out seems to leave out text.
 - A word inside a picture, such as TIP, joins the line beside it. Give it a frame of its own.
 - A bullet in ReportLab's standard fonts is read back from the PDF as `(cid:127)`. Use a dash.
