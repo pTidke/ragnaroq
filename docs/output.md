@@ -113,6 +113,6 @@ pip install "ragnaroq[describe]"
 ragnaroq index ./my-folder --describe-images --describe-download
 ```
 
-It is off by default. The files (about 1 GB) are pinned to one revision, checked against SHA-256 sums, and fetched only with `--describe-download`, into `--describe-models` or the Hugging Face cache. No code from the model's repository is run. On 4 CPUs a description takes about 7 seconds an image.
+It is off by default. The files (about 1 GB) are pinned to one revision, checked against SHA-256 sums, and fetched only with `--describe-download`, into `--describe-models` or the Hugging Face cache. No code from the model's repository is run. On 4 CPUs a description takes 7 to 16 seconds an image. A file's images are described only until the file's time limit is reached (`--file-timeout`, 120 seconds by default): the ones left then get no sentence, and nothing says so.
 
 The sentence is a label, marked "(model)" in the chunk's `embedding_text` and in `document.md`. It never changes a status and is never in `text`. It is kept only if it is a whole sentence of three or more words, and every number, currency, percent, date, negation, month and scale word (lakh, crore, million) in it also appears in the image's OCR text. A claim about structure ("a table with 31 rows") is not checked.

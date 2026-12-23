@@ -43,6 +43,7 @@ The rules check that the words of a line are right, not that the lines are in th
 - Equations are read as plain symbols, and flagged. SmartArt, OLE objects and image fills are flagged, not read.
 - Two shapes on one slide with the same name share an anchor.
 - `ragnaroq convert` saves the pictures of a file that is not a PDF but does not OCR or describe them, as `ragnaroq index` does when engines are on.
+- **With `--describe-images`, a file with many pictures gets sentences for only the first few:** as many as the model writes before the file's time limit (`--file-timeout`, 120 seconds by default), at 7 to 16 seconds each on 4 CPUs. Nothing says which were left out.
 
 ## Files it does not read
 

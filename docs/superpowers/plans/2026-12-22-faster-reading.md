@@ -198,8 +198,8 @@ One place, `_Planner.todo`, decides what is done with a file. The run and `plan`
 
 ### Task 12: Each model stage once (P0.5)
 
-- [ ] Fetch and run EasyOCR, the third reader, the names model, the image describer and the embedding model on their tuning sets, with 0.6.1's code. Record seconds a page or a document, and the scores beside the published ones, in `references/results/`.
-- [ ] Commit.
+- [x] Fetch and run EasyOCR, the third reader, the names model, the image describer and the embedding model on their tuning sets, with 0.6.1's code. Record seconds a page or a document, and the scores beside the published ones, in `references/results/`.
+- [x] Commit.
 
 ### Task 13: The release
 
