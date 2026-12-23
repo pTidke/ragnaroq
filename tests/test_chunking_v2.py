@@ -26,6 +26,10 @@ Chunking rules 3 (0.6.1) cite Markdown lines as one range, `line 5` or `lines 7�
 `lines 5–5` and `lines 7–7–lines 9–9`, so the cites in the metadata of Markdown documents, and the text of the
 summary of a Markdown table, which names the table's range of lines, differ from 0.4.1's in that alone.
 
+0.7.0 leaves the running headers, footers and page numbers of a PDF out of the chunks, and makes one paragraph
+of two that a page break cut. So the PDFs are read here as `--keep-furniture` reads them: every line is then as
+0.4.1 read it, and the chunks and the metadata differ in the documents of JOINED only.
+
 The sets are the demo folder, the generated chunking set, the gates fixtures and the names tuning set: every
 document the reference sets hold except the held-out ones (`references/chunking/public`,
 `references/names/heldout-*`), which are not read here.
@@ -89,6 +93,14 @@ RECITED_METADATA = {
     "names-tuning/generated/notice-opening-hours.md",
 }
 RECITED_CHUNKS = {"demo/readme.md"}
+# The PDFs with a paragraph that goes on over a page, which 0.7.0 cuts as one.
+JOINED = {
+    f"{TUNING}/cuad-hosting-11.pdf",
+    f"{TUNING}/irs-a-25-02.pdf",
+    f"{TUNING}/irs-rp-25-08.pdf",
+    f"{TUNING}/irs-rp-25-09.pdf",
+    f"{TUNING}/irs-rp-26-10.pdf",
+}
 
 
 def _digest(*parts: str) -> str:
@@ -140,8 +152,8 @@ def reading(document) -> dict:
 
 
 def summaries() -> dict[str, dict]:
-    """Every document of the sets, read with no OCR engine, cut with the default `Config` and described."""
-    config = Config()
+    """Every document of the sets, read with no OCR engine and with its headers kept, cut and described."""
+    config = Config(**({"drop_furniture": False} if hasattr(Config, "drop_furniture") else {}))
     found = {}
     for name, base in SETS.items():
         for path in sorted(base.rglob("*")):
@@ -184,14 +196,15 @@ def test_the_pdf_reading_changes_only_which_lines_are_in_a_table(pairs):
 
 
 def test_every_chunk_that_is_not_a_definition_is_as_0_4_1_cut_it(pairs):
-    # the same ids, in the same order, with the same text to show and to embed, but in a PDF read otherwise and
-    # in the Markdown document whose table summary names its range of lines as one range
+    # the same ids, in the same order, with the same text to show and to embed, but in a PDF read otherwise or
+    # with a paragraph over a page, and in the Markdown document whose table summary names its range of lines as
+    # one range
     assert RECITED_CHUNKS <= RECITED_METADATA and not RECITED_CHUNKS & READ_AGAIN
     for label, before, now in pairs:
-        if label not in READ_AGAIN | RECITED_CHUNKS:
+        if label not in READ_AGAIN | RECITED_CHUNKS | JOINED:
             assert now["others"] == before["others"], label
     differ = {label for label, before, now in pairs if now["others"] != before["others"]}
-    assert differ == READ_AGAIN | RECITED_CHUNKS
+    assert differ == READ_AGAIN | RECITED_CHUNKS | JOINED
 
 
 def test_a_definition_chunk_that_keeps_its_id_keeps_its_text_and_embedding_text(pairs):
@@ -210,8 +223,9 @@ def test_metadata_changes_only_in_the_text_of_definitions_that_ran_on(pairs):
     shorter = {}
     assert all(label.endswith(".md") for label in RECITED_METADATA)
     for label, before, now in pairs:
-        # what is a table is part of a document's structure; a Markdown cite of one line is now `line N`
-        if label not in READ_AGAIN | RECITED_METADATA:
+        # what is a table is part of a document's structure, and how many paragraphs there are; a Markdown cite of
+        # one line is now `line N`
+        if label not in READ_AGAIN | RECITED_METADATA | JOINED:
             assert now["metadata"]["others"] == before["metadata"]["others"], label
         old, new = before["metadata"]["definitions"], now["metadata"]["definitions"]
         assert [term for term, _, _ in new] == [term for term, _, _ in old], label  # the same terms, in order
@@ -223,7 +237,7 @@ def test_metadata_changes_only_in_the_text_of_definitions_that_ran_on(pairs):
     recited = {
         label
         for label, before, now in pairs
-        if label not in READ_AGAIN and now["metadata"]["others"] != before["metadata"]["others"]
+        if label not in READ_AGAIN | JOINED and now["metadata"]["others"] != before["metadata"]["others"]
     }
     assert recited == RECITED_METADATA
 

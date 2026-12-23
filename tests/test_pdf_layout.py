@@ -83,10 +83,7 @@ def test_a_sidebar_is_not_woven_into_the_body():
 # ---- what repeats on every page
 
 
-@pytest.mark.parametrize(
-    "kind",
-    [pytest.param(kind, marks=later("L2")) for kind in ("same", "odd_even", "chapter_titles")],
-)
+@pytest.mark.parametrize("kind", ["same", "odd_even", "chapter_titles"])
 def test_running_headers_and_page_numbers_are_left_out_of_the_chunks(kind):
     document = read(cases.running_headers(kind))
     text = " ".join(chunk_texts(document))
@@ -96,7 +93,6 @@ def test_running_headers_and_page_numbers_are_left_out_of_the_chunks(kind):
     assert len(left_out) == 8 and all(why.startswith("furniture:") for why in left_out)
 
 
-@later("L2")
 def test_a_paragraph_goes_on_over_a_page_break():
     text = " ".join(chunk_texts(read(cases.running_headers("same"))))
     assert text.count("keeps a register of every vessel that enters") == 3

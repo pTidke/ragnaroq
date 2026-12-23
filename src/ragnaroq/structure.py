@@ -7,11 +7,14 @@ import statistics
 import unicodedata
 from functools import lru_cache
 
+from . import furniture
 from .config import Config
 from .model import Document
 
 HEADING_WORD = re.compile(r"^(CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b")
 SCRIPTS = {"LATIN": "Latn", "DEVANAGARI": "Deva"}
+CLOSING = "\"'”’»›)]} \u00a0\u202f"  # what may follow the last mark of a sentence
+ITEM = re.compile(r"(?:[a-z]|[ivxlcdm]{1,6})[.)](?:\s|$)")  # "b) ", "ii. ": what begins an item of a list
 
 
 @lru_cache(maxsize=1 << 16)  # asked for every character of a document, several times
@@ -45,10 +48,11 @@ def line_script(line) -> str | None:
 
 
 def apply(document: Document, config: Config) -> None:
+    furniture.mark(document, config)
     sizes = [
         line.font_size
         for line in document.lines()
-        if line.font_size and line.role == "body"
+        if line.font_size and line.role == "body" and not furniture.marked(line)
         for _ in range(max(1, len(line.text) // 20))
     ]
     body_size = statistics.median(sizes) if sizes else None
@@ -56,8 +60,14 @@ def apply(document: Document, config: Config) -> None:
         heights = [line.box.bottom - line.box.top for line in page.lines]
         height = statistics.median(heights) if heights else 0.0
         paragraph, previous = 0, None
+        reach = white = 0.0  # how far down the text goes, and the widest white band since its last line
         for line in page.lines:
             line.scripts = scripts_of(line.text)
+            if furniture.marked(line):  # it cuts no paragraph: only the white space around it can
+                line.paragraph = paragraph
+                if previous and line.box.x0 < previous.box.x1 and previous.box.x0 < line.box.x1:
+                    white, reach = max(white, line.box.top - reach), max(reach, line.box.bottom)
+                continue
             if line.scripts and config.exclude_scripts and set(line.scripts) <= set(config.exclude_scripts):
                 line.excluded = "script:" + "+".join(line.scripts)
             text = line.text.strip()
@@ -66,7 +76,7 @@ def apply(document: Document, config: Config) -> None:
                 bold_title = line.bold and not text.endswith((".", ",", ";", ":"))
                 if larger or bold_title or HEADING_WORD.match(text):
                     line.role = "heading"
-            gap = line.box.top - previous.box.bottom if previous else 0.0
+            gap = max(white, line.box.top - reach) if previous else 0.0
             if previous and (
                 line.role != previous.role
                 or line.role == "heading"
@@ -75,8 +85,16 @@ def apply(document: Document, config: Config) -> None:
             ):
                 paragraph += 1
             line.paragraph = paragraph
-            previous = line
+            previous, reach, white = line, line.box.bottom, 0.0
     document.title = title(document)
+
+
+def runs_on(before: str, after: str) -> bool:
+    """Whether the text of a line goes on in the next one, over a page or a column: no closing punctuation before
+    (a comma and a dash do not close), and after it a start in lower case that is not the mark of a list."""
+    after = after.lstrip()
+    closed = before.rstrip().rstrip(CLOSING)[-1:] in tuple(".!?:;")
+    return not closed and after[:1].islower() and not ITEM.match(after)
 
 
 def title(document: Document) -> str | None:

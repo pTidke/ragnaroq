@@ -5,7 +5,7 @@ import re
 
 from ..anchors import cite
 from ..model import Document, Figure, Page
-from . import table_markdown, units
+from . import Unit, table_markdown, units
 
 _REMOTE = re.compile(r"^(?:https?:|//)", re.IGNORECASE)
 _SAFE_PATH = re.compile(r"images/[a-z0-9][a-z0-9-]*\.[a-z0-9]+")
@@ -58,7 +58,7 @@ def _figure(figure: Figure) -> str:
     return f"[image: {description}]{link}{label} {place}"
 
 
-def _text(unit) -> str:
+def _text(unit: Unit) -> str:
     if unit.figure:
         return _figure(unit.figure)
     if unit.table:
@@ -74,16 +74,25 @@ def to_markdown(document: Document, include: tuple[str, ...] = ("accepted", "fla
         if unit.page != page:
             page = unit.page
             out.append(marker(parts[page]))
-        if unit.status not in include:
-            out.append(f"<!-- omitted ({unit.status}): {', '.join(unit.rules)} -->")
-            continue
-        text = _text(unit)
-        if not text:
-            continue
-        out.append(f"## {text}" if unit.kind == "heading" else text)
-        if unit.status != "accepted":
-            out.append(f"<!-- {unit.status}: {', '.join(unit.rules)} -->")
+        out += _shown(unit, include)
+        for number in sorted({line.page for line in unit.lines} & parts.keys()):
+            if number > page:  # the unit goes on over a page: what follows it is on the last page it reaches
+                page = number
+                out.append(marker(parts[page]))
     missing = [p.number for p in document.pages if p.kind in {"failed", "scanned"} and not p.lines]
     if missing:
         out.append(f"<!-- no text for pages: {', '.join(map(str, missing))} -->")
     return "\n\n".join(out) + "\n"
+
+
+def _shown(unit: Unit, include: tuple[str, ...]) -> list[str]:
+    """What the Markdown shows of a unit: its text and, when a person must look at it, why."""
+    if unit.status not in include:
+        return [f"<!-- omitted ({unit.status}): {', '.join(unit.rules)} -->"]
+    text = _text(unit)
+    if not text:
+        return []
+    shown = [f"## {text}" if unit.kind == "heading" else text]
+    if unit.status != "accepted":
+        shown.append(f"<!-- {unit.status}: {', '.join(unit.rules)} -->")
+    return shown

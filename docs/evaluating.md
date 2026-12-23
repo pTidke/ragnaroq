@@ -34,10 +34,11 @@ A human-verified reference uses the same truth format: a real scan, with its tex
 
 `ragnaroq evaluate` runs the full engine on every reference in a folder, with whichever OCR engines are installed. It then compares every line with the truth. Each true word belongs to the line whose box contains its centre, so a line the engine split or merged differently from the original is still compared with exactly the words it covers.
 
-Two cases need care:
+Three cases need care:
 
 - **Overlapping boxes.** On ruled forms, or where a stray mark stretches a box, a word can fall inside two lines. It then goes to the line that actually read it, and otherwise to the smallest box. A word is never blamed on a neighbour that merely overlaps it.
 - **Sideways text.** Text printed sideways (`Form` running up the margin) is often stored reversed in a PDF's text layer (`mroF`). The truth file keeps such words in an `ignored` list, and lines over nothing but them are not scored.
+- **Headers and footers.** A running header, a footer or a page number that is left out of the chunks is not scored, and its words do not count as missed. `--keep-furniture` scores them too.
 
 The report goes to `evaluation.md` and `evaluation.json`. The JSON lists every accepted line that was wrong, those wrong on a critical token first.
 
