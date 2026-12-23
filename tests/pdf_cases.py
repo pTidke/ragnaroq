@@ -362,6 +362,14 @@ FEES = [
 ]
 
 
+BASINS = [
+    ("North", "1,250", "6 m"),
+    ("South", "940", "4 m"),
+    ("East", "1,610", "5 m"),
+    ("West", "720", "3 m"),
+]
+
+
 def borderless_table() -> bytes:
     """Five rows of three columns, held together by nothing but their places."""
 
@@ -370,6 +378,27 @@ def borderless_table() -> bytes:
         for number, row in enumerate(FEES):
             for column, text in enumerate(row):
                 page.drawString(56 + 150 * column, 760 - 16 * number, text)
+
+    return _made(draw)
+
+
+def marked_amounts() -> bytes:
+    """A ruled table and one without lines, each with a raised footnote mark on an amount and on a heading."""
+
+    def raised(page, x: float, y: float, text: str, size: float, mark: str) -> None:
+        page.setFont("Helvetica", size)
+        page.drawString(x, y, text)
+        page.setFont("Helvetica", 0.6 * size)
+        page.drawString(x + page.stringWidth(text, "Helvetica", size), y + 0.4 * size, mark)
+
+    def draw(page):
+        _ruled(page, [["Basin", "Fee", "Depth"], ["North", "", "6 m"], ["South", "18", "4 m"]], 56, 760)
+        raised(page, 172, 727, "1,250", 9, "3")
+        for n, (basin, fee, depth) in enumerate((("Basin", "Fee", "Depth"), *BASINS)):
+            page.setFont("Helvetica", 10)
+            page.drawString(56, 600 - 14 * n, basin)
+            page.drawString(350, 600 - 14 * n, depth)
+            raised(page, 200, 600 - 14 * n, fee, 10, "2" if n in (0, 2) else "")
 
     return _made(draw)
 

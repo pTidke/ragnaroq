@@ -17,6 +17,7 @@ from ragnaroq import Config, convert
 from ragnaroq.config import Policy
 from ragnaroq.export.chunks import to_chunks
 from ragnaroq.ocr.tesseract import TesseractCli
+from ragnaroq.policy import needs_review
 
 TRUST = replace(Config(), policy=Policy(accept_native_without_crosscheck=True))
 
@@ -115,14 +116,44 @@ def test_a_word_broken_at_the_end_of_a_line_is_whole_in_the_chunk():
     assert "well-known duty" in text and "Non-refundable fees" in text
 
 
-@later("L5")
 def test_a_footnote_mark_is_not_part_of_the_number():
-    lines = [line for page in read(cases.superscripts()).pages for line in page.lines]
+    (page,) = read(cases.superscripts()).pages
+    lines = page.lines
     assert [line.text for line in lines[:2]] == [
         "The fee was last changed in 2024⁴ by the council.",
         "It is now 1,250³ for each berth.",
     ]
     assert {line.status for line in lines[:2]} == {"accepted"}
+    assert [line.text for line in lines[2:]] == [
+        "3 Set by the council in 2025.",
+        "4 At its meeting in March.",
+    ]
+    (flag,) = page.flags
+    assert (flag.rule, flag.severity) == ("text.superscript", "review") and "2 raised digits" in flag.message
+
+
+def test_a_footnote_mark_sends_no_document_to_a_person():
+    document = read(cases.superscripts())
+    assert not needs_review(document)
+
+
+def test_a_footnote_mark_is_not_part_of_the_number_in_a_table():
+    (page,) = read(cases.marked_amounts()).pages
+    ruled, spaced = page.tables
+    rows = [[cell.text for cell in ruled.cells if cell.row == row] for row in range(3)]
+    assert rows == [["Basin", "Fee", "Depth"], ["North", "1,250³", "6 m"], ["South", "18", "4 m"]]
+    assert [cell.text for cell in spaced.cells if cell.column == 1] == [
+        "Fee²",
+        "1,250",
+        "940²",
+        "1,610",
+        "720",
+    ]
+    assert "North 1,250³ 6 m" in [line.text for line in page.lines]
+
+
+def test_a_page_without_footnote_marks_says_nothing_of_them():
+    assert read(cases.borderless_table()).pages[0].flags == []
 
 
 # ---- headings

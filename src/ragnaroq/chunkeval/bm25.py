@@ -9,13 +9,16 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 
+from ..footnotes import blanked
+
 K1, B = 1.2, 0.75
 # How `tokens` splits a text. Raise it when that changes: a keyword index of another version is not used.
-TOKENS_VERSION = "1"
+TOKENS_VERSION = "2"
 
 
 def tokens(text: str) -> list[str]:
-    return re.findall(r"\w+", text.lower())
+    """The words of a text, in lower case. A footnote mark is no part of one: "2024⁴" is found as 2024."""
+    return re.findall(r"\w+", blanked(text).lower())
 
 
 def idf(docs: int, holding: int) -> float:

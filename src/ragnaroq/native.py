@@ -7,7 +7,7 @@ import unicodedata
 from pdfplumber.utils.geometry import objects_to_bbox
 from pdfplumber.utils.text import chars_to_textmap, extract_text
 
-from . import layout
+from . import footnotes, layout
 from .anchors import pdf_anchor
 from .config import Config
 from .model import Box, Cell, Flag, Line, Page, Table
@@ -120,6 +120,18 @@ def text_of(page, ruled: list[layout.Box]) -> tuple[list[dict], list[layout.Grid
     return [line for region in regions for line in chars_to_textmap(region.chars).extract_text_lines()], grids
 
 
+def mark_footnotes(lines: list[dict]) -> int:
+    """Write the raised digits of the lines as superscript digits, and say how many there are. Their characters
+    change with them, so a table cell that is put together from the same ones holds them too."""
+    count = 0
+    for line in lines:
+        line["text"], raised = footnotes.marked(line["text"], line["chars"])
+        for char in raised:
+            char["text"] = char["text"].translate(footnotes.RAISED)
+        count += len(raised)
+    return count
+
+
 def read_page(page, number: int, config: Config) -> Page:
     width, height = float(page.width), float(page.height)
     origin_x, origin_y = page.bbox[0], page.bbox[1]
@@ -133,14 +145,23 @@ def read_page(page, number: int, config: Config) -> Page:
             overflow = True
         return Box(x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom))
 
+    ruled = [(found, matrix) for found in page.find_tables() if is_table(matrix := found.extract())]
+    found_lines, grids = text_of(page, [found.bbox for found, _ in ruled])
+    raised = mark_footnotes(found_lines)
+    if raised:
+        flags.append(
+            Flag(
+                rule="text.superscript",
+                severity="review",
+                message=f"{raised} raised digit{'s' if raised > 1 else ''} on this page, such as footnote marks. "
+                "They are written as superscript digits, apart from the number or word before them.",
+            )
+        )
+        ruled = [(found, found.extract()) for found, _ in ruled]
+
     tables: list[Table] = []
-    ruled: list[layout.Box] = []
-    for found in page.find_tables():
-        matrix = found.extract()
-        rows, columns = len(matrix), max((len(row) for row in matrix), default=0)
-        if not rows or not columns or not is_table(matrix):
-            continue
-        ruled.append(found.bbox)
+    for found, matrix in ruled:
+        rows, columns = len(matrix), max(len(row) for row in matrix)
         cells = []
         for r, row in enumerate(found.rows):
             for c in range(columns):
@@ -157,7 +178,6 @@ def read_page(page, number: int, config: Config) -> Page:
             Table(id="", page=number, box=box(*found.bbox), rows=rows, columns=columns, cells=cells)
         )
 
-    found_lines, grids = text_of(page, ruled)
     for grid in grids:
         cells = [
             Cell(

@@ -2,14 +2,18 @@
 
 Each finder is a pure function: it returns `Match(text, value, start, end)` sorted by
 `start`, with no overlaps. Every pattern is linear: no nested quantifiers, and each one is
-anchored by a lookbehind so a long run of digits or dots is scanned once.
+anchored by a lookbehind so a long run of digits or dots is scanned once. A footnote mark is read as
+a space: "2024⁴" holds the year 2024.
 """
 
+import functools
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
+from ..footnotes import blanked
 from ..validators.dates import MONTHS
 
 
@@ -32,6 +36,19 @@ def _keep(found: list[Match]) -> list[Match]:
 
 def _match(m: re.Match, value: str | dict) -> Match:
     return Match(m.group(0), value, m.start(), m.end())
+
+
+def _past_marks(finder: Callable[[str], list[Match]]) -> Callable[[str], list[Match]]:
+    """The finder, reading each footnote mark as a space. What it finds is quoted as the text has it."""
+
+    @functools.wraps(finder)
+    def find(text: str) -> list[Match]:
+        plain = blanked(text)
+        if plain == text:
+            return finder(text)
+        return [replace(m, text=text[m.start : m.end]) for m in finder(plain)]
+
+    return find
 
 
 # --- dates ---------------------------------------------------------------------------------
@@ -68,6 +85,7 @@ def _iso(year: int, month: int, day: int) -> str:
         return ""
 
 
+@_past_marks
 def dates(text: str) -> list[Match]:
     found = []
     for m in _DAY_MONTH_YEAR.finditer(text):
@@ -113,6 +131,7 @@ def _next_year(m: re.Match) -> int | None:
     return start if int(second) == (start + 1) % 100 else None
 
 
+@_past_marks
 def periods(text: str) -> list[Match]:
     found = []
     for m in _FISCAL.finditer(text):
@@ -212,6 +231,7 @@ def _readable(m: re.Match) -> bool:
     return len(m["num"].replace(",", "")) + len(m["frac"] or "") <= _MAX_DIGITS
 
 
+@_past_marks
 def amounts(text: str) -> list[Match]:
     found = []
     for m in _AMOUNT.finditer(text):
@@ -311,6 +331,7 @@ def _acts(text: str) -> list[Match]:
     return found
 
 
+@_past_marks
 def references(text: str) -> list[Match]:
     found = []
     for m in _UNIT_REF.finditer(text):
@@ -334,5 +355,6 @@ _FILE = re.compile(
 )
 
 
+@_past_marks
 def file_mentions(text: str) -> list[Match]:
     return _keep([_match(m, "") for m in _FILE.finditer(text)])

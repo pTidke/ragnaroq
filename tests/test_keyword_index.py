@@ -355,7 +355,7 @@ def another_format(root, monkeypatch):
 
 
 def another_tokenizer(root, monkeypatch):
-    monkeypatch.setattr(keyword, "TOKENS_VERSION", "2")
+    monkeypatch.setattr(keyword, "TOKENS_VERSION", keyword.TOKENS_VERSION + "0")
 
 
 def another_unicode(root, monkeypatch):

@@ -5,6 +5,7 @@ confidence. These rules flag the shape of the error. They never rewrite the date
 
 import re
 
+from ..footnotes import blanked
 from ..model import Flag
 
 MONTHS = (
@@ -35,9 +36,10 @@ def expected_suffix(day: int) -> str:
 
 
 def check_dates(text: str) -> list[Flag]:
-    flags = []
-    for match in DATE.finditer(text):
-        shown = match.group(0)
+    """A footnote mark is no part of a date: "21 March 2024⁴"."""
+    flags, plain = [], blanked(text)
+    for match in DATE.finditer(plain):
+        shown = text[match.start() : match.end()]
         day, suffix, year = match.group("day"), match.group("suffix").lower(), match.group("year")
         if len(day) > 2 or not 1 <= int(day) <= 31:
             flags.append(
@@ -73,7 +75,7 @@ def check_dates(text: str) -> list[Flag]:
                     message=f'"{shown}": the year is outside 1900 to 2100.',
                 )
             )
-    for match in CONFUSABLE_DAY.finditer(text):
+    for match in CONFUSABLE_DAY.finditer(plain):
         flags.append(
             Flag(
                 rule="date.confusable-day",

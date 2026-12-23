@@ -3,9 +3,10 @@
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
+from .footnotes import MARK
 from .model import Box
 from .ocr import OcrLine
 
@@ -54,20 +55,72 @@ def letters(text: str) -> str:
     return "".join(ch for ch in normalise(text) if ch.isalnum())
 
 
-def critical_tokens(text: str, fold: bool = True) -> Counter:
-    """Tokens where one wrong character changes the meaning: anything with a digit
-    (amounts, dates, section and instrument numbers) and negations. With `fold` off,
-    "80¹" is not "801"."""
-    tokens: Counter = Counter()
+def _words(text: str, fold: bool = True) -> list[str]:
+    """The words of a text without the punctuation around them."""
+    words = []
     for word in normalise(text, fold).split():
         word = word.strip(EDGE)
         if word.count("(") > word.count(")"):
             word = word.lstrip("(")
         if word.count(")") > word.count("("):
             word = word.rstrip(")")
-        if any(ch.isdigit() for ch in word) or word in NEGATIONS:
-            tokens[word] += 1
-    return tokens
+        words.append(word)
+    return words
+
+
+def _is_critical(word: str) -> bool:
+    return any(ch.isdigit() for ch in word) or word in NEGATIONS
+
+
+def critical_tokens(text: str, fold: bool = True) -> Counter:
+    """Tokens where one wrong character changes the meaning: anything with a digit
+    (amounts, dates, section and instrument numbers) and negations. With `fold` off,
+    "80¹" is not "801"."""
+    return Counter(word for word in _words(text, fold) if _is_critical(word))
+
+
+def _apart(first: str, second: str) -> tuple[Counter, Counter]:
+    """The critical tokens that each text has and the other has not.
+
+    A footnote mark in the first text is no part of its number. The second reader may have missed it, or have
+    read it as its digits, on the number or after a space, or as another sign: for "2024⁴", all of "2024",
+    "20244", "2024 4" and "2024*" say the same."""
+    a, b = critical_tokens(MARK.sub("", first)), critical_tokens(second)
+    a, b = a - b, b - a
+    for word in first.split():
+        marks = list(MARK.finditer(word))
+        if not marks or not b:
+            continue
+        number = "".join(_words(MARK.sub("", word)))
+        seen = "".join(_words(word))
+        if len(marks) == 1 and not b[seen]:
+            before, after = (
+                re.escape(normalise(part)) for part in (word[: marks[0].start()], word[marks[0].end() :])
+            )
+            sign = re.compile(rf"{before}[^\w\s]{{1,3}}{after}")
+            seen = next((token for token in b if sign.fullmatch(token)), seen)
+        if b[seen] and (a[number] or not _is_critical(number)):
+            b[seen] -= 1
+            a[number] -= 1
+        elif b[alone := "".join(_words(" ".join(mark[0] for mark in marks)))]:
+            b[alone] -= 1
+        a, b = +a, +b
+    return a, b
+
+
+def _same_letters(first: str, second: str) -> bool:
+    """Whether two texts have the same letters and digits. The second may lack any footnote mark of the first."""
+    wanted = letters(second)
+    if letters(first) == wanted:
+        return True
+    places, start = {0}, 0  # how far the second text can be read by now, for each choice of marks
+    for mark in MARK.finditer(first):
+        text, digits = letters(first[start : mark.start()]), letters(mark[0])
+        places = {place + len(text) for place in places if wanted.startswith(text, place)}
+        places |= {place + len(digits) for place in places if wanted.startswith(digits, place)}
+        start = mark.end()
+    rest = letters(first[start:])
+    return any(wanted[place:] == rest for place in places)
 
 
 @dataclass(frozen=True)
@@ -88,13 +141,21 @@ class Agreement:
 
 
 def compare(first: str, second: str) -> Agreement:
-    a, b = critical_tokens(first), critical_tokens(second)
+    if MARK.search(second) and not MARK.search(first):  # what is said of a mark holds for either text
+        a = compare(second, first)
+        return replace(a, only_first=a.only_second, only_second=a.only_first)
+    a, b = _apart(first, second)
+    plain = MARK.sub("", first)
+    ratios = [
+        SequenceMatcher(None, normalise(text), normalise(second)).ratio()
+        for text in ((first,) if plain == first else (first, plain))
+    ]
     return Agreement(
-        similarity=round(SequenceMatcher(None, normalise(first), normalise(second)).ratio(), 4),
-        critical_equal=a == b,
-        only_first=tuple(sorted((a - b).elements())),
-        only_second=tuple(sorted((b - a).elements())),
-        letters_equal=letters(first) == letters(second),
+        similarity=round(max(ratios), 4),
+        critical_equal=not a and not b,
+        only_first=tuple(sorted(a.elements())),
+        only_second=tuple(sorted(b.elements())),
+        letters_equal=_same_letters(first, second),
     )
 
 
