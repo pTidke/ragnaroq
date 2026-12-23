@@ -9,7 +9,7 @@
 | [`ragnaroq search FOLDER QUERY`](#ragnaroq-search) | Searches an indexed folder |
 | [`ragnaroq serve FOLDER`](#ragnaroq-serve) | Serves an indexed folder to an AI assistant on the same machine, over MCP |
 | [`ragnaroq convert FILE --out DIR`](#ragnaroq-convert) | Reads one file and writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` into `DIR` |
-| [`ragnaroq evaluate FOLDER --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Measures the reading, the chunks or the names against answers written by hand |
+| [`ragnaroq evaluate FOLDER --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Measures the reading, the chunks, the names or the layout of pages against answers known beforehand |
 | [`ragnaroq reference make PDF... --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Turns born-digital PDFs into scans whose text is known, for `evaluate` |
 | [`ragnaroq schema`](#ragnaroq-schema-and-ragnaroq-engines) | Prints the JSON schema of `document.json` (`--metadata`: of `metadata.json`) |
 | [`ragnaroq engines`](#ragnaroq-schema-and-ragnaroq-engines) | Lists the OCR engines that can run on this machine |
@@ -198,10 +198,11 @@ ragnaroq reference make notice.pdf --out refs/     # born-digital PDFs become sc
 ragnaroq evaluate refs/ --out results/            # how often an accepted line is wrong
 ```
 
-`reference make` takes `--profile` (`clean`, `low-res`, `blurred`, `tilted`; repeat for several, all by default) and `--pages` (`"1-3,7"`). `evaluate` scores a folder of references, or of files with `*.expected.jsonl` answer keys, and writes `evaluation.md` and `evaluation.json` into `--out`. Three options make it score something else:
+`reference make` takes `--profile` (`clean`, `low-res`, `blurred`, `tilted`; repeat for several, all by default) and `--pages` (`"1-3,7"`). `evaluate` scores a folder of references, or of files with `*.expected.jsonl` answer keys, and writes `evaluation.md` and `evaluation.json` into `--out`. Four options make it score something else:
 
 - `--chunking QUESTIONS`: where the passage that answers each question ranks among the chunks, 0.4's against 0.3's, and with `--retriever` (repeatable: `bm25`, `vector`, `hybrid`) by each retriever ([measuring.md](measuring.md#measuring-the-chunks)).
 - `--names LABELS`: the issuer and parties on the chunks against hand-written labels ([names.md](names.md#measuring-the-names)).
+- `--layout SET`, in place of the folder: the order of the lines on labelled PDF pages, the headings, false tables and running headers left in the text ([evaluating.md](evaluating.md#evaluating-the-layout)).
 - `--max-critical-false-accepts SHARE`: exit `3` when the share of accepted lines wrong on a number, date or negation is above it, for example `0.001`.
 
 [evaluating.md](evaluating.md) explains every method and option.
@@ -220,7 +221,7 @@ ragnaroq evaluate refs/ --out results/            # how often an accepted line i
 | `status` | It said how the folder is, whatever that is | | The folder is not indexed, or by another version of the format | |
 | `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
 | `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |
-| `evaluate` | Every file with an answer key scored `ok` | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read | `3`: more critical errors let through than `--max-critical-false-accepts` allows |
+| `evaluate` | Every file with an answer key scored `ok`; with `--layout`, the set was scored, whatever the scores are | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read; with `--layout`, a set that cannot be scored | `3`: more critical errors let through than `--max-critical-false-accepts` allows |
 
 One file's failure never stops an `index` run: the other files are read and written, and the run exits `1`.
 

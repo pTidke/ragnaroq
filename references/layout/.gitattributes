@@ -1,0 +1,2 @@
+# The labels pin the bytes of these PDFs, and the drawn ones look like text to git.
+*.pdf binary

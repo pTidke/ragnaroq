@@ -5,6 +5,7 @@ person; 1 the file (for `index`, any file) could not be processed, or, for `inde
 embedding model is missing or the vector index could not be made, or, for `evaluate`, a file
 with an answer key did not score ok; 3 `evaluate` let more critical errors through than allowed.
 `evaluate --names` exits 1 when any value on a chunk is wrong or a labelled file was not read, else 0.
+`evaluate --layout` exits 0 when the set was scored, whatever the scores are, and 1 when it could not be.
 `search` exits 1 when the folder is not indexed, the query, `--k`, a filter or the retriever is not
 valid, or vector or hybrid, asked for, cannot run (no vector index of the embedding model, or the model is
 missing), else 0, with or without hits (a closed pipe changes no exit code). `serve` exits 1 when the folder
@@ -253,7 +254,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     make.add_argument("--pages", help='Pages of each PDF to use, for example "1-3,7" (default: all)')
     check = sub.add_parser("evaluate", help="Run the engine on references and measure how often it is wrong")
-    check.add_argument("folder", help="Folder of references: *.pdf with *.truth.json beside each")
+    check.add_argument(
+        "folder",
+        metavar="FOLDER",
+        nargs="?",
+        help="Folder of references: *.pdf with *.truth.json beside each. Needed unless --layout is given",
+    )
     check.add_argument("--out", required=True, help="Where evaluation.md and evaluation.json go")
     check.add_argument(
         "--chunking",
@@ -272,6 +278,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar="LABELS",
         help="A JSON Lines file of hand-written labels (a path with issuer and parties as entities with "
         "ids): score the issuer and parties on the chunks with the names model, instead",
+    )
+    check.add_argument(
+        "--layout",
+        metavar="SET",
+        help="A folder of PDFs with labels.jsonl, the lines of each page in the order a person reads them: "
+        "score the order of the lines, the headings, false tables and running headers left in the text, with "
+        "no OCR, instead",
     )
     check.add_argument("--lang", default="eng")
     check.add_argument("--dpi", type=int, default=200)
@@ -413,6 +426,12 @@ def main(argv: list[str] | None = None) -> int:
             help="Fetch missing EasyOCR model files into --easyocr-models",
         )
     args = parser.parse_args(argv)
+    if args.command == "evaluate":
+        if (args.folder is None) == (args.layout is None):
+            check.error("give one of the two: FOLDER or --layout SET")
+        for option, given in (("--names", args.names), ("--chunking", args.chunking)):
+            if args.layout is not None and given:
+                check.error(f"--layout scores a set of its own: leave {option} out")
     dry = args.command == "index" and args.dry_run
 
     def engines_here(config=None):
@@ -543,6 +562,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.same_letters:
             config = replace(config, policy=replace(config.policy, same_letters=True))
         config = _names_limits(args, with_budget(config))
+        if args.layout is not None:
+            return _layout(args, config)
         if args.names:
             return _names(args, config, namer)
         if args.chunking:
@@ -1007,6 +1028,27 @@ def _chunking(args, config) -> int:
         )
     )
     return 1 if report.missing or report.unread else 0
+
+
+def _layout(args, config) -> int:
+    from . import layouteval
+
+    try:
+        report = layouteval.run_layout(Path(args.layout), config)
+        files = layouteval.write_layout(report, Path(args.out))
+    except (OSError, ValueError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    _print(
+        json.dumps(
+            {
+                "pages": len(report.pages),
+                "totals": {name: layouteval.as_data(score) for name, score in report.totals().items()},
+                "files": {k: str(v) for k, v in files.items()},
+            }
+        )
+    )
+    return 0
 
 
 def _search(args) -> int:

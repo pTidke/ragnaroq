@@ -2492,6 +2492,7 @@ REFERENCE_DOCS = [
     "references/chunking/README.md",
     *(str(path.relative_to(ROOT)) for path in sorted((ROOT / "references" / "retrieval").glob("*.md"))),
     "references/names/README.md",
+    "references/layout/README.md",
     *(str(path.relative_to(ROOT)) for path in sorted(RESULTS.glob("*.md"))),
 ]
 # A row of a reading report that quotes a line of a document as read (`| p1-l5 | ...`): a form's own
@@ -2963,6 +2964,7 @@ LINKED_PAGES = [
     "references/chunking/README.md",
     "references/retrieval/README.md",
     "references/names/README.md",
+    "references/layout/README.md",
 ]
 
 

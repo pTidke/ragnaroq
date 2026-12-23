@@ -48,6 +48,7 @@ src/ragnaroq/
   keyword.py      the keyword index: made by ragnaroq index, read by search
   jobs.py         files and pages read at the same time    status.py   what ragnaroq status says
   nameeval/       evaluate --names: the issuer and parties on the chunks against hand-written labels
+  layouteval.py   evaluate --layout: the order of the lines and the headings against labelled pages
   serve/          search, filters, embeddings, the vector index and the MCP server
   cli.py
 schemas/                       document.schema.json and metadata.schema.json, generated; a test keeps them in sync
