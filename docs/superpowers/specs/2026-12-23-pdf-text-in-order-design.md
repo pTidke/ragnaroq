@@ -31,6 +31,7 @@ The text of a PDF comes out in the order in which a person reads it, without wha
 
 | Field | Meaning |
 | --- | --- |
+| `Line.italic: bool = False` | The whole line is set in italic type (L6). |
 | `Reading.columns: int = 1` | In how many blocks, side by side with a wide gap, this reader found the text (L1). |
 | `Table.borderless: bool = False` | The table was found by its spacing, not by ruled lines (T1). |
 | `Table.continues: str \| None = None` | The id of the table on an earlier page that this one goes on (T2). |
@@ -44,25 +45,52 @@ New module `src/ragnaroq/layout.py`, pure functions over boxes, without pdfplumb
 
 **Pieces.** A page's upright characters are grouped by their baseline (within 1 point), and each group is cut where the white space between two visible characters is wider than 0.6 of the type size. Such a piece has a box, a number of words, a type size and its characters. Spaces belong to the piece before them and never make a gap narrower. This does not go through pdfplumber's lines **(call)**: they take text whose tops lie within 3 points of each other for one line, and in three columns with different line steps that chains lines of the same column together and mixes their letters.
 
-A ruled table counts as one piece, so nothing cuts through it.
+A ruled table counts as one piece, so nothing cuts through it. So does a table without ruled lines (T1) that stands across a gutter.
 
-**Gutters.** A gutter is a blank upright band between pieces. It must run beside at least 3 lines on each side, and be at least 12 points wide, or at least 8 points wide where it runs beside at least 8 lines **(call:** the plan says 12; justified journals set 12 points, and a box is easily a fraction of a point wider than its column**)**. The band ends where a piece crosses it, so a title over two columns ends the gutter below it.
+**Gutters.** A gutter is a blank upright band between pieces. It must run beside at least 3 lines on each side, and be at least 12 points wide, or at least 8 points wide where it runs beside at least 8 lines **(call:** the plan says 12; justified journals set 12 points, and a box is easily a fraction of a point wider than its column**)**. The band ends where a piece crosses it, so a title over two columns ends the gutter below it, and so does a drawn line of at least 36 points. A line that sticks out into a gutter found elsewhere on the page stays in its column.
 
-**Text columns or not.** A gutter separates text columns when each side has at least 4 lines, with a median of at least 4 words. When one side is smaller or narrower, it is an aside (a sidebar, notes in the margin) if the other side passes, it has at least 3 lines, and its lines do not belong to the lines beside them: fewer than half stand on the same baseline as a line of the other side, or its type is at least 15% smaller **(call)**. Everything else is left as it is today, read across: numbers in front of their items, a contents list and its page numbers, labels and their values, addresses side by side.
+**Text columns or not.** A gutter separates text columns when both sides are running text:
+
+- at least 4 lines, with a median of at least 4 words. A line counts as long as its longest piece, so the cells of a table side by side are no long line;
+- at least 30% of its lines end a sentence or go on in the next one. The lines of an address, of a place to sign or of a contents list do neither.
+
+Once such a gutter is known on a page, a few lines on both sides of it are columns too, above or below a table.
+
+When only one side is running text, the other is an aside, which is a text of its own, if
+
+- it is set in type of at most 0.85 of the text's (a note in the margin, of any number of lines), or
+- it has at least 3 lines, of which fewer than half stand on the baseline of a line of the text (a sidebar).
+
+Two sides are also apart when the type of one is at most 0.6 of the other's: a title beside something small.
+
+The words in a picture beside a paragraph, such as TIP, are read before it: at most 2 lines of at most 2 words, in type that differs so much, or beside the middle of a paragraph whose text runs on past them. They may stand as close as 4 points.
+
+Everything else is read across, as before: numbers in front of their items, a contents list and its page numbers, labels and their values, addresses side by side.
 
 **Order.** What stands above the gutter, then the left side, then the right side, then what stands below; each part is cut again in the same way. An aside is read in its place from left to right as well.
 
 **Lines.** On a page where no gutter was found, the lines are those of `page.extract_text_lines`, as today, so nothing about the page changes. Otherwise each region's characters are given to the same function by themselves.
 
+**Work.** A page made to have very many bands would take minutes. The search counts its steps, and a page that needs more than a million is read across.
+
 **Paragraphs.** A line that stands higher on the page than the one before it starts a new column. It goes on with the paragraph only if the line before has no closing punctuation and it starts in lower case, as over a page break.
 
-**A second opinion.** `OcrLine` gains `block`, Tesseract's block number, and `None` for an engine that has none. When the OCR lines in a text-layer line's box come from two or more blocks, with a gap of at least twice the line's height between them, the reading's `columns` is their number, and the policy flags the line `layout.merged-columns` (review). Lines of a table are left out of this, since they are flagged already.
+**A second opinion.** `OcrLine` gains `block`, Tesseract's block number, and `None` for an engine that has none. When the OCR lines in a text-layer line's box come from two or more blocks, with a gap of at least twice the line's height between them, the reading's `columns` is their number, and the policy flags the line `layout.merged-columns` (review). A part of one word is no column: Tesseract gives the number of an item a block of its own **(call)**. Lines of a table are left out of this, since they are flagged already.
+
+Not solved: address blocks side by side in a letter, index pages with short entries, a cover page of small blocks. They are read across. The lines of a scan are read across as well, row by row, as OCR gives them.
 
 ## T1: tables without ruled lines
 
-In `layout.py` as well, on what L1 did not divide. A grid is a run of at least 3 rows, at most 2.5 line steps apart, whose pieces leave the same blank bands free, so that there are at least 3 columns, and at least 60% of the rows fill the same number of them. The cells come from the bands found **(call:** the plan names pdfplumber's text strategy, which guesses its columns from single letters and cuts words; the bands are known already**)**.
+In `layout.py` as well, on what L1 did not divide. A grid is a run of at least 3 rows, at most 2.5 line steps apart, whose pieces leave the same blank bands free, so that there are at least 3 columns, and at least 60% of the rows fill the same number of them. A row stands on one baseline, within 0.2 of the type size; small marks raised above it belong to it. Rows with one cell at either end are text around the table. The cells come from the bands found **(call:** the plan names pdfplumber's text strategy, which guesses its columns from single letters and cuts words; the bands are known already**)**.
 
-It is not a table when it is a contents list (the last column holds only page numbers that never go down, beside one column of titles), or when the median cell of any column but the first holds more than 12 words (`SENTENCE_WORDS`): that is prose set in a grid.
+It is not a table when
+
+- it is a contents list: the last column holds only page numbers that never go down;
+- the median cell of any column but the first holds more than 12 words, or that of every column at least 4: prose set in a grid;
+- the cells of a column after the first do not stand under each other: fewer than 60% start, end or are centred within 1.5 points;
+- a column holds mostly labels that end in a colon: a form, or places to sign;
+- all columns hold 2 words or more and start and end alike: an index, or names;
+- the type of one column is at most 0.6 of another's.
 
 The lines are not changed: a row stays one line, with role `table`. The table gets `borderless=True`, and the policy adds `table.borderless` (review) to `table.structure-unverified`.
 
@@ -90,18 +118,45 @@ With neither, the plan keeps the hyphen. The publisher's own text of the layout 
 
 ## L4: a scan with a thin text layer
 
-In `pipeline._read_image`, for a page flagged `native.image-backed`, once OCR has read it for the cross-check: count the letters and digits of the OCR lines whose centre lies in no line of the text layer. When there are at least 200, and at least 3 times as many as the text layer has, the page becomes `scanned`. Its lines are the OCR lines. The remaining engines read it too, as they read any scan. The text layer becomes one more reading, `native`, of the OCR lines it lies on. A line of the text layer that lies on no OCR line stays a line of its own. The page gets `native.partial-text-layer` (review).
+In `pipeline._checked`, for a page flagged `native.image-backed`, once the first engine has read it for the cross-check: count the characters of the OCR lines whose centre lies in no line of the text layer. When there are at least 200, and at least 3 times as many as the text layer has, the page becomes `scanned`, and the remaining engines read it too, as they read any scan.
+
+The lines of the text layer stay as they are, with their source, and are checked by OCR. The other OCR lines are added, and all are put in rows and numbered again **(call:** the plan makes the text layer a reading of the OCR lines; but where it has text, that text is exact, and OCR of a stamp is often wrong**)**. The page gets `native.partial-text-layer` (review).
+
+A page whose text layer has fewer than 200 characters over an image of its own size is drawn at the resolution of a scan, since its image may be the text that is kept.
 
 ## L5: footnote marks
 
-In `native.read_page`, for each line: a run of digits, and the commas between them, whose type is at most 0.75 of the line's median size and whose baseline is raised by at least 0.15 of it, is written as superscript digits. It is left alone when it is followed by a slash or `⁄` (the upper half of a fraction), or when nothing stands before it on the line (the note itself). The page gets one flag, `text.superscript`, that says how many marks it has **(call:** on the page, because any flag on a line of a PDF sends it to a person**)**.
+New module `src/ragnaroq/footnotes.py`. In `native.read_page`, a digit is written as a superscript digit when it is raised against the last character before it that stands on the line, with no space between them: its type is at most 0.75 of that character's size, and its foot at least 0.2 of that size higher. On every open PDF, each small digit right after a larger character was a mark, with its foot 0.4 of the size higher or more.
 
-- `crosscheck.compare`: superscript digits are not part of a critical token. The other reading agrees when its token is the same, or is the same with the mark's digits after it. The similarity is the better of the two, with and without the marks.
-- The finders (`semantic/find.py`) and the search's tokens (`chunkeval/bm25.py`) read a superscript digit as a space, so `2024⁴` holds the year 2024 and the word `2024`. `TOKENS_VERSION` rises: a keyword index is then made again from the chunks.
+So the number in front of a note stays as it is. So do the upper half of a fraction (before a slash), and a number with letters, such as the power "2n". The cells of a table are put together again from the changed characters. The page gets one flag, `text.superscript`, that says how many marks it has **(call:** on the page, because any flag on a line of a PDF sends it to a person**)**.
+
+- `crosscheck.compare`: a mark is not part of a critical token. The other engine may leave it out, read its digits after the number or after a space, or read 1 to 3 other signs for it. It is the same whichever text is given first.
+- The finders (`semantic/find.py`), the checks of dates and the search's tokens (`chunkeval/bm25.py`) read a superscript digit as a space, so `2024⁴` holds the year 2024 and the word `2024`. A quote keeps the mark. `TOKENS_VERSION` rises: a keyword index is then made again from the chunks.
 
 ## L6: headings
 
-In `structure.apply`. A line stands alone when the line before it and the line after it are not of its own kind (bold, capitals, numbered, italic) or a gap of more than 0.6 of a line separates them. The plan's three rules (bold, capitals, numbered), and what else the tuning half shows to be needed, are tuned there and written down in this file before the held-out half is opened. A numbered heading takes its level from its number: `structure.levels` keeps a level that is already set.
+New module `src/ragnaroq/headings.py`, called by `structure.apply`. The plan has three rules: a bold line that stands alone, capitals that stand alone, a numbered line that stands alone. These were tuned on the tuning half of the layout set, and on 80 open contracts and notices without labels, where each heading won or lost was read.
+
+**Blocks.** Lines that look alike (type size, bold, italic, capitals) and go on from one to the next are one block, judged as a whole. The next line goes on when it is centred like the first, starts in lower case, had no room at the end of the line above, or when that line ends in a comma or a word such as "of". It never does after `.`, `!`, `?` or `:`, across a gap, or when it has a number of its own. A gap is white wider than the usual white between two lines of a sentence by 0.3 of a line. In the text's own type every line is a block.
+
+**What makes a heading.** One of these, in a block of at most 30 words whose lines have at most 120 characters:
+
+- *larger type*, from 1.15 of the text's. It ends in a full stop only with at most 12 words;
+- *bold*, when less than half of the text is bold;
+- *a named part*: CHAPTER, PART, SCHEDULE, ANNEXURE, APPENDIX or SECTION in capitals, or `SEC.` and a number, after a gap, a finished sentence or a short line;
+- *capitals*, with a word of at least 4 letters (5 when it stands alone), in type of at least 0.9 of the text's;
+- *italic*, with at most 12 words, above text in plain type or a numbered heading;
+- *a number* (`3.`, `3.2`, `.02`, or `6` above `6.1`), with at most 12 words and no full stop at the end.
+
+The last three must stand alone: after a gap, a heading or a finished sentence, and not above a text that goes on from them in lower case. Without a gap below, the line must end so early that the next word would have had room.
+
+**What is none**, whatever it looks like: a line of a table or a form; text in brackets or in quotes; dates, signatures, and labels to fill in; words that a sentence goes on past, or that a sentence of the page starts with (a quote set large); a word beside a paragraph, such as TIP; the names of people under a letter or with their office below them; the entries of a contents list, with or without page numbers; three or more numbered headings with no text between them, which are a list. A line that ends in a comma, a semicolon or a dash is none, nor is one that ends in a colon, unless it is in capitals, or bold with a number.
+
+**Joined.** A part and its name (`ARTICLE 1` above `FEES`) and the pieces of a title around "and", "between" or "to the" are one heading.
+
+**Levels.** A numbered heading takes its level from the depth of its number, below the level of the type size that most of the first numbers have; others take the rank of their type size. A number without a full stop counts only when the next or the last number is there too.
+
+`Line.bold` now says that every word of the line is bold; in 0.6.2, that more than half of its letters are. `Line.italic` is new.
 
 ## L7: a wrong text layer that nothing checked
 
@@ -128,7 +183,7 @@ New module `src/ragnaroq/forms.py`. In the worker, from the page's annotations a
 
 ## The layout set
 
-`references/layout/`, with its own README: a tuning half and a held-out half, each with about 15 generated pages and 10 real ones, whose order and headings come from the drawing or from the publisher's own text, never from this reader. `ragnaroq evaluate --layout` scores a half. The held-out half was made by someone who does not write the rules. It is scored once, when the rules are frozen.
+`references/layout/`, with its own README: a tuning half of 25 pages and a held-out half of 26, generated and real, whose order and headings come from the drawing or from the publisher's own text, never from this reader. `ragnaroq evaluate --layout` scores a half. The held-out half was made by someone who does not write the rules. It is scored once, when the rules are frozen.
 
 The gate of 0.7.0:
 
