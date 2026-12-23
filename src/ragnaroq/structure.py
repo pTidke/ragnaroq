@@ -14,7 +14,8 @@ from .model import Document
 HEADING_WORD = re.compile(r"^(CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b")
 SCRIPTS = {"LATIN": "Latn", "DEVANAGARI": "Deva"}
 CLOSING = "\"'”’»›)]} \u00a0\u202f"  # what may follow the last mark of a sentence
-ITEM = re.compile(r"(?:[a-z]|[ivxlcdm]{1,6})[.)](?:\s|$)")  # "b) ", "ii. ": what begins an item of a list
+# "b) ", "ii. ", "3. ": what begins an item of a list
+ITEM = re.compile(r"(?:[a-z]|[ivx]{1,6})[.)](?:\s|$)|\d{1,2}[.)]\s", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1 << 16)  # asked for every character of a document, several times
@@ -45,6 +46,12 @@ def line_script(line) -> str | None:
     if len(line.scripts) <= 1:
         return line.scripts[0] if line.scripts else None
     return dominant_script(line.text)
+
+
+def same_script(line, other) -> bool:
+    """Whether two lines are not in different scripts; a line with no letter goes with any other."""
+    scripts = line_script(line), line_script(other)
+    return None in scripts or scripts[0] == scripts[1]
 
 
 def apply(document: Document, config: Config) -> None:

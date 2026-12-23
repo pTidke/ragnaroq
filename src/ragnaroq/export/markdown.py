@@ -6,6 +6,7 @@ import re
 from ..anchors import cite
 from ..model import Document, Figure, Page
 from . import Unit, table_markdown, units
+from .words import Words, joined
 
 _REMOTE = re.compile(r"^(?:https?:|//)", re.IGNORECASE)
 _SAFE_PATH = re.compile(r"images/[a-z0-9][a-z0-9-]*\.[a-z0-9]+")
@@ -58,23 +59,26 @@ def _figure(figure: Figure) -> str:
     return f"[image: {description}]{link}{label} {place}"
 
 
-def _text(unit: Unit) -> str:
+def _text(unit: Unit, words: Words) -> str:
     if unit.figure:
         return _figure(unit.figure)
     if unit.table:
         return table_markdown(unit.table, escape)
-    return " ".join(escape(line.text.strip()) for line in unit.lines if line.text.strip())
+    return "".join(
+        before + escape(line.text[start:end]) for line, start, end, before in joined(unit.lines, words)
+    )
 
 
 def to_markdown(document: Document, include: tuple[str, ...] = ("accepted", "flagged")) -> str:
     out: list[str] = []
     page = 0
     parts = {p.number: p for p in document.pages}
+    words = Words(document)
     for unit in units(document):
         if unit.page != page:
             page = unit.page
             out.append(marker(parts[page]))
-        out += _shown(unit, include)
+        out += _shown(unit, include, words)
         for number in sorted({line.page for line in unit.lines} & parts.keys()):
             if number > page:  # the unit goes on over a page: what follows it is on the last page it reaches
                 page = number
@@ -85,11 +89,11 @@ def to_markdown(document: Document, include: tuple[str, ...] = ("accepted", "fla
     return "\n\n".join(out) + "\n"
 
 
-def _shown(unit: Unit, include: tuple[str, ...]) -> list[str]:
+def _shown(unit: Unit, include: tuple[str, ...], words: Words) -> list[str]:
     """What the Markdown shows of a unit: its text and, when a person must look at it, why."""
     if unit.status not in include:
         return [f"<!-- omitted ({unit.status}): {', '.join(unit.rules)} -->"]
-    text = _text(unit)
+    text = _text(unit, words)
     if not text:
         return []
     shown = [f"## {text}" if unit.kind == "heading" else text]

@@ -26,9 +26,10 @@ Chunking rules 3 (0.6.1) cite Markdown lines as one range, `line 5` or `lines 7�
 `lines 5–5` and `lines 7–7–lines 9–9`, so the cites in the metadata of Markdown documents, and the text of the
 summary of a Markdown table, which names the table's range of lines, differ from 0.4.1's in that alone.
 
-0.7.0 leaves the running headers, footers and page numbers of a PDF out of the chunks, and makes one paragraph
-of two that a page break cut. So the PDFs are read here as `--keep-furniture` reads them: every line is then as
-0.4.1 read it, and the chunks and the metadata differ in the documents of JOINED only.
+0.7.0 leaves the running headers, footers and page numbers of a PDF out of the chunks, makes one paragraph of two
+that a page break cut, and one word of two that a line's end divides. So the PDFs are read here as
+`--keep-furniture` reads them: every line is then as 0.4.1 read it, and the chunks and the metadata differ in the
+documents of JOINED only.
 
 The sets are the demo folder, the generated chunking set, the gates fixtures and the names tuning set: every
 document the reference sets hold except the held-out ones (`references/chunking/public`,
@@ -93,14 +94,22 @@ RECITED_METADATA = {
     "names-tuning/generated/notice-opening-hours.md",
 }
 RECITED_CHUNKS = {"demo/readme.md"}
-# The PDFs with a paragraph that goes on over a page, which 0.7.0 cuts as one.
+# The PDFs with a paragraph that goes on over a page, or a word that a line's end divides, which 0.7.0 cuts whole.
 JOINED = {
+    f"{TUNING}/cuad-development-11.pdf",
+    f"{TUNING}/cuad-distributor-11.pdf",
     f"{TUNING}/cuad-hosting-11.pdf",
+    f"{TUNING}/cuad-ip-11.pdf",
+    f"{TUNING}/cuad-outsourcing-11.pdf",
+    f"{TUNING}/cuad-reseller-11.pdf",
+    f"{TUNING}/irs-a-24-05.pdf",
     f"{TUNING}/irs-a-25-02.pdf",
     f"{TUNING}/irs-rp-25-08.pdf",
     f"{TUNING}/irs-rp-25-09.pdf",
     f"{TUNING}/irs-rp-26-10.pdf",
 }
+# The one definition of a term that a line's end divides: its chunk keeps its lines and so its id, and its text is new.
+MENDED = {f"{TUNING}/cuad-reseller-11.pdf": ("Paid\u2010 For Products", "Paid\u2010For Products")}
 
 
 def _digest(*parts: str) -> str:
@@ -197,8 +206,7 @@ def test_the_pdf_reading_changes_only_which_lines_are_in_a_table(pairs):
 
 def test_every_chunk_that_is_not_a_definition_is_as_0_4_1_cut_it(pairs):
     # the same ids, in the same order, with the same text to show and to embed, but in a PDF read otherwise or
-    # with a paragraph over a page, and in the Markdown document whose table summary names its range of lines as
-    # one range
+    # with something to join, and in the Markdown document whose table summary names its range of lines as one range
     assert RECITED_CHUNKS <= RECITED_METADATA and not RECITED_CHUNKS & READ_AGAIN
     for label, before, now in pairs:
         if label not in READ_AGAIN | RECITED_CHUNKS | JOINED:
@@ -211,8 +219,8 @@ def test_a_definition_chunk_that_keeps_its_id_keeps_its_text_and_embedding_text(
     moved = {}
     for label, before, now in pairs:
         old, new = dict(map(tuple, before["definitions"])), dict(map(tuple, now["definitions"]))
-        for kept in old.keys() & new.keys():
-            assert old[kept] == new[kept], (label, kept)
+        renewed = [kept for kept in old.keys() & new.keys() if old[kept] != new[kept]]
+        assert len(renewed) == (label in MENDED), (label, renewed)
         assert len({i for i, _ in now["definitions"]}) == len(now["definitions"]), label  # one chunk each
         if old.keys() != new.keys():
             moved[label] = (len(old.keys() - new.keys()), len(new.keys() - old.keys()))
@@ -228,8 +236,10 @@ def test_metadata_changes_only_in_the_text_of_definitions_that_ran_on(pairs):
         if label not in READ_AGAIN | RECITED_METADATA | JOINED:
             assert now["metadata"]["others"] == before["metadata"]["others"], label
         old, new = before["metadata"]["definitions"], now["metadata"]["definitions"]
-        assert [term for term, _, _ in new] == [term for term, _, _ in old], label  # the same terms, in order
-        changed = [(o, n) for o, n in zip(old, new, strict=True) if o != n]
+        divided, whole = MENDED.get(label, ("", ""))
+        terms = [whole if term == divided else term for term, _, _ in old]
+        assert [term for term, _, _ in new] == terms, label  # the same terms, in order
+        changed = [(o, n) for o, n in zip(old, new, strict=True) if o != n and n[0] != whole]
         assert all(n[2] < o[2] for o, n in changed), label  # each one only shorter: it no longer runs on
         if changed:
             shorter[label] = len(changed)

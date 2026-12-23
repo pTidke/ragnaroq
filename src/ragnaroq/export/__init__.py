@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from ..model import Cell, Document, Figure, Line, Page, Table
-from ..structure import line_script, runs_on
+from ..structure import runs_on, same_script
 
 
 @dataclass
@@ -191,8 +191,7 @@ def _goes_on(before: Unit, after: Unit) -> bool:
     sizes = last.font_size or 0.0, first.font_size or 0.0
     if all(sizes) and max(sizes) - min(sizes) > SAME_TYPE * max(sizes):
         return False
-    scripts = line_script(last), line_script(first)
-    return None in scripts or scripts[0] == scripts[1]
+    return same_script(last, first)
 
 
 def _blocked(unit: Unit) -> bool:

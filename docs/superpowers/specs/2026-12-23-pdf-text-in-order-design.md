@@ -85,11 +85,19 @@ What is lost: a header of one line whose words stand nowhere else in the documen
 
 ## L3: words divided at the end of a line
 
-One function, in `export`, used by paragraphs and by the Markdown: `joined(lines, words)` gives the text of a paragraph's lines and the span of each. A line that ends in a letter and a hyphen (`-`, `‐` or the soft hyphen), before a line that starts with a lower-case letter, is joined to it without a space. The hyphen goes when the whole word stands elsewhere in the document, and stays when the word stands elsewhere with its hyphen. A soft hyphen always goes.
+One function, in `export/words.py`, used by paragraphs and by the Markdown: `joined(lines, words)` gives the lines of a paragraph that hold text, the range of each to show, and what stands before it. A line that ends in a letter or a digit and a hyphen (`-`, `‐`, `‑` or the soft hyphen), before a line that starts with a letter or a digit, is joined to it without a space. A line that begins the item of a list (`a) `, `1. `) or is in another script is not. Then the first of these that applies decides about the hyphen:
 
-With neither, the plan keeps the hyphen. The publisher's own text of the layout set tells how often that is right, so the rule for this case is chosen by measurement, on the tuning half **(call)**.
+1. A soft hyphen goes, unless soft hyphens stand inside the lines too: then the font has no other **(call)**.
+2. It stays before or after a digit, and between a small letter and a capital: `24-hour`, `non-Federal`, `IP-based` **(call)**.
+3. It goes when the whole word stands elsewhere in the document more often than the word with its hyphen, and stays when that is the other way round. The halves at line ends are not counted.
+4. It stays after a first half such as `self`, `well`, `non`, `half`, `high` or a number from `one` to `ten` **(call)**.
+5. It goes in a document that divides words: one where rule 3 lets more hyphens go than stay, or, when it says nothing, where 3 lines and 4% of them end in a hyphen. In any other it stays **(call)**.
 
-`Para.joins` holds the offset of each join, and a chunk that holds a join without its hyphen lists the rule `chunk.joined-word`, as one with a long sentence lists `chunk.long-sentence`. No line's `raw` or `text` changes. This is for PDFs only: in other files a line is a whole paragraph.
+Rules 2, 4 and 5 were chosen on the publisher's own text of 8 Federal Register documents, 10 CFR parts and a public law, with the columns of their pages split first: 7,461 line-end hyphens whose word is known. Rule 2 is right for all of its 39, and rule 3 decides 6,640 of the other 7,422 (89%), all rightly. Of the 782 left, keeping every hyphen, as the plan has it, is right for 28, letting every one go for 754, keeping it when both halves stand alone as words elsewhere for 745, and rules 4 and 5 for 769. (The same files cut into documents of one page: rule 3 decides 4,401, one of them wrongly, and rules 4 and 5 are right for 2,985 of 3,021.)
+
+None of the Federal Register documents divides a word (1 line of 100 ends in a hyphen), and the CFR divides one at the end of every fourth line: that is why the document is asked, and not the word. Lines that do not belong together show in the same count. On those pages of the CFR read across their columns, rule 3 decides one hyphen of ten. So when it decides fewer than a quarter of 10 or more, the others are left as they are, with their space **(call)**.
+
+`Para.joins` holds the offset of each join, and a chunk that holds a join without its hyphen lists the rule `chunk.joined-word`, as one with a long sentence lists `chunk.long-sentence`. A line that lacks only its hyphen counts as whole in the chunk's anchors and id. No line's `raw` or `text` changes. This is for PDFs only: in other files a line is a whole paragraph. Words divided inside the cells of a table, and in a heading of two lines, are not joined.
 
 ## L4: a scan with a thin text layer
 

@@ -109,7 +109,6 @@ def test_a_slide_deck_saved_as_a_pdf_keeps_every_title():
 # ---- words and marks
 
 
-@later("L3")
 def test_a_word_broken_at_the_end_of_a_line_is_whole_in_the_chunk():
     text = " ".join(chunk_texts(read(cases.hyphenated())))
     assert "personal information about" in text and "The reconciliation of" in text
