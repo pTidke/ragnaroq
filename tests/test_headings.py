@@ -836,6 +836,36 @@ def test_a_table_does_not_run_into_a_heading():
     assert headings(rows) == ["LATE PAYMENT"]
 
 
+def tables(names: list[str], cells: float, **look) -> list[dict]:
+    """A table under each name."""
+    rows = []
+    for n, name in enumerate(names):
+        rows.append(line(name, gap=12.0, **look))
+        rows += [
+            line(f"{k} Rope of cotton, white, {k} metres", table=f"p1-t{n}", size=cells, gap=0.0 if k else 8.0)
+            for k in range(6)
+        ]
+    return rows
+
+
+GOODS = [f"Goods of the {n}. store" for n in range(1, 13)]
+
+
+@pytest.mark.parametrize("look", [{"size": 14.0, "bold": True}, {"size": 14.0}, {"bold": True}])
+def test_headings_above_tables_that_hold_nearly_all_of_the_text(look):
+    title = line("Catalogue of ropes", size=18.0)
+    assert headings([title, *tables(GOODS, 10.0, **look)]) == [title["text"], *GOODS]
+    first = text("All prices hold until the last day of the year that is on the cover.", "Ask us for more.")
+    assert headings([title, *first, *tables(GOODS, 10.0, **look)]) == [title["text"], *GOODS]
+
+
+def test_a_text_that_is_larger_than_its_many_tables_is_no_heading():
+    title = line("Report of the harbour board", size=16.0)
+    small = tables(GOODS, 8.0, bold=True)
+    note = [line("Boats of the council are left out", gap=8.0), line("All sums are in pounds.", gap=8.0)]
+    assert headings([title, *text(), *small, *note, *text()]) == [title["text"], *GOODS]
+
+
 def test_a_page_without_text_and_one_where_all_is_large():
     assert headings([]) == []
     assert headings([line("RULES OF THE HARBOUR", size=20.0)], [line("Fees", size=20.0)]) == [

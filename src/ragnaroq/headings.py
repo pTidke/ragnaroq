@@ -227,7 +227,7 @@ class _Marker:
     def __init__(self, document: Document, aside: Collection[str]):
         self.pages = [_without_underlines(page.lines, aside) for page in document.pages]
         self.entries = {id for page in document.pages for id in forms.entries(page.lines)}  # of a form
-        body = [line for lines in self.pages for line in lines if line.role != "table"]
+        body = _text([line for lines in self.pages for line in lines])
         sizes = [
             line.font_size for line in body if line.font_size for _ in range(max(1, len(line.text) // 20))
         ]
@@ -420,6 +420,16 @@ class _Marker:
             before and depth(before.text) and before.end != "." and not before.is_heading
         )
         return not is_item and (block.is_apart or bare_number(block.text) is None)
+
+
+def _text(lines: list[Line]) -> list[Line]:
+    """The lines that show how the text looks: those outside of tables. Where the tables hold most of what a document
+    says, the headings above them may be all the rest. Its running text shows the look then or, without one, all of
+    its lines do."""
+    body = [line for line in lines if line.role != "table"]
+    if sum(len(line.text) for line in body) >= (1 - MOST) * sum(len(line.text) for line in lines):
+        return body
+    return [line for line in body if not line.bold and _is_running(line.text)] or lines
 
 
 def _is_read(line: Line, aside: Collection[str]) -> bool:
