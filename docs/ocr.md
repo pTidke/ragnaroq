@@ -55,7 +55,7 @@ pip install "ragnaroq[easyocr]"
 ragnaroq convert scan.pdf --out out/ --easyocr-models ~/easyocr-models --easyocr-download
 ```
 
-The models are fetched once into `--easyocr-models`; leave out `--easyocr-download` afterwards to stay offline. If they are missing, EasyOCR is left out at the start and Tesseract reads alone. EasyOCR confirms scanned pages only: a page with a text layer is cross-checked by the first engine (`Config.native_crosscheck_engines`). A confirming reader that fails on a page flags the page (`ocr.reader-failed`) and the first reader's lines stand.
+The models are fetched once into `--easyocr-models`; leave out `--easyocr-download` afterwards to stay offline. If they are missing, EasyOCR is left out at the start and Tesseract reads alone. EasyOCR confirms scanned pages only: a page with a text layer is cross-checked by the first engine (`Config.native_crosscheck_engines`). It reads one page at a time, whatever `--jobs` says, with no other OCR beside it, and took 24 to 30 seconds a page on 4 CPUs, where Tesseract took 3 to 7 ([measured](../references/results/2026-12-model-stages.md)). A confirming reader that fails on a page flags the page (`ocr.reader-failed`) and the first reader's lines stand.
 
 ## A third reader
 

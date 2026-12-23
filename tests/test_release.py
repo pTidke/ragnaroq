@@ -784,6 +784,12 @@ def test_a_release_runs_every_command_of_the_ci_test_job():
     ]
     for command in ci:
         assert command in build, command
+    # it does all that CI does and builds, so with less time it could be stopped where CI passed
+    ci_limit, limit = (
+        int(re.search(r"\n    timeout-minutes: (\d+)\n", text.split(f"\n  {job}:\n")[1]).group(1))
+        for text, job in ((checks, "test"), (release, "build"))
+    )
+    assert limit >= ci_limit
 
 
 def test_the_docs_say_how_to_upgrade_from_0_6_1():
@@ -792,6 +798,9 @@ def test_the_docs_say_how_to_upgrade_from_0_6_1():
         "so no file is read or cut again, and `changes.json` lists nothing",
         "a file with something left unread, such as a page that failed or whose OCR ran out of time, is "
         "[read once more](commands.md#what-was-left-unread)",
+        "Another version of Tesseract, or of a library that reads files",
+        "the names model is asked again only about a file that was read once more",
+        "copy it beside the old one, then rename it",
         f"The manifest stays `{FORMAT}`; only its `ragnaroq` field, the version that wrote it, becomes `{VERSION}`",
         "Upgrade first",
         f"`.ragnaroq/index/{keyword.NAME}`",
@@ -1266,7 +1275,7 @@ def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
         *_MOVED_SUMMARY,
         "Such a summary can take the id that another summary of its page had; that id is then in "
         "`chunks_changed`, with the new summary's `text` and `embedding_text`",
-        "embed it again only when it is such a PDF's chunk whose `embedding_text` changed",
+        "embed it again only when its `embedding_text` changed",
         "(for a table's summary chunk, its table's id, as `p1-t2`: the table's number on its page)",
         "So has a table's summary chunk when a new reading finds another number of tables before its table on "
         "the page",
@@ -1291,8 +1300,8 @@ def test_the_docs_say_how_to_upgrade_from_0_4_1():
         f"the manifest becomes `{FORMAT}`",
         "Every PDF is read again, once, because what counts as a PDF table changed",
         f"the PDF reading is version {READING_VERSIONS['pdf']}",
-        "No other file is read again",
-        "The chunking rules are version 2",
+        "No other file is read again, but for one with something left unread (as from 0.6.1, above)",
+        f"The chunking rules are version {rules.CHUNKING_VERSION}",
         "every file is in `changed`",
         "the names model is asked again for each PDF, once",
         "Every other file keeps the answer in its `names.json`",
@@ -1311,14 +1320,15 @@ def test_the_docs_say_how_to_upgrade_from_0_4_1():
         "the next run reads the PDFs again and lists every chunk again",
         f"Every document's `metadata.json`, and the folder's, is made again and stamped `{FORMAT}`",
         "The folder's file gains `confirm` ([What the stage writes](names.md#what-the-stage-writes))",
-        "unless its file is a PDF that the new reading reads otherwise",
+        "unless its file is a PDF that the new reading reads otherwise, a Markdown file (as from 0.6.0, above) "
+        "or one that was read once more",
         "picks none here",
         "that section gives the lines to use on this upgrade instead",
         "A path that `[confirm]` or `[reject]` holds twice still stops the run, now with a message that names "
         "both lines",
         'when the path is written under its `[confirm]` or `[reject]` header or in a `[confirm."path"]` table; '
         "written another way, it keeps TOML's message",
-        "only the new chunks, and the chunks of such a PDF whose `embedding_text` changed, need embedding",
+        "only the new chunks, and the chunks of such a file whose `embedding_text` changed, need embedding",
         *_MOVED_SUMMARY,
         "Such a summary can take the id that another summary of its page had; that id is then in "
         "`chunks_changed`, with the new summary's `text` and `embedding_text`",
@@ -1334,10 +1344,14 @@ def test_the_docs_say_how_to_upgrade_from_0_4_1():
     assert "the version of the rules" not in writes
     guide = DOCS["vector-databases.md"]
     assert "(upgrading.md#upgrading-from-041)" in guide
-    assert f"# the first run of {PREVIOUS} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
     assert (
-        'if by_id[i]["metadata"]["file_type"] != "pdf" or by_id[i]["embedding_text"] == embedded.get(i)'
-        in guide
+        f"# the first run of {VERSION} on a {NAMES_RELEASE} or 0.4.0 folder only\n"
+        'relabelled = [i for i in changes["chunks_changed"] if by_id[i]["embedding_text"] == embedded.get(i)]\n'
+    ) in guide
+    from_0_4_1 = flat(guide.split("**Upgrading from 0.4.1.**")[1])
+    assert (
+        f"as the chunking rules are version {rules.CHUNKING_VERSION}, so every file is in `changed`"
+        in from_0_4_1
     )
 
 
@@ -2251,7 +2265,8 @@ def test_the_docs_say_how_to_upgrade_from_0_4_0():
     flat = " ".join(block.split())
     for phrase in (
         f"the manifest becomes `{FORMAT}`",
-        f"Every PDF is read again, once, and no other file, as in the upgrade from {NAMES_RELEASE}",
+        "Every PDF is read again, once, and no other file but one with something left unread, as in the "
+        f"upgrade from {NAMES_RELEASE}",
         "Every other file is cut again from its stored `document.json`, so every file is in `changed`",
         f"stamped `{FORMAT}`, so the first run lists every chunk of the folder once",
         "every other chunk keeps its id and is in `chunks_changed`",
@@ -2259,11 +2274,10 @@ def test_the_docs_say_how_to_upgrade_from_0_4_0():
         "run ends",
         "Every document's `metadata.json`, its entry in the folder's `documents` and the folder's "
         f"`metadata.json` are stamped `{FORMAT}`, and change as on the upgrade from {NAMES_RELEASE}",
-        "only the new chunks, and the chunks of a PDF read otherwise whose `embedding_text` changed, need "
-        "embedding",
+        "only the new chunks, and those whose `embedding_text` changed, need embedding",
         "keep its vector ([Payload-only updates](vector-databases.md#payload-only-updates) shows how for "
-        "each store), except for a chunk of a PDF read otherwise whose `embedding_text` changed, which you "
-        "embed again",
+        "each store), except for a chunk whose `embedding_text` changed (of a PDF read otherwise, a Markdown "
+        "file or a file read once more), which you embed again",
         '`[""]`',
         "`--semantic`",
         _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),

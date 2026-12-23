@@ -173,7 +173,7 @@ ragnaroq engines                         # lists the OCR engines found, such as:
 
 **Where it runs.** `ragnaroq index` runs on Linux and macOS only; on Windows it exits with code `1`, so use [WSL](https://learn.microsoft.com/windows/wsl/install) and install RAGnaroq inside it. `ragnaroq convert` (one file) works anywhere. The extras `embed`, `semantic`, `describe` and `vlm` need PyTorch 2.15 or newer, which installs on Linux and on Apple-silicon Macs with macOS 14 or newer, not on Intel Macs.
 
-**What it needs.** No GPU. The core install fetches no model. The optional models run on the CPU, offline: the names model peaked at 4.50 GiB of memory on a 4-CPU machine with 15.7 GiB of RAM ([docs/names.md](https://github.com/pTidke/ragnaroq/blob/main/docs/names.md)), and a keyword search over 50,000 chunks takes about 66 MiB ([docs/serving.md](https://github.com/pTidke/ragnaroq/blob/main/docs/serving.md#the-keyword-index)).
+**What it needs.** No GPU. The core install fetches no model. The optional models run on the CPU, offline: the names model peaked at 4.50 GiB of memory on a 4-CPU machine with 15.7 GiB of RAM ([docs/names.md](https://github.com/pTidke/ragnaroq/blob/main/docs/names.md)), and a keyword search over 50,000 chunks takes about 67 MiB ([docs/serving.md](https://github.com/pTidke/ragnaroq/blob/main/docs/serving.md#the-keyword-index)).
 
 | Extra | What it adds | Notes |
 | --- | --- | --- |

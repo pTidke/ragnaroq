@@ -72,7 +72,7 @@ A file is read for one of these reasons:
 | --- | --- |
 | `new` | The last run did not have it, or skipped it |
 | `its content changed` | |
-| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or of its reader, or an engine that is new or gone |
+| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or of the library that reads the format (for CSV and JSON, Python itself), or an engine that is new or gone |
 | `it failed last time` | And it may not fail again: it ran out of time, the system had no room for its reader, or its library was missing |
 | `something in it was left unread last time` | A page or its OCR ran out of time, or the system had no room for it ([below](#what-was-left-unread)) |
 | `its stored output is missing or damaged` | Something changed or removed files in `.ragnaroq/` |
@@ -82,10 +82,11 @@ A file is read for one of these reasons:
 
 The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
 
-`--jobs N` sets how many files, and pages of a PDF, are read at once. Unless you say otherwise it is one for each processor and each 512 MB of memory, up to 4. The result does not depend on it. Three things do:
+`--jobs N` sets how many files, and pages of a PDF, are read at once. Unless you say otherwise it is one for each processor and each 512 MB of memory, up to 4. The result does not depend on it. Four things do:
 
 - **Memory.** Each file or page being read may use up to `--page-memory-mb` (2,048 MB by default), so four jobs can need four times that. Few files come near it; for a folder of very large ones, lower either. That limit does not count what `ragnaroq` itself holds: the documents being read, and at most one drawn page more than there are jobs. Over A4 scans, four jobs took about 1.3 GB in all, and one job 0.4 GB. The memory that counts for the default is the machine's, or what a container or service may use of it.
 - **Processes.** Four jobs are up to 17 processes with some 60 threads. Where a container or a `ulimit` allows fewer, or memory runs out, the run goes on with fewer jobs, says so, and gives the same result. Whatever `--jobs` says, no more are started than the limits of the process on open files and memory (`ulimit -n`, `-v` and `-d`) have room for, and a run that could open fewer than 20 files stops before it reads anything. A program that calls `folder.index` for many folders at the same time has one such limit for all of them: with more than about eight under the 256 open files that macOS allows, give each `Config(jobs=1)` or raise the limit.
+- **Models.** EasyOCR, the third reader and the image describer compute on every processor, so they take one page, line or picture at a time, and no other OCR runs beside them. A scan that EasyOCR reads too gains less from more jobs.
 - **Time limits.** They are measured by the clock. On a machine that is busy, or with more jobs than processors, a page takes longer and may reach its limit.
 
 `--jobs 1` reads one page at a time.

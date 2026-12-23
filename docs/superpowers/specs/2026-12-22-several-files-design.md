@@ -44,7 +44,7 @@ An engine's own time limit starts with its turn. For a file that is not a PDF, t
 
 ### A model in this process
 
-EasyOCR, the third reader and the describer compute on every processor. At first the thread that read a page called them, one thread at a time, with Tesseract beside it. That made 0.6.2 slower than 0.6.1 for a scan that EasyOCR reads too, 163 s for four pages instead of 117 to 129, for two reasons:
+EasyOCR, the third reader and the describer compute on every processor. At first the thread that read a page called them, one thread at a time, with Tesseract beside it. That made 0.6.2 slower than 0.6.1 for a scan that EasyOCR reads too, 163 s for four pages instead of 117 to 129, for three reasons. One is the heap that all threads shared ([below](#memory)). The others:
 
 - OpenMP, on which these models compute, keeps threads of its own for each thread that has called it, for as long as that thread lives. Once they are more than the processors, it lets them sleep between any two steps. A page took 40 s from the thread of a page, and 25 s from the main thread.
 - Beside one Tesseract the same page took 58 s.

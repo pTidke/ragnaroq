@@ -1,10 +1,10 @@
 # Faster than 0.6.1
 
-Commit: adae779089abb30bec3cc86f6202e0dadae225e2 (the code of ragnaroq 0.6.2; after it came only the version and the documents)
+Commit: adae779089abb30bec3cc86f6202e0dadae225e2 (the code of ragnaroq 0.6.2, but for how it calls a model in its own process: [With EasyOCR](#with-easyocr) is of c7e02c6d6a92f646d83cd703d43ce31ebe77544d)
 Machine: 4 CPUs (Intel Xeon @ 2.10GHz), 15 GiB RAM, no GPU, Linux 6.18.44 x86_64, Python 3.12.3, Tesseract 5.3.4, pypdfium2 5.16.0, pdfplumber 0.11.11
 Date: 2026-12-23 (UTC)
 
-What 0.6.2 gains over 0.6.1, on the machine and the files of [the speed baseline](2026-12-speed-baseline.md), and that its output is the same. The timings of the first section are also in [2026-12-faster-reading.json](2026-12-faster-reading.json).
+What 0.6.2 gains over 0.6.1, on the machine and the files of [the speed baseline](2026-12-speed-baseline.md), and that its output is the same. Tesseract is the only OCR engine, except under [With EasyOCR](#with-easyocr). The timings of the first section are also in [2026-12-faster-reading.json](2026-12-faster-reading.json).
 
 ## Reading and searching
 
@@ -29,6 +29,33 @@ The memory is that of the largest single process.
 - **A PDF** gains from four pages at once, each with a Tesseract on one thread. With `--jobs 1` it is read a little faster than by 0.6.1 and for about a third of the processor time, because Tesseract's own threads mostly waited for each other.
 - **Other files** gain from four files at once, each read by a process and written by another.
 - **A search** gains from the keyword index: it no longer reads the chunks.
+
+## With EasyOCR
+
+EasyOCR computes in the process of the run, on every processor, so it reads one page at a time, with no other OCR beside it. Measured with Python 3.13.18, EasyOCR 1.7.2 and torch 2.16.0, one run after another with nothing else running. The last run of 0.6.2 is of the commit above, and the others are of the same code but for what it does when memory is short:
+
+| Command, with Tesseract and EasyOCR | 0.6.1 (s) | 0.6.2 (s) |
+| --- | --- | --- |
+| `convert`, 4 scanned pages | 129.1, 123.8, 117.2 | 93.8, 110.2, 85.6 |
+| `index`, 15 files: a scan of 2 pages, a PDF of 2 pages with a text layer, and 13 Word files | 82.7 | 67.7 |
+
+The output is the same, but for the new `index/keyword.sqlite`.
+
+At first 0.6.2 was slower here than 0.6.1: it took 162.6 s for the four pages. A third of one page, read by EasyOCR three times in a row, shows why:
+
+| EasyOCR is loaded | and reads | Its threads have | Seconds | Times that they went to sleep |
+| --- | --- | --- | --- | --- |
+| in the main thread | in the main thread, as in 0.6.1 | heaps of their own | 7.3, 7.2, 6.7 and 5.8, 6.5, 6.5 | 200 |
+| in the main thread | in another thread | heaps of their own | 10.8, 10.8, 11.5 | 183,000 |
+| in the main thread | in another thread, as in 0.6.2 at first | one heap | 11.5, 11.3, 11.4 | 197,000 |
+| in a thread that then ends | each time in a thread that then ends | one heap | 7.2, 7.4, 7.4 | 88,000 |
+| in a thread that then ends | the same, as in 0.6.2 now | heaps of their own | 5.5, 5.6, 5.2 | 100 |
+
+Beside one Tesseract a whole page took 58.3 s, and by itself 23.3 to 27.0. So 0.6.2 now calls a model that reads in this process as the last row does, and lets no other OCR run beside it.
+
+Tesseract by itself is called as before. With this code the 20 scanned pages took 21.5 s and the 60 pages with a text layer 63.2 s, and these two, the 120 files (with one job and with four) and the 54 PDFs of [The same output](#the-same-output) came out the same to the byte as with the code before it.
+
+For the names model and the embedding model, which run when all is read, the heaps hardly matter. In one heap they took 336 s for 48 documents and 8.8 s for 160 chunks, and with heaps of their own 320 s and 9.6 s.
 
 ## Memory
 

@@ -26,12 +26,12 @@ python3 -m venv .venv && . .venv/bin/activate     # Python 3.12 or newer
 pip install -e ".[test,serve]" numpy              # what CI installs
 
 ruff check .
-python -m pytest                                  # the full suite, about 15 minutes
+python -m pytest                                  # the full suite, 25 to 35 minutes
 python -m pytest tests/test_folder.py             # one file
 python -m pytest tests/test_folder.py -k timeout  # the tests of a file that match a word
 ```
 
-- After `pip install pytest-xdist`, `python -m pytest -n 4` runs the full suite in about 5 minutes on 4 CPUs.
+- After `pip install pytest-xdist`, `python -m pytest -n 4` runs the full suite in about 12 minutes on 4 CPUs.
 - Tests whose program or model files are missing are skipped, not failed. OCR needs Tesseract with English and Hindi data. EasyOCR runs with `RAGNAROQ_EASYOCR_MODELS=~/easyocr-models python -m pytest -k easyocr`.
 - A few tests measure time. When one fails on a busy machine, run it again alone before looking for a cause.
 - After changing `model.py`, run `ragnaroq schema > schemas/document.schema.json`. After changing `semantic/model.py`, run `ragnaroq schema --metadata > schemas/metadata.schema.json`.
