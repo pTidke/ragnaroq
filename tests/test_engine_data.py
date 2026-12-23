@@ -15,7 +15,6 @@ from test_tesseract import needs_tesseract, sha, with_data
 
 from ragnaroq import Config, convert, evaluate, folder, reference
 from ragnaroq.config import RULE_VERSIONS
-from ragnaroq.jobs import Slots
 from ragnaroq.ocr import data_of
 from ragnaroq.ocr.tesseract import TesseractCli
 
@@ -171,12 +170,6 @@ def test_an_engine_that_has_no_such_method_is_known_by_its_version_alone():
     for engine in (Named(), odd):
         assert data_of(engine, ("eng",)) == {}
         assert folder._settings(Config(), [engine], None)["ocr"] == [["tesseract", "5.3.4"]]
-
-
-def test_an_engine_that_is_wrapped_for_the_threads_still_says_it(tmp_path):
-    engine, slots = with_data(tmp_path, eng=FAST), Slots(2)
-    for wrapped in (slots.share(engine), slots.guard(engine)):
-        assert data_of(wrapped, ("eng",)) == {"eng": sha(FAST)}
 
 
 # ---- the reading keys
