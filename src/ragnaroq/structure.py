@@ -57,8 +57,7 @@ def same_script(line, other) -> bool:
 
 
 def apply(document: Document, config: Config) -> None:
-    furniture.mark(document, config)
-    goes_on = headings.mark(document)
+    goes_on = headings.mark(document, aside=furniture.mark(document, config))
     for page in document.pages:
         heights = [line.box.bottom - line.box.top for line in page.lines if line.source != forms.SOURCE]
         height = statistics.median(heights) if heights else 0.0

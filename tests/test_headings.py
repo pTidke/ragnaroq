@@ -831,11 +831,11 @@ def test_the_entries_below_a_second_title_of_the_contents_are_none():
 
 
 def test_a_contents_list_whose_title_runs_over_its_pages():
-    """The title is a running header then, and left out. What stands below it is still the list."""
+    """The title is a running header then, and stays once. What stands below it on each page is still the list."""
     contents = [line("Contents", bold=True), *LISTED]
     more = [line("Contents", bold=True), *(line(f"Annex {k}", bold=True, gap=20.0) for k in (1, 2, 3))]
     annexes = [row for k in (1, 2, 3) for row in (line(f"Annex {k}", bold=True, gap=20.0), *text())]
-    assert headings(contents, more, PARTS, annexes) == [*NAMES, "Annex 1", "Annex 2", "Annex 3"]
+    assert headings(contents, more, PARTS, annexes) == ["Contents", *NAMES, "Annex 1", "Annex 2", "Annex 3"]
     titled = [line("Contents", bold=True), line("TABLE OF CONTENTS", bold=True, gap=20.0), *LISTED]
     shown = headings(titled, more, PARTS, annexes)
     titles = ["Contents", "TABLE OF CONTENTS", "Contents"]

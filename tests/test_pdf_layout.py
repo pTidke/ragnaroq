@@ -79,14 +79,23 @@ def test_a_sidebar_is_not_woven_into_the_body():
 # ---- what repeats on every page
 
 
-@pytest.mark.parametrize("kind", ["same", "odd_even", "chapter_titles"])
-def test_running_headers_and_page_numbers_are_left_out_of_the_chunks(kind):
+@pytest.mark.parametrize(
+    "kind, stay",
+    [
+        ("same", []),  # the title of the first page has its words
+        ("odd_even", ["Issued by the Harbour Council"]),
+        ("chapter_titles", [f"Harbour Rules 2026: {name}" for name in ("Berths", "Repairs", "Notices")]),
+    ],
+)
+def test_running_headers_and_page_numbers_are_left_out_of_the_chunks(kind, stay):
+    """All but the first one that says what no other line does."""
     document = read(cases.running_headers(kind))
     text = " ".join(chunk_texts(document))
     assert not re.search(r"Page \d of 4", text)
-    assert "Harbour Rules 2026" not in text and "Issued by the Harbour Council" not in text
+    assert text.count("Harbour Rules 2026") + text.count("Issued by the Harbour Council") == len(stay)
+    assert all(text.count(header) == 1 for header in stay)
     left_out = [line.excluded for page in document.pages for line in page.lines if line.excluded]
-    assert len(left_out) == 8 and all(why.startswith("furniture:") for why in left_out)
+    assert len(left_out) == 8 - len(stay) and all(why.startswith("furniture:") for why in left_out)
 
 
 def test_a_paragraph_goes_on_over_a_page_break():

@@ -15,11 +15,12 @@ from ragnaroq import Config, convert, structure
 from ragnaroq.furniture import mark
 from ragnaroq.model import Box, Document, Engine, Line, Page, Source
 
+# It holds the words of most headers below, for a header with words that stand nowhere else stays once.
 TEXT = (
-    "The {} came in on the evening tide.",
-    "Its owner, {}, has paid the fee.",
-    "It lies beside the {} at the north quay.",
-    "Its master is {}, who signed the register.",
+    "The {} came in with the tides, by the lights of the harbour.",
+    "Its owner, {}, has paid the fees and has read the rules.",
+    "It lies in the north part of the section, at the berths beside the {}.",
+    "Its master is {}, who signed the register and the notices on repairs.",
 )
 
 
@@ -212,6 +213,34 @@ def test_a_number_that_only_the_header_has_stays_on_the_first_page():
     assert [page for page, _, _ in left_out(document)] == [2, 3, 4]
 
 
+def test_a_header_whose_words_stand_nowhere_else_stays_once():
+    """The name of a paper, and what it is filed under, are often in its header only."""
+    head, foot = (40, "SOP-12 Cleaning of vessels"), (810, "Kept by the port office")
+    document = read(made(*[[head, *text(n), foot] for n in range(1, 5)]))
+    assert left_out(document) == [
+        (1, foot[1], "footer"),
+        *(found for n in (2, 3) for found in ((n, head[1], "header"), (n, foot[1], "footer"))),
+        (4, head[1], "header"),
+    ]
+
+
+def test_a_header_that_stays_once_is_no_heading():
+    """It says nothing of the text below it, and would name every chunk of the document."""
+    pages = [[(40, "EXHIBIT 10-B", 12), *text(n)] for n in range(1, 4)]
+    pages[0][1:1] = [(90, "Rules of the harbour", 16)]
+    document = read(made(*pages))
+    assert [page for page, _, _ in left_out(document)] == [2, 3]
+    assert [line.text for line in document.lines() if line.role == "heading"] == ["Rules of the harbour"]
+    assert document.title == "Rules of the harbour"
+
+
+@pytest.mark.parametrize("said", ["Cleaning the vessels, SOP-12", "SOP-12: CLEANING (of vessels)"])
+def test_a_header_whose_words_the_text_has_stays_nowhere(said):
+    pages = [[(40, f"SOP-12 Cleaning of vessels, page {n} of 4"), *text(n)] for n in range(1, 5)]
+    pages[2].append((300, said))
+    assert [page for page, _, _ in left_out(read(made(*pages)))] == [1, 2, 3, 4]
+
+
 # ---- the number of the page
 
 
@@ -299,7 +328,7 @@ def test_a_page_number_under_a_short_text_is_left_out_with_the_footer_below_it()
 def test_a_header_below_a_wide_margin_is_found():
     """The Code of Federal Regulations: pages of a smaller book, printed in the middle of a larger sheet."""
     pages = [
-        [(165, "The Harbour Rules" if n % 2 else "Issued by the Council"), *text(n, top=190), (720, str(n))]
+        [(165, "The Harbour Rules" if n % 2 else "Notices on repairs"), *text(n, top=190), (720, str(n))]
         for n in range(1, 9)
     ]
     assert len(left_out(read(made(*pages)))) == 16
@@ -442,7 +471,7 @@ def test_a_left_out_line_between_two_lines_of_a_paragraph_does_not_cut_it():
     document = scanned([])
     document.pages = [page(1)]
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(structure.furniture, "mark", lambda document, config: None)
+        patch.setattr(structure.furniture, "mark", lambda document, config: set())
         structure.apply(document, Config())
     first, _, last = document.pages[0].lines
     assert first.paragraph == last.paragraph

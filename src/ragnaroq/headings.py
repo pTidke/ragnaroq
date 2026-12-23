@@ -11,7 +11,7 @@ its second half a wrong name. Lengths are in points, and y grows downwards.
 import re
 import statistics
 from bisect import bisect_left
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import groupby, islice, takewhile
@@ -204,8 +204,8 @@ class _Block:
 
 
 class _Marker:
-    def __init__(self, document: Document):
-        self.pages = [_without_underlines(page.lines) for page in document.pages]
+    def __init__(self, document: Document, aside: Collection[str]):
+        self.pages = [_without_underlines(page.lines, aside) for page in document.pages]
         self.entries = {id for page in document.pages for id in forms.entries(page.lines)}  # of a form
         body = [line for lines in self.pages for line in lines if line.role != "table"]
         sizes = [
@@ -371,16 +371,17 @@ class _Marker:
         return not is_item and (block.is_apart or bare_number(block.text) is None)
 
 
-def _is_read(line: Line) -> bool:
+def _is_read(line: Line, aside: Collection[str]) -> bool:
     """Whether a line counts here. A running header does not, but where it says "Contents", a list of contents is
     below it."""
     text = line.text.strip()
-    return bool(line.box and text) and (not furniture.marked(line) or bool(_CONTENTS.fullmatch(text)))
+    is_aside = furniture.marked(line) or line.id in aside
+    return bool(line.box and text) and (not is_aside or bool(_CONTENTS.fullmatch(text)))
 
 
-def _without_underlines(lines: list[Line]) -> list[Line]:
+def _without_underlines(lines: list[Line], aside: Collection[str]) -> list[Line]:
     """The lines that are read, without the dashes that underline the one above them."""
-    read = [line for line in lines if _is_read(line)]
+    read = [line for line in lines if _is_read(line, aside)]
     return read[:1] + [
         line
         for above, line in zip(read, read[1:], strict=False)
@@ -604,7 +605,7 @@ def _drop_lists(blocks: list[_Block]) -> None:
                 block.is_heading = False
 
 
-def mark(document: Document) -> set[str]:
-    """Give the headings of a PDF their role. Returns the ids of the lines that go on with the heading in the line
-    before them."""
-    return _Marker(document).mark()
+def mark(document: Document, aside: Collection[str] = ()) -> set[str]:
+    """Give the headings of a PDF their role. The lines with the ids in `aside` are no part of its text. Returns
+    the ids of the lines that go on with the heading in the line before them."""
+    return _Marker(document, aside).mark()

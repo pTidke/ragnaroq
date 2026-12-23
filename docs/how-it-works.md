@@ -41,7 +41,7 @@ A line in the top or the bottom 12% of a page is a running header or footer when
 
 These lines are left out of the chunks, of `document.md` and of the metadata. They stay in `document.json`, where `excluded` says what each is, and the document says how many there are (`pdf.headers-footers`). `--keep-furniture` keeps them as text.
 
-Because a line of the text that is left out is worse than a header that stays, a line is kept when anything speaks against it: the first row of a table, the title of a slide, the letterhead of the first page, what somebody typed into a form, a line that ends as a sentence does. A number of four digits or more that stands in no other line, such as that of the document, is kept once, with its line.
+Because a line of the text that is left out is worse than a header that stays, a line is kept when anything speaks against it: the first row of a table, the title of a slide, the letterhead of the first page, what somebody typed into a form, a line that ends as a sentence does. And what only a header or footer says stays once: a line with a word, a code or a number of four digits or more that stands nowhere else in the document is kept, a header on the first page that has it and a footer on the last. It is plain text, never a heading or the title.
 
 ### Over the end of a line or a page
 

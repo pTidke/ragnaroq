@@ -4,8 +4,9 @@ They belong to the layout. In a chunk they stand in the middle of a sentence tha
 here gets the reason in `Line.excluded` and stays in document.json, with its place; no export shows it.
 
 A line of the text that is left out is worse than a header that stays. So a line must pass every check below,
-and stays when one of them is not sure. The words of a line are never judged, only how it repeats. What somebody
-typed into a form always stays: many forms ask for the same name at the top of every page.
+and stays when one of them is not sure. The words of a line do not say that it is a header, only how it repeats
+does; but one with words that stand nowhere else in the document stays once. What somebody typed into a form
+always stays: many forms ask for the same name at the top of every page.
 """
 
 import math
@@ -50,6 +51,9 @@ _PAGE_NUMBER = re.compile(
     rf"{_EDGE}{_PAGE}?{_EDGE}(?P<part>[a-z]{{1,3}}[-‐‑–])?(?:(?P<digits>\d{{1,4}})|(?P<roman>[ivxlcdm]{{1,15}}))"
     rf"(?:(?:of|/|von|de|di|sur|van)\d{{1,4}})?{_EDGE}{_PAGE}?{_EDGE}"
 )
+_PAGE_WORD = re.compile(_PAGE)
+_AROUND = re.compile(r"^\W+|\W+$")
+_LETTERS = re.compile(r"[^\W\d_]")
 _ROMAN = re.compile(r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})")
 _ROMAN_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
 
@@ -80,6 +84,16 @@ def _form(text: str) -> str:
     page stands on the left of the left pages and on the right of the right ones."""
     form = "".join(_DIGITS.sub("#", _folded(text)).split())
     return form.strip("#") or form
+
+
+def _words(text: str) -> Iterator[str]:
+    """The words of three letters or more, and what mixes letters with digits, as the name of a paper does."""
+    for token in _folded(text).split():
+        parts = [token] if any(map(str.isdigit, token)) else re.split(r"[-‐‑–—/|]", token)
+        for part in (_AROUND.sub("", part) for part in parts):
+            letters = len(_LETTERS.findall(part))
+            if letters > 2 or 0 < letters < len(part) and any(map(str.isdigit, part)):
+                yield part
 
 
 def _roman(text: str) -> int | None:
@@ -194,6 +208,7 @@ class _Marker:
         self.found: dict[int, tuple[_Edge, str]] = {}  # by the identity of the line
         self.repeating: set[int] = set()  # what stands on enough pages, whatever the other checks say
         self.counting: set[tuple[int, str]] = set()  # numbers that count the pages, each with its line
+        self.spared: set[str] = set()  # the ids of the lines that stay once, for what only they say
         self.ordered = [sorted((line for line in page.lines if line.box), key=_middle) for page in pages]
         self.places = [{id(line): k for k, line in enumerate(lines)} for lines in self.ordered]
         sizes = [
@@ -402,8 +417,8 @@ class _Marker:
 
     def spare(self) -> None:
         """Take back what would be lost. The first page keeps a letterhead: a header of two lines or more, or one
-        set larger than the text. And a number that stands nowhere else is kept once: in a header on its first
-        page, in a footer on its last, where it stands in no sentence."""
+        set larger than the text. And words, or a number, that stand nowhere else are kept once: in a header on
+        its first page, in a footer on its last, where they stand in no sentence."""
         kinds = {"header": [], "footer": []}
         for edge, why in self.found.values():
             if why in kinds:
@@ -413,16 +428,44 @@ class _Marker:
             for edge in first:
                 del self.found[id(edge.line)]
         told = Counter(n for edge, _ in self.found.values() for n in _NUMBER.findall(edge.line.text))
+        only_there = self.words_only_there()
         seen: set[str] = set()
         for why, turn in (("header", 1), ("footer", -1)):
             for edge in sorted(kinds[why], key=lambda edge: turn * edge.at):
                 key = id(edge.line)
                 if key in self.found:
                     numbers = {n for n in _NUMBER.findall(edge.line.text) if (key, n) not in self.counting}
-                    lost = {n for n in numbers - seen if _tells(n) and self.numbers[n] <= told[n]}
-                    if lost:
+                    lost = {n for n in numbers if _tells(n) and self.numbers[n] <= told[n]}
+                    if not edge.misread and not _upright(edge):
+                        lost |= only_there.intersection(_words(edge.line.text))
+                    if lost - seen:
                         del self.found[key]
+                        self.spared.add(edge.line.id)
                         seen |= lost
+
+    def words_only_there(self) -> set[str]:
+        """The words of the headers and footers found that no other line has."""
+        words = {
+            word
+            for edge, why in self.found.values()
+            if why == edge.side
+            for word in _words(edge.line.text)
+            if not _PAGE_WORD.fullmatch(word)
+        }
+        for page in self.pages:
+            for line in page.lines:
+                if not words:
+                    return words
+                if id(line) not in self.found:
+                    words.difference_update(_words(line.text))
+        return words
+
+
+def _upright(edge: _Edge) -> bool:
+    """Whether a line stands in the margin beside the text, where a printer's marks stand."""
+    return not edge.page.width or not (
+        edge.line.box.x1 >= MARGIN * edge.page.width and edge.line.box.x0 <= (1 - MARGIN) * edge.page.width
+    )
 
 
 def _tells(number: str) -> bool:
@@ -486,15 +529,15 @@ def _clear(document: Document) -> None:
     document.flags = [flag for flag in document.flags if flag.rule != RULE]
 
 
-def mark(document: Document, config: Config) -> None:
+def mark(document: Document, config: Config) -> set[str]:
     """Set `Line.excluded` on the running headers, footers and page numbers of a PDF, and say in a flag how many
-    there are. Marking again gives the same."""
+    there are. Marking again gives the same. Returns the ids of those that stay once, for what only they say."""
     _clear(document)
     if document.source.format != "pdf" or not config.drop_furniture:
-        return
+        return set()
     pages = [page for page in document.pages if page.height and any(line.box for line in page.lines)]
     if not pages:
-        return
+        return set()
     marker = _Marker(pages)
     edges = [
         _edge(line, page, at, side)
@@ -525,7 +568,7 @@ def mark(document: Document, config: Config) -> None:
     marker.begun_alike(first, need)
     marker.spare()
     if not marker.found:
-        return
+        return marker.spared
     counts = Counter(why for _, why in marker.found.values())
     for edge, why in marker.found.values():
         edge.line.excluded = REASON + why
@@ -538,3 +581,4 @@ def mark(document: Document, config: Config) -> None:
             f"({counts['header']}), footers ({counts['footer']}) and page numbers ({counts['page-number']}).",
         )
     )
+    return marker.spared
