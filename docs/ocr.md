@@ -17,7 +17,7 @@ OCR is optional, but without it no PDF line can be accepted by rule.
 
 `--trust-native` (on `convert` and `index`) accepts the clean text-layer lines that no OCR has read (`Policy.accept_native_without_crosscheck`). Three kinds of line are still flagged: one that a validator objects to; one on a page whose text layer sits over a page-sized image, which may be an old OCR layer (`native.image-backed`); and one in a PDF table. Use it only for PDFs you trust to have a correct text layer: nothing else would notice [a wrong one](limits.md#pages-of-a-pdf).
 
-With an engine installed, the option changes little and saves no time. The engine still checks every page, and a line that it reads differently is still flagged. Only on a page that the engine could not read (`ocr.reader-failed`) are the clean lines accepted unchecked. To leave the check out, add `--ocr none`; scanned pages are then not read either.
+With an engine installed, the option changes little and saves no time. The engine still checks every page, and a line that it reads differently is still flagged. Only on a page that no engine read (`ocr.reader-failed`, `ocr.no-room` or `render.too-large`) are the clean lines accepted unchecked. To leave the check out, add `--ocr none`; scanned pages are then not read either.
 
 ## Tesseract
 
@@ -43,7 +43,7 @@ ragnaroq convert gazette.pdf --out out/ --lang eng+hin --exclude-script Deva
 
 Pages are drawn for OCR at `--dpi` (200 by default). A scanned page whose image holds under 150 dots per inch is read at 300 instead, and a page too large for the resolution at the highest that fits ([how-it-works.md](how-it-works.md#how-it-decides)). `ragnaroq index` takes the same options.
 
-Tesseract may take 120 seconds for one page or image (`--ocr-timeout`). A scanned page it does not read in time fails, flagged `ocr.timeout`. One for which the system had no process, open file or memory left is flagged `ocr.no-room`, and one it fails on for another reason `ocr.reader-failed`, with the reason. On a page with a text layer only the cross-check is missing: the page is flagged `ocr.no-room`, or `ocr.reader-failed` for any other reason, and its lines have no second reading. `ragnaroq index` [tries such a file once more](commands.md#what-was-left-unread).
+Tesseract may take 120 seconds for one page or image (`--ocr-timeout`). A scanned page it does not read in time fails, flagged `ocr.timeout`. One for which the system had no process, open file or memory left is flagged `ocr.no-room`, and one it fails on for another reason `ocr.reader-failed`, with the reason. On a page with a text layer only the cross-check is missing: the page is flagged `ocr.no-room`, or `ocr.reader-failed` for any other reason, and its lines have no second reading. An image in a file of another kind gets the same flags, and `ocr.no-room` also when no memory was left to open it. `ragnaroq index` [tries such a file once more](commands.md#what-was-left-unread).
 
 ## A second reader: EasyOCR
 
@@ -68,5 +68,7 @@ ragnaroq convert scan.pdf --out out/ --third-reader --vlm-download
 ```
 
 The files are fetched once, into `--vlm-models` or the Hugging Face cache when it is not given; leave out `--vlm-download` afterwards to stay offline.
+
+What the third reader does not read stays as the first two left it, and the page says why (`third-reader.unread`). Where the system had no process, open file or memory left for it, the page is flagged `ocr.no-room` instead, and `ragnaroq index` [tries the file once more](commands.md#what-was-left-unread).
 
 [How it decides](how-it-works.md#how-it-decides) gives the rule the third reader follows, its measured results and its limits. [evaluating.md](evaluating.md) says how OCR accuracy is measured, and [measuring.md](measuring.md) gives the numbers.

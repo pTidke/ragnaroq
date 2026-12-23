@@ -37,8 +37,9 @@ class Status(Model):
     vector_indexes: list[VectorIndexStatus] = []
     failed: dict[str, str] = {}  # by path: why the file could not be read
     # By path, of a file that needs a person: how many of its lines, tables, images and flags each rule holds
-    # back. Empty when its document.json cannot be read.
-    review: dict[str, dict[str, int]] = {}
+    # back. None when its document.json cannot be read, and empty when a run that has not ended read the file
+    # again and nothing holds it back now.
+    review: dict[str, dict[str, int] | None] = {}
 
 
 def look(root: Path | str) -> Status:
@@ -85,12 +86,12 @@ def _vector_indexes(served: ServedFolder) -> list[VectorIndexStatus]:
     return found
 
 
-def _reasons(state: Path, entry: FileEntry) -> dict[str, int]:
+def _reasons(state: Path, entry: FileEntry) -> dict[str, int] | None:
     try:
         stored = (state / "files" / entry.file_id / "document.json").read_bytes()
         rules = review_reasons(Document.model_validate_json(stored))
     except (OSError, ValueError):
-        return {}
+        return None
     return dict(sorted(rules.items(), key=lambda item: (-item[1], item[0])))
 
 
@@ -119,8 +120,13 @@ def lines(status: Status, now: float | None = None) -> list[str]:
     said += [_vectors_said(status, index) for index in status.vector_indexes] or ["vector index: none"]
     said += [f"{'failed':8} {path}: {why}" for path, why in status.failed.items()]
     for path, rules in status.review.items():
-        why = ", ".join(f"{rule} {count:,}" for rule, count in rules.items())
-        said.append(f"{'review':8} {path}: {why or 'its document.json cannot be read'}")
+        if rules is None:
+            why = "its document.json cannot be read"
+        elif not rules:
+            why = "nothing any more: it was read again, by a run that has not ended"
+        else:
+            why = ", ".join(f"{rule} {count:,}" for rule, count in rules.items())
+        said.append(f"{'review':8} {path}: {why}")
     return said
 
 

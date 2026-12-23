@@ -148,7 +148,7 @@ class Config:
     # Most OCR lines copied onto the figures of one document; past it a figure keeps its
     # description and loses its lines (each figure holds its own copy of an image's lines).
     max_figure_ocr_lines: int = 20_000
-    # How many pages of a PDF, and files of a folder, are read at once: 0 is one a processor, up to 4
+    # How many pages of a PDF, and files of a folder, are read at once: 0 is what suits the machine, up to 4
     # (see jobs.py). It changes nothing that is written, so it is in no hash and in no key.
     jobs: int = 0
     policy: Policy = field(default_factory=Policy)

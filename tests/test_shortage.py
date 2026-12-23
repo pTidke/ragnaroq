@@ -4,15 +4,17 @@ goes on with those there are, and nothing waits for what never comes."""
 import errno
 import json
 import os
+import resource
 import subprocess
 import sys
 import threading
 import time
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 from test_jobs import (
     FOUR,
     ONE,
@@ -30,7 +32,9 @@ from test_jobs import (
 )
 
 from ragnaroq import Config, convert, folder, isolation, jobs, pipeline
+from ragnaroq.isolation import FileReader, PageReader, Writer
 from ragnaroq.jobs import Slots
+from ragnaroq.ocr import EngineTimeout
 from ragnaroq.ocr.tesseract import TesseractCli
 
 
@@ -358,11 +362,51 @@ NO_ROOM = {
 }
 
 
-@pytest.mark.parametrize("error", NO_ROOM.values(), ids=NO_ROOM)
+class error(Exception):
+    """As `cv2.error`."""
+
+
+# What libraries that do not raise a MemoryError say of it, word for word.
+IN_LIBRARIES = {
+    "torch": RuntimeError(
+        "[enforce fail at alloc_cpu.cpp:127] err == 0. DefaultCPUAllocator: can't allocate memory: you tried "
+        "to allocate 324000000 bytes. Error code 12 (Cannot allocate memory)"
+    ),
+    "OpenCV": error(
+        "OpenCV(5.1.0) /io/opencv/modules/core/src/alloc.cpp:73: error: (-4:Insufficient memory) Failed to "
+        "allocate 432000000 bytes in function 'OutOfMemoryError'\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("error", [*NO_ROOM.values(), *IN_LIBRARIES.values()], ids=[*NO_ROOM, *IN_LIBRARIES])
 def test_pages_that_found_no_room_are_read_again_one_by_one(error):
     document = convert(bars(6), config=FOUR, engines=[Crowded(error)])
     assert texts(document) == expected(6)
     assert not [flag for page in document.pages for flag in page.flags]
+
+
+@pytest.mark.parametrize("rule", ["budget.page-time", "reader.killed", "page.crashed"])
+def test_a_second_reading_of_a_page_takes_nothing_away(rule, monkeypatch):
+    """The first one had its lines, and no room for the engine that checks them."""
+    real, reads, full = PageReader.read, [], iter([NO_ROOM["processes"]])
+
+    def check(number):
+        if number == 2 and (none_left := next(full, None)):
+            raise none_left
+
+    def read(reader, number, crosscheck):
+        reads.append(number)
+        if reads.count(number) == 2:
+            raise isolation.BudgetExceeded(rule, "It was stopped.")
+        return real(reader, number, crosscheck)
+
+    checking = Bars(check, parallel=True)
+    checking.name = "checking"
+    monkeypatch.setattr(PageReader, "read", read)
+    document = convert(bars(3), config=FOUR, engines=[Bars(parallel=True), checking])
+    assert reads == [1, 2, 3, 2] and texts(document) == expected(3)
+    assert [flag.rule for page in document.pages for flag in page.flags] == ["ocr.no-room"]
 
 
 def test_another_error_of_an_engine_is_no_want_of_room():
@@ -401,6 +445,142 @@ def test_a_tesseract_that_the_system_killed_found_no_room(tmp_path):
     assert not isolation.no_room(caught.value)
 
 
+@pytest.mark.parametrize("config, rules", [(ONE, ["reader.killed"]), (FOUR, [])], ids=["one job", "four"])
+def test_a_page_that_this_process_has_no_memory_to_read_is_no_broken_page(config, rules, monkeypatch):
+    """Without isolation the pages are read in this process, beside the OCR of the pages before."""
+    real, reads = isolation.read_one, []
+
+    def read(pdf, number, *others):
+        reads.append(number)
+        if reads == [1, 2]:
+            raise MemoryError
+        return real(pdf, number, *others)
+
+    monkeypatch.setattr(isolation, "read_one", read)
+    config = replace(config, isolate_pages=False)
+    document = convert(bars(3), config=config, engines=[Bars(parallel=True)])
+    assert [flag.rule for page in document.pages for flag in page.flags] == rules
+    assert reads == ([1, 2, 3, 2] if config.jobs > 1 else [1, 2, 3])
+    if config.jobs > 1:
+        assert texts(document) == expected(3)
+
+
+class Misreads(Bars):
+    """Reads each line another way than `Bars`, so that a third reader is asked for it."""
+
+    name = "misreads"
+
+    def read(self, image, languages):
+        return [
+            replace(line, text=line.text.replace("Page", "Rage 7")) for line in super().read(image, languages)
+        ]
+
+
+class Third:
+    """A third reader that agrees with `Bars` on page 1. It raises each of `errors` first."""
+
+    name, parallel = "third", False
+
+    def __init__(self, *errors):
+        self.errors, self.calls = list(errors), 0
+
+    def version(self) -> str:
+        return "1"
+
+    def prepare(self) -> None:
+        pass
+
+    def read_line(self, image, max_new_tokens, seconds) -> str:
+        self.calls += 1
+        if self.errors:
+            raise self.errors.pop(0)
+        return expected(1)[0]
+
+
+def no_second_page_reader(patched) -> list:
+    """Let the system give no process for the second page reader that is started: the one that draws the page of
+    a scan again for the third reader."""
+    real, starts = subprocess.Popen, []
+
+    class Popen(real):
+        def __init__(self, args, *others, **named):
+            if isolation._BOOTSTRAP in args:
+                starts.append(args)
+                if len(starts) == 2:
+                    raise NO_ROOM["processes"]
+            super().__init__(args, *others, **named)
+
+    patched.setattr(subprocess, "Popen", Popen)
+    return starts
+
+
+def a_disputed_scan(root: Path) -> Path:
+    root.mkdir()
+    (root / "scan.pdf").write_bytes(bars(1))
+    return root
+
+
+WANTS_ROOM = ["to draw the page", *IN_LIBRARIES, "memory"]
+
+
+def third_without(what: str, patched) -> Third:
+    if what == "to draw the page":
+        no_second_page_reader(patched)
+        return Third()
+    return Third({**NO_ROOM, **IN_LIBRARIES}[what])
+
+
+@pytest.mark.parametrize("what", WANTS_ROOM)
+def test_what_the_third_reader_had_no_room_for_beside_others_is_read_alone(what, tmp_path, monkeypatch):
+    whole, root = a_disputed_scan(tmp_path / "whole"), a_disputed_scan(tmp_path / "root")
+    engines = [Bars(parallel=True), Misreads(parallel=True)]
+    index(whole, ONE, engines, third_reader=Third())
+    with monkeypatch.context() as patched:
+        report = index(root, FOUR, engines, third_reader=third_without(what, patched))
+    assert "The system had no room for 4 jobs at once" in report.notes[0]
+    assert state(root) == state(whole)
+
+
+@pytest.mark.parametrize("what", WANTS_ROOM)
+def test_what_the_third_reader_had_no_room_for_is_tried_by_the_next_run(what, tmp_path, monkeypatch):
+    root, engines = a_disputed_scan(tmp_path / "root"), [Bars(), Misreads()]
+    with monkeypatch.context() as patched:
+        report = index(root, ONE, engines, third_reader=third_without(what, patched))
+    (entry,), (note,) = report.manifest.files, report.notes
+    assert (entry.retry, entry.attempts) == ("ocr", 1)
+    assert "the system had no room for the OCR of page 1" in note and "The next run tries again" in note
+    third = Third()
+    (entry,) = index(root, ONE, engines, third_reader=third).manifest.files
+    assert (entry.retry, entry.counts["accepted"], third.calls) == ("", 1, 1)
+
+
+def test_an_image_that_was_not_described_is_counted_once(tmp_path):
+    """However often its file was done."""
+
+    class Silent:
+        name, parallel, calls = "silent", False, 0
+
+        def version(self):
+            return "1"
+
+        def describe(self, image, seconds):
+            self.calls += 1
+            raise RuntimeError("no")
+
+    root, full, describer = tmp_path / "root", iter([NO_ROOM["processes"]]), Silent()
+    root.mkdir()
+    Image.effect_noise((200, 200), 90).save(root / "picture.png")
+    (root / "note.html").write_text("<h1>Note</h1><p>The harbour.</p><img src='picture.png'>")
+
+    def before(number):
+        if none_left := next(full, None):
+            raise none_left
+
+    report = index(root, FOUR, [Bars(before, parallel=True)], describer=describer)
+    assert "no room for 4 jobs" in report.notes[0] and describer.calls == 2
+    assert report.notes[1:] == ["1 images could not be described by the model."]
+
+
 def test_a_file_with_no_room_is_tried_once_more_by_the_next_run(tmp_path):
     root, engine = a_note_and_a_scan(tmp_path / "root"), Crowded(NO_ROOM["processes"])
     engine.before = lambda number: (_ for _ in ()).throw(engine.error)
@@ -411,6 +591,54 @@ def test_a_file_with_no_room_is_tried_once_more_by_the_next_run(tmp_path):
     assert "the system had no room for the OCR of pages 1-4" in report.notes[0]
     engine.before = lambda number: None
     assert index(root, FOUR, [engine]).manifest.files[1].retry == "ocr"  # as after a time-out
+
+
+@pytest.mark.parametrize("what", ["the version of the engine", "the output"])
+@pytest.mark.parametrize("error", NO_ROOM.values(), ids=NO_ROOM)
+def test_a_file_that_was_read_is_not_lost_for_want_of_room(error, what, tmp_path, monkeypatch):
+    """What asks Tesseract for its version is a program too, started when the pages are read."""
+
+    class Asked(Bars):
+        asked = 0
+
+        def version(self):
+            self.asked += 1  # first by the run, for the reading keys
+            if what == "the version of the engine" and self.asked == 2:
+                raise error
+            return "1"
+
+    whole, root, one = (a_note_and_a_scan(tmp_path / name) for name in ("whole", "root", "one"))
+    index(whole, ONE, [Bars(parallel=True)])
+    for folder_, config in ((root, FOUR), (one, ONE)):
+        with monkeypatch.context() as patched:
+            left = [] if what != "the output" else short_of(patched, "_write_document", error)
+            report = index(folder_, config, [Asked(parallel=True)])
+        assert not left
+        if config is FOUR:  # done once more, by itself
+            assert report.failed == 0 and "The system had no room for 4 jobs at once" in report.notes[0]
+        else:
+            (failed,) = [entry for entry in report.manifest.files if entry.status == "failed"]
+            assert failed.rule in ("reader.not-started", "file.memory")
+            index(one, replace(ONE, page_memory_mb=4096), [Bars(parallel=True)])
+        assert state(folder_).keys() == state(whole).keys()
+    assert state(root) == state(whole)
+
+
+@pytest.mark.parametrize("error", NO_ROOM.values(), ids=NO_ROOM)
+def test_a_run_that_cannot_ask_an_engine_for_its_version_reads_nothing(error, tmp_path):
+    """Taken for another version, every file would be read again."""
+
+    class Unasked(Bars):
+        def version(self):
+            raise error
+
+    root = a_note_and_a_scan(tmp_path / "root")
+    index(root, ONE, [Bars()])
+    before = state(root)
+    for run in (index, lambda *given: folder.plan(given[0], given[1], engines=given[2])):
+        with pytest.raises(type(error)):
+            run(root, ONE, [Unasked()])
+    assert state(root) == before
 
 
 def test_a_file_for_which_memory_ran_out_beside_others_is_read_alone(tmp_path, monkeypatch):
@@ -431,6 +659,61 @@ def test_a_file_for_which_memory_ran_out_beside_others_is_read_alone(tmp_path, m
     monkeypatch.setattr(isolation, "read_file", read)
     assert index(root, FOUR).failed == 0
     assert state(root) == state(whole)
+
+
+@pytest.mark.parametrize(
+    "form, step",  # a PNG is kept as it is, and a BMP is converted
+    [("png", "__init__"), ("png", "load"), ("bmp", "__init__"), ("bmp", "seek"), ("bmp", "load")],
+)
+def test_an_image_for_which_memory_ran_out_beside_others_is_read_alone(form, step, tmp_path, monkeypatch):
+    """The threads that read files side by side get no memory for a picture; this thread, which reads a file alone,
+    does."""
+    whole, root = tmp_path / "whole", tmp_path / "root"
+    for one in (whole, root):
+        pages_with_images(one, 3)
+        for picture in one.glob("*.png"):
+            Image.open(picture).save(picture, format=form)  # its name says nothing
+    index(whole, ONE)
+    real = getattr(ImageFile.ImageFile, step)
+
+    def short(*args, **named):
+        if threading.current_thread().name.startswith("ragnaroq-file"):
+            raise MemoryError
+        return real(*args, **named)
+
+    monkeypatch.setattr(ImageFile.ImageFile, step, short)
+    report = index(root, FOUR)
+    assert state(root) == state(whole)
+    assert "The system had no room for 4 jobs at once" in report.notes[-1]
+
+
+@pytest.mark.parametrize("engines", [[], [Bars()]], ids=["no engine", "an engine"])
+@pytest.mark.parametrize("form", ["png", "bmp"])
+def test_an_image_for_which_there_is_no_memory_is_not_called_broken(form, engines, tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    pages_with_images(root, 1)
+    Image.open(root / "picture-1.png").save(root / "picture-1.png", format=form)
+
+    def short(image):
+        raise MemoryError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ImageFile.ImageFile, "load", short)
+        report = index(root, ONE, engines)
+    [entry] = [entry for entry in report.manifest.files if entry.path == "with-1.html"]
+    folder_of = root / folder.STATE / "files" / entry.file_id
+    [figure] = json.loads((folder_of / "document.json").read_text())["pages"][0]["figures"]
+    assert [flag["rule"] for flag in figure["flags"]] == ["ocr.no-room", "image.no-description"]
+    assert (figure["width"], figure["height"], entry.status, entry.retry) == (300, 61, "review", "ocr")
+    assert (folder_of / figure["path"]).read_bytes() == (root / "picture-1.png").read_bytes()
+    index(root, ONE, engines)  # there is memory again
+    after = state(root)
+    index(root, ONE, engines, fresh=True)
+    assert {name for name, data in state(root).items() if after.get(name) != data} <= {
+        ".ragnaroq/manifest.json",  # the times that each file was tried
+        ".ragnaroq/changes.json",
+        f".ragnaroq/files/{entry.file_id}/entry.json",
+    }
 
 
 def test_a_file_that_cannot_be_opened_for_want_of_descriptors_is_not_left_out(tmp_path, monkeypatch):
@@ -489,6 +772,118 @@ def test_what_is_stored_is_not_lost_for_want_of_descriptors(name, tmp_path, monk
     assert state(root) == before
 
 
+def short_of(patched, name: str, error: Exception) -> list:
+    """Have the function `name` of folder.py find no room when it is called next. What it returns is then empty."""
+    real, left = getattr(folder, name), [error]
+
+    def call(*args, **named):
+        if left:
+            raise left.pop()
+        return real(*args, **named)
+
+    patched.setattr(folder, name, call)
+    return left
+
+
+NO_FILES, NO_DISK = (
+    OSError(errno.EMFILE, "Too many open files"),
+    OSError(errno.ENOSPC, "No space left on device"),
+)
+
+
+@pytest.mark.parametrize("error", [NO_FILES, MemoryError("full")], ids=["files", "memory"])
+@pytest.mark.parametrize("name", ["_copy_stored", "_rechunk", "_install", "_load_outputs"])
+def test_what_is_only_cut_again_is_not_read_for_want_of_room(name, error, tmp_path, monkeypatch):
+    """Its stored output was taken for damaged, and OCR did its work again."""
+    whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
+    for one, config in ((whole, ONE), (whole, replace(ONE, chunk_chars=500)), (root, ONE)):
+        index(one, config)
+    with monkeypatch.context() as patched:
+        left = short_of(patched, name, error)
+        report = index(root, replace(FOUR, chunk_chars=500))
+    assert not left and {step.action for step in report.steps} == {"cut", "skipped"}
+    assert state(root) == state(whole)
+
+
+@pytest.mark.parametrize("name", ["_copy_stored", "_rechunk"])
+def test_a_run_that_can_open_no_file_cuts_nothing_and_loses_nothing(name, tmp_path, monkeypatch):
+    root = a_note_and_a_scan(tmp_path / "root")
+    index(root, ONE)
+    before = state(root)
+    with monkeypatch.context() as patched:
+        short_of(patched, name, NO_FILES)
+        with pytest.raises(OSError, match="Too many open files"):
+            index(root, replace(ONE, chunk_chars=500))
+    assert state(root) == before
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four"])
+@pytest.mark.parametrize("error", [NO_FILES, MemoryError("full"), NO_DISK], ids=["files", "memory", "disk"])
+@pytest.mark.parametrize("name", ["_copy_stored", "_rechunk"])
+def test_a_second_try_takes_nothing_away_for_want_of_room(name, error, config, tmp_path, monkeypatch):
+    """It reads less than the first, whose reading cannot be taken back at that moment."""
+    root, late = a_note_and_a_scan(tmp_path / "root"), {2}
+
+    def before(number):
+        if number in late:
+            raise EngineTimeout("it took longer than 120 seconds")
+
+    def read():
+        document = json.loads((root / f".ragnaroq/files/{scan}/document.json").read_bytes())
+        return [page["number"] for page in document["pages"] if page["kind"] != "failed"]
+
+    engine = Bars(before, parallel=True)
+    scan = index(root, ONE, [engine]).manifest.files[1].file_id
+    assert read() == [1, 3, 4]
+    late.update({1, 3, 4})
+    with monkeypatch.context() as patched:
+        left = short_of(patched, name, error)
+        if config is FOUR and error is not NO_DISK:  # done once more, by itself
+            assert index(root, config, [engine]).manifest.files[1].attempts == 2
+        else:
+            with pytest.raises(type(error)):
+                index(root, config, [engine])
+    assert not left and read() == [1, 3, 4]
+    assert index(root, config, [engine]).manifest.files[1].attempts == 2 and read() == [1, 3, 4]
+
+
+class no_more_files:
+    """Within it this process can open no file, unless it closes one first."""
+
+    def __enter__(self):
+        self.limits = resource.getrlimit(resource.RLIMIT_NOFILE)
+        lowest = os.dup(0)
+        os.close(lowest)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (lowest, self.limits[1]))
+
+    def __exit__(self, *_):
+        resource.setrlimit(resource.RLIMIT_NOFILE, self.limits)
+
+
+def test_a_private_folder_that_cannot_be_removed_at_once_is_removed_at_the_end():
+    """To remove it takes an open file. It holds what a document says."""
+    with folder._Private() as private:
+        out = private.new()
+        out.mkdir()
+        (out / "document.md").write_text("The harbour.")
+        with no_more_files():
+            private.drop(out)
+        assert out.parent.exists()
+    assert not out.parent.exists()
+
+
+def test_private_folders_are_removed_when_the_rest_of_the_program_lets_go_of_a_file():
+    limit = no_more_files()
+    with folder._Private() as private:
+        out = private.new()
+        out.mkdir()
+        limit.__enter__()
+        soon = threading.Timer(0.3, limit.__exit__)
+        soon.start()
+    soon.join()
+    assert not out.parent.exists()
+
+
 def test_a_folder_that_cannot_be_listed_for_want_of_descriptors_stops_the_run(tmp_path, monkeypatch):
     """Left out, all its chunks would leave the index."""
     root = a_mixed_folder(tmp_path / "root")
@@ -522,11 +917,60 @@ def test_a_folder_that_cannot_be_listed_for_want_of_descriptors_stops_the_run(tm
     ],
 )
 def test_there_are_no_more_jobs_than_the_open_files_allow(limit, used, asked, given, monkeypatch):
-    resource = pytest.importorskip("resource")
-    monkeypatch.setattr(resource, "getrlimit", lambda what: (limit, limit))
-    monkeypatch.setattr(jobs, "processors", lambda: 8)
+    limits_of_the_shell(monkeypatch, RLIMIT_NOFILE=limit)
     monkeypatch.setattr(jobs, "_open_now", lambda: used)
     assert jobs.count(replace(Config(), jobs=asked)) == given
+
+
+def limits_of_the_shell(monkeypatch, **limits):
+    """The limits of this process, by their names in `resource`: these, and no other."""
+    resource = pytest.importorskip("resource")
+    given = {getattr(resource, name): limit for name, limit in limits.items()}
+    monkeypatch.setattr(resource, "getrlimit", lambda what: (given.get(what, resource.RLIM_INFINITY),) * 2)
+    monkeypatch.setattr(jobs, "processors", lambda: 8)
+    monkeypatch.setattr(jobs, "_memory", lambda: None)
+
+
+@pytest.mark.parametrize("name", ["RLIMIT_AS", "RLIMIT_DATA"])
+@pytest.mark.parametrize(
+    "megabytes, asked, given", [(4096, 0, 4), (4096, 8, 8), (1024, 0, 2), (1024, 8, 2), (300, 4, 1)]
+)
+def test_there_are_no_more_jobs_than_the_memory_of_a_process_allows(
+    name, megabytes, asked, given, monkeypatch
+):
+    """Above such a limit (`ulimit -v`, `ulimit -d`) this process gets no memory, whatever the machine has."""
+    limits_of_the_shell(monkeypatch, **{name: megabytes * 1024**2})
+    assert jobs.count(replace(Config(), jobs=asked)) == given
+
+
+FIRST_TO_GO = Path("/proc/self/oom_score_adj")
+LISTENS = """
+import sys, time
+from pathlib import Path
+
+sys.stdin.buffer.read()
+until = time.monotonic() + 10
+while Path("/proc/self/oom_score_adj").read_text().strip() != "1000":
+    if time.monotonic() > until:
+        sys.exit("The run would be ended before me.")
+    time.sleep(0.01)
+"""
+
+
+@pytest.mark.skipif(not FIRST_TO_GO.exists(), reason="Linux only")
+def test_the_system_ends_a_program_of_the_run_before_the_run(tmp_path):
+    """When memory runs out, Linux ends the process that has most of it, and this file adds to what it has. A
+    program that is ended costs a page or a file, which the run reads again. The run itself would be lost."""
+    before, config = FIRST_TO_GO.read_text(), Config()
+    with PageReader(bars(1), config) as pages, FileReader(config) as files, closing(Writer()) as writer:
+        pages.read(1, False)
+        files.read(b"# A\n", "a.md")
+        writer.call(len, "ab")
+        for worker in (pages, files, writer):
+            assert Path(f"/proc/{worker._process.pid}/oom_score_adj").read_text() == "1000\n"
+    engine = TesseractCli(a_program(tmp_path, "tesseract", LISTENS))
+    assert engine.read(Image.new("L", (20, 20)), ("eng",)) == []
+    assert FIRST_TO_GO.read_text() == before
 
 
 FEW_FILES = """

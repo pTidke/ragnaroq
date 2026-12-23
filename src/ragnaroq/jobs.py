@@ -17,17 +17,21 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, wait
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
 from .ocr import OcrEngine, OcrLine
+from .threads import LOOK, Helper
 
 MOST = 4  # jobs at once when nobody says how many: what the time limits and the memory are measured with
 # A job has pipes to three processes (its file reader, its writer and a page reader), 3 each, and 8 while a
 # Tesseract is started. The spare ones are for the run's own files.
 FILES_A_JOB, _FILES_SPARE = 20, 20
-_CGROUP = Path("/sys/fs/cgroup")
+# Over A4 scans one job takes 330 MiB in all its processes, two 730, three 950 and four 1,190.
+MEMORY_A_JOB = 512 * 1024**2
+_CGROUP, _OWN_GROUPS = Path("/sys/fs/cgroup"), Path("/proc/self/cgroup")
 PATIENCE = 3.0  # seconds that a run waits for its threads once Ctrl-C was pressed a second time
 _POLL = 0.1  # seconds between two looks at whether the run is stopping, while a thread waits for its turn
 
@@ -37,21 +41,57 @@ class Stopped(BaseException):
     that catches a failed page or file takes it for one."""
 
 
-def _quota() -> float | None:
-    """How many processors the container may use at a time, or None when nothing limits it. The scheduler
-    offers a container every processor of the machine, and then stops it when its share is used up."""
+def _groups(kind: str) -> Iterator[Path]:
+    """The folders of the control groups that this process is in, by which Linux limits a container or a service:
+    its own, and those around it. The older sort of them has groups of its own for each `kind` of limit. A
+    container may be told where its group is outside, but sees it at the top."""
     try:
-        limit, period = (_CGROUP / "cpu.max").read_text().split()
+        own = os.fsdecode(_OWN_GROUPS.read_bytes()).splitlines()
+    except OSError:  # another system
+        own = []
+    for line in (*own, "0::/", f"0:{kind}:/"):
+        _, kinds, name = [*line.split(":", 2), "", ""][:3]
+        if not name or (kinds and kind not in kinds.split(",")):
+            continue
+        top = _CGROUP / kind if kinds else _CGROUP
+        group = top / name.lstrip("/")
+        while group != top:
+            yield group
+            group = group.parent
+        yield top
+
+
+def _numbers(*files: Path) -> list[int]:
+    """The numbers in these files, or none when one is missing or says "max": no limit."""
+    try:
+        return [int(word) for file in files for word in file.read_text().split()]
     except (OSError, ValueError):
-        try:  # the older kind of control group
-            limit = (_CGROUP / "cpu" / "cpu.cfs_quota_us").read_text().strip()
-            period = (_CGROUP / "cpu" / "cpu.cfs_period_us").read_text().strip()
-        except OSError:
-            return None
+        return []
+
+
+def _quota() -> float | None:
+    """How many processors the container or service may use at a time, or None when nothing limits it. The
+    scheduler offers it every processor of the machine, and then stops it when its share is used up."""
+    said = []
+    for group in _groups("cpu"):
+        said.append(_numbers(group / "cpu.max"))
+        said.append(_numbers(group / "cpu.cfs_quota_us", group / "cpu.cfs_period_us"))
+    shares = [limit / period for limit, period in filter(None, said) if limit > 0 and period > 0]
+    return min(shares, default=None)
+
+
+def _memory() -> int | None:
+    """The bytes of memory that this process and its workers can have together: what the machine has, or what
+    the container or service may use. Above that the system ends one of them. None when nothing says it."""
+    said = []
     try:
-        return int(limit) / int(period) if int(limit) > 0 else None
-    except (ValueError, ZeroDivisionError):  # "max"
-        return None
+        said.append(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
+    except (AttributeError, OSError, ValueError):  # not on every platform
+        pass
+    for group in _groups("memory"):
+        for name in ("memory.max", "memory.high", "memory.limit_in_bytes"):
+            said += _numbers(group / name)
+    return min((limit for limit in said if limit > 0), default=None)
 
 
 def processors() -> int:
@@ -97,54 +137,55 @@ def free_files() -> int | None:
         return 0 if error.errno == errno.EMFILE else None
 
 
-def _room_for_files() -> int | None:
-    """How many jobs can have all their files and pipes open at once, or None when nothing says it."""
-    free = free_files()
-    return None if free is None else (free - _FILES_SPARE) // FILES_A_JOB
+def _room() -> int | None:
+    """How many jobs fit the limits of this process, on open files and on memory (`ulimit -n`, `-v` and `-d`), or
+    None when it has none. Above them it gets nothing, however much the machine has."""
+    free, room = free_files(), []
+    if free is not None:
+        room.append((free - _FILES_SPARE) // FILES_A_JOB)
+    try:
+        import resource
+
+        for limit in (resource.RLIMIT_AS, resource.RLIMIT_DATA):
+            most = resource.getrlimit(limit)[0]
+            if most != resource.RLIM_INFINITY:
+                room.append(most // MEMORY_A_JOB)
+    except (ImportError, OSError):  # not on every platform
+        pass
+    return min(room, default=None)
+
+
+def _fitting() -> int:
+    """How many jobs at once suit the machine: one for each processor, and for each 512 MiB of memory."""
+    memory = _memory()
+    return min(MOST, processors(), MOST if memory is None else memory // MEMORY_A_JOB)
 
 
 def count(config: Config, readers: Iterable = ()) -> int:
-    """How many pages or files to read at once: `config.jobs`, or for 0 one a processor, up to 4, and no more
-    than the limit on open files has room for. It is one when one of `readers` says nothing of threads: it may go
-    by the order of its calls, or belong to one thread."""
+    """How many pages or files to read at once: `config.jobs`, or for 0 what suits the machine, up to 4, and no
+    more than the limits of this process have room for. It is one when one of `readers` says nothing of threads:
+    it may go by the order of its calls, or belong to one thread."""
     if config.jobs < 0:
-        raise ValueError(f"jobs must be 0 (one a processor, up to {MOST}) or more, not {config.jobs}")
+        raise ValueError(f"jobs must be 0 (what suits the machine, up to {MOST}) or more, not {config.jobs}")
     if any(says_parallel(reader) is None for reader in readers):
         return 1
-    wanted, room = config.jobs or min(MOST, processors()), _room_for_files()
-    return wanted if room is None else max(1, min(wanted, room))
+    wanted, room = config.jobs or _fitting(), _room()
+    return max(1, wanted if room is None else min(wanted, room))
 
 
-class _Thread(threading.Thread):
-    """A thread that says itself when it has done its work, for `wait`."""
+class _Thread(Helper):
+    """A thread of a `Pool`."""
 
-    def __init__(self, work: Callable, name: str):
-        super().__init__(target=work, name=name, daemon=True)
-        self._done = threading.Event()
-
-    def run(self) -> None:
-        try:
-            super().run()
-        finally:
-            self._done.set()
-
-    def wait(self, until: float) -> None:
-        """Wait for its end, but not longer than `until`. `join` alone cannot do it a second time: in Python 3.12
-        one that Ctrl-C interrupts takes the thread for ended. When Ctrl-C came while the thread was being
-        started, it may only be about to run, or never run."""
-        tries = 100
-        while self.ident is None and tries:
-            time.sleep(0.01)
-            tries -= 1
-        if tries and self._done.wait(None if until == math.inf else max(0.0, until - time.monotonic())):
-            self.join()
+    future: Future | None = None  # of the work that it does now
 
 
 class Pool(Executor):
     """Up to `jobs` threads, started when they are needed, that run what they are given.
 
     The pool of the standard library notes a thread once it has started it: when Ctrl-C comes in between, it
-    does not wait for that thread at the end. This one notes it first, so no thread outlives `shutdown`."""
+    does not wait for that thread at the end. This one notes it first, so no thread outlives `shutdown`. And it
+    does not wait for the result of a thread that found no memory to go on (threads.py): `result` and `first`
+    give that work a MemoryError. Only the thread that gives the work may wait for it."""
 
     def __init__(self, jobs: int, name: str):
         self._jobs, self._name = jobs, name
@@ -156,12 +197,14 @@ class Pool(Executor):
         future: Future = Future()
         self._work.put((future, function, args, named))
         if not self._idle.acquire(blocking=False) and len(self._threads) < self._jobs:
-            thread = _Thread(self._serve, f"{self._name}-{len(self._threads) + 1}")
+            thread = _Thread(self._serve, name=f"{self._name}-{len(self._threads) + 1}")
             self._threads.append(thread)
             try:
                 thread.start()
-            except RuntimeError:  # the system gives no more of them: those that run do the work
-                self._threads.remove(thread)
+            except (RuntimeError, MemoryError):
+                # The system gives no more of them. Those that run do the work.
+                if thread.gone():
+                    self._threads.remove(thread)
                 if not self._threads:
                     self._do_here(future)
         return future
@@ -174,6 +217,7 @@ class Pool(Executor):
             raise error
 
     def _serve(self) -> None:
+        thread = threading.current_thread()
         while True:
             try:
                 item = self._work.get_nowait()
@@ -182,8 +226,39 @@ class Pool(Executor):
                 item = self._work.get()
             if item is None:
                 return
+            thread.future = item[0]
             _do(*item)
-            del item  # nothing is held while the thread waits
+            thread.future = item = None  # nothing is held while the thread waits
+
+    def first(self, futures: Iterable[Future], seconds: float = math.inf) -> set[Future]:
+        """Those of `futures` that are done, once one is, or none after `seconds`."""
+        until = time.monotonic() + seconds
+        while True:
+            left = until - time.monotonic()
+            done = wait(futures, max(0.0, min(left, LOOK)), FIRST_COMPLETED).done
+            if done or left <= LOOK:
+                return done
+            self._bury()
+
+    def result(self, future: Future):
+        """What the work returned, or the error it raised."""
+        self.first([future])
+        return future.result()
+
+    def _bury(self) -> None:
+        """Give an error to the work of the threads that have ended, and to what waits for one when none is left."""
+        lost = [thread for thread in self._threads if thread.gone()]
+        for thread in lost:
+            self._threads.remove(thread)
+        futures = [thread.future for thread in lost if thread.future is not None]
+        while lost and not self._threads:
+            try:
+                futures.append(self._work.get_nowait()[0])
+            except queue.Empty:
+                break
+        for future in futures:
+            if not future.done():
+                future.set_exception(MemoryError("a thread ended for want of memory"))
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False, seconds: float = math.inf) -> None:
         """End the threads, and with `wait` wait for them, but not longer than `seconds`."""
@@ -219,24 +294,42 @@ class _Guarded:
         return getattr(self._thing, name)
 
     def read(self, *args):
-        self._slots.check()
-        return self._thing.read(*args)
+        with self._slots.call():
+            return self._thing.read(*args)
 
     def read_line(self, *args):
-        self._slots.check()
-        return self._thing.read_line(*args)
+        with self._slots.call():
+            return self._thing.read_line(*args)
 
     def describe(self, *args):
-        self._slots.check()
-        return self._thing.describe(*args)
+        with self._slots.call():
+            return self._thing.describe(*args)
 
 
 class _Shared(_Guarded):
     """An OCR engine whose `read` waits for its turn."""
 
     def read(self, image, languages: Sequence[str]) -> list[OcrLine]:
-        with self._slots.turn(self._thing):
+        with self._slots.turn(self._thing), self._slots.call():
             return list(self._thing.read(image, languages))  # a generator would do its work after the turn
+
+
+# The run for which this thread calls an engine or a model, while it does.
+_calling: ContextVar["Slots | None"] = ContextVar("calling", default=None)
+
+
+@contextmanager
+def ended_with_the_run(program) -> Iterator[None]:
+    """While in it, `program`, which an engine started to read an image, is killed when the run stops that the
+    image is read for. An interrupt that reaches only this process, as from a notebook, would leave the thread
+    waiting for it."""
+    slots = _calling.get()
+    if slots is None:  # the engine is used by itself
+        yield
+        return
+    with slots.watch(program):
+        yield
+    slots.check()  # it was killed, whatever its exit code looks like
 
 
 class Slots:
@@ -337,6 +430,16 @@ class Slots:
             raise Stopped
 
     @contextmanager
+    def call(self) -> Iterator[None]:
+        """A call of an engine or a model, by a thread that has its turn. See `ended_with_the_run`."""
+        self.check()
+        before = _calling.set(self)
+        try:
+            yield
+        finally:
+            _calling.reset(before)
+
+    @contextmanager
     def watch(self, worker) -> Iterator[None]:
         """While in it, `stop` kills the process of `worker`, so the thread waiting for it goes on: with
         `Stopped`, whatever it is told of the worker."""
@@ -354,7 +457,7 @@ class Slots:
 
     def stop(self, cause: BaseException | None = None) -> None:
         """Let nothing new start: every wait for a turn raises `Stopped`, and the processes that are reading
-        are killed. An OCR call that is running ends by itself."""
+        are killed, Tesseract's too. A model that is reading in this process ends by itself."""
         if self.cause is None and not isinstance(cause, Stopped):
             self.cause = cause
         self._stopping.set()
@@ -402,7 +505,8 @@ class Pages:
         if self._pool is None:
             result = function(*args)
             return lambda: result
-        return self._pool.submit(function, *args).result
+        future = self._pool.submit(function, *args)
+        return lambda: self._pool.result(future)
 
     def end(self) -> None:
         try:
@@ -443,14 +547,14 @@ class Line:
     def room(self) -> None:
         """Finish the work that has ended, and wait until a thread is free for more."""
         while self._running:
-            seconds = None if len(self._running) >= self.jobs else 0
-            ended = wait(self._running, seconds, FIRST_COMPLETED).done
+            ended = self._pool.first(self._running, math.inf if len(self._running) >= self.jobs else 0)
             if not ended:
                 return
             self._finish(ended)
 
     def add(self, work: Callable, finish: Callable) -> None:
-        """Let a thread do `work()`. Then `finish`, called here with what it returned, gives the result."""
+        """Let a thread do `work()`. Then `finish`, called here with what it returned, gives the result. When memory
+        ran out so far that the thread could not end the work, `finish` is called with a MemoryError."""
         if self._pool is None:
             return self.put(finish(work()))
         place = _Place(finish)
@@ -466,7 +570,7 @@ class Line:
         """Wait for all the work that runs, and from then on do less than `jobs` pieces at once. For a `finish`
         that is told that the system had no room for its work: it can do it again now, with nothing beside it."""
         while self._running:
-            self._finish(wait(self._running, return_when=FIRST_COMPLETED).done)
+            self._finish(self._pool.first(self._running))
         if self._slots.jobs < jobs:
             return  # for the work of another file, while this one waited or before
         self._slots.narrow()
@@ -484,6 +588,8 @@ class Line:
                 made = future.result()
             except Stopped as stopped:  # by an error in another thread: that is what the caller must see
                 raise self._slots.cause or stopped from None
+            except MemoryError as error:
+                made = error
             place.result = place.finish(made)
             place.finish, place.ready = None, True  # what the work held is let go
         self._hand_out()
@@ -498,7 +604,7 @@ class Line:
     def __exit__(self, kind, error, trace) -> None:
         try:
             while error is None and self._running:
-                self._finish(wait(self._running, return_when=FIRST_COMPLETED).done)
+                self._finish(self._pool.first(self._running))
         except BaseException as late:
             error = late
             raise

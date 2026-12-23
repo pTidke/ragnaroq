@@ -4,7 +4,7 @@ Status: design for packages S2 and S3 of the [audit's plan of action](../plans/2
 
 ## Intent
 
-`--jobs N` (0, the default: one job a processor, up to 4) reads N pages of a PDF at once, and N files of a folder at once, and gives the bytes that one job gives.
+`--jobs N` (0, the default: one job for each processor and each 512 MiB of memory, up to 4) reads N pages of a PDF at once, and N files of a folder at once, and gives the bytes that one job gives.
 
 Targets, on the 4 processors of the [speed baseline](../../../references/results/2026-12-speed-baseline.md): the 60-page PDF at least 3 times as fast, the folder of 200 mixed files at least 2.5 times.
 
@@ -70,11 +70,15 @@ A kill while a file is installed leaves its old folder, no folder or the new one
 
 Private folders are left in the system's temporary folder, as today.
 
-Ctrl-C reaches the main thread. It calls `stop()`, waits for the jobs to end and raises. A second Ctrl-C shortens that wait to 3 seconds, then the private folders are removed; a job that is still running cannot make one again. In a terminal Tesseract gets the same signal and ends at once; if only the main process is signalled, the pages in OCR are read to their end first. No job outlives `index()` or `convert()`.
+Ctrl-C reaches the main thread. It calls `stop()`, waits for the jobs to end and raises. A second Ctrl-C shortens that wait to 3 seconds, then the private folders are removed; a job that is still running cannot make one again. In a terminal Tesseract gets the same signal and ends at once; if only the main process is signalled, as by the stop button of a notebook, `stop()` kills it. Only a model that is reading in this process (EasyOCR, the third reader) is waited for. No job outlives `index()` or `convert()`.
 
 ## Memory
 
 A worker process may use `--page-memory-mb`, so a run may use `jobs` times that. `docs/commands.md` and the help of `--jobs` say so.
+
+The default number of jobs goes by memory as well as by processors, one for each 512 MiB **(call, after review)**: over eight A4 scans of six pages, one job takes 330 MiB in all its processes, two 730, three 950 and four 1,190. In a container of 1,000 MiB, where 0.6.1 needs 360, four jobs got the whole run killed. What counts is the least of the machine's memory and of the limits of every control group around the process. A number that the user gives is kept, except above the limits of the process itself (`ulimit -v` and `-d`), beyond which it gets nothing.
+
+Linux ends the process that has most memory, which may be the run. So each worker, and each Tesseract, has itself ended first (`oom_score_adj`) **(call, after review)**: a run whose worker is ended does that work again, with fewer jobs.
 
 The threads of a command share one heap **(call, after review)**. glibc gives each thread its own and keeps there most of what is freed: over eight A4 scans of six pages the main process grew to 900 MB with four jobs, and to 380 MB in one heap, in the same time. Handing large blocks back to the system at once (`M_MMAP_THRESHOLD`) took 300 MB, and a tenth more time. Only the commands set this. A program that calls the library has an allocator of its own to look after.
 
@@ -83,10 +87,16 @@ The threads of a command share one heap **(call, after review)**. glibc gives ea
 Four jobs need more processes, threads, open files and memory than one, so a container or a `ulimit` can be too small for them where one job runs. A run must then read what one job would read **(call, after review)**:
 
 - A pool works with the threads it gets, down to the thread that called. A worker that started only in part is stopped, not waited for.
-- What failed for want of room has rules of its own: `reader.not-started`, `reader.killed` (SIGKILL, or no memory left for its answer) and `ocr.no-room`. A page with one of them is read again, alone, when the other pages of its document are done.
+- A thread that finds no memory can end where no `except` is reached: before it begins, or at any call. Python then waits for it for ever. `src/ragnaroq/threads.py` has a thread that says whether it still exists, and whoever waits for one looks once a second **(call, after review)**. Its work counts as having found no room.
+- An answer that comes after an error in the thread that asked is never taken for that to the next question: the process is started again.
+- What failed for want of room has rules of its own: `reader.not-started`, `reader.killed` (SIGKILL, or no memory left for its answer) and `ocr.no-room`. A page with one of them is read again, alone, when the other pages of its document are done. Of the two readings the one that lacks less stays: the second can reach its time limit **(call, after review)**.
+- A lack of memory is known by its words where a library has no `MemoryError` for it, as torch and OpenCV **(call, after review)**. The third reader's failures count too, with `ocr.no-room`: a page it could not have drawn again, and a line for which its model found no memory.
 - If a file still has one, its result is dropped. The other jobs end, their processes go, the file is done again by itself in the main thread, and the run goes on with half as many jobs. A note says so.
 - What has no room even alone is recorded with that rule, and the next run tries it once more.
-- No more jobs are started than the limit on open files allows, at 20 files a job. A file or a folder that cannot be opened for want of a descriptor stops the run: left out as `unreadable`, its chunks would leave the index.
+- What is stored is never taken for damaged because there was no room to read or write it **(call, after review)**. Its file would be read again, OCR included, and a second try that read less would replace the first one's reading for good. The file is done again by itself, as above; when one job has no room either, the run stops and the index stays as it was. So does a run that cannot ask an engine for its version: that is part of every reading key, and without it every file would be read again.
+- A private folder that cannot be removed, as that takes an open file, is removed at the end of the run, which waits up to two seconds for it **(call, after review)**.
+- Several runs in one program do not know of each other. Each goes on with fewer jobs when it finds no room, and with one job it raises the error, as 0.6.1 did. `docs/commands.md` says when to give them one job each.
+- No more jobs are started than the limit on open files allows, at 20 files a job. A process that can open fewer than 20 more stops before it judges a file: what it cannot open would look missing, its stored output and its reader libraries too. A file or a folder that cannot be opened for want of a descriptor stops the run: left out as `unreadable`, its chunks would leave the index.
 
 ## Settings
 
@@ -110,6 +120,7 @@ Four jobs need more processes, threads, open files and memory than one, so a con
 - `test_a_file_that_waits_for_a_turn_keeps_its_images`: the wait is longer than the file's time limit.
 - `test_a_writer_that_dies_costs_nothing`, and one that raises gives 0.6.1's error.
 - `test_an_interrupt_ends_the_run_and_its_jobs`, for `convert` and `index`: no thread and no process is left.
+- `test_an_interrupt_does_not_wait_for_tesseract`: only this process gets the signal, and the program would run for a minute more.
 - `test_one_job_starts_no_thread_and_no_writer`, and `test_without_isolation_files_are_read_one_at_a_time`.
 - `test_no_more_files_are_held_than_there_are_jobs`.
 - `test_what_ends_a_program_in_an_engine_ends_the_run`: a `SystemExit` raised in a page's thread leaves `index()` as itself.
@@ -118,7 +129,7 @@ Four jobs need more processes, threads, open files and memory than one, so a con
 
 `tests/test_engines_of_your_own.py`: what an engine sees that says nothing of `parallel`, that says `False`, and that inherits its `read`.
 
-`tests/test_shortage.py`: runs with few threads, programs, open files and little memory give what one job gives, and none waits for ever.
+`tests/test_shortage.py`: runs with few threads, programs, open files and little memory give what one job gives, and none waits for ever. `tests/test_threads.py`: the same when single threads end for want of memory.
 
 ## Upgrade
 

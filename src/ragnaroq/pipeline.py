@@ -35,6 +35,7 @@ class ConversionError(Exception):
 
 # The flags of what was not read because the system had no room for its reader or for an OCR engine.
 CROWDED_OUT = frozenset({NOT_STARTED, KILLED, "ocr.no-room"})
+_UNREAD_BY_OCR = frozenset({"ocr.no-room", "ocr.timeout", "ocr.reader-failed"})  # each an engine that failed
 # Why a PDF could not be opened, when another try may open it.
 _NOT_ITS_FAULT = frozenset({"budget.open-time", NOT_STARTED, KILLED})
 
@@ -269,6 +270,11 @@ def _start_page(
     return pages.run(_read_image, got, size, engines, config, done)
 
 
+def _missing(page: Page) -> tuple[bool, int]:
+    """What a reading of a page lacks: the page itself, or what so many engines read of it."""
+    return page.kind == "failed", sum(flag.rule in _UNREAD_BY_OCR for flag in page.flags)
+
+
 def convert(
     source: str | Path | bytes,
     *,
@@ -297,6 +303,11 @@ def convert(
     # now; its model is still loaded only when a crop needs it.
     third_version = slots.version(third_reader) if third_reader is not None else None
     crosscheck = bool(engines and config.native_crosscheck_engines)
+    turns = [slots.share(engine) for engine in engines]
+
+    def start(number: int, at_once: Pages) -> Callable[[], Page]:
+        return _start_page(number, sizes[number - 1], reader, crosscheck, turns, config, at_once)
+
     try:
         reader = PageReader(data, config)
     except BudgetExceeded as error:
@@ -304,12 +315,7 @@ def convert(
         if error.rule in _NOT_ITS_FAULT:
             failure.rule = error.rule
         raise failure from error
-    turns = [slots.share(engine) for engine in engines]
-
-    def start(number: int, at_once: Pages) -> Callable[[], Page]:
-        return _start_page(number, sizes[number - 1], reader, crosscheck, turns, config, at_once)
-
-    with reader, slots.watch(reader):
+    with reader, slots.watch(reader):  # at once: what failed before it would leave the process behind
         with slots.pages() as at_once:
             waiting = [start(number, at_once) for number in range(1, count + 1)]
             pages = [page() for page in waiting]
@@ -317,7 +323,8 @@ def convert(
             with slots.pages(1) as one_by_one:
                 for at, page in enumerate(pages):
                     if any(flag.rule in CROWDED_OUT for flag in page.flags):
-                        pages[at] = start(page.number, one_by_one)()
+                        again = start(page.number, one_by_one)()
+                        pages[at] = min(again, page, key=_missing)  # a second try takes nothing away
         readable = reader.page_count
     components = {
         package: importlib.metadata.version(package)

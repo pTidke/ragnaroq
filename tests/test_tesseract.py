@@ -4,6 +4,7 @@ what Tesseract reads is what it would read of the same page as a PNG."""
 import io
 import math
 import shutil
+import signal
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -100,3 +101,11 @@ def test_a_failure_says_how_it_ended(tmp_path, code, message):
     with pytest.raises(RuntimeError) as failed:
         TesseractCli(a_program(tmp_path, "tesseract", code)).read(a_page(), ("eng",))
     assert str(failed.value) == message
+
+
+def test_a_failure_says_how_it_ended_on_windows_too(tmp_path, monkeypatch):
+    monkeypatch.delattr(signal, "SIGKILL")  # Windows has no such signal
+    with pytest.raises(RuntimeError, match="^Tesseract failed: no data for eng$"):
+        TesseractCli(a_program(tmp_path, "tesseract", "import sys; sys.exit('no data for eng')")).read(
+            a_page(), ("eng",)
+        )

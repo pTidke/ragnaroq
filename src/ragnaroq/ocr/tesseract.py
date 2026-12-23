@@ -3,13 +3,14 @@
 import io
 import os
 import shutil
-import signal
 import subprocess
+import sys
 from collections.abc import Sequence
 
 from PIL import ImageChops
 
-from ..isolation import how_it_stopped
+from ..isolation import first_to_go, how_it_stopped, was_killed
+from ..jobs import ended_with_the_run
 from . import EngineKilled, EngineTimeout, EngineUnavailable, OcrLine
 
 
@@ -77,24 +78,32 @@ class TesseractCli:
             raise EngineUnavailable("The tesseract program is not installed.")
         command = [self.binary, "stdin", "stdout", "-l", "+".join(languages), "--psm", str(self.psm)]
         command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0])), "tsv"]
+        code, tsv, said = self._run(command, _encoded(image))
+        if code:
+            words = said.decode(errors="replace").strip()[:300]
+            how = f"failed: {words}" if words else how_it_stopped(code, "it")
+            kind = EngineKilled if was_killed(code) else RuntimeError
+            raise kind(f"Tesseract {how}")
+        return parse_tsv(tsv.decode("utf8", errors="replace"))
+
+    def _run(self, command: Sequence[str], data: bytes) -> tuple[int, bytes, bytes]:
+        """Its exit code, stdout and stderr: `subprocess.run`, but the program also ends when the run stops."""
         # subprocess cannot wait longer than 2,147,483 seconds, so more than that is as good as no limit.
         limit = self.timeout if self.timeout < 2_000_000 else None
-        try:
-            result = subprocess.run(
-                command,
-                input=_encoded(image),
-                capture_output=True,
-                timeout=limit,
-                # Its own threads wait for each other more than they work: one gives the same text as fast,
-                # and leaves the other processors to other pages.
-                env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-                check=False,
-            )
-        except subprocess.TimeoutExpired as error:
-            raise EngineTimeout(f"it took longer than {self.timeout:g} seconds") from error
-        if result.returncode:
-            said = result.stderr.decode(errors="replace").strip()[:300]
-            how = f"failed: {said}" if said else how_it_stopped(result.returncode, "it")
-            kind = EngineKilled if result.returncode == -signal.SIGKILL else RuntimeError
-            raise kind(f"Tesseract {how}")
-        return parse_tsv(result.stdout.decode("utf8", errors="replace"))
+        pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
+        # Its own threads wait for each other more than they work: one gives the same text as fast, and leaves
+        # the other processors to other pages.
+        environment = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+        with subprocess.Popen(command, env=environment, **pipes) as program:
+            first_to_go(program.pid)
+            try:
+                with ended_with_the_run(program):
+                    out, err = program.communicate(data, timeout=limit)
+            except BaseException as error:
+                program.kill()
+                if not isinstance(error, subprocess.TimeoutExpired):
+                    raise
+                if sys.platform == "win32":
+                    program.communicate()  # ends the threads that read its pipes there
+                raise EngineTimeout(f"it took longer than {self.timeout:g} seconds") from error
+        return program.returncode, out, err

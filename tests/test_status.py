@@ -11,7 +11,8 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
 
-from test_folder import DEMO, entries, file_folder, run
+from test_folder import DEMO, an_interrupt_after_installing, entries, file_folder, run
+from test_folder_retry import Late, register
 from test_folder_steps import everything
 
 from ragnaroq import __version__, status
@@ -121,8 +122,26 @@ def test_the_reasons_agree_with_the_status_of_every_file(demo):
 def test_a_document_that_cannot_be_read_is_said_so(demo):
     (file_folder(demo, entries(run(demo))["rates.csv"]) / "document.json").write_text("{", encoding="utf8")
     found = status.look(demo)
-    assert found.review["rates.csv"] == {}
+    assert found.review["rates.csv"] is None
     assert "review   rates.csv: its document.json cannot be read" in status.lines(found)
+
+
+def test_a_file_that_a_run_under_way_has_read_again(tmp_path, monkeypatch):
+    """What the last run said of it is still in the manifest, but its new reading has nothing to review."""
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.pdf").write_bytes(register(2))
+    (root / "b.pdf").write_bytes(register(3))
+    run(root, engines=[])
+    with monkeypatch.context() as killed:
+        an_interrupt_after_installing(killed, {"a.pdf"})
+        with pytest.raises(KeyboardInterrupt):
+            run(root, Config(jobs=1), engines=[Late()])
+    found = status.look(root)
+    assert found.review == {"a.pdf": {}, "b.pdf": {"crosscheck.not-run": 3}}
+    assert "review   a.pdf: nothing any more: it was read again, by a run that has not ended" in status.lines(
+        found
+    )
 
 
 def test_status_says_when_the_keyword_index_is_missing_or_old(demo):

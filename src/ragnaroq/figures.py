@@ -66,11 +66,18 @@ class Info:
     too_large: bool = False
     more_frames: bool = False
     broken: bool = False  # the header reads but the pixels do not decode
+    no_memory: bool = False  # none was left to decode it with, so nobody knows whether it is broken
     own_ext: str = "bin"  # the extension a "convert" image keeps if it cannot be converted
 
     @property
     def tiny(self) -> bool:
         return self.measured and self.width < MIN_SIDE and self.height < MIN_SIDE
+
+    @property
+    def readable(self) -> bool:
+        """Whether it has pixels that an engine or a model can be given."""
+        lost = self.too_large or self.tiny or self.broken or self.no_memory
+        return self.kind in ("web", "convert") and not lost
 
 
 _WMF = (b"\x01\x00\x09\x00\x00\x03", b"\x02\x00\x09\x00\x00\x03")
@@ -113,16 +120,30 @@ def _own_extension(fmt: str) -> str:
     return "bin"
 
 
+def _orientation(image: Image.Image) -> int | None:
+    """How the image's EXIF block says that it is to be turned."""
+    try:
+        return image.getexif().get(0x0112)
+    except MemoryError:
+        raise
+    except Exception:  # a damaged EXIF block is not a damaged picture
+        return None
+
+
 def _more_frames(image: Image.Image) -> bool:
     """Whether there is a second frame, by moving to it: never by counting, which walks
     every frame of the file."""
     try:
         image.seek(1)
+    except MemoryError:
+        raise
     except Exception:  # EOFError for one frame; anything else, treated alike
         return False
     finally:
         try:
             image.seek(0)
+        except MemoryError:
+            raise
         except Exception:
             pass
     return True
@@ -163,28 +184,30 @@ def probe(data: bytes, config: Config) -> Info:
         with _QUIET:  # a large image is judged by max_render_pixels, below
             with Image.open(io.BytesIO(data), formats=ALLOWED) as image:
                 fmt, (width, height) = image.format, image.size
-                try:
-                    orientation = image.getexif().get(0x0112)
-                except Exception:  # a damaged EXIF block is not a damaged picture
-                    orientation = None
                 big = width * height > config.max_render_pixels
-                more = fmt not in WEB and not big and _more_frames(image)
-                broken = False
-                if not big:
-                    try:
+                orientation, more, broken, no_memory = None, False, False, False
+                try:
+                    orientation = _orientation(image)
+                    more = fmt not in WEB and not big and _more_frames(image)
+                    if not big:
                         image.load()
-                    except Exception:
-                        broken = True
+                except MemoryError:
+                    no_memory = True
+                except Exception:
+                    broken = True
     except Image.DecompressionBombError:
         ext = _sniff(data)
         return Info("web" if ext in WEB.values() else "opaque", ext, too_large=True)
+    except MemoryError:
+        ext = _sniff(data)
+        return Info("web" if ext in WEB.values() else "opaque", ext, no_memory=True)
     except Exception:  # unknown, or a header Pillow will not take
         return Info("opaque", _sniff(data))
     if fmt in WEB:
         if orientation in (5, 6, 7, 8):  # a viewer shows it upright
             width, height = height, width
-        return Info("web", WEB[fmt], width, height, True, big, False, broken)
-    return Info("convert", "png", width, height, True, big, more, broken, _own_extension(fmt))
+        return Info("web", WEB[fmt], width, height, True, big, False, broken, no_memory)
+    return Info("convert", "png", width, height, True, big, more, broken, no_memory, _own_extension(fmt))
 
 
 def _flat(image: Image.Image) -> Image.Image:
@@ -264,6 +287,9 @@ def _add(figure: Figure, rule: str, message: str) -> None:
 
 
 def _note(figure: Figure, info: Info) -> None:
+    if info.no_memory:
+        _add(figure, "ocr.no-room", "The system had no room to look at this image: no memory was left.")
+        return
     if info.too_large:
         _add(
             figure,
@@ -360,7 +386,7 @@ def _label(
         if got is None or got[2] is None:
             continue
         sha, data, info = got
-        if info.kind in ("svg", "opaque") or info.too_large or info.tiny or info.broken:
+        if not info.readable:
             continue
         if sha not in labels:
             labels[sha] = None
@@ -409,7 +435,7 @@ def describe(
         _note(figure, info)
         if figure.description_source != "none" or not engines:
             continue
-        if info.kind in ("svg", "opaque") or info.too_large or info.tiny or info.broken:
+        if not info.readable:
             continue
         if sha not in reads:
             if deadline is not None and time.monotonic() >= deadline:
@@ -473,20 +499,17 @@ def _payload(
         ext = _sniff(data) if info is None else info.own_ext
         message = _UNCHECKED if info is None and ext in WEB.values() else _LATE
         return data, ext, [Flag(rule="image.not-viewable", severity="review", message=message)], None
-    if info.kind != "convert" or info.too_large:
+    if info.kind != "convert" or info.too_large or info.no_memory:
         return data, info.ext if info.kind != "convert" else info.own_ext, [], None
     flags = []
     try:
         payload, size = _png(data)
-    except Exception:
-        flags.append(
-            Flag(
-                rule="image.not-viewable",
-                severity="review",
-                message="The image could not be converted for the web.",
-            )
-        )
-        return data, info.own_ext, flags, None
+    except Exception as error:
+        rule, message = "image.not-viewable", "The image could not be converted for the web."
+        if isinstance(error, MemoryError):
+            rule = "ocr.no-room"
+            message = "The system had no room to convert this image for the web: no memory was left."
+        return data, info.own_ext, [Flag(rule=rule, severity="review", message=message)], None
     if info.more_frames:
         flags.append(
             Flag(rule="image.first-frame-only", severity="review", message="Only the first frame was kept.")

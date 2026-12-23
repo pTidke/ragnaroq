@@ -43,7 +43,7 @@ review   generated/consultancy-rao.pdf
 - **reused**: neither, because what the last run made of it still holds.
 - **skipped**, by reason, such as `hidden`, `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
 
-The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. That is every page when no OCR engine is installed. With one engine it is each scanned page, and each other page that the engine could not read.
+The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. With no OCR engine installed that is every page with a text layer; a scanned page has no text then, and `ragnaroq status` lists it as `ocr.unavailable`. With one engine it is each scanned page, and each other page that the engine could not read.
 
 - `--verbose` also says of each file what was done with it, why, and how many seconds that took.
 - `--quiet` names only the files that failed, those that could not be opened, and what else went wrong. The JSON is the same with both.
@@ -64,7 +64,7 @@ remove   rates.csv
 {"dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
 ```
 
-Give it the options that the run will get: a changed option can be the reason. It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` prints only the JSON.
+Give it the options that the run will get: a changed option can be the reason. It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
 
 A file is read for one of these reasons:
 
@@ -82,10 +82,10 @@ A file is read for one of these reasons:
 
 The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
 
-`--jobs N` sets how many files, and pages of a PDF, are read at once: one for each processor, up to 4, unless you say otherwise. The result does not depend on it. Three things do:
+`--jobs N` sets how many files, and pages of a PDF, are read at once. Unless you say otherwise it is one for each processor and each 512 MB of memory, up to 4. The result does not depend on it. Three things do:
 
-- **Memory.** Each file or page being read may use up to `--page-memory-mb` (2,048 MB by default), so four jobs can need four times that. Few files come near it; for a folder of very large ones, lower either. That limit does not count what `ragnaroq` itself holds: the documents being read, and at most one drawn page more than there are jobs. Over A4 scans, four jobs took about 1.2 GB in all, and one job 0.5 GB.
-- **Processes.** Four jobs are up to 17 processes with some 60 threads. Where a container or a `ulimit` allows fewer, or memory runs out, the run goes on with fewer jobs, says so, and gives the same result. No more jobs are started than the limit on open files has room for, and a run that could open fewer than 20 stops before it reads anything.
+- **Memory.** Each file or page being read may use up to `--page-memory-mb` (2,048 MB by default), so four jobs can need four times that. Few files come near it; for a folder of very large ones, lower either. That limit does not count what `ragnaroq` itself holds: the documents being read, and at most one drawn page more than there are jobs. Over A4 scans, four jobs took about 1.2 GB in all, and one job 0.4 GB. The memory that counts for the default is the machine's, or what a container or service may use of it.
+- **Processes.** Four jobs are up to 17 processes with some 60 threads. Where a container or a `ulimit` allows fewer, or memory runs out, the run goes on with fewer jobs, says so, and gives the same result. Whatever `--jobs` says, no more are started than the limits of the process on open files and memory (`ulimit -n`, `-v` and `-d`) have room for, and a run that could open fewer than 20 files stops before it reads anything. A program that calls `folder.index` for many folders at the same time has one such limit for all of them: with more than about eight under the 256 open files that macOS allows, give each `Config(jobs=1)` or raise the limit.
 - **Time limits.** They are measured by the clock. On a machine that is busy, or with more jobs than processors, a page takes longer and may reach its limit.
 
 `--jobs 1` reads one page at a time.
@@ -164,7 +164,7 @@ review   guide.docx: docx.comments 1, docx.tracked-changes 1
 - **The keyword index.** Without one that fits the chunks, search still works, but each search reads every chunk first ([serving.md](serving.md#limits)).
 - **Each vector index**, with how many of the chunks have a vector. The others rank by keyword only.
 
-`--json` prints one JSON object with the same: `folder`, `indexed_at`, `ragnaroq`, `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` and `review`.
+`--json` prints one JSON object with the same: `folder`, `indexed_at`, `ragnaroq`, `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error) and `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read).
 
 It cannot tell whether files changed since the last run: `ragnaroq index ./my-folder --dry-run` can.
 

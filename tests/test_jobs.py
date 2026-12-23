@@ -81,6 +81,24 @@ class Bars:
                 self.inside -= 1
 
 
+class Meeting(Bars):
+    """`Bars` that may be called several times at once. Its first call for a page after `after` waits for a
+    second one."""
+
+    def __init__(self, seconds: float = 0, after: int = 0):
+        self.two, self.seconds, self.after, self.waiting = threading.Event(), seconds, after, 0
+        super().__init__(self._meet, parallel=True)
+
+    def _meet(self, number):
+        if number > self.after:
+            with self._lock:
+                self.waiting += 1
+            if self.waiting > 1:
+                self.two.set()
+            self.two.wait(30)
+        time.sleep(self.seconds)
+
+
 def texts(document) -> list[str]:
     return [line.text for page in document.pages for line in page.lines]
 
@@ -158,6 +176,19 @@ def test_the_threads_of_a_command_that_reads_share_one_heap(command, own, arenas
 # ---- how many
 
 
+GB = 1024**3
+
+
+def a_machine(monkeypatch, groups_folder, *, processors=16, memory=64 * GB, groups="0::/"):
+    """A machine with so many processors, so much memory (None: it does not say) and these control groups."""
+    said = {"SC_PHYS_PAGES": -1 if memory is None else memory // 4096, "SC_PAGE_SIZE": 4096}
+    monkeypatch.setattr(jobs.os, "sched_getaffinity", lambda pid: set(range(processors)), raising=False)
+    monkeypatch.setattr(jobs.os, "sysconf", lambda name: said[name], raising=False)
+    monkeypatch.setattr(jobs, "_CGROUP", groups_folder)
+    monkeypatch.setattr(jobs, "_OWN_GROUPS", groups_folder / "own")
+    (groups_folder / "own").write_bytes(os.fsencode(groups + "\n"))
+
+
 def test_jobs_changes_neither_hash():
     for other in (ONE, FOUR):
         assert other.sha256() == Config().sha256()
@@ -182,21 +213,67 @@ def test_jobs_changes_neither_hash():
     ],
 )
 def test_how_many_jobs_are_used(tmp_path, monkeypatch, usable, quota, given, jobs_used):
-    monkeypatch.setattr(jobs, "_CGROUP", tmp_path)
-    monkeypatch.setattr(jobs.os, "sched_getaffinity", lambda pid: set(range(usable)), raising=False)
+    a_machine(monkeypatch, tmp_path, processors=usable)
     if quota is not None:
         (tmp_path / "cpu.max").write_text(quota + "\n")
     assert jobs.count(replace(Config(), jobs=given)) == jobs_used
 
 
 def test_the_older_kind_of_quota_counts_too(tmp_path, monkeypatch):
-    monkeypatch.setattr(jobs, "_CGROUP", tmp_path)
-    monkeypatch.setattr(jobs.os, "sched_getaffinity", lambda pid: set(range(16)), raising=False)
+    a_machine(monkeypatch, tmp_path)
     (tmp_path / "cpu").mkdir()
     (tmp_path / "cpu" / "cpu.cfs_period_us").write_text("100000\n")
     for quota, used in (("200000\n", 2), ("-1\n", 4)):
         (tmp_path / "cpu" / "cpu.cfs_quota_us").write_text(quota)
         assert jobs.count(Config()) == used
+
+
+@pytest.mark.parametrize(
+    "memory, given, jobs_used",
+    [
+        (16 * GB, 0, 4),
+        (2 * GB, 0, 4),
+        (2 * GB - 4096, 0, 3),
+        (GB, 0, 2),
+        (GB // 4, 0, 1),
+        (GB, 4, 4),  # who asks for four gets them
+        (None, 0, 4),  # nothing says how much there is
+    ],
+)
+def test_the_jobs_go_by_the_memory_of_the_machine(tmp_path, monkeypatch, memory, given, jobs_used):
+    a_machine(monkeypatch, tmp_path, memory=memory)
+    assert jobs.count(replace(Config(), jobs=given)) == jobs_used
+
+
+@pytest.mark.parametrize(
+    "own, limits, jobs_used",
+    [
+        ("0::/", {"memory.max": GB}, 2),  # a container
+        ("0::/", {"memory.max": "max"}, 4),
+        ("0::/", {"memory.max": 64 * GB}, 4),
+        ("0::/", {"memory.max": "max", "memory.high": GB}, 2),
+        ("0::/system.slice/night.service", {"system.slice/night.service/memory.max": GB}, 2),
+        ("0::/system.slice/night.service", {"system.slice/memory.max": GB}, 2),
+        ("0::/system.slice/night.service", {"system.slice/night.service/cpu.max": "200000 100000"}, 2),
+        ("0::/system.slice/night.service", {"system.slice/other.service/memory.max": GB}, 4),
+        ("0::/../../elsewhere", {"memory.max": GB}, 2),
+        ("9:name=systemd:/\n4:memory:/docker/ab12", {"memory/memory.limit_in_bytes": GB}, 2),
+        ("4:memory:/batch\n1:cpu:/", {"memory/batch/memory.limit_in_bytes": GB}, 2),
+        ("4:memory:/batch\n1:cpu:/", {"memory/batch/memory.limit_in_bytes": 9223372036854771712}, 4),
+        ("4:cpu,cpuacct:/a:b", {"cpu/a:b/cpu.cfs_quota_us": 200000, "cpu/a:b/cpu.cfs_period_us": 100000}, 2),
+        ("", {"memory.max": GB}, 2),
+        ("a line of another form\n0::/night", {"night/memory.max": GB}, 2),
+        ("0::/\udcff", {"\udcff/memory.max": GB}, 2),  # a name that is not UTF-8
+    ],
+)
+def test_the_jobs_go_by_the_limits_of_every_group_around_the_process(
+    tmp_path, monkeypatch, own, limits, jobs_used
+):
+    a_machine(monkeypatch, tmp_path, groups=own)
+    for name, limit in limits.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(f"{limit}\n")
+    assert jobs.count(Config()) == jobs_used
 
 
 def test_jobs_must_not_be_negative():
@@ -405,7 +482,10 @@ def test_quiet_blocks_of_several_threads_leave_the_warning_filters_as_they_were(
 
 
 def test_pages_keep_their_order_with_four_jobs():
-    engine = Bars(lambda number: time.sleep(0.5 if number == 1 else 0.01), parallel=True)
+    third = threading.Event()  # the first page is not done before the third one is read
+    engine = Bars(
+        lambda number: third.wait(30) if number == 1 else number == 3 and third.set(), parallel=True
+    )
     document = convert(bars(9), config=FOUR, engines=[engine])
     assert [page.number for page in document.pages] == list(range(1, 10))
     assert texts(document) == expected(9) and engine.most > 1
@@ -427,7 +507,7 @@ def test_a_parallel_engine_is_called_by_as_many_as_there_are_jobs():
 
 
 def test_an_engine_that_is_not_parallel_is_never_called_twice_at_once():
-    shy, bold = Bars(lambda number: time.sleep(0.03)), Bars(lambda number: time.sleep(0.4), parallel=True)
+    shy, bold = Bars(lambda number: time.sleep(0.03)), Meeting(0.2)
     document = convert(bars(8), config=FOUR, engines=[bold, shy])
     assert (shy.most, shy.calls) == (1, 8) and bold.most > 1
     assert texts(document) == expected(8) and all(
@@ -497,6 +577,45 @@ def test_an_interrupt_ends_a_conversion_and_its_jobs():
         convert(bars(40), config=FOUR, engines=[engine])
     assert time.monotonic() - started < 10 and engine.calls < 12
     assert not ours() and not children()
+
+
+SLOW_TESSERACT = """
+import os, sys, time
+if "--version" in sys.argv:
+    print("tesseract 5.0")
+    sys.exit()
+sys.stdin.buffer.read()
+open(os.path.join(os.path.dirname(__file__), f"{os.getpid()}.started"), "w").close()
+time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four jobs"])
+@pytest.mark.parametrize("what", ["convert", "index"])
+def test_an_interrupt_does_not_wait_for_tesseract(what, config, tmp_path):
+    """Ctrl-C in a terminal reaches the programs too. The stop button of a notebook reaches only this process, so
+    the run ends what it started."""
+    engine, root = TesseractCli(a_program(tmp_path, "tesseract", SLOW_TESSERACT)), tmp_path / "root"
+    root.mkdir()
+    (root / "a.pdf").write_bytes(bars(3))
+    (root / "b.pdf").write_bytes(bars(3))
+
+    def press():
+        while len(list(tmp_path.glob("*.started"))) < min(config.jobs, 3 if what == "convert" else 6):
+            time.sleep(0.05)
+        os.kill(os.getpid(), signal.SIGINT)
+
+    presses = threading.Thread(target=press, daemon=True)
+    presses.start()
+    started = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        if what == "convert":
+            convert(bars(3), config=config, engines=[engine])
+        else:
+            index(root, config, [engine])
+    assert time.monotonic() - started < 30
+    alive = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True).stdout
+    assert not ours() and not children() and str(tmp_path) not in alive
 
 
 def test_the_third_reader_reads_one_document_at_a_time():
@@ -625,12 +744,17 @@ def test_progress_lines_keep_the_walk_order(tmp_path, monkeypatch):
     assert installed.index("a.pdf") > 3  # the files after it did not wait for it
 
 
-def test_files_share_the_ocr_slots_and_the_engines(tmp_path):
-    root = a_folder(tmp_path / "root")
-    bold, shy = Bars(lambda number: time.sleep(0.15), parallel=True), Bars(lambda number: time.sleep(0.01))
+def test_files_share_the_ocr_slots_and_the_engines(tmp_path, native_pdf):
+    root, scans = tmp_path / "root", {"a.pdf": 3, "b.pdf": 1, "z.pdf": 5}
+    pages_with_images(root, 3)
+    for name, pages in scans.items():
+        (root / name).write_bytes(bars(pages))
+    shutil.copy(native_pdf, root / "text.pdf")
+    # The images show one bar. While one is read, both engines are taken, so only pages of PDFs can meet.
+    bold, shy = Meeting(0.05, after=1), Bars(lambda number: time.sleep(0.01))
     index(root, FOUR, [bold, shy])
     assert 1 < bold.most <= 4 and shy.most == 1
-    assert bold.calls > shy.calls >= 3 + 1 + 5 + 3  # the pages of the scans, and the images
+    assert bold.calls > shy.calls == sum(scans.values()) + 3  # only the first engine checks a text layer
 
 
 def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
@@ -653,11 +777,22 @@ def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
     assert len(most) == 12 and max(most) <= 4
 
 
-def test_a_file_that_waits_for_a_turn_keeps_its_images(tmp_path):
-    """Each file has 5 seconds, and the last one waits longer than that for the images of the others."""
+def test_a_file_that_waits_for_a_turn_keeps_its_images(tmp_path, monkeypatch):
+    """Each file has 60 seconds, by a clock that only the engine moves here, and the last one waits longer than
+    that for the images of the others."""
+    clock, asked, turn = [0.0], [], Slots.turn
+
+    def read(number):
+        until = time.perf_counter() + 30
+        while len(asked) < 4 and time.perf_counter() < until:  # until all four want to be read
+            time.sleep(0.01)
+        clock[0] += 25
+
     pages_with_images(tmp_path / "root", 4)
-    engine = Bars(lambda number: time.sleep(1.8))
-    index(tmp_path / "root", replace(FOUR, file_timeout_seconds=5.0), [engine])
+    engine = Bars(read)
+    monkeypatch.setattr(Slots, "turn", lambda self, *things: asked.append(things) or turn(self, *things))
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    index(tmp_path / "root", replace(FOUR, file_timeout_seconds=60.0), [engine])
     assert engine.calls == 4 and engine.most == 1
     written = (tmp_path / "root" / folder.STATE).glob("files/*/document.json")
     found = [json.loads(path.read_bytes())["pages"][0]["figures"] for path in written]
@@ -676,8 +811,7 @@ def test_without_isolation_files_are_read_one_at_a_time(tmp_path, monkeypatch):
             inside.remove(found.path)
 
     monkeypatch.setattr(folder, "_make", making)
-    two = threading.Event()  # the first page waits for a second one
-    engine = Bars(lambda number: (engine.inside > 1 and two.set(), two.wait(20)), parallel=True)
+    engine = Meeting()
     index(root, replace(FOUR, isolate_pages=False), [engine])  # PDFium, in this process, is not for threads
     assert max(most) == 1 and engine.most > 1  # the pages of a PDF are still read at once
 

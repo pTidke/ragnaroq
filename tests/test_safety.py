@@ -1,5 +1,6 @@
 """Safety limits for PDFs you did not choose. Synthetic PDFs only."""
 
+import signal
 import subprocess
 import sys
 from dataclasses import replace
@@ -96,7 +97,10 @@ def test_a_worker_that_cannot_start_says_why(native_pdf, monkeypatch):
     assert "ragnaroq is not installed here" in message and "memory" not in message
 
 
-def test_a_worker_that_dies_on_a_page_fails_that_page_and_says_how(dense_then_plain, monkeypatch):
+@pytest.mark.parametrize("windows", [False, True], ids=["here", "on Windows"])
+def test_a_worker_that_dies_on_a_page_fails_that_page_and_says_how(dense_then_plain, monkeypatch, windows):
+    if windows:
+        monkeypatch.delattr(signal, "SIGKILL")  # it has no such signal
     monkeypatch.setattr(isolation, "_BOOTSTRAP", SETUP + "i.read_one = lambda *a: os._exit(3); i._serve()")
     document = convert(dense_then_plain, engines=[])
     assert _rules(document) == [["page.crashed"], ["page.crashed"]]  # started again for page 2

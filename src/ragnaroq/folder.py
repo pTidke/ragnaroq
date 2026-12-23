@@ -60,6 +60,7 @@ from .config import RULE_VERSIONS, Config
 from .export.chunks import NAME_KEYS, NAMESPACE, relabel_jsonl
 from .isolation import (
     KILLED,
+    NO_ROOM,
     NOT_STARTED,
     BudgetExceeded,
     FileReader,
@@ -146,6 +147,14 @@ UNREAD = {
 _NO_MEMORY = ("file.memory", "Reading the file ran out of memory.")
 # Up to 0.6.1 Tesseract had this many seconds for a page, always, and a flag said only that they were over.
 _OCR_LIMIT_IN_0_6_1, _LATE_IN_0_6_1 = 120.0, "TimeoutExpired"
+# And it filed a reader that a limit or the system had stopped under rules for what is the file's own fault. Its
+# words tell them apart.
+_FAULTS_IN_0_6_1 = frozenset({"page.crashed", "file.crashed", "pdf.unreadable", "pdf.open-failed"})
+_WORDS_IN_0_6_1 = {
+    "The PDF could not be opened within the time limit.": "budget.open-time",
+    "The reader could not be started (": NOT_STARTED,
+    " was killed by SIGKILL, ": KILLED,
+}
 # Extensions whose files, when they are not what they say, fail instead of being "unsupported".
 CLAIMED = frozenset("pdf docx xlsx pptx html htm xhtml md markdown json xml csv tsv".split())
 OFFICE = ("docx", "xlsx", "pptx")  # a file starting with PK is one of these by its name, or nothing
@@ -283,6 +292,15 @@ def _unless_full(error: Exception) -> Exception:
     if isinstance(error, OSError) and error.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM):
         raise error
     return error
+
+
+def _unless_short(error: Exception, jobs: int) -> None:
+    """Raise `error` when it is no fault of the stored output that could not be used: this process can open no more
+    files, or the other jobs leave no room, and the file is done again once they have ended. Taken for damaged, it
+    would be read again, OCR included."""
+    _unless_full(error)
+    if jobs > 1 and no_room(error):
+        raise error
 
 
 def _open_dir(name: str, parent: int) -> int:
@@ -737,7 +755,9 @@ def _reader_name(fmt: str) -> str:
 def _identity(thing) -> list[str]:
     try:
         return [thing.name, thing.version()]
-    except Exception:  # an engine that cannot say what it is changes nothing but is not trusted
+    except Exception as error:  # an engine that cannot say what it is changes nothing but is not trusted
+        if no_room(error):
+            raise  # it could at another moment: every file would be read again, and once more after that
         return [getattr(thing, "name", "?"), "unknown"]
 
 
@@ -922,7 +942,6 @@ class _Context:
     slots: Slots = field(default_factory=lambda: Slots(1))
     writer: Writer | None = None  # None: every document is written in this process
     written: int = 0  # documents
-    described_failed: int = 0  # images the describer failed on, for the run's notes
 
     @property
     def models(self) -> list:
@@ -995,6 +1014,7 @@ class _Made:
     unread: dict[str, list[int]]  # see `_unread_in`
     unchecked: int  # pages that no second reader read
     crowded: str = ""  # the first flag that says that the system had no room to read something of it
+    undescribed: int = 0  # images the describer failed on
 
 
 def _crowded_out(document: Document) -> str:
@@ -1006,6 +1026,12 @@ def _crowded_out(document: Document) -> str:
     return ""
 
 
+def _rule_of_0_6_1(rule: str, message: str) -> str:
+    """The rule that a failure has now which 0.6.1 stored under `rule`."""
+    found = (now for words, now in _WORDS_IN_0_6_1.items() if words in message)
+    return next(found, rule) if rule in _FAULTS_IN_0_6_1 else rule
+
+
 def _unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]:
     """The pages of a document that a limit or OCR left unread, wholly or in part, by what stopped them (see
     `UNREAD`). 0 stands for an image of a file that has no pages. In a `stored` document, which 0.6.1 may have
@@ -1013,13 +1039,15 @@ def _unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]
     rules = {**UNREAD, "page.failed": "page"} if stored else UNREAD
 
     def cause(flag: Flag) -> str:
-        late = ran_out_of_time(flag) or (stored and _LATE_IN_0_6_1 in flag.message)
-        return "ocr time" if late else rules[flag.rule]
+        rule = _rule_of_0_6_1(flag.rule, flag.message) if stored else flag.rule
+        if rule in rules and (ran_out_of_time(flag) or (stored and _LATE_IN_0_6_1 in flag.message)):
+            return "ocr time"
+        return rules.get(rule, "")
 
     found: dict[str, list[int]] = {}
     for page in document.pages:
         for number, flags in [(page.number, page.flags), *((0, figure.flags) for figure in page.figures)]:
-            for why in {cause(flag) for flag in flags if flag.rule in rules}:
+            for why in {cause(flag) for flag in flags} - {""}:
                 found.setdefault(why, []).append(number)
     return found
 
@@ -1107,9 +1135,10 @@ def _write_stored(
     return _write_document(document, out, config, override, path, failed)
 
 
-def _read_images(context: _Context, result, out: Path, started: float) -> None:
+def _read_images(context: _Context, result, out: Path, started: float) -> int:
     """Read the images of a file that is not a PDF, and save them. The file's time limit, which began when it
-    was `started`, covers this, but not the time spent waiting for the OCR of other files."""
+    was `started`, covers this, but not the time spent waiting for the OCR of other files. Returns how many the
+    describer failed on."""
     config, slots = context.config, context.slots
     turn = slots.turn(*context.models) if result.images and context.models else contextlib.nullcontext(0.0)
     with turn as waited:
@@ -1117,16 +1146,16 @@ def _read_images(context: _Context, result, out: Path, started: float) -> None:
         engines = [slots.guard(engine) for engine in context.engines]
         describer = None if context.describer is None else slots.guard(context.describer)
         figures.describe(result, engines, config, deadline=deadline, describer=describer)
-    context.described_failed += result.cache.get(figures.DESCRIBE_FAILED, 0)
     slots.check()
     figures.save(result, out, config, deadline=deadline, parents=False)
+    return result.cache.get(figures.DESCRIBE_FAILED, 0)
 
 
 def _make(context: _Context, found: Found, read: Read, out: Path, override: Override | None = None) -> tuple:
     """Read one file into `out` (a private folder), chunked as `override` (the one that matches its
     path, or None) says. Returns what was made, or the (rule, message) it failed with."""
     config, slots, worker = context.config, context.slots, context.worker
-    started = time.monotonic()
+    started, undescribed = time.monotonic(), 0
     try:
         if read.fmt == "pdf":
             document = convert(
@@ -1150,9 +1179,11 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
                 result = result.load()
             document = result.document
             if any(page.figures for page in document.pages):
-                _read_images(context, result, out, started)
+                undescribed = _read_images(context, result, out, started)
         lines = sum(len(page.lines) for page in document.pages)
-        return context.write(_write_document, document, out, override, found.path, lines=lines), None
+        made = context.write(_write_document, document, out, override, found.path, lines=lines)
+        made.undescribed = undescribed
+        return made, None
     except ReaderRefused as error:
         return None, (error.rule, error.message)
     except ReaderUnavailable as error:
@@ -1163,9 +1194,11 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
         return None, (error.rule, str(error))
     except MemoryError:
         return None, _NO_MEMORY
-    except OSError as error:
-        return None, ("file.unreadable", f"The file could not be read ({error.strerror or error}).")
     except Exception as error:  # one file must not stop the run
+        if no_room(error):  # for the program that says Tesseract's version, or a file to write
+            return None, (NOT_STARTED, f"The file could not be read: {NO_ROOM} ({error}).")
+        if isinstance(error, OSError):
+            return None, ("file.unreadable", f"The file could not be read ({error.strerror or error}).")
         return None, ("file.failed", f"{type(error).__name__} while reading the file.")
 
 
@@ -1244,6 +1277,7 @@ class _Done:
     cut: bool = False  # whether it was only cut again
     note: str = ""  # what the run says of it
     unchecked: int = 0  # pages that no second reader read
+    undescribed: int = 0  # images the describer failed on
     # What the system had no room for, perhaps only because of the other jobs: the run then does the file again,
     # by itself.
     crowded: str = ""
@@ -1283,7 +1317,9 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     if _waits(entry) or task.tries:
         entry.attempts = task.tries + 1
     note = _partly_read(entry, unread, config, context.slots.jobs) if unread else ""
-    return _Done(entry, note=note, unchecked=made.unchecked if made is not None else 0, crowded=crowded)
+    if made is None:
+        return _Done(entry, note=note, crowded=crowded)
+    return _Done(entry, False, note, made.unchecked, made.undescribed, crowded)
 
 
 def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Done:
@@ -1305,9 +1341,11 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
         if not why:
             return done
         entry = _rechunk(context, last, data, aside, task.override)
-    except Exception:  # the last reading cannot be used: this one is all there is
+    except Exception as error:
         context.slots.check()
-        return done
+        if no_room(error) or getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+            raise  # that is no fault of the last reading, which must not be lost for it
+        return done  # it cannot be used: this one is all there is
     shutil.rmtree(out)
     aside.rename(out)
     entry.attempts = task.tries + 1
@@ -1325,8 +1363,7 @@ def _cut_one(context: _Context, task: _Task, carried: FileEntry, data: bytes, ou
         return _Done(_rechunk(context, carried, data, out, task.override), cut=True)
     except Exception as error:
         context.slots.check()
-        if no_room(error) and context.slots.jobs > 1:
-            raise
+        _unless_short(error, context.slots.jobs)
         shutil.rmtree(out, ignore_errors=True)
         return _read_one(context, task, out)
 
@@ -1345,13 +1382,14 @@ class _Private:
         return made / "out"
 
     def drop(self, out: Path) -> None:
+        """Remove one. It takes an open file: when there is none to be had, `clear` tries again."""
         shutil.rmtree(out.parent, ignore_errors=True)
-        self._made.discard(out.parent)
+        if not out.parent.exists():
+            self._made.discard(out.parent)
 
     def clear(self) -> None:
         for made in list(self._made):
-            shutil.rmtree(made, ignore_errors=True)
-            self._made.discard(made)
+            self.drop(made / "out")
 
     def __enter__(self) -> "_Private":
         return self
@@ -1359,6 +1397,11 @@ class _Private:
     def __exit__(self, *exc) -> None:
         try:
             self.clear()
+            for _ in range(20):
+                if not self._made:
+                    break
+                time.sleep(0.1)  # until another part of this program closes a file
+                self.clear()
         except BaseException:  # Ctrl-C once more
             self.clear()
             raise
@@ -1377,6 +1420,7 @@ class _Todo:
     task: _Task | None = None  # unless the file is skipped
     carried: FileEntry | None = None  # of a file that is cut again or reused: its entry, with this run's key
     was: str = ""  # the reading key that entry had
+    newer: bool = False  # whether that reading is of a run that ended before it wrote its manifest
     loaded: tuple[DocumentMetadata, list[Grounded]] | None = None  # of a reused file, unless it failed
 
 
@@ -1430,6 +1474,9 @@ class _Planner:
         if previous.settings not in {recorded, *older}:
             return again(OTHER_SETTINGS)
         carried = _stored(self.held, found, sha, recorded, older)
+        newer = carried is not None and not _one_reading(previous, carried)
+        if carried is not None and carried.settings != recorded:
+            carried = _recalled(self.held, carried)
         task.tries = _tries(carried or previous, config)
         if self.fresh:
             return again(FRESH)
@@ -1442,13 +1489,13 @@ class _Planner:
             task.last = carried
             return again(PARTLY)
         if carried.chunking != _chunking_key(config, override):
-            return _Todo("cut", RECUT, read, task, carried, was)
+            return _Todo("cut", RECUT, read, task, carried, was, newer)
         loaded = None
         if carried.status != "failed":
             loaded = _load_outputs(self.held, carried)
             if loaded is None:
                 return again(LOST)
-        return _Todo("reused", "", read, task, carried, was, loaded)
+        return _Todo("reused", "", read, task, carried, was, newer, loaded)
 
 
 def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str]) -> FileEntry | None:
@@ -1457,7 +1504,7 @@ def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str
     is stored: both its keys are for the caller to compare.
 
     `entry.json` is put in place with the output, so it says what that holds even when the run was interrupted
-    before it wrote the manifest. What an older release did not record is read from its document."""
+    before it wrote the manifest."""
     folder = _existing_dir(file_id(found.path), held.files)
     if folder is None:
         return None
@@ -1468,8 +1515,6 @@ def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str
             return None
         if entry.settings not in {settings, *former} or _chunk_ids_at(folder) != entry.chunk_ids:
             return None
-        if entry.settings != settings:
-            _recall(entry, _read_at("document.json", folder))
     except (OSError, ValidationError, ValueError) as error:
         _unless_full(error)
         return None
@@ -1478,16 +1523,38 @@ def _stored(held: _State, found: Found, sha: str, settings: str, former: set[str
     return entry
 
 
-def _recall(entry: FileEntry, data: bytes) -> None:
-    """Note in the entry of an older release what its document (`data`) says was left unread, so that the file
-    gets one more try."""
-    if not any(f'"{rule}"'.encode() in data for rule in (*UNREAD, "page.failed")):
-        return  # nearly every file: its document is not parsed
-    unread = _unread_in(Document.model_validate_json(data), stored=True)
+def _recalled(held: _State, stored: FileEntry) -> FileEntry | None:
+    """The `stored` entry of an older release, with what that did not record: what its document says was left
+    unread, so that the file gets one more try. None when the document cannot be read."""
+    entry = stored.model_copy()
+    folder = _existing_dir(entry.file_id, held.files)
+    if folder is None:
+        return None
+    try:
+        data = _read_at("document.json", folder)
+        entry.rule = _rule_of_0_6_1(entry.rule, entry.error)
+        if entry.rule != stored.rule:
+            entry.attempts = 1
+        if not any(f'"{rule}"'.encode() in data for rule in (*UNREAD, *_FAULTS_IN_0_6_1, "page.failed")):
+            return entry  # nearly every file: its document is not parsed
+        unread = _unread_in(Document.model_validate_json(data), stored=True)
+    except (OSError, ValueError) as error:
+        _unless_full(error)
+        return None
+    finally:
+        os.close(folder)
     if unread:
         entry.retry, entry.attempts = _retry(unread), 1
     if "ocr time" in unread:
         entry.ocr_limit = _OCR_LIMIT_IN_0_6_1
+    return entry
+
+
+def _as_the_engines_allow(config: Config, engines: Sequence[OcrEngine]) -> Config:
+    """The settings of a run, with the time that its engines really take for a page or an image at most: one that
+    the caller made stops at its own `timeout`, whatever the setting says."""
+    own = [engine.timeout for engine in engines if isinstance(getattr(engine, "timeout", None), (int, float))]
+    return replace(config, ocr_timeout_seconds=float(max(own))) if own else config
 
 
 def _waits(entry: FileEntry) -> bool:
@@ -2063,7 +2130,9 @@ def plan(
             old = _load_manifest(held, notes)
         if engines is None:
             engines = available(config.languages, timeout=config.ocr_timeout_seconds)
-        settings = _settings(config, list(engines), third_reader, describer)
+        engines = list(engines)
+        config = _as_the_engines_allow(config, engines)
+        settings = _settings(config, engines, third_reader, describer)
         before = {entry.file_id: entry for entry in old.files} if old else {}
         planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh)
         steps = []
@@ -2411,6 +2480,7 @@ def _run(
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
+    config = _as_the_engines_allow(config, engines)
     old = _load_manifest(held, notes)
     leftover = set() if old else _leftover_ids(held)
     before = {entry.file_id: entry for entry in old.files} if old else {}
@@ -2423,6 +2493,7 @@ def _run(
     altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
     said: dict[str, list[str]] = {}  # by file id, what to note of a file
     crowded: list[tuple[int, str]] = []  # how many jobs the system had no room for, and what it said
+    undescribed = 0  # images the describer failed on
 
     def done(made: tuple[FileEntry, Step]) -> None:  # in the order of the walk
         entry, step = made
@@ -2459,9 +2530,10 @@ def _run(
         return _Context(config, engines, third_reader, worker, settings, describer, slots, writer)
 
     contexts = _Contexts(context)
+    # The processes go before the private folders: they hold open files, and to remove a folder takes one.
     with (
-        contextlib.closing(contexts),
         _Private() as private,
+        contextlib.closing(contexts),
         Line(jobs, slots, "ragnaroq-file", done) as line,
     ):
 
@@ -2502,10 +2574,13 @@ def _run(
             private.clear()
 
         def install_read(step: Step, done: _Done, out: Path) -> tuple[FileEntry, Step]:
+            nonlocal undescribed
             step.unchecked_pages = done.unchecked
             if done.note:
                 said[done.entry.file_id] = [done.note]
-            return install(done.entry, out), step
+            entry = install(done.entry, out)
+            undescribed += done.undescribed
+            return entry, step
 
         # The three below give the work that a job does for a file, and what finishes it in this thread.
 
@@ -2526,7 +2601,9 @@ def _run(
                 if made.cut:
                     try:
                         return install(made.entry, out, required=True), step
-                    except Exception:  # what was just written cannot be used: read the file, here and now
+                    except Exception as error:
+                        _unless_short(error, slots.jobs)
+                        # what was just written cannot be used: read the file, here and now
                         again = private.new()
                         made = timed(step, lambda context: _read_one(context, task, again))()
                 else:  # the stored document was not valid
@@ -2551,14 +2628,15 @@ def _run(
                     out = private.new()
                     data = _copy_stored(held, carried, out)
                 else:
+                    if todo.was != carried.settings:
+                        _rekey(held, carried, todo.was, namer, chosen)
                     if todo.loaded is not None:
                         outputs[identity] = todo.loaded
                     kept.add(identity)
-                    if carried.chunk_ids and not _one_reading(before[identity], carried):
+                    if carried.chunk_ids and todo.newer:
                         altered.add(identity)  # by a run that was interrupted before it could list it
-                    if todo.was != carried.settings:
-                        _rekey(held, carried, todo.was, namer, chosen)
-            except Exception:  # its stored output cannot be used: the file is read again
+            except Exception as error:  # its stored output cannot be used: the file is read again
+                _unless_short(error, slots.jobs)
                 step.action, step.why = "read", LOST
                 return reading(task, step)
             if todo.action == "cut":
@@ -2568,14 +2646,27 @@ def _run(
         def begin(path: str, todo: _Todo) -> tuple[Callable[[], _Done] | None, object]:
             """The same, for a run whose jobs may leave each other no room. When the system had none for this
             file, it is begun again once the other jobs have ended, and done by itself in this thread."""
-            jobs, (work, finish) = slots.jobs, begun(path, todo)
+            jobs = slots.jobs
+            try:
+                work, finish = begun(path, todo)
+            except (MemoryError, OSError) as error:
+                if jobs == 1 or not no_room(error):
+                    raise
+                make_room(jobs, say(error))
+                return begin(path, todo)
             if work is None or jobs == 1:
                 return work, finish
 
-            def finish_or_again(made: _Done) -> tuple[FileEntry, Step]:
-                if not made.crowded:
-                    return finish(made)
-                make_room(jobs, made.crowded)
+            def finish_or_again(made: _Done | MemoryError) -> tuple[FileEntry, Step]:
+                crowded = say(made) if isinstance(made, MemoryError) else made.crowded
+                if not crowded:
+                    try:
+                        return finish(made)
+                    except (MemoryError, OSError) as error:
+                        if not no_room(error):
+                            raise
+                        crowded = say(error)
+                make_room(jobs, crowded)
                 work, again = begin(path, todo)
                 return again(work()) if work else again
 
@@ -2607,9 +2698,8 @@ def _run(
             f"The system had no room for {most} jobs at once ({why}). The run went on with {slots.jobs}, which "
             "gives the same result, only later."
         )
-    described_failed = sum(context.described_failed for context in contexts.all)
-    if described_failed:
-        notes.append(f"{described_failed} images could not be described by the model.")
+    if undescribed:
+        notes.append(f"{undescribed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
     steps.sort(key=lambda step: step.path)
     former = {entry.file_id: _key_0_6_1(settings, entry.format) for entry in entries if entry.format}
