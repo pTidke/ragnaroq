@@ -203,7 +203,7 @@ One place, `_Planner.todo`, decides what is done with a file. The run and `plan`
 
 ### Task 13: The release
 
-- [ ] The release gate of the plan of action, Phase 1. Record it in `references/results/`.
-- [ ] `CHANGELOG.md`, `docs/upgrading.md`, `docs/commands.md`, `docs/output.md`, `docs/development.md`, `docs/status.md`, `CLAUDE.md`, and the version. Update what `tests/test_release.py` pins.
-- [ ] A review of the whole branch by a fresh reader, and the full suite.
-- [ ] Commit and push. Tagging and publishing are the owner's.
+- [x] The release gate of the plan of action, Phase 1. Record it in `references/results/`.
+- [x] `CHANGELOG.md`, `docs/upgrading.md`, `docs/commands.md`, `docs/output.md`, `docs/development.md`, `docs/status.md`, `CLAUDE.md`, and the version. Update what `tests/test_release.py` pins.
+- [x] A review of the whole branch by a fresh reader, and the full suite.
+- [x] Commit and push. Tagging and publishing are the owner's.

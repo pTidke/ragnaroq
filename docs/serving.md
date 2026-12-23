@@ -138,10 +138,10 @@ It is used only when it is whole and of the chunks beside it. It records the SHA
 
 | 50,000 chunks, `chunks.jsonl` of 132 MB | With the keyword index | From memory |
 | --- | --- | --- |
-| One `ragnaroq search` in a new process | 0.6 s, 66 MiB | 7.1 s, 923 MiB |
-| Opening the folder in Python or the server | 0.16 s | 2.5 s, and 3 s more at the first search |
+| One `ragnaroq search` in a new process | 0.7 s, 67 MiB | 8.5 s, 925 MiB |
+| Opening the folder in Python or the server | 0.2 s | 3.4 s, and 2.6 s more at the first search |
 
-The file takes 40 MB for these chunks, and writing it takes 5 s of the run in which they changed ([measured](../references/results/2026-12-faster-reading.md)). When it cannot be written, for want of disk space or because this Python has no `sqlite3`, the run says so in a note and goes on.
+The file takes 40 MB for these chunks, and writing it takes 7 s of the run in which they changed ([measured](../references/results/2026-12-faster-reading.md)). When it cannot be written, for want of disk space or because this Python has no `sqlite3`, the run says so in a note and goes on.
 
 An open folder, such as the one a server serves, keeps three files of `.ragnaroq/` open: the keyword index, `chunks.jsonl` and `metadata.json`. `ragnaroq index` puts new files in their place, so the folder answers from the old ones until it is opened again. Bring an index from another machine in the same way: copy it beside the old one, then rename it. `cp` onto the old files writes into the ones that are open. A search never answers from what it finds there. Until the copy is complete, it says that `chunks.jsonl` changed while it was in use.
 

@@ -41,12 +41,12 @@ python -m pytest tests/test_folder.py -k timeout  # the tests of a file that mat
 
 Every reader makes a `Document` (`model.py`): pages of lines, tables and figures, each with an anchor. Everything after the readers works from that, never from the file.
 
-- **Read.** `readers/` finds the format from the content first, then the name. Files other than PDFs hold exact text. A PDF goes through `pipeline.convert`: a worker process with time and memory limits (`isolation.py`) reads each page's text layer (`native.py`) and draws the page, and the engines in `ocr/` read the drawing. On a scan the first engine's lines are kept and the others check them. On a page with a text layer every engine only checks.
+- **Read.** `readers/` finds the format from the content first, then the name. Files other than PDFs hold exact text. A PDF goes through `pipeline.convert`: a worker process with time and memory limits (`isolation.py`) reads each page's text layer (`native.py`) and draws the page, and the engines in `ocr/` read the drawing. On a scan the first engine's lines are kept and the others check them. On a page with a text layer every engine only checks. `jobs.py` holds what the threads that read pages and files at once share; nothing that is written may depend on their number.
 - **Judge.** Only `policy.decide` sets a verdict (`accepted`, `flagged`, `blocked`), from the compared readings (`crosscheck.py`), the `validators/` and fixed rules. It clears old verdicts first, so a stored document can be judged again.
 - **Cut.** `semantic/` describes the document and picks its strategy (`semantic/rules.py`), `chunking/` cuts it, and `export/` writes the chunks and the Markdown.
-- **Index.** `folder.py` runs this over a folder and keeps the results in its `.ragnaroq/`. Each file has two keys. When the reading key changes, the file is read again, OCR included. When only the chunking key changes, it is cut again from its stored `document.json`. `manifest.json` is written last, so an interrupted run costs only some reading.
+- **Index.** `folder.py` runs this over a folder and keeps the results in its `.ragnaroq/`. Each file has two keys. The reading key holds what the reading of its format uses: when it changes, the file is read again, OCR included. When only the chunking key changes, it is cut again from its stored `document.json`. A file with something left unread, such as OCR that ran out of time, is read once more (`FileEntry.retry`). One planner decides all this, for a run and for `--dry-run`. Files are read in jobs, but only the main thread writes `.ragnaroq/`, and `manifest.json` last, so an interrupted run costs only some reading.
 - **Names.** With `--semantic`, a last pass asks a small local model for each document's issuer and parties, and rules decide which of its answers count. It works from the stored `document.json`.
-- **Search and serve.** `serve/` only reads what `index` wrote, except for the vector index, which it keeps in `.ragnaroq/index/`.
+- **Search and serve.** `serve/` reads what `index` wrote, and writes only the vector index, in `.ragnaroq/index/`. A keyword search reads `index/keyword.sqlite` (`keyword.py`), which `index` writes beside the chunks. Without one that fits `chunks.jsonl` it reads every chunk, and must give the same answer to the bit. `status.py` says how a run left a folder.
 - **Measure.** `evaluate.py` counts accepted lines that are wrong, `chunkeval/` scores retrieval and `nameeval/` scores names. `chunkeval/baseline.py` is 0.3's chunker, frozen for comparison: do not change it.
 
 ## Ground rules
@@ -56,8 +56,8 @@ The plan of action, `docs/superpowers/plans/2026-12-10-audit-plan-of-action.md`,
 1. The core is offline and deterministic. Model stages are optional extras, switched on explicitly. The core install gains no dependency without the owner's decision.
 2. Fixed rules give the verdicts, never an engine's confidence. No repair is silent: keep it as a reading, or as a flag that names its rule.
 3. Nothing loses its place. A step that moves, joins or leaves out a line keeps the line and its anchor in `document.json`.
-4. Raise the version of what you change: `READING_VERSIONS` for a reader, `CHUNKING_VERSION` for the cut, `Policy.version` for a trust rule, `SCHEMA_VERSION` for the output format, `NAMES_VERSION` or `BACKING_VERSION` for the names.
-5. Decide which key a new setting enters. A new `Config` or `Policy` field that is not placed makes every file be read again, even at its default.
+4. Raise the version of what you change: `READING_VERSIONS` for a reader, `CHUNKING_VERSION` for the cut, `RULE_VERSIONS` and `Policy.version` for a trust rule, `SCHEMA_VERSION` for the output format, `NAMES_VERSION` or `BACKING_VERSION` for the names.
+5. Decide which key a new setting enters, in the lists above `_settings` in `folder.py`. A new `Config` or `Policy` field that is in none of them makes every file be read again, even at its default.
 6. Every release says what an upgrade does, in `docs/upgrading.md` and `CHANGELOG.md`.
 7. Start from a failing test. The full suite and `ruff check .` stay green.
 8. Tune on tuning sets only. The release gate scores a held-out set once, after the rules are frozen.

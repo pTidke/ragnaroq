@@ -1,20 +1,21 @@
 # Status
 
-Version 0.6.1: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
+Version 0.6.2: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
 
 The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [roadmap.md](roadmap.md) sets out the stages, the principles and the milestones. [chunking.md](chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later. 0.6.0 searches the folder and serves it over MCP on your machine ([serving.md](serving.md)); the review UI, 0.5 on the roadmap, is still to come.
 
 | Area | State |
 | --- | --- |
 | Output contract and JSON schema | Working, versioned `0.4.2`; a 0.1 to 0.4.1 `document.json` still loads |
-| `ragnaroq index`: a folder made ready for retrieval, with incremental runs | Working (0.3), on Linux and macOS only |
+| `ragnaroq index`: a folder made ready for retrieval, with incremental runs | Working (0.3), on Linux and macOS only. Several files, and pages of a PDF, are read at once (0.6.2) |
+| What a run did and would do: a summary, `--dry-run`, and `ragnaroq status` for the state of a folder and why its files need review | Working (0.6.2), see [Commands](commands.md#ragnaroq-status) |
 | `metadata.json` for each document and for a folder: title, kind, dates, periods, amounts, references, structure, a catalogue, links between documents and a glossary, every value grounded in its lines | Working (0.4), made by rules. Entities, topics and the document's own type, which need a language model, are not there yet |
 | Issuer and parties: a small local model reads the places where a document names them, rules back each name, and the names are two filter keys on every chunk | Working (0.4.1), optional, off by default (`--semantic`, `ragnaroq[semantic]`). Measured on a held-out set: no wrong value on a chunk, 57.5% of the parties covered, no issuer. See [Names](names.md) |
 | Eight chunking strategies, one chosen for each document by fixed rules, with the choice and its reasons written to `chunking-plan.json` and `chunking-plan.md` | Working (0.4); measured, see [Measuring the chunks](measuring.md#measuring-the-chunks) |
 | `ragnaroq.toml`: a strategy, `max_chars` and `min_chars` for a file or a pattern; `[names]`, `[confirm]` and `[reject]` for the names | Working (0.4; the names tables in 0.4.1) |
 | `ragnaroq evaluate --chunking`: where the passage that answers a question ranks among the chunks, 0.4's against 0.3's | Working (0.4) |
 | `ragnaroq evaluate --names`: the issuer and parties on the chunks against hand-written labels | Working (0.4.1), on Linux and macOS only |
-| `ragnaroq search` and `from ragnaroq import search`: keyword search (BM25) over an indexed folder, with filters on the chunk metadata, every hit with its `cite` and `status` | Working (0.6), with the core install. See [Search and serve](serving.md) |
+| `ragnaroq search` and `from ragnaroq import search`: keyword search (BM25) over an indexed folder, with filters on the chunk metadata, every hit with its `cite` and `status` | Working (0.6), with the core install, from a keyword index on disk (0.6.2). See [Search and serve](serving.md) |
 | A vector index beside the chunks (`ragnaroq index --embed`), kept up to date incrementally by a pinned local embedding model, and hybrid search | Working (0.6), optional (`ragnaroq[embed]`), vector index on Linux and macOS only. Measured on a held-out question set: hybrid MRR 0.513 against BM25's 0.425 |
 | `ragnaroq serve`: a read-only MCP server over stdio, with `search`, `list_documents`, `get_document` and `get_chunk` | Working (0.6), optional (`ragnaroq[serve]`), local only: no HTTP transport yet |
 | Readers for Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV, each line anchored to its place in the file | Working (0.3); the demo folder scores 100% on every exact format. Not read: charts, `.doc`, `.xls`, `.ppt` |
@@ -28,7 +29,7 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | Decision policy: accepted / flagged / blocked, with rule ids | Working; measured on synthetic scans, not yet on real paper |
 | Markdown and chunk exporters | Working |
 | EasyOCR as a second reader on scanned pages | Working, tested with the real models in CI; English only |
-| Process isolation and resource limits per page | Working: a worker process per document, with a time, memory and character limit per page |
+| Process isolation and resource limits per page | Working: a worker process per document, with a time, memory and character limit per page. What a time limit left unread is tried once more by the next run (0.6.2) |
 | Low-resolution scans read at a higher resolution | Working: under 150 dpi, read at 300 |
 | A third reader for lines the two readers dispute | Working, optional (`--third-reader`, `ragnaroq[vlm]`); scanned lines only; about 2.5 seconds a disputed line on a CPU with native bfloat16; float32 CPUs are about 2.5 times slower |
 | Pinned, hash-checked OCR weights | Partly: the third reader's files are pinned to a revision and checked by SHA-256; EasyOCR checks its own MD5 sums and is not pinned yet |
