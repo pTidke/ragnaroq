@@ -48,6 +48,7 @@ import stat
 import tempfile
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -74,6 +75,7 @@ from .jobs import FILES_A_JOB, Line, Slots, free_files
 from .jobs import count as jobs_for
 from .model import Document, Flag, Model
 from .ocr import LineReader, OcrEngine, available
+from .ocr.tesseract import TesseractCli
 from .pipeline import CROWDED_OUT, ConversionError, convert, ran_out_of_time, write
 from .policy import VLM, needs_review, unchecked_pages
 from .readers import (
@@ -147,15 +149,20 @@ UNREAD = {
 _NO_MEMORY = (KILLED, "Reading the file ran out of memory.")
 # Seconds that are as good as no limit, some 23 days. No infinity is stored: JSON has none.
 _NO_LIMIT = 2_000_000
+# More rows, or columns, than a table can have: each takes a byte of its file, and none over 100 MiB is read.
+_MOST_ROWS = 2**27
 # Up to 0.6.1 Tesseract had this many seconds for a page, always, and a flag said only that they were over.
 _OCR_LIMIT_IN_0_6_1, _LATE_IN_0_6_1 = 120.0, "TimeoutExpired"
 # And it filed a reader that a limit or the system had stopped under rules for what is the file's own fault. Its
 # words tell them apart.
-_FAULTS_IN_0_6_1 = frozenset({"page.crashed", "file.crashed", "pdf.unreadable", "pdf.open-failed"})
+_FAULTS_IN_0_6_1 = frozenset(
+    {"page.crashed", "file.crashed", "file.memory", "pdf.unreadable", "pdf.open-failed"}
+)
 _WORDS_IN_0_6_1 = {
     "The PDF could not be opened within the time limit.": "budget.open-time",
     "The reader could not be started (": NOT_STARTED,
     " was killed by SIGKILL, ": KILLED,
+    _NO_MEMORY[1]: _NO_MEMORY[0],
 }
 # Extensions whose files, when they are not what they say, fail instead of being "unsupported".
 CLAIMED = frozenset("pdf docx xlsx pptx html htm xhtml md markdown json xml csv tsv".split())
@@ -586,21 +593,17 @@ def _is_link(name: str, dirfd: int) -> bool:
 def walk(root: int) -> Iterator[Found]:
     """Every file under the folder `root` (a descriptor), or the reason it is left out. Links to
     folders are not followed; hidden things and `.ragnaroq` are not entered."""
-    unreadable: list[str] = []
+    ahead = ["."]  # the folders that the walk has still to come to, the next one last
 
-    def lost() -> Iterator[Found]:
-        while unreadable:
-            relative = os.path.relpath(unreadable.pop(0), ".").replace(os.sep, "/")
-            yield Found(_shown(relative), skipped="unreadable folder")
+    def passed_by(here: str | None) -> Iterator[Found]:
+        """Those that it left out on its way to `here`, or to its end: it could not open them. The error that it
+        gives to `onerror` has only the last name of the path."""
+        while ahead and (missed := ahead.pop()) != here:
+            yield Found(missed, skipped="unreadable folder")
 
-    for here, names, files, dirfd in os.fwalk(
-        ".",
-        dir_fd=root,
-        follow_symlinks=False,
-        onerror=lambda error: unreadable.append(_unless_full(error).filename),
-    ):
-        yield from lost()
+    for here, names, files, dirfd in os.fwalk(".", dir_fd=root, follow_symlinks=False, onerror=_unless_full):
         relative = os.path.relpath(here, ".")
+        yield from passed_by(relative)
         above = () if relative == "." else tuple(relative.split(os.sep))
         prefix = "".join(f"{part}/" for part in above)
         keep = []
@@ -616,6 +619,7 @@ def walk(root: int) -> Iterator[Found]:
             else:
                 keep.append(name)
         names[:] = keep
+        ahead += [prefix + name for name in reversed(keep)]
         for name in sorted(files):
             if _bad_name(name):
                 yield Found(_shown(prefix + name), skipped="unreadable name")
@@ -623,7 +627,7 @@ def walk(root: int) -> Iterator[Found]:
                 yield Found(prefix + name, skipped="hidden")
             else:
                 yield Found(prefix + name, dirfd, name, (*above, name))
-    yield from lost()
+    yield from passed_by(None)
 
 
 def _checked(fd: int) -> tuple[int | None, str]:
@@ -1016,7 +1020,7 @@ class _Made:
     review: bool  # whether a person must look at it
     chunk_ids: list[str]
     strategy: str
-    unread: dict[str, list[int]]  # see `unread_in`
+    unread: dict[str, list[int]]  # see `_unread_in`
     unchecked: int  # pages that no second reader read
     crowded: str = ""  # the first flag that says that the system had no room to read something of it
     undescribed: int = 0  # images the describer failed on
@@ -1037,7 +1041,7 @@ def _rule_of_0_6_1(rule: str, message: str) -> str:
     return next(found, rule) if rule in _FAULTS_IN_0_6_1 else rule
 
 
-def unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]:
+def _unread_in(document: Document, stored: bool = False) -> dict[str, list[int]]:
     """The pages of a document that a limit or OCR left unread, wholly or in part, by what stopped them (see
     `UNREAD`). 0 stands for an image of a file that has no pages. In a `stored` document, which 0.6.1 may have
     made, `page.failed` counts: there it stood for a page too large to draw, and for OCR that ran out of time."""
@@ -1112,7 +1116,7 @@ def _write_document(
         review=needs_review(document),
         chunk_ids=ids,
         strategy=strategy,
-        unread=unread_in(document),
+        unread=_unread_in(document),
         unchecked=unchecked_pages(document),
         crowded=_crowded_out(document),
     )
@@ -1136,6 +1140,8 @@ def _write_stored(
 ) -> _Made:
     """The same from a stored `document.json`. Raises if it is not valid."""
     document = Document.model_validate_json(data)
+    if any(max(table.rows, table.columns) > _MOST_ROWS for page in document.pages for table in page.tables):
+        raise ValueError("a table is larger than a file can hold")  # to lay it out would take all the memory
     structure.levels(document)  # a 0.3 PDF's headings gain their levels from their font sizes
     return _write_document(document, out, config, override, path, failed)
 
@@ -1358,7 +1364,7 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
     if last.ocr_limit:
         entry.ocr_limit = float(config.ocr_timeout_seconds)  # which was not enough either
     why = f"This try {why}, so the earlier reading is kept."
-    unread = unread_in(document, stored=True)
+    unread = _unread_in(document, stored=True)
     note = _partly_read(entry, unread, config, context.slots.jobs, last.ocr_limit, why)
     return _Done(entry, note=note, unchecked=unchecked_pages(document))
 
@@ -1545,7 +1551,7 @@ def _recalled(held: _State, stored: FileEntry, ocr_limit: float) -> FileEntry | 
             entry.attempts = 1
         if not any(f'"{rule}"'.encode() in data for rule in (*UNREAD, *_FAULTS_IN_0_6_1, "page.failed")):
             return entry  # nearly every file: its document is not parsed
-        unread = unread_in(Document.model_validate_json(data), stored=True)
+        unread = _unread_in(Document.model_validate_json(data), stored=True)
     except (OSError, ValueError) as error:
         _unless_full(error)
         return None
@@ -1558,12 +1564,16 @@ def _recalled(held: _State, stored: FileEntry, ocr_limit: float) -> FileEntry | 
     return entry
 
 
+def _limits_of(engines: Sequence[OcrEngine]) -> list[tuple[OcrEngine, float]]:
+    """The seconds after which engines stop by themselves. One without a limit, or that says nothing, is left out."""
+    said = [(engine, getattr(engine, "timeout", None)) for engine in engines]
+    return [(who, limit) for who, limit in said if isinstance(limit, (int, float)) and limit < _NO_LIMIT]
+
+
 def _as_the_engines_allow(config: Config, engines: Sequence[OcrEngine]) -> Config:
     """The settings of a run, with the time that its engines really take for a page or an image at most: one that
-    the caller made stops at its own `timeout`, whatever the setting says. One without a limit says nothing."""
-    own = [getattr(engine, "timeout", None) for engine in engines]
-    own = [seconds for seconds in own if isinstance(seconds, (int, float)) and seconds < _NO_LIMIT]
-    limit = max(own, default=config.ocr_timeout_seconds)
+    the caller made stops at its own `timeout`, whatever the setting says."""
+    limit = max((limit for _, limit in _limits_of(engines)), default=config.ocr_timeout_seconds)
     if not limit < _NO_LIMIT:  # the setting itself
         limit = _NO_LIMIT
     if limit == config.ocr_timeout_seconds:
@@ -1571,11 +1581,12 @@ def _as_the_engines_allow(config: Config, engines: Sequence[OcrEngine]) -> Confi
     return replace(config, ocr_timeout_seconds=float(limit))
 
 
-def _ocr_limit_in_0_6_1(setting: float, allowed: float) -> float:
-    """The seconds that OCR had for a page or an image in 0.6.1, which had no `setting` for it and did not store
-    it. An engine of the caller's own, which takes something else than the setting now, may have had less than
-    Tesseract."""
-    return _OCR_LIMIT_IN_0_6_1 if allowed == setting else min(_OCR_LIMIT_IN_0_6_1, allowed)
+def _ocr_limit_in_0_6_1(setting: float, engines: Sequence[OcrEngine]) -> float:
+    """The seconds that OCR had for a page or an image in 0.6.1, which did not store it. The Tesseract that has
+    the `setting` now had 120, always. An engine of the caller's own may have had less."""
+    limits = _limits_of(engines)
+    own = [limit for who, limit in limits if not (isinstance(who, TesseractCli) and limit == setting)]
+    return min(_OCR_LIMIT_IN_0_6_1, max(own, default=_OCR_LIMIT_IN_0_6_1))
 
 
 def _waits(entry: FileEntry) -> bool:
@@ -2155,7 +2166,7 @@ def plan(
         setting, config = config.ocr_timeout_seconds, _as_the_engines_allow(config, engines)
         settings = _settings(config, engines, third_reader, describer)
         before = {entry.file_id: entry for entry in old.files} if old else {}
-        had = _ocr_limit_in_0_6_1(setting, config.ocr_timeout_seconds)
+        had = _ocr_limit_in_0_6_1(setting, engines)
         planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh, had)
         steps = []
         for found in walk(root_fd):
@@ -2508,7 +2519,7 @@ def _run(
     leftover = set() if old else _leftover_ids(held)
     before = {entry.file_id: entry for entry in old.files} if old else {}
     settings = _settings(config, engines, third_reader, describer)
-    had = _ocr_limit_in_0_6_1(setting, config.ocr_timeout_seconds)
+    had = _ocr_limit_in_0_6_1(setting, engines)
     planner = _Planner(held, real_root, config, settings, chosen, before, fresh, had)
     entries: list[FileEntry] = []
     steps: list[Step] = []
@@ -2702,12 +2713,16 @@ def _run(
         def listed() -> Iterator[Found]:
             """`walk`, begun again when a folder cannot be opened beside the files of the other jobs. (An error that
             comes of a file it gives is not raised in here.)"""
-            given: set[tuple[str, str]] = set()  # two files can be shown as one path: see `_shown`
+            given: Counter[tuple[str, str]] = Counter()  # two files can be shown as one path: see `_shown`
             while True:
+                before = given.copy()
                 try:
                     for found in walk(held.root):
-                        if (found.path, found.skipped) not in given:
-                            given.add((found.path, found.skipped))
+                        one = found.path, found.skipped
+                        if before[one]:
+                            before[one] -= 1
+                        else:
+                            given[one] += 1
                             yield found
                     return
                 except OSError as error:

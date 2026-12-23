@@ -1,6 +1,7 @@
 """A system that gives no more threads or processes, as under `ulimit -u` or the limit of a container: the work
 goes on with those there are, and nothing waits for what never comes."""
 
+import contextlib
 import errno
 import json
 import os
@@ -108,16 +109,15 @@ def free_places(slots: Slots) -> int:
     return sum(slots._images.acquire(blocking=False) for _ in range(9))
 
 
-def test_a_page_that_cannot_be_handed_on_gives_its_place_back(monkeypatch):
+def test_a_page_that_cannot_be_handed_on_gives_its_place_back_and_is_read_alone(monkeypatch):
     slots = Slots(4)
 
     def submit(*_):
         raise MemoryError
 
     monkeypatch.setattr(jobs.Pool, "submit", submit)
-    with pytest.raises(MemoryError):
-        convert(bars(2), config=FOUR, engines=[Bars()], slots=slots)
-    assert free_places(slots) == 5
+    document = convert(bars(7), config=FOUR, engines=[Bars()], slots=slots)
+    assert texts(document) == expected(7) and free_places(slots) == 5
 
 
 @pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four"])
@@ -1003,7 +1003,10 @@ def test_a_folder_that_cannot_be_listed_beside_the_other_jobs_is_listed_when_the
         for name in ("a", "b", "b/c"):
             (one / name).mkdir()
             (one / name / "note.md").write_text(f"# Below {name}", encoding="utf8")
-    index(whole, ONE)
+        for name in (b"twin\xff\xfe.md", b"twin\\xff\xfe.md"):  # both are skipped, and shown as one path
+            with contextlib.suppress(OSError):  # where the system takes no such name
+                (one / os.fsdecode(name)).write_bytes(b"# A twin")
+    wanted = [(step.path, step.action, step.why) for step in index(whole, ONE).steps]
     real, full = os.open, ["b"]
 
     def open_(name, *args, **named):
@@ -1015,7 +1018,8 @@ def test_a_folder_that_cannot_be_listed_beside_the_other_jobs_is_listed_when_the
     monkeypatch.setattr(os, "open", open_)
     report = index(root, FOUR)
     assert not full and "The system had no room for 4 jobs" in report.notes[0]
-    assert state(root) == state(whole) and len({step.path for step in report.steps}) == len(report.steps)
+    assert state(root) == state(whole)
+    assert [(step.path, step.action, step.why) for step in report.steps] == wanted
 
 
 def test_a_folder_that_cannot_be_listed_for_want_of_descriptors_stops_the_run(tmp_path, monkeypatch):
@@ -1047,7 +1051,7 @@ def test_a_folder_that_cannot_be_listed_for_want_of_descriptors_stops_the_run(tm
         (70, 5, 8, 2),
         (40, 5, 4, 1),
         (20, 19, 4, 1),
-        (-1, 10, 40, 40),
+        (None, 10, 40, 40),
     ],
 )
 def test_there_are_no_more_jobs_than_the_open_files_allow(limit, used, asked, given, monkeypatch):
@@ -1057,9 +1061,10 @@ def test_there_are_no_more_jobs_than_the_open_files_allow(limit, used, asked, gi
 
 
 def limits_of_the_shell(monkeypatch, **limits):
-    """The limits of this process, by their names in `resource`: these, and no other."""
+    """The limits of this process, by their names in `resource`: these, and no other. None is no limit, for which
+    each version of Python has a number of its own."""
     resource = pytest.importorskip("resource")
-    given = {getattr(resource, name): limit for name, limit in limits.items()}
+    given = {getattr(resource, name): limit for name, limit in limits.items() if limit is not None}
     monkeypatch.setattr(resource, "getrlimit", lambda what: (given.get(what, resource.RLIM_INFINITY),) * 2)
     monkeypatch.setattr(jobs, "processors", lambda: 8)
     monkeypatch.setattr(jobs, "_memory", lambda: None)

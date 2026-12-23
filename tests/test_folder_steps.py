@@ -179,15 +179,20 @@ def test_a_lost_output_is_made_again(root, name, damage):
         assert said == AS_BEFORE | {"note.md": ("read", LOST)}
 
 
-def test_a_damaged_document_is_found_only_when_it_is_cut(root):
-    """The one thing a plan does not foresee."""
-    (file_folder(root, entries(run(root, ONE, engines=[Late()]))["note.md"]) / "document.json").write_text(
-        "{"
-    )
-    smaller = replace(ONE, chunk_chars=600)
+@pytest.mark.parametrize("jobs", [1, 4])
+@pytest.mark.parametrize("damage", ["broken", "rows", "columns"])
+def test_a_damaged_document_is_found_only_when_it_is_cut(root, damage, jobs):
+    """The one thing a plan does not foresee. A table that says it has ten million million rows would take all the
+    memory, and every run would stop for that."""
+    (root / "note.md").write_text("| Name | Berth |\n| --- | --- |\n| Anna | 3 |\n", encoding="utf8")
+    whole = run(root, smaller := replace(ONE, chunk_chars=600), engines=[Late()]).manifest
+    stored = file_folder(root, entries(run(root, ONE, engines=[Late()]))["note.md"]) / "document.json"
+    document = json.loads(stored.read_bytes())
+    document["pages"][0]["tables"][0].update({damage: 10**13, "cells": []})
+    stored.write_text("{" if damage == "broken" else json.dumps(document), encoding="utf8")
     assert told(plan(root, smaller, engines=[Late()]).steps)["note.md"] == ("cut", RECUT)
-    report = run(root, smaller, engines=[Late()])
-    assert told(report.steps)["note.md"] == ("read", LOST) and report.failed == 0
+    report = run(root, replace(smaller, jobs=jobs), engines=[Late()])
+    assert told(report.steps)["note.md"] == ("read", LOST) and report.manifest == whole
 
 
 def test_a_failure_that_may_pass_is_tried_again(root, monkeypatch):

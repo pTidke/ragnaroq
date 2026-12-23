@@ -778,16 +778,29 @@ def test_the_originals_are_never_changed(demo):
         assert path.read_bytes() == data and path.stat().st_mtime_ns == mtime
 
 
-def test_a_folder_that_cannot_be_listed_is_skipped_and_named(demo, monkeypatch):
-    real = os.fwalk
+def locked(patched):
+    """No folder of this name can be opened, wherever it is."""
+    real = os.open
 
-    def walking(top, *args, onerror=None, **kwargs):
-        yield from real(top, *args, onerror=onerror, **kwargs)
-        onerror(PermissionError(13, "Permission denied", "./locked"))
+    def opening(path, *args, **kwargs):
+        if path == "locked":
+            raise PermissionError(13, "Permission denied", path)
+        return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(folder.os, "fwalk", walking)
+    patched.setattr(os, "open", opening)
+
+
+def test_folders_that_cannot_be_opened_are_skipped_and_named_with_their_whole_paths(demo, monkeypatch):
+    """`os.fwalk` says only the last name of such a path."""
+    for name in ("a/locked", "a/open", "b/c/locked/d", "locked", "z/locked"):
+        (demo / name).mkdir(parents=True)
+        (demo / name / "note.md").write_text("# Note\n\nWords.\n", encoding="utf8")
+    locked(monkeypatch)
     found = entries(run(demo))
-    assert found["locked"].skipped == "unreadable folder" and found["readme.md"].status in ("ok", "review")
+    left_out = sorted(path for path, entry in found.items() if entry.skipped == "unreadable folder")
+    assert left_out == ["a/locked", "b/c/locked", "locked", "z/locked"]
+    assert [path for path in found if path.endswith("note.md")] == ["a/open/note.md"]
+    assert found["readme.md"].status in ("ok", "review")
 
 
 # ---------------------------------------------------------------- fix round 1 (R29)

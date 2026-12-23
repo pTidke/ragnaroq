@@ -176,7 +176,9 @@ def count(config: Config, readers: Iterable = ()) -> int:
 class _Thread(Helper):
     """A thread of a `Pool`."""
 
-    future: Future | None = None  # of the work that it does now
+    def __init__(self, work: Callable, name: str):
+        super().__init__(work, name=name)
+        self.future: Future | None = None  # of the work that it does now. To note one takes no memory
 
 
 class Pool(Executor):
@@ -190,14 +192,16 @@ class Pool(Executor):
     def __init__(self, jobs: int, name: str):
         self._jobs, self._name = jobs, name
         self._work: queue.SimpleQueue = queue.SimpleQueue()
-        self._idle = threading.Semaphore(0)
+        self._given: list[Future] = []  # those that were not done when the last one was given, and that one
         self._threads: list[_Thread] = []
 
     def submit(self, function, /, *args, **named) -> Future:
+        self._let_go()
         future: Future = Future()
+        self._given = [*(given for given in self._given if not given.done()), future]
         self._work.put((future, function, args, named))
-        if not self._idle.acquire(blocking=False) and len(self._threads) < self._jobs:
-            thread = _Thread(self._serve, name=f"{self._name}-{len(self._threads) + 1}")
+        if len(self._threads) < min(self._jobs, len(self._given)):
+            thread = _Thread(self._serve, f"{self._name}-{len(self._threads) + 1}")
             self._threads.append(thread)
             try:
                 thread.start()
@@ -206,26 +210,21 @@ class Pool(Executor):
                 if thread.gone():
                     self._threads.remove(thread)
                 if not self._threads:
-                    self._do_here(future)
+                    self._do_here()
         return future
 
-    def _do_here(self, future: Future) -> None:
+    def _do_here(self) -> None:
         """Do the work that waits, as no thread will. What ends a program (Ctrl-C) is raised at once."""
-        _do(*self._work.get_nowait())
-        error = future.exception()
-        if error is not None and not isinstance(error, Exception):
-            raise error
+        while not self._work.empty():
+            item = self._work.get_nowait()
+            _do(*item)
+            error = item[0].exception()
+            if error is not None and not isinstance(error, Exception):
+                raise error
 
     def _serve(self) -> None:
         thread = threading.current_thread()
-        while True:
-            try:
-                item = self._work.get_nowait()
-            except queue.Empty:
-                self._idle.release()
-                item = self._work.get()
-            if item is None:
-                return
+        while (item := self._work.get()) is not None:
             thread.future = item[0]
             _do(*item)
             thread.future = item = None  # nothing is held while the thread waits
@@ -245,20 +244,20 @@ class Pool(Executor):
         self.first([future])
         return future.result()
 
-    def bury(self) -> None:
-        """Give an error to the work of the threads that have ended, and to what waits for one when none is left."""
-        lost = [thread for thread in self._threads if thread.gone()]
-        for thread in lost:
+    def _let_go(self) -> None:
+        """Forget the threads that have ended, and give an error to the work that they did."""
+        for thread in [thread for thread in self._threads if thread.gone()]:
             self._threads.remove(thread)
-        futures = [thread.future for thread in lost if thread.future is not None]
-        while lost and not self._threads:
-            try:
-                futures.append(self._work.get_nowait()[0])
-            except queue.Empty:
-                break
-        for future in futures:
-            if not future.done():
-                future.set_exception(MemoryError("a thread ended for want of memory"))
+            _lose(thread.future)
+
+    def bury(self) -> None:
+        """The same, and give an error to the work that waits when no thread is left to do it."""
+        self._let_go()
+        if not self._threads:
+            while not self._work.empty():
+                self._work.get_nowait()
+            for future in self._given:
+                _lose(future)
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False, seconds: float = math.inf) -> None:
         """End the threads, and with `wait` wait for them, but not longer than `seconds`."""
@@ -274,6 +273,11 @@ class Pool(Executor):
             self._work.put(None)
         for thread in self._threads if wait else ():
             thread.wait(until)
+
+
+def _lose(future: Future | None) -> None:
+    if future is not None and not future.done():
+        future.set_exception(MemoryError("a thread ended for want of memory"))
 
 
 def _do(future: Future, function: Callable, args: tuple, named: dict) -> None:
@@ -492,16 +496,28 @@ class Pages:
         self._slots = slots
         self._pool = Pool(jobs, "ragnaroq-page") if jobs > 1 else None
         self._places: list[Callable[[], None]] = []
+        # What the pool does for each page, with the page's place.
+        self._work: list[tuple[Future, Callable[[], None]]] = []
 
     def image(self) -> Callable[[], None]:
         """Wait for a place for one drawn page. What it returns gives the place back: once, however often it is
         called."""
-        if self._pool is None:
-            done = self._slots.image()
-        else:  # the places may be those of pages whose threads have ended
-            done = self._slots.image(self._pool.bury)
+        done = self._slots.image(self._look)
         self._places.append(done)
         return done
+
+    def _look(self) -> None:
+        """Give back the places of the pages whose work ended without doing so, as it does when it finds no
+        memory, or when its thread ends for want of it."""
+        if self._pool is not None:
+            self._pool.bury()
+        running = []
+        for future, done in self._work:
+            if future.done():
+                done()
+            else:
+                running.append((future, done))
+        self._work = running
 
     def run(self, function: Callable, *args) -> Callable:
         """Start the work on one page, and return a function that waits for its result. With one job the page is
@@ -509,8 +525,8 @@ class Pages:
         if self._pool is None:
             result = function(*args)
             return lambda: result
-        future, done = self._pool.submit(function, *args), self._places[-1]
-        future.add_done_callback(lambda _: done())  # when the work could not do it: no memory was left for it
+        future = self._pool.submit(function, *args)
+        self._work.append((future, self._places[-1]))
         return lambda: self._pool.result(future)
 
     def end(self) -> None:

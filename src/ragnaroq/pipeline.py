@@ -269,12 +269,17 @@ def _start_page(
     if got is None or got.image is None:
         done()
         return lambda: page
-    result = pages.run(_read_image, got, size, engines, config, done)
+    try:
+        result = pages.run(_read_image, got, size, engines, config, done)
+    except MemoryError:  # not even for `_read_image` to say so: with one job it was read here
+        done()
+        return lambda: _without_memory(size, number)
 
     def its_image_read() -> Page:
         try:
             return result()
-        except MemoryError:  # its thread ended for want of memory
+        except MemoryError:  # the same, or its thread ended
+            done()
             return _without_memory(size, number)
 
     return its_image_read

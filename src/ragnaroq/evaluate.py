@@ -18,10 +18,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import __version__, expected, policy, reference, structure
+from . import expected, policy, reference, structure
 from .config import Config
 from .crosscheck import LEADERS, TYPOGRAPHY, canonical, compare, critical_tokens
-from .folder import unread_in
 from .model import Document, Line
 from .readers import ReaderRefused, refused_document
 from .reference import Truth, Word
@@ -405,10 +404,8 @@ def _converted(pdf_path: Path, config: Config, engines, readers: str, cache, con
     stored = Path(cache) / f"{pdf_path.stem}.{key}.json"
     if stored.exists():
         document = Document.model_validate_json(stored.read_text(encoding="utf8"))
-        # What a limit left unread, or an older release failed on, would count against the readers for good.
-        if not unread_in(document, stored=document.engine.version != __version__):
-            policy.decide(document, config.policy)
-            return document
+        policy.decide(document, config.policy)
+        return document
     document = convert(pdf_path, config=config, engines=engines)
     stored.parent.mkdir(parents=True, exist_ok=True)
     stored.write_text(document.model_dump_json(), encoding="utf8")

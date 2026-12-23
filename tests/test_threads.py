@@ -2,10 +2,12 @@
 waits for the first for ever, and a queue or a future for the second. A run must not."""
 
 import contextlib
+import queue
 import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
@@ -250,6 +252,91 @@ def test_the_work_of_a_thread_that_finds_no_memory_has_an_error(size, monkeypatc
     assert not ours()
 
 
+class Tiring:
+    """A queue over which the first `tired` threads that have nothing to do find no memory, and end."""
+
+    tired, kind = 1, queue.SimpleQueue
+
+    def __init__(self):
+        real = self.kind()
+        self.put, self.empty, self.get_nowait, self._get = real.put, real.empty, real.get_nowait, real.get
+
+    def get(self):
+        with contextlib.suppress(queue.Empty):
+            return self.get_nowait()
+        if type(self).tired:
+            type(self).tired -= 1
+            raise MemoryError
+        return self._get()
+
+
+def waits_until(true, seconds: float = 5) -> None:
+    until = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < until
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_pool_does_not_count_on_a_thread_that_ended_with_nothing_to_do(seen, monkeypatch, quiet):
+    """The thread had said that it was free for more work. `seen`: a look at the threads found it gone already."""
+    monkeypatch.setattr(Tiring, "tired", 1)
+    with monkeypatch.context() as patched:
+        patched.setattr(queue, "SimpleQueue", Tiring)
+        pool = jobs.Pool(2, "ragnaroq-test")
+    assert within(5, lambda: pool.result(pool.submit(abs, -1))) == 1
+    waits_until(lambda: not ours())
+    if seen:
+        pool.bury()
+    assert within(5, lambda: [pool.result(pool.submit(abs, -number)) for number in (2, 3)]) == [2, 3]
+    within(5, pool.shutdown)
+    assert not ours()
+
+
+def test_a_pool_does_itself_what_a_thread_left_when_the_system_gives_no_other(monkeypatch, quiet):
+    pool, real, begun = jobs.Pool(2, "ragnaroq-test"), threading.Thread.start, []
+
+    def start(thread):
+        if begun:
+            raise RuntimeError("can't start new thread")
+        begun.append(thread)
+        real(thread)
+
+    def work():
+        with monkeypatch.context() as patched:
+            patched.setattr(threading.Thread, "start", start)
+            Dying(patched, "before its work", {1})
+            first = pool.submit(abs, -1)
+            waits_until(lambda: not ours())
+            return [pool.result(future) for future in (first, pool.submit(abs, -2))]
+
+    assert within(10, work) == [1, 2]
+
+
+def test_a_page_is_read_though_the_thread_that_was_free_for_it_ended(monkeypatch, quiet):
+    """While the page waited for a place, which another file of the run held."""
+    monkeypatch.setattr(Tiring, "tired", 1)
+    monkeypatch.setattr(queue, "SimpleQueue", Tiring)
+    slots = jobs.Slots(2)
+    held = [slots.image(), slots.image()]  # two of the three places
+
+    def other_file(number):
+        if number == 1:  # it takes the place of this page, too
+            threading.Thread(target=take, daemon=True).start()
+            time.sleep(0.2)
+
+    def take():
+        slots._images.acquire()
+        time.sleep(1)
+        slots._images.release()
+        for done in held[:2]:
+            done()
+
+    engine = Bars(other_file, parallel=True)
+    document = within(30, lambda: convert(bars(2), config=Config(jobs=2), engines=[engine], slots=slots))
+    assert texts(document) == expected(2) and free_places(slots) == 3 and not ours()
+
+
 @pytest.mark.parametrize("ending", [{2}, {2, 3}, {1, 2, 5}], ids=str)
 @pytest.mark.parametrize("config", [Config(jobs=2), Config(jobs=4)], ids=["two jobs", "four"])
 def test_a_long_document_is_whole_though_threads_end_over_its_pages(config, ending, monkeypatch, quiet):
@@ -269,20 +356,55 @@ def test_a_long_document_is_whole_though_threads_end_over_its_pages(config, endi
     assert free_places(slots) == config.jobs + 1 and not ours()
 
 
-def test_a_page_whose_work_found_no_memory_to_begin_gives_its_place_back(monkeypatch):
-    """Not even for the call of what gives it back."""
+@pytest.mark.parametrize("to_say_so", [True, False])
+def test_a_page_whose_work_found_no_memory_to_begin_gives_its_place_back(to_say_so, monkeypatch, quiet):
+    """Not even for the call of what gives it back, nor, without `to_say_so`, for telling anyone of its end."""
     real, calls, slots = pipeline._read_image, [], jobs.Slots(2)
+    tell, told = Future._invoke_callbacks, []
 
     def read(*args):
         calls.append(1)
         if len(calls) <= 3:
+            time.sleep(0.1)  # until the page's work is noted
+            raise MemoryError
+        return real(*args)
+
+    def end(future):
+        if not to_say_so and len(told) < 3 and threading.current_thread().name.startswith("ragnaroq-page"):
+            told.append(1)
+            raise MemoryError
+        tell(future)
+
+    monkeypatch.setattr(pipeline, "_read_image", read)
+    monkeypatch.setattr(Future, "_invoke_callbacks", end)
+    engine = Bars(parallel=True)
+    document = within(30, lambda: convert(bars(9), config=Config(jobs=2), engines=[engine], slots=slots))
+    assert texts(document) == expected(9) and free_places(slots) == 3
+
+
+@pytest.mark.parametrize(
+    ("number_of_jobs", "calls", "lost"),
+    [(1, {3}, 1), (1, {1, 2, 3}, 3), (2, {3, 6}, 1), (2, set(range(8)), 2)],
+)
+def test_a_page_whose_work_finds_no_memory_even_by_itself_costs_no_other_page(
+    number_of_jobs, calls, lost, monkeypatch
+):
+    """With one job, or when it is read once more after the others."""
+    real, made = pipeline._read_image, []
+
+    def read(*args):
+        made.append(1)
+        if len(made) in calls:
             raise MemoryError
         return real(*args)
 
     monkeypatch.setattr(pipeline, "_read_image", read)
-    engine = Bars(parallel=True)
-    document = within(30, lambda: convert(bars(9), config=Config(jobs=2), engines=[engine], slots=slots))
-    assert texts(document) == expected(9) and free_places(slots) == 3
+    slots, config, engines = jobs.Slots(number_of_jobs), Config(jobs=number_of_jobs), [Bars(parallel=True)]
+    document = within(30, lambda: convert(bars(5), config=config, engines=engines, slots=slots))
+    failed = [page.flags for page in document.pages if page.kind == "failed"]
+    assert (len(failed), len(texts(document)), free_places(slots)) == (lost, 5 - lost, number_of_jobs + 1)
+    said = {(flag.rule, flag.message) for flags in failed for flag in flags}
+    assert said == {("reader.killed", "No memory was left to read this page.")}
 
 
 RUN = """

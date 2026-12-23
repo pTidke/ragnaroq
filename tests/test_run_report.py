@@ -13,7 +13,7 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
 
-from test_folder import DEMO, run
+from test_folder import DEMO, locked, run
 from test_folder_retry import Late, a_root, register
 from test_folder_steps import everything
 
@@ -110,20 +110,17 @@ def test_what_could_not_be_opened_is_named_with_quiet_too(tmp_path, monkeypatch,
     (tmp_path / "a.md").write_text("# A\n\nWords.\n", encoding="utf8")
     (tmp_path / "alias.md").symlink_to("a.md")
     (tmp_path / ".notes").write_text("x", encoding="utf8")
-    listed, resolved = os.fwalk, os.path.realpath
-
-    def walk(top, *args, onerror=None, **options):
-        yield from listed(top, *args, onerror=onerror, **options)
-        onerror(PermissionError(13, "Permission denied", "./locked"))
+    (tmp_path / "old/locked").mkdir(parents=True)
+    resolved = os.path.realpath
 
     def realpath(path, *args, **options):
         if str(path).endswith("alias.md"):
             raise PermissionError(13, "Permission denied", str(path))
         return resolved(path, *args, **options)
 
-    monkeypatch.setattr(folder.os, "fwalk", walk)
+    locked(monkeypatch)
     monkeypatch.setattr(folder.os.path, "realpath", realpath)
-    unopened = ["skipped  alias.md (unreadable)", "skipped  locked (unreadable folder)"]
+    unopened = ["skipped  alias.md (unreadable)", "skipped  old/locked (unreadable folder)"]
     index(tmp_path, "--quiet", code=0)
     assert said(capsys)[0] == unopened
     index(tmp_path, code=0)

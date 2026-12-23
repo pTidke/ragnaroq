@@ -702,7 +702,7 @@ def as_0_6_1(root: Path, report, edit=lambda document: None) -> None:
             old.append(entry)
             continue
         config, engines = Config(jobs=1), [Late()]
-        was = entry.model_copy(update={"retry": "", "attempts": 0, "ocr_limit": 0, "limit": 0})
+        was = entry.model_copy(update={"retry": "", "attempts": 0, "ocr_limit": 0})
         was.settings = folder._key_0_6_1(folder._settings(config, engines, None), entry.format)
         place = file_folder(root, entry)
         document = json.loads((place / "document.json").read_bytes())
@@ -757,17 +757,19 @@ def test_a_0_6_1_entry_with_ocr_reader_failed_gets_one_more_try(tmp_path, monkey
     assert reads.paths == []
 
 
+@pytest.mark.parametrize("told", [False, True])
 @pytest.mark.parametrize("seconds", [5, 120, 300])
-def test_a_0_6_1_entry_gets_one_more_try_whatever_its_engine_allows(seconds, tmp_path, monkeypatch):
+def test_a_0_6_1_entry_gets_one_more_try_whatever_its_engine_allows(seconds, told, tmp_path, monkeypatch):
     """0.6.1 did not store how long the engine had. Taken for the 120 seconds of its Tesseract, an engine of the
-    caller's own with less seemed to allow less than was not enough."""
+    caller's own with less seemed to allow less than was not enough. The caller may have `told` the settings of
+    its limit, too."""
     root, engine = a_root(tmp_path, bad_pdf=register(3)), Late(2)
     engine.timeout = seconds
     as_0_6_1(root, run(root, ONE, engines=[engine]))
-    reads = count_reads(monkeypatch)
+    reads, config = count_reads(monkeypatch), replace(ONE, ocr_timeout_seconds=seconds) if told else ONE
     engine.late.clear()
-    assert tried(entries(run(root, ONE, engines=[engine]))["bad.pdf"])[:2] == ("ok", "")
-    run(root, ONE, engines=[engine])
+    assert tried(entries(run(root, config, engines=[engine]))["bad.pdf"])[:2] == ("ok", "")
+    run(root, config, engines=[engine])
     assert reads.paths == ["bad.pdf"]
 
 
@@ -829,6 +831,8 @@ def test_a_page_that_failed_in_0_6_1_gets_one_more_try(rule, said, again, tmp_pa
             True,
         ),
         ("note.md", "The reader could not be started ([Errno 12] Cannot allocate memory).", True),
+        ("note.md", "Reading the file ran out of memory.", True),  # of the run's own process
+        ("note.md", "Reading the file needed more than 2,048 MB; it was stopped.", False),
         ("good.pdf", f"The reader {KILLED_IN_0_6_1.format('SIGKILL')} before it could open the PDF.", True),
         ("good.pdf", "The reader could not be started ([Errno 11] Resource temporarily unavailable).", True),
         ("good.pdf", "The PDF could not be opened within the time limit.", True),
@@ -840,10 +844,9 @@ def test_a_file_that_the_system_kept_0_6_1_from_reading_gets_one_more_try(
     path, error, again, tmp_path, monkeypatch
 ):
     """0.6.1 filed it as a crash or as a broken PDF, which would come again."""
-    root, rule = (
-        a_root(tmp_path, good_pdf=register(2)),
-        "file.crashed" if path == "note.md" else "pdf.unreadable",
-    )
+    root = a_root(tmp_path, good_pdf=register(2))
+    memory = error.startswith("Reading the file ")
+    rule = "file.memory" if memory else "file.crashed" if path == "note.md" else "pdf.unreadable"
 
     def fail(*args, **named):
         raise ConversionError(error) if rule == "pdf.unreadable" else BudgetExceeded(rule, error)

@@ -344,18 +344,11 @@ def test_a_cached_reading_is_reused_and_scored_again(clean_reference, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("version", "rule", "lines"),
-    [
-        (ragnaroq.__version__, "ocr.timeout", 3),
-        ("0.6.1", "page.failed", 3),  # how it stored a page too large to draw
-        (ragnaroq.__version__, "page.failed", 0),  # it would fail again, and again be read for nothing
-    ],
+    ("version", "rule"), [(ragnaroq.__version__, "ocr.timeout"), ("0.6.1", "page.failed")]
 )
-def test_a_stored_reading_with_something_left_unread_is_made_again(
-    version, rule, lines, clean_reference, tmp_path
-):
-    """Else the score would count what a busy machine, or an older release, could not read, for as long as the
-    folder is used."""
+def test_a_stored_reading_is_used_as_it_came_out(version, rule, clean_reference, tmp_path):
+    """With what was left unread, too: a run that read it again on a busier machine could lose more of it, and a
+    page that always fails would be read by every run."""
     folder, _, truth_path = clean_reference
     engines, cache = _readers(reference.load(truth_path), LINES, LINES), tmp_path / "cache"
     first = evaluate.run(folder, engines=engines, cache=cache)
@@ -365,9 +358,10 @@ def test_a_stored_reading_with_something_left_unread_is_made_again(
     document["pages"][0].update(kind="failed", lines=[], flags=[flag])
     document["engine"]["version"] = version
     stored.write_text(json.dumps(document), encoding="utf8")
-    again = evaluate.run(folder, engines=engines, cache=cache)
-    assert first.total.lines == 3 and again.total.lines == lines and list(cache.glob("*.json")) == [stored]
-    assert json.loads(stored.read_text(encoding="utf8"))["engine"]["version"] == ragnaroq.__version__
+    before = stored.read_bytes()
+    again, fresh = (evaluate.run(folder, engines=engines, cache=there) for there in (cache, None))
+    assert (first.total.lines, again.total.lines, fresh.total.lines) == (3, 0, 3)
+    assert list(cache.glob("*.json")) == [stored] and stored.read_bytes() == before
 
 
 def test_evaluate_caches_by_the_floor(clean_reference, tmp_path):
