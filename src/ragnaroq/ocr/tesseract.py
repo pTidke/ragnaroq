@@ -124,7 +124,9 @@ class TesseractCli:
         if not shutil.which(self.binary):
             raise EngineUnavailable("The tesseract program is not installed.")
         command = [self.binary, "stdin", "stdout", "-l", "+".join(languages), "--psm", str(self.psm)]
-        command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0])), "tsv"]
+        command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0]))]
+        # What the settings file `tsv` of the program says. A folder with another set of the data may not have it.
+        command += ["-c", "tessedit_create_tsv=1"]
         code, tsv, said = self._run(command, _encoded(image))
         if code:
             words = said.decode(errors="replace").strip()[:300]

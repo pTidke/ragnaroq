@@ -251,6 +251,8 @@ def test_the_data_that_tesseract_names_is_what_it_reads_with(tmp_path, monkeypat
     assert engine.data(("eng",)) == {"eng": ""}
     with pytest.raises(RuntimeError, match="Error opening data file"):
         engine.read(page, ("eng",))
+    # Nothing but the data, as when somebody downloads another set of it: the settings files that the program
+    # has beside its own, `configs`, are not there. Asked to print a table by the name of such a file, it says so
+    # on stderr alone and prints plain text, in which nothing was found.
     shutil.copy(installed / "eng.traineddata", mine)
-    shutil.copytree(installed / "configs", mine / "configs")
     assert engine.data(("eng",)) == said and engine.read(page, ("eng",)) == lines != []
