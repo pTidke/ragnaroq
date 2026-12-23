@@ -17,6 +17,9 @@ Works of the United States government
   notices from www.govinfo.gov under references/names/, are works of the United States government and are
   in the public domain. The question files references/retrieval/*.questions.jsonl quote short spans of
   them as answers.
+  The files named cfr-*.pdf, fr-*.pdf, irs-*.pdf and plaw-*.pdf under references/layout/ are pages cut out
+  of documents from www.govinfo.gov and www.irs.gov, which are works of the United States government and are
+  in the public domain.
 
 references/names/README.md and references/chunking/README.md give the source and SHA-256 of each of these
-files.
+files, and references/layout/README.md gives those of the documents its pages were cut out of.

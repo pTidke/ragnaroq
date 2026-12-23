@@ -243,7 +243,7 @@ A layout set is a folder of short PDFs and a `labels.jsonl` with one line a page
 {"file": "leaflet.pdf", "sha256": "c0ffee", "page": 1, "kind": "generated", "layout": "two columns", "lines": [{"text": "Opening hours", "box": [56, 70, 128, 82], "role": "body", "heading": true, "level": 1}, {"text": "Monday to Friday, 9 to 5", "box": [56, 86, 190, 98], "role": "body", "heading": false}, {"text": "The office is on the first floor.", "box": [310, 70, 480, 82], "role": "body", "heading": false}, {"text": "7", "box": [295, 800, 301, 812], "role": "furniture", "heading": false}]}
 ```
 
-A line has its text, its box in points from the top left of the page, and a role: `body`, `table`, `note` or `furniture`, which is a running header or footer, a page number or a printer's mark. `heading` is `null` where a careful editor could say either; such a line counts for nothing. A line of the file with a mistake (not JSON, a missing field, a box that is none, a page labelled twice) is refused, naming the line. So is a PDF that is not the one that was labelled.
+A line has its text, its box in points from the top left of the page, and a role: `body`, `table`, `note` or `furniture`, which is a running header or footer, a page number or a printer's mark. `heading` is `null` where a careful editor could say either; such a line counts for nothing. A line of the file with a mistake (not JSON, a missing field, a box that is none, a page labelled twice) is refused, naming the line. So is a PDF that is not the one that was labelled. [The README of the reference set](../references/layout/README.md#the-format) has every field and the rules for the order.
 
 ### How the layout is scored
 
@@ -265,6 +265,10 @@ The counts are added up over the pages before a share is taken, so a page with m
 `layout.md` and `layout.json` go to `--out`, and the command prints the totals as JSON. The report gives the scores of all pages together, of the generated and of the real ones, and of each page, and the first five pairs that broke on each page that keeps less than 98% of them. `layout.json` has every pair that broke. The same set and the same version give the same files.
 
 The exit code is `0` when the set was scored, whatever the scores are: the command judges nothing. It is `1`, with nothing scored, when the folder or its labels are missing, the labels have a mistake, or a PDF is missing, changed or cannot be read.
+
+### The layout reference set
+
+`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. The held-out half is not in the repository yet. It is closed until a release gate names it, and is scored once ([README](../references/layout/README.md#the-closed-half)).
 
 ## Timing tests
 
