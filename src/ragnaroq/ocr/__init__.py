@@ -14,6 +14,10 @@ An engine that says nothing is called page after page, in their order, in the th
 called `convert` or `index`, so everything is read one after another. What a parent class says
 is about the `read` of that class: one that writes its own says it again. The same holds for a
 third reader (`LineReader`) and an image describer.
+
+An engine may also say what it reads each language with, in a method `data(languages)`: a hash of
+its data by language, or "" where it cannot tell. The documents it read record it, and with other
+data they are read again. Without such a method an engine is known by its version alone.
 """
 
 from collections.abc import Sequence
@@ -78,6 +82,25 @@ def available(
             continue
         found.append(engine)
     return found
+
+
+def data_of(engine: OcrEngine, languages: Sequence[str]) -> dict[str, str]:
+    """What `engine.data` answers, with "unknown" for what it cannot tell, or nothing for an engine that has no
+    such method. An error is only raised when the system has no room to ask: the answer would be another one at
+    another moment, and so every file would be read again, and once more after that."""
+    from ..isolation import no_room
+
+    ask = getattr(engine, "data", None)
+    if not callable(ask):
+        return {}
+    try:
+        said = ask(languages)
+        if all(isinstance(name, str) and isinstance(value, str) for name, value in said.items()):
+            return {name: value or "unknown" for name, value in said.items()}
+    except Exception as error:
+        if no_room(error):
+            raise
+    return dict.fromkeys(languages, "unknown")
 
 
 def disable_xet() -> None:

@@ -737,7 +737,7 @@ def test_an_interrupt_ends_a_conversion_and_its_jobs():
 
 SLOW_TESSERACT = """
 import os, sys, time
-if "--version" in sys.argv:
+if sys.argv[1].startswith("--"):  # asked for its version or its languages
     print("tesseract 5.0")
     sys.exit()
 sys.stdin.buffer.read()

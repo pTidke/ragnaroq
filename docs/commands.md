@@ -72,7 +72,7 @@ A file is read for one of these reasons:
 | --- | --- |
 | `new` | The last run did not have it, or skipped it |
 | `its content changed` | |
-| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or of the library that reads the format (for CSV and JSON, Python itself), or an engine that is new or gone |
+| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or its [language data](ocr.md#tesseract), the version of the library that reads the format (for CSV and JSON, Python itself), or an engine that is new or gone |
 | `it failed last time` | And it may not fail again: it ran out of time, the system had no room for its reader, or its library was missing |
 | `something in it was left unread last time` | A page or its OCR ran out of time, or the system had no room for it ([below](#what-was-left-unread)) |
 | `its stored output is missing or damaged` | Something changed or removed files in `.ragnaroq/` |

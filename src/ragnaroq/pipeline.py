@@ -292,6 +292,15 @@ def _missing(page: Page) -> tuple[bool, int]:
     return page.kind == "failed", sum(flag.rule in _UNREAD_BY_OCR for flag in page.flags)
 
 
+def ocr_data(engines: Sequence[OcrEngine], config: Config, slots: Slots) -> dict[str, str]:
+    """For `Engine.components`: the data that each engine which says so reads the languages with."""
+    return {
+        f"ocr:{engine.name}:{language}": said
+        for engine in engines
+        for language, said in slots.data(engine, config.languages).items()
+    }
+
+
 def convert(
     source: str | Path | bytes,
     *,
@@ -319,6 +328,7 @@ def convert(
     # Asked before any page is read, so a third reader that cannot run (no torch) fails
     # now; its model is still loaded only when a crop needs it.
     third_version = slots.version(third_reader) if third_reader is not None else None
+    data_read = ocr_data(engines, config, slots)  # now too: without room for it nothing is read in vain
     crosscheck = bool(engines and config.native_crosscheck_engines)
     turns = [slots.share(engine) for engine in engines]
 
@@ -350,6 +360,7 @@ def convert(
     components["python"] = platform.python_version()
     for engine in engines:
         components[f"ocr:{engine.name}"] = slots.version(engine)
+    components |= data_read
     if third_reader is not None:
         components[f"vlm:{third_reader.name}"] = third_version
     document = Document(

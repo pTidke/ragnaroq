@@ -992,7 +992,7 @@ def test_tesseract_says_when_it_ran_out_of_time(tmp_path):
 
 @pytest.mark.parametrize("command", ["convert", "index"])
 def test_the_ocr_timeout_option_reaches_tesseract(command, tmp_path, monkeypatch, capsys):
-    code = "import sys, time; print('tesseract 5.0') if '--version' in sys.argv else time.sleep(30)"
+    code = "import sys, time; print('tesseract 5.0') if sys.argv[1].startswith('--') else time.sleep(30)"
     a_program(tmp_path, "tesseract", code)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     root = a_root(tmp_path, scan_pdf=bars(1))
@@ -1016,7 +1016,7 @@ def test_the_ocr_timeout_option_reaches_tesseract(command, tmp_path, monkeypatch
 
 
 def test_convert_gives_the_engines_it_finds_the_limit_of_its_settings(tmp_path, monkeypatch):
-    code = "import sys, time; print('tesseract 5.0') if '--version' in sys.argv else time.sleep(30)"
+    code = "import sys, time; print('tesseract 5.0') if sys.argv[1].startswith('--') else time.sleep(30)"
     a_program(tmp_path, "tesseract", code)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     page = convert(bars(1), config=Config(ocr_timeout_seconds=0.4)).pages[0]

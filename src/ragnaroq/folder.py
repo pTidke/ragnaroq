@@ -74,8 +74,8 @@ from .isolation import (
 from .jobs import FILES_A_JOB, Line, Slots, free_files
 from .jobs import count as jobs_for
 from .model import Document, Flag, Model
-from .ocr import LineReader, OcrEngine, available
-from .pipeline import CROWDED_OUT, ConversionError, convert, ran_out_of_time, write
+from .ocr import LineReader, OcrEngine, available, data_of
+from .pipeline import CROWDED_OUT, ConversionError, convert, ocr_data, ran_out_of_time, write
 from .policy import VLM, needs_review, unchecked_pages
 from .readers import (
     READER_VERSIONS,
@@ -771,6 +771,13 @@ def _identity(thing) -> list[str]:
         return [getattr(thing, "name", "?"), "unknown"]
 
 
+def _engine_identity(engine: OcrEngine, languages: Sequence[str]) -> list:
+    """An OCR engine's, with the data it reads the languages with where it says so: with other data it reads
+    something else, whatever its version."""
+    data = data_of(engine, languages)
+    return [*_identity(engine), *([data] if data else [])]
+
+
 # Where each setting goes in a reading key (see `_body`). One that none of these names is in every key, so a new
 # setting that nobody placed makes every file be read again; left out, a change of it would go unseen.
 _IN_NO_KEY = (
@@ -822,7 +829,7 @@ def _settings(
     given = {**asdict(config), **asdict(config.policy)}
     return {
         "given": {name: value for name, value in given.items() if name not in _IN_NO_KEY},
-        "ocr": [_identity(engine) for engine in engines],
+        "ocr": [_engine_identity(engine, config.languages) for engine in engines],
         "third": _identity(third_reader) if third_reader is not None else None,
         "describe": _identity(describer) if describer is not None else None,
     }
@@ -889,7 +896,7 @@ def _form_0_6_1(settings: dict, fmt: str, **also_read) -> dict:
         "reading": _sha({**reading, **also_read}),
         "policy": {**policy, "version": "0.6"},
         "limits": limits,
-        "ocr": settings["ocr"],
+        "ocr": [engine[:2] for engine in settings["ocr"]],  # their names and versions
         "third": settings["third"],
         "reader": _reader_name(fmt),
         "format": fmt,
@@ -902,23 +909,25 @@ def _form_0_6_1(settings: dict, fmt: str, **also_read) -> dict:
     return form
 
 
-def _judged_as_in_0_6_1(settings: dict, fmt: str) -> bool:
-    """Whether no trust rule that a file of format `fmt` was decided by has changed since 0.6.1."""
+def _as_in_0_6_1(settings: dict, fmt: str) -> bool:
+    """Whether a reading by 0.6.1 of a file of format `fmt` is up to date, as far as its key can tell: no trust
+    rule that decided it has changed since, and OCR had no part in it with data that the key does not name."""
     parts = [part for part in _body(settings, fmt).values() if isinstance(part, dict)]
-    return all(part.get("rules", "0.6") == "0.6" for part in parts)
+    named = not any(len(engine) > 2 for part in parts for engine in part.get("engines", ()))
+    return named and all(part.get("rules", "0.6") == "0.6" for part in parts)
 
 
 def _key_0_6_1(settings: dict, fmt: str) -> str:
     """The reading key 0.6.1 made of the same settings, which stands for this release's: a file that an older
-    release read is not read again because its key is written another way. "", which matches nothing, once a
-    trust rule of the format has changed: then the reading is out of date."""
-    return _sha(_form_0_6_1(settings, fmt)) if _judged_as_in_0_6_1(settings, fmt) else ""
+    release read is not read again because its key is written another way. "", which matches nothing, when that
+    reading is out of date."""
+    return _sha(_form_0_6_1(settings, fmt)) if _as_in_0_6_1(settings, fmt) else ""
 
 
 def _hash_0_3(settings: dict, config: Config, fmt: str) -> str:
     """The key 0.3.0 stored for the same settings: the package version and `chunk_chars` were in it, and no
     reading version. Used only to recognise a 0.3 entry whose reading later releases keep."""
-    if not _judged_as_in_0_6_1(settings, fmt):
+    if not _as_in_0_6_1(settings, fmt):
         return ""
     form = {**_form_0_6_1(settings, fmt, chunk_chars=config.chunk_chars), "ragnaroq": LEGACY_VERSION}
     del form["reading_version"]
@@ -1158,9 +1167,11 @@ def _read_images(context: _Context, result, out: Path, started: float) -> int:
         deadline = started + waited + config.file_timeout_seconds
         engines = [slots.guard(engine) for engine in context.engines]
         describer = None if context.describer is None else slots.guard(context.describer)
-        figures.describe(result, engines, config, deadline=deadline, describer=describer)
+        read = figures.describe(result, engines, config, deadline=deadline, describer=describer)
     slots.check()
     figures.save(result, out, config, deadline=deadline, parents=False)
+    if read:
+        result.document.engine.components |= ocr_data(context.engines, config, slots)
     return result.cache.get(figures.DESCRIBE_FAILED, 0)
 
 
