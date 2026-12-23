@@ -344,6 +344,21 @@ def test_xmp_with_a_namespace_too_long_to_repeat_is_not_read():
     assert says(a_pdf(xmp=packet(inside.format("urn:" + "n" * 5000)))) == {}
 
 
+@pytest.mark.parametrize("length", [150, 900])
+def test_many_names_in_a_long_namespace_take_little_memory(length):
+    """The parser keeps every name it has seen, twice, with the namespace in front. So a PDF of a few KB could
+    take hundreds of MB."""
+    names = "".join(f"<n{n}/>" for n in range(10_000))
+    data = a_pdf(xmp=packet(f'<a xmlns="{"u" * length}">{names}</a>'))
+    reader = PdfReader(io.BytesIO(data))
+    tracemalloc.start()
+    try:
+        of_pdf(reader)
+        assert tracemalloc.get_traced_memory()[1] < 150 * len(data)
+    finally:
+        tracemalloc.stop()
+
+
 @pytest.mark.parametrize("xmp", [b"", b"\x00\x01", b"<x:xmpmeta", b"<rdf/>", b"<" * 1000, b"[7]"])
 def test_xmp_that_is_no_xmp_is_left_out(xmp):
     assert says(a_pdf(b"<< /Author (B) >>", xmp)) == {"author": "B"}

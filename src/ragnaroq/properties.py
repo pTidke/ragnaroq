@@ -18,7 +18,7 @@ from .model import Properties
 
 VALUE_LIMIT = 1000  # characters of a value
 XMP_LIMIT = 1_000_000  # bytes of XMP, unpacked
-_NAMESPACE_LIMIT = 1000  # characters of a namespace's name, which the parser repeats for every element in it
+_NAMESPACE_LIMIT = 200  # characters of a namespace's name, which the parser repeats for every element in it
 
 # White space, control characters, and the escapes with which a string of a PDF says which language follows
 # (ISO 32000-1, 7.9.2.2).
