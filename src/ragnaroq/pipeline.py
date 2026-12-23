@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import __version__, policy, structure, third
+from . import __version__, policy, properties, structure, third
 from .anchors import Anchor, pdf_anchor
 from .config import Config
 from .crosscheck import columns_inside, lies_in, text_inside, to_points
@@ -21,7 +21,7 @@ from .export.markdown import to_markdown
 from .isolation import KILLED, NO_ROOM, NOT_STARTED, BudgetExceeded, PageRead, PageReader, no_room, say
 from .jobs import Pages, Slots
 from .jobs import count as jobs_for
-from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
+from .model import Box, Document, Engine, Flag, Line, Page, Properties, Reading, Source
 from .native import PARTIAL_CHARACTERS, PARTIAL_TIMES, is_image_backed
 from .ocr import EngineTimeout, LineReader, OcrEngine, OcrLine, available
 from .semantic.overrides import Override
@@ -41,7 +41,9 @@ _UNREAD_BY_OCR = frozenset({"ocr.no-room", "ocr.timeout", "ocr.reader-failed"}) 
 _NOT_ITS_FAULT = frozenset({"budget.open-time", NOT_STARTED, KILLED})
 
 
-def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple[float, float]]]:
+def _preflight(
+    data: bytes, config: Config
+) -> tuple[int, list[Flag], list[tuple[float, float]], Properties | None]:
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
 
@@ -85,7 +87,7 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
                 message="Has form fields; their values were not read.",
             )
         )
-    return count, flags, sizes
+    return count, flags, sizes, properties.of_pdf(reader)
 
 
 def _ocr(engine: OcrEngine, image, config: Config, points: bool = True) -> list[tuple]:
@@ -344,6 +346,15 @@ def _missing(page: Page) -> tuple[bool, int]:
     return page.kind == "failed", sum(flag.rule in _UNREAD_BY_OCR for flag in page.flags)
 
 
+def ocr_data(engines: Sequence[OcrEngine], config: Config, slots: Slots) -> dict[str, str]:
+    """For `Engine.components`: the data that each engine which says so reads the languages with."""
+    return {
+        f"ocr:{engine.name}:{language}": said
+        for engine in engines
+        for language, said in slots.data(engine, config.languages).items()
+    }
+
+
 def convert(
     source: str | Path | bytes,
     *,
@@ -363,7 +374,7 @@ def convert(
     config = config or Config()
     data = source if isinstance(source, bytes) else Path(source).read_bytes()
     name = filename or (Path(source).name if not isinstance(source, bytes) else "document.pdf")
-    count, flags, sizes = _preflight(data, config)
+    count, flags, sizes, claims = _preflight(data, config)
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
@@ -371,6 +382,7 @@ def convert(
     # Asked before any page is read, so a third reader that cannot run (no torch) fails
     # now; its model is still loaded only when a crop needs it.
     third_version = slots.version(third_reader) if third_reader is not None else None
+    data_read = ocr_data(engines, config, slots)  # now too: without room for it nothing is read in vain
     crosscheck = bool(engines and config.native_crosscheck_engines)
     turns = [slots.share(engine) for engine in engines]
 
@@ -402,10 +414,17 @@ def convert(
     components["python"] = platform.python_version()
     for engine in engines:
         components[f"ocr:{engine.name}"] = slots.version(engine)
+    components |= data_read
     if third_reader is not None:
         components[f"vlm:{third_reader.name}"] = third_version
     document = Document(
-        source=Source(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data), filename=name, pages=count),
+        source=Source(
+            sha256=hashlib.sha256(data).hexdigest(),
+            bytes=len(data),
+            filename=name,
+            pages=count,
+            properties=claims,
+        ),
         engine=Engine(
             name="ragnaroq",
             version=__version__,

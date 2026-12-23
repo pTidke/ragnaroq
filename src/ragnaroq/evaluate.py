@@ -317,8 +317,8 @@ def run(
 
     `progress`, if given, is called as progress(done, total, name) after each reference.
     `cache`, if given, is a folder where each reading is kept, keyed by the PDF's
-    bytes, the reading settings, the readers' versions and READING_FORMAT. A stored reading is decided
-    again under the current rules and policy, so a change to the rules, the threshold
+    bytes, the reading settings, the readers' versions and data, and READING_FORMAT. A stored reading is
+    decided again under the current rules and policy, so a change to the rules, the threshold
     or the scoring takes seconds, not a new reading."""
     from . import readers
     from .ocr import available
@@ -341,7 +341,7 @@ def run(
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
-    readers = "+".join(f"{engine.name}={engine.version()}" for engine in engines)
+    readers = "+".join(_reader(engine, config.languages) for engine in engines)
     files: list[FileScore] = []
     total = Tally()
     names: dict[str, str] = {}
@@ -387,6 +387,14 @@ def run(
         sweep=sweep([line for f in files for line in f.lines], same_letters=config.policy.same_letters),
         exact=exact,
     )
+
+
+def _reader(engine, languages) -> str:
+    """An OCR engine in the key of a stored reading: its name and version, and what data it says it reads with."""
+    from .ocr import data_of
+
+    data = data_of(engine, languages)
+    return "".join([f"{engine.name}={engine.version()}", *(f",{name}={data[name]}" for name in sorted(data))])
 
 
 def _converted(pdf_path: Path, config: Config, engines, readers: str, cache, convert) -> Document:
@@ -439,17 +447,30 @@ def _third_section(t: Tally) -> list[str]:
     ]
 
 
+def _engines(components: dict[str, str]) -> str:
+    """The readers of a report in words, each with the data it read with: a hash by its start, which is enough to
+    tell two apart. `evaluation.json` has all of it."""
+    said = []
+    for name, version in components.items():
+        if any(name.startswith(f"{other}:") for other in components):
+            continue  # the data of that other one
+        data = [
+            f"{key[len(name) + 1 :]} {components[key][:12]}"
+            for key in components
+            if key.startswith(f"{name}:")
+        ]
+        said.append(f"{name.split(':', 1)[-1]} {version}" + (f" ({', '.join(data)})" if data else ""))
+    return ", ".join(said) or "none"
+
+
 def to_markdown(report: Report, examples: int = 20) -> str:
     if not report.files and report.exact is not None:  # a folder of answer keys only
         return "# RAGnaroq evaluation\n\n" + exact_markdown(report.exact)
     t, r = report.total, report.total.rates()
-    engines = (
-        ", ".join(f"{name.split(':', 1)[-1]} {version}" for name, version in report.engines.items()) or "none"
-    )
     out = [
         "# RAGnaroq evaluation",
         "",
-        f"Engines: {engines}. Agreement threshold: {report.min_similarity}. "
+        f"Engines: {_engines(report.engines)}. Agreement threshold: {report.min_similarity}. "
         f"References: {len(report.files)}, {t.truth_words} true words.",
         "",
         "| Measure | Value |",

@@ -997,6 +997,103 @@
       "title": "PptxAnchor",
       "type": "object"
     },
+    "Properties": {
+      "additionalProperties": false,
+      "description": "What a file says about itself, as it says it: claims, often left by a template or by the program that\nmade the file, and not facts. Each is one line of at most 1,000 characters.",
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "author": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Several are joined by \"; \".",
+          "title": "Author"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject"
+        },
+        "created": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO 8601, with only the parts, and the time zone, that the file gives.",
+          "title": "Created"
+        },
+        "modified": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "As `created`.",
+          "title": "Modified"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A tag such as \"en-US\"; joined as `author`.",
+          "title": "Language"
+        },
+        "producer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The program that wrote the file.",
+          "title": "Producer"
+        }
+      },
+      "title": "Properties",
+      "type": "object"
+    },
     "Reading": {
       "additionalProperties": false,
       "description": "Another reading of the same place. Its text becomes the line's `text` only through `resolution`.",
@@ -1086,6 +1183,18 @@
           "default": "pdf",
           "title": "Format",
           "type": "string"
+        },
+        "properties": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Properties"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the file claims about itself, not facts; nothing else is made from it. None when it says nothing, and for a format whose properties are not read."
         }
       },
       "required": [

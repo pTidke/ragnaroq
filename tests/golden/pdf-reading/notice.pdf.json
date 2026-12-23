@@ -1961,6 +1961,15 @@
   "filename": "notice.pdf",
   "format": "pdf",
   "pages": 1,
+  "properties": {
+   "author": "Borough Council",
+   "created": "2000-01-01T00:00:00+00:00",
+   "language": null,
+   "modified": "2000-01-01T00:00:00+00:00",
+   "producer": "ReportLab PDF Library - (opensource)",
+   "subject": "(unspecified)",
+   "title": "Notice of Temporary Market Stall Permits"
+  },
   "sha256": "079f7bef643f18b5f0ec1000d169db4681bed23a8f2c91b8987b8883263e425d"
  },
  "summary": {

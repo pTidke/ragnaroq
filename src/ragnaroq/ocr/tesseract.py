@@ -1,15 +1,18 @@
 """Tesseract through its command-line program. No Python binding is needed."""
 
+import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Sequence
 
 from PIL import ImageChops
 
-from ..isolation import first_to_go, how_it_stopped, was_killed
+from ..isolation import first_to_go, how_it_stopped, no_room, was_killed
 from ..jobs import ended_with_the_run
 from . import EngineKilled, EngineTimeout, EngineUnavailable, OcrLine
 
@@ -59,6 +62,27 @@ def _encoded(image) -> bytes:
     return buffer.getvalue()
 
 
+# In the first line of `tesseract --list-langs`, from version 5 on.
+_FOLDER = re.compile(rb'languages in "(.+)" \(\d+\)')
+_hashes: dict[tuple[str, int, int], str] = {}  # of the data files, by path, size and time of the last change
+_hashing = threading.Lock()
+
+
+def _sha256(path: str) -> str:
+    """The SHA-256 of a file, or "" when it cannot be read. This process reads each state of it once."""
+    try:
+        with open(path, "rb") as file, _hashing:
+            found = os.fstat(file.fileno())
+            state = (path, found.st_size, found.st_mtime_ns)
+            if state not in _hashes:
+                _hashes[state] = hashlib.file_digest(file, "sha256").hexdigest()
+            return _hashes[state]
+    except (OSError, ValueError) as error:  # ValueError: a name that no file can have
+        if no_room(error):
+            raise
+        return ""
+
+
 class TesseractCli:
     name = "tesseract"
     parallel = True  # each call is a program of its own
@@ -75,11 +99,35 @@ class TesseractCli:
         )
         return (output.stdout or output.stderr).splitlines()[0].replace("tesseract", "").strip()
 
+    def data(self, languages: Sequence[str]) -> dict[str, str]:
+        """The SHA-256 of the file each language is read with, "" for one that cannot be found. The version does
+        not tell which data is installed, and the same program reads otherwise with other data."""
+        folder = self._data_folder()
+        names = filter(None, "+".join(languages).split("+"))
+        return {
+            name: _sha256(os.path.join(folder, f"{name}.traineddata")) if folder else "" for name in names
+        }
+
+    def _data_folder(self) -> str:
+        """The folder the program reads its data from, or "" when nothing says so. It names it when it lists its
+        languages, with TESSDATA_PREFIX taken into account as when it reads. Tesseract 4 does not name it: it
+        is the one in TESSDATA_PREFIX, or else one that the program was built with."""
+        ask, listed = [self.binary, "--list-langs"], b""
+        try:
+            listed = subprocess.run(ask, capture_output=True, timeout=20, check=False).stdout
+        except (OSError, subprocess.SubprocessError) as error:
+            if no_room(error):
+                raise
+        named = _FOLDER.search(listed)
+        return os.fsdecode(named[1]) if named else os.environ.get("TESSDATA_PREFIX", "")
+
     def read(self, image, languages: Sequence[str]) -> list[OcrLine]:
         if not shutil.which(self.binary):
             raise EngineUnavailable("The tesseract program is not installed.")
         command = [self.binary, "stdin", "stdout", "-l", "+".join(languages), "--psm", str(self.psm)]
-        command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0])), "tsv"]
+        command += ["--dpi", str(int(image.info.get("dpi", (300, 300))[0]))]
+        # What the settings file `tsv` of the program says. A folder with another set of the data may not have it.
+        command += ["-c", "tessedit_create_tsv=1"]
         code, tsv, said = self._run(command, _encoded(image))
         if code:
             words = said.decode(errors="replace").strip()[:300]

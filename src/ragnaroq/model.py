@@ -167,12 +167,34 @@ class Page(Model):
     metrics: dict[str, float] = Field(default_factory=dict)
 
 
+class Properties(Model):
+    """What a file says about itself, as it says it: claims, often left by a template or by the program that
+    made the file, and not facts. Each is one line of at most 1,000 characters."""
+
+    title: str | None = None
+    author: str | None = Field(default=None, description='Several are joined by "; ".')
+    subject: str | None = None
+    created: str | None = Field(
+        default=None, description="ISO 8601, with only the parts, and the time zone, that the file gives."
+    )
+    modified: str | None = Field(default=None, description="As `created`.")
+    language: str | None = Field(default=None, description='A tag such as "en-US"; joined as `author`.')
+    producer: str | None = Field(default=None, description="The program that wrote the file.")
+
+
 class Source(Model):
     sha256: str
     bytes: int
     filename: str
     pages: int
     format: str = "pdf"
+    properties: Properties | None = Field(
+        default=None,
+        description=(
+            "What the file claims about itself, not facts; nothing else is made from it. None when it says "
+            "nothing, and for a format whose properties are not read."
+        ),
+    )
 
 
 class Engine(Model):
