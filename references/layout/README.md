@@ -52,7 +52,7 @@ Each line has:
 - **False tables**: the number of tables it gives on pages that have none.
 - **Furniture left out**: the share of the furniture that it keeps out of the text, and the number of other lines it left out by mistake.
 
-[Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) has the details.
+[Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) has the details. [Before the work on columns](../results/2026-12-layout-before.md) gives the scores of the tuning half with 0.6.2.
 
 ## The generated pages
 

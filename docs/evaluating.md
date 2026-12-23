@@ -270,6 +270,14 @@ The exit code is `0` when the set was scored, whatever the scores are: the comma
 
 `references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. The held-out half is not in the repository yet. It is closed until a release gate names it, and is scored once ([README](../references/layout/README.md#the-closed-half)).
 
+0.6.2 reads a page straight across, so the eight real pages in columns keep at most 4% of their pairs ([report](../references/results/2026-12-layout-before.md)):
+
+| Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| all | 25 | 13.7% (263 of 1916) | 30.9% (46 of 149) | 78.0% (46 of 59) | 0 | 0.0% (0 of 50) | 0 |
+| generated | 15 | 32.9% (158 of 480) | 47.8% (32 of 67) | 78.0% (32 of 41) | 0 | 0.0% (0 of 15) | 0 |
+| real | 10 | 7.3% (105 of 1436) | 17.1% (14 of 82) | 77.8% (14 of 18) | 0 | 0.0% (0 of 35) | 0 |
+
 ## Timing tests
 
 A few tests of the suite measure time, to catch code that has become slower than linear. Some compare ratios, not seconds: the time for a large input over the time for a small one, each input timed as the fastest of three or more runs and several with Python's garbage collector off, with a bound well above what linear code measures and well below quadratic. Two HTML tests compare one read with twice the time to parse a plain page plus half a second. The others have an absolute ceiling of one to ten seconds, set at several times what the test takes on an idle machine. A slow machine alone seldom fails the ratio tests (two of them also have a ceiling of 10 or 20 seconds), and a machine that is heavily loaded while they run can still make one fail by chance; run that test again by itself before looking for a cause.

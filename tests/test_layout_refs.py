@@ -124,6 +124,18 @@ def test_the_readme_has_every_source_and_every_page(scripts):
         assert page.layout == cells[0] if page.kind == "generated" else str(len(page.lines)) == cells[1]
 
 
+def test_the_guide_gives_the_scores_of_the_report():
+    root = LAYOUT.parent.parent
+    report = (root / "references/results/2026-12-layout-before.md").read_text(encoding="utf8")
+    guide = (root / "docs/evaluating.md").read_text(encoding="utf8")
+    totals = [
+        line for line in report.splitlines() if line.startswith(("| all |", "| generated |", "| real |"))
+    ]
+    assert len(totals) == 3
+    for line in totals:
+        assert line in guide
+
+
 # --- how a real page is checked against its publisher's text ------------------------------------------------
 
 
