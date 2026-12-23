@@ -57,6 +57,29 @@ SETS = {
 GOLDEN = ROOT / "tests" / "golden" / "chunks-0.4.1.json"
 TUNING = "names-tuning/real"
 SHARED = f"{TUNING}/cuad-sponsorship-11.pdf"  # the one document to which 0.4.1 gave two chunks with one id
+# What 0.4.2 changed in the PDFs, as its changelog and upgrade notes say (`test_release.py`). It was counted with
+# 0.4.2's reading of them; 0.7.0 reads them otherwise.
+#
+# The documents whose definitions 0.4.1 ran on past their own sentence, with the definition chunk ids that are
+# gone and that are new. In SHARED "Intellectual Property Rights" ran on through 2.4 and 2.5 and was cut in two,
+# and its second piece was "Newegg Marks" exactly: seven chunks under six ids go, five come, and "Intellectual
+# Property Rights" keeps its id and text, now whole (2.3 alone). "Commercial Rights" held 2.2 and "Venue" the
+# "3." after it.
+MOVED = {
+    f"{TUNING}/cuad-ip-11.pdf": (1, 1),  # "Patents" held the next clause's number, "2"
+    f"{TUNING}/cuad-reseller-11.pdf": (7, 7),  # seven definitions each held the next number, "1.2." ...
+    SHARED: (6, 5),
+}
+# The same documents, and how many of their definitions are shorter in `metadata.json`.
+SHORTER = {
+    f"{TUNING}/cuad-ip-11.pdf": 1,
+    f"{TUNING}/cuad-reseller-11.pdf": 7,
+    SHARED: 6,
+}
+# The PDFs that the PDF reading version 2 reads otherwise: pdfplumber found ruled boxes of one column on their
+# pages (SEC EDGAR's page background and rules), which 0.4.1 read as tables and 0.4.2 reads as text. Their
+# lines keep their ids and text; every chunk that is not a definition may change.
+READ_AGAIN = {f"{TUNING}/cuad-supply-11.pdf"}
 # The PDFs with footnotes: 0.4.1 read the mark of one as a digit of the text ("fuel.1"), 0.7.0 as "fuel.¹".
 MARKED = {
     f"{TUNING}/irs-n-26-01.pdf",
