@@ -4,6 +4,9 @@ import math
 import statistics
 import unicodedata
 
+from pdfplumber.utils.text import chars_to_textmap
+
+from . import layout
 from .anchors import pdf_anchor
 from .config import Config
 from .model import Box, Cell, Flag, Line, Page, Table
@@ -100,6 +103,20 @@ def dark_fraction(image) -> float:
     return sum(histogram[:240]) / max(1, sum(histogram))
 
 
+def text_lines(page, tables: list[tuple[float, float, float, float]]) -> list[dict]:
+    """The page's lines in reading order, as pdfplumber finds them: over the whole page when it is one column,
+    and in each region by itself when it is not. `tables` are the boxes of its ruled tables."""
+    rules = {
+        (edge["x0"], edge["top"], edge["x1"], edge["bottom"])
+        for edge in page.edges
+        if edge["orientation"] == "h"
+    }
+    regions = layout.regions(page.chars, tables, sorted(rules))
+    if len(regions) == 1:
+        return page.extract_text_lines(return_chars=True)
+    return [line for region in regions for line in chars_to_textmap(region.chars).extract_text_lines()]
+
+
 def read_page(page, number: int, config: Config) -> Page:
     width, height = float(page.width), float(page.height)
     origin_x, origin_y = page.bbox[0], page.bbox[1]
@@ -114,11 +131,13 @@ def read_page(page, number: int, config: Config) -> Page:
         return Box(x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom))
 
     tables: list[Table] = []
+    ruled: list[tuple[float, float, float, float]] = []
     for found in page.find_tables():
         matrix = found.extract()
         rows, columns = len(matrix), max((len(row) for row in matrix), default=0)
         if not rows or not columns or not is_table(matrix):
             continue
+        ruled.append(found.bbox)
         cells = []
         for r, row in enumerate(found.rows):
             for c in range(columns):
@@ -143,7 +162,7 @@ def read_page(page, number: int, config: Config) -> Page:
         )
 
     lines: list[Line] = []
-    for order, found in enumerate(page.extract_text_lines(return_chars=True)):
+    for order, found in enumerate(text_lines(page, ruled)):
         chars = found["chars"]
         line_box = box(found["x0"], found["top"], found["x1"], found["bottom"])
         middle_x, middle_y = (line_box.x0 + line_box.x1) / 2, (line_box.top + line_box.bottom) / 2

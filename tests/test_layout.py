@@ -1,0 +1,317 @@
+"""Which parts of a page are read one after the other (`layout.regions`), and which places hold a table that has
+no ruled lines (`layout.grids`). The pages are lists of characters, as pdfplumber gives them."""
+
+import time
+
+import pytest
+
+from ragnaroq import layout
+
+WIDTH = 0.5  # of the type size: every letter is as wide as this
+
+
+def put(x: float, y: float, text: str, size: float = 10, upright: bool = True) -> list[dict]:
+    """The characters of `text`, with its left end at `x` and its foot at `y`."""
+    wide = WIDTH * size
+    return [
+        {
+            "text": letter,
+            "x0": x + wide * n,
+            "x1": x + wide * (n + 1),
+            "top": y - size,
+            "bottom": y,
+            "size": size,
+            "upright": upright,
+        }
+        for n, letter in enumerate(text)
+    ]
+
+
+def column(x: float, y: float, texts, step: float = 12, size: float = 10) -> list[dict]:
+    return [char for n, text in enumerate(texts) for char in put(x, y + step * n, text, size)]
+
+
+def read(regions) -> list[list[str]]:
+    """The lines of each region, as text."""
+    found = []
+    for region in regions:
+        rows: dict[float, list[dict]] = {}
+        for char in region.chars:
+            rows.setdefault(char["bottom"], []).append(char)
+        lines = [sorted(row, key=lambda c: c["x0"]) for _, row in sorted(rows.items())]
+        found.append(["".join(c["text"] for c in row) for row in lines])
+    return found
+
+
+LEFT = [
+    "the harbour master keeps a list",  # 31 letters: 155 points at size 10
+    "of every vessel that enters it,",
+    "with the name of its owner and",
+    "the berth it was given. Fees are",
+    "due on the last day of a month",
+]
+RIGHT = [
+    "and a vessel that leaves early",
+    "pays them in full. The council",
+    "may lower a fee for a boat that",
+    "is under repair, when its owner",
+    "asks for it before it is due.",
+]
+
+
+@pytest.mark.parametrize("shift", [0, 5, 7.5])
+def test_two_columns_are_read_one_after_the_other(shift):
+    page = column(50, 100, LEFT) + column(230, 100 + shift, RIGHT)
+    assert read(layout.regions(page)) == [LEFT, RIGHT]
+
+
+def test_the_order_in_the_file_does_not_matter():
+    page = column(50, 100, LEFT) + column(230, 100, RIGHT)
+    assert read(layout.regions(page[::-1])) == [LEFT, RIGHT]
+
+
+def test_a_title_over_both_columns_comes_first_and_a_note_below_them_last():
+    title, note = (
+        "Rules for the use of the harbour and its three basins",
+        "Adopted by the council in the spring",
+    )
+    page = put(60, 60, title, 14) + column(50, 100, LEFT) + column(230, 100, RIGHT) + put(120, 190, note)
+    assert read(layout.regions(page)) == [[title], LEFT, RIGHT, [note]]
+
+
+def test_three_columns():
+    third = [line.replace("the", "one") for line in LEFT]
+    page = column(50, 100, LEFT) + column(230, 104, RIGHT) + column(410, 100, third)
+    assert read(layout.regions(page)) == [LEFT, RIGHT, third]
+
+
+def test_columns_above_and_below_a_table_as_wide_as_both():
+    page = column(50, 100, LEFT) + column(230, 100, RIGHT)
+    page += put(60, 180, "North") + put(300, 180, "42") + put(60, 192, "South") + put(300, 192, "18")
+    page += column(50, 220, RIGHT) + column(230, 220, LEFT)
+    regions = read(layout.regions(page, tables=[(50, 165, 390, 197)]))
+    assert regions == [LEFT, RIGHT, ["North42", "South18"], RIGHT, LEFT]
+
+
+def test_a_few_lines_under_a_gutter_that_divides_the_page_elsewhere_are_columns_too():
+    title = "What the fees of the harbour were in each of the last ten years"
+    page = column(50, 100, LEFT) + column(230, 100, RIGHT)
+    page += column(50, 180, LEFT[:3]) + column(230, 180, RIGHT[:2]) + put(50, 230, title)
+    assert read(layout.regions(page)) == [LEFT + LEFT[:3], RIGHT + RIGHT[:2], [title]]
+    between = "One line that is as wide as both of the columns, and divides them"
+    page += put(50, 166, between)
+    assert read(layout.regions(page)) == [LEFT, RIGHT, [between], LEFT[:3], RIGHT[:2], [title]]
+
+
+def test_a_drawn_line_across_the_page_ends_the_columns_above_it():
+    page = column(50, 100, LEFT) + column(230, 100, RIGHT) + column(50, 172, LEFT) + column(230, 172, RIGHT)
+    assert read(layout.regions(page)) == [LEFT * 2, RIGHT * 2]
+    assert read(layout.regions(page, rules=[(50, 155, 390, 155)])) == [LEFT, RIGHT, LEFT, RIGHT]
+    # A short one, such as the line above footnotes, does not.
+    assert read(layout.regions(page, rules=[(200, 155, 230, 155)])) == [LEFT * 2, RIGHT * 2]
+
+
+def test_a_line_a_little_longer_than_its_column_does_not_end_the_gutter():
+    """An address or a formula that sticks out into the white between two columns, as LaTeX lets it."""
+    long = "a list on harbour.example/rules/19"  # 7 points short of the right column
+    page = column(50, 100, [*LEFT, long, *LEFT]) + column(227, 100, [*RIGHT, RIGHT[0], *RIGHT])
+    assert read(layout.regions(page)) == [[*LEFT, long, *LEFT], [*RIGHT, RIGHT[0], *RIGHT]]
+
+
+# ---- text beside the text
+
+
+NOTES = ["The office opens at", "eight. It is shut", "on every Sunday."]
+
+
+def test_a_sidebar_on_other_heights_is_a_text_of_its_own():
+    page = column(50, 100, LEFT) + column(230, 97, NOTES, step=16)
+    assert read(layout.regions(page)) == [LEFT, NOTES]
+
+
+@pytest.mark.parametrize("x, first", [(220, 0), (4, 1)])
+def test_a_note_in_the_margin_in_smaller_type_is_a_text_of_its_own(x, first):
+    """Even a single word, level with a line of the text."""
+    page = column(50, 100, LEFT + RIGHT) + put(x, 112, "Fees due.", 7)
+    assert read(layout.regions(page))[first] == LEFT + RIGHT
+    assert read(layout.regions(page))[1 - first] == ["Fees due."]
+
+
+def test_line_numbers_in_the_margin_stay_with_their_lines():
+    page = column(50, 100, LEFT + RIGHT) + [
+        char for n in range(10) for char in put(30, 100 + 12 * n, str(n + 1), 7)
+    ]
+    assert len(layout.regions(page)) == 1
+
+
+# ---- what is read across
+
+
+def across(*columns, step: float = 12) -> int:
+    """How many regions a page with these columns side by side has."""
+    x, page = 50.0, []
+    for texts in columns:
+        page += column(x, 100, texts, step)
+        x += max(len(text) for text in texts) * WIDTH * 10 + 30
+    return len(layout.regions(page))
+
+
+def test_what_belongs_together_is_read_across():
+    contents = [
+        "Berths and who may use them",
+        "Fees that fall due each month",
+        "Repairs to the quay",
+        "Notices",
+    ]
+    assert across([*contents, *contents], ["1", "4", "9", "12", "13", "14", "15", "20"]) == 1
+    assert across(["1.", "2.", "3.", "4.", "5."], LEFT) == 1
+    labels = ["Name of the vessel", "Its owner", "Length in metres", "Year it was built"]
+    assert across(labels, ["Grey Heron", "A. Marsh", "11.4", "1998"]) == 1
+    sign = [
+        "For the Harbour Council Ltd",
+        "By: /s/ Alex B. Marsh",
+        "Name: Alex B. Marsh",
+        "Its: Chair of the Board",
+    ]
+    assert across(sign, [line.replace("Marsh", "Heron") for line in sign]) == 1
+    address = [
+        "Grey Heron Shipping Company, Inc.",
+        "Attn: The General Counsel",
+        "14 Quay Street, Suite 100",
+        "Port",
+    ]
+    assert across(address, address) == 1
+
+
+def test_the_cells_of_a_table_are_not_columns_of_text():
+    """Cells of several lines, some of which go on in the next line."""
+    rows = [
+        ("Reports of faults", "Workdays in", "Alert the owner within", "98 of 100"),
+        ("in the network", ""),
+    ]
+    page = []
+    for n, row in enumerate(rows * 4):
+        for x, cell in zip((50, 160, 240, 380), row, strict=False):
+            page += put(x, 100 + 12 * n, cell)
+    assert len(layout.regions(page)) == 1
+
+
+def test_a_page_of_one_column_comes_back_as_it_was():
+    page = column(50, 100, [f"{left} {right}" for left, right in zip(LEFT, RIGHT, strict=True)])
+    (region,) = layout.regions(page)
+    assert region.chars == page
+
+
+def test_justified_lines_with_wide_gaps_are_one_column():
+    page = []
+    for n in range(8):
+        for x, text in ((50, "actions and"), (120 + n % 3, "not just to"), (200, "grants and co-")):
+            page += put(x, 100 + 12 * n, text)
+    assert len(layout.regions(page)) == 1
+
+
+# ---- nothing is lost, and no page takes long
+
+
+def test_every_character_is_in_one_region():
+    page = put(0, 700, "turned", upright=False) + column(50, 100, LEFT) + column(230, 100, RIGHT)
+    page += put(100, 300, "   ") + put(50, 90, " ") + put(500, 640, "x", 0.001)
+    regions = layout.regions(page)
+    assert len(regions) > 2
+    assert sorted(id(char) for region in regions for char in region.chars) == sorted(
+        id(char) for char in page
+    )
+    assert "".join(char["text"] for char in regions[-1].chars).startswith("turned")
+
+
+def test_an_empty_page():
+    (region,) = layout.regions([])
+    assert region.chars == [] and layout.grids(region) == []
+
+
+@pytest.mark.parametrize("shape", ["stairs", "grid", "heap"])
+def test_a_page_made_to_be_slow_is_read_across(shape):
+    many = 6000
+    if shape == "stairs":  # each piece a little lower and further to the right
+        page = [char for n in range(many) for char in put(n * 0.1, 10 + n * 0.1, "x", 1)]
+    elif shape == "grid":
+        page = [char for n in range(many) for char in put(20 * (n % 77), 10 + 4 * (n // 77), "xy", 3)]
+    else:  # all at one height, but for a hair
+        page = [char for n in range(many) for char in put(11 * (n % 50), 400 + n * 0.02, "x", 5)]
+    start = time.process_time()
+    regions = layout.regions(page)
+    assert time.process_time() - start < 4
+    assert sum(len(region.chars) for region in regions) == len(page)
+
+
+# ---- tables without ruled lines
+
+
+def cells(page, tables=()) -> list[list[list[str]]]:
+    found = []
+    (region,) = layout.regions(page, tables)
+    for grid in layout.grids(region):
+        texts = [["".join(char["text"] for char in cell) for cell in row] for row in grid.rows]
+        found.append(texts)
+    return found
+
+
+FEES = [["Vessel", "Length", "Fee"], ["Grey Heron", "11.4 m", "1,250"], ["Blue Tern", "8.2 m", "940"]]
+
+
+def table(rows, x=50, y=100, step=14, places=(0, 120, 200, 280)) -> list[dict]:
+    return [
+        char
+        for n, row in enumerate(rows)
+        for place, cell in zip(places, row, strict=False)
+        for char in put(x + place, y + step * n, cell)
+    ]
+
+
+def test_text_that_stands_in_columns_is_a_table():
+    assert cells(table(FEES)) == [FEES]
+
+
+def test_the_text_around_a_table_is_not_in_it():
+    page = put(50, 60, "The fees of the harbour are as follows, for each day:") + table(FEES)
+    page += put(50, 160, "They were agreed by the council in the spring of the year.")
+    assert cells(page) == [FEES]
+
+
+def test_an_empty_cell_keeps_its_place():
+    rows = [*FEES, ["Red Kite", "", "1,610"], ["White Gull", "6.5 m", "720"]]
+    assert cells(table(rows)) == [rows]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        FEES[:2],  # two rows
+        [row[:2] for row in FEES] * 2,  # two columns
+        [[f"1.{n}", "Berths and moorings", str(n * 3)] for n in range(1, 9)],  # a contents list
+        [["Section 1", "Berths", "ii"], ["Section 2", "Fees", "iv"], ["Section 3", "Fees", "ix"]] * 1,
+    ],
+)
+def test_what_is_no_table(rows):
+    assert cells(table(rows)) == []
+
+
+def test_prose_in_a_grid_is_no_table():
+    long = "every vessel that enters the basin is listed with the name of its owner and berth"
+    rows = [["(a)", "1.", long], ["(b)", "2.", long], ["(c)", "3.", long]]
+    assert cells(table(rows)) == []
+
+
+def test_rows_that_stand_far_apart_are_no_table():
+    assert cells(table(FEES, step=60)) == []
+
+
+def test_text_in_a_ruled_table_is_not_found_twice():
+    assert cells(table(FEES), tables=[(40, 80, 400, 140)]) == []
+
+
+def test_leaders_are_no_cells():
+    rows = [["Berths ............", "$ 42", "$ 61"], ["Fees ..............", "$ 18", "$ 20"]] * 2
+    page = table(rows)
+    page += [char for n in range(4) for char in put(172, 100 + 14 * n, "....")]
+    assert [len(row) for row in cells(page)[0]] == [3] * 4

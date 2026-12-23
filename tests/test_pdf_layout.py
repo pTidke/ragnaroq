@@ -55,10 +55,7 @@ def flags(document) -> set[str]:
 # ---- columns
 
 
-@pytest.mark.parametrize(
-    "kind",
-    [pytest.param(kind, marks=later("L1")) for kind in ("aligned", "offset", "wide_gutter")],
-)
+@pytest.mark.parametrize("kind", ["aligned", "offset", "wide_gutter"])
 def test_two_columns_read_one_after_the_other(kind):
     assert body(read(cases.two_columns(kind))) == [*cases.LEFT, *cases.RIGHT]
 
@@ -68,14 +65,12 @@ def test_two_columns_are_not_a_table(kind):
     assert [page.tables for page in read(cases.two_columns(kind)).pages] == [[]]
 
 
-@later("L1")
 def test_two_columns_above_a_table_read_in_order_and_the_table_is_one():
     document = read(cases.two_columns_with_table())
     assert [table.rows for table in document.pages[0].tables] == [3]
     assert body(document)[:12] == [*cases.LEFT, *cases.RIGHT]
 
 
-@later("L1")
 def test_a_sidebar_is_not_woven_into_the_body():
     assert body(read(cases.sidebar())) == [*cases.LEFT, *cases.NOTES]
 
