@@ -6,7 +6,7 @@ import codecs
 import re
 import unicodedata
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from xml.etree.ElementTree import TreeBuilder
 
@@ -62,9 +62,9 @@ _XMP = {
 def of_pdf(reader) -> Properties | None:
     """What a PDF opened with pypdf says about itself, or None when it says nothing. The information
     dictionary and the catalogue's language come first; the XMP fills in what they do not give."""
-    info, root = _entry(reader.trailer, "/Info"), _entry(reader.trailer, "/Root")
-    said = [(name, _string(info, key)) for name, key in _INFORMATION.items()]
-    said += [("language", _string(root, "/Lang")), *_of_xmp(root)]
+    info, root = (_unless_damaged(reader.trailer.__getitem__, key) for key in ("/Info", "/Root"))
+    said = [(name, _unless_damaged(_string, info, key)) for name, key in _INFORMATION.items()]
+    said += [("language", _unless_damaged(_string, root, "/Lang")), *(_unless_damaged(_of_xmp, root) or [])]
     found: dict[str, str] = {}
     for name, value in said:
         if value and name in ("created", "modified"):
@@ -74,11 +74,22 @@ def of_pdf(reader) -> Properties | None:
     return Properties(**found) if found else None
 
 
+def _unless_damaged(read: Callable, *given):
+    """What `read(*given)` finds in the file, or None for what is not there, damaged or over a limit."""
+    try:
+        return read(*given)
+    except MemoryError:  # not the file's fault: it is read again when there is room
+        raise
+    except Exception:
+        return None
+
+
 def one_line(text: str) -> str | None:
     """`text` as one line that JSON can hold and UTF-8 can write: a run of white space and control characters
     is one space, a lone surrogate is U+FFFD, and what is over `VALUE_LIMIT` is cut. None when nothing is
     left."""
-    text = _LONE.sub("\ufffd", text[: 10 * VALUE_LIMIT])
+    text = text[: 10 * VALUE_LIMIT]  # the rest would be cut below, and can be slow to bring to NFC
+    text = _LONE.sub("\ufffd", text)
     text = unicodedata.normalize("NFC", _GAPS.sub(" ", text).strip())
     return (text if len(text) <= VALUE_LIMIT else text[: VALUE_LIMIT - 1] + "…") or None
 
@@ -107,24 +118,9 @@ def _date(text: str) -> str | None:
 # --- the information dictionary and the catalogue -------------------------------------------------------------
 
 
-def _entry(holder, key: str):
-    """An entry of a dictionary of the file, or None when there is none that can be read."""
-    try:
-        return holder[key]
-    except MemoryError:  # not the file's fault: it is read again when there is room
-        raise
-    except Exception:
-        return None
-
-
 def _string(holder, key: str) -> str | None:
-    """A string of a dictionary of the file as one line, or None when there is none that can be read."""
-    try:
-        return one_line(_decoded(holder[key].original_bytes))  # which only strings have
-    except MemoryError:
-        raise
-    except Exception:
-        return None
+    """A string of a dictionary of the file as one line."""
+    return one_line(_decoded(holder[key].original_bytes))  # which only strings have
 
 
 def _decoded(raw: bytes) -> str:
@@ -148,22 +144,15 @@ def _decoded(raw: bytes) -> str:
 
 def _of_xmp(root) -> list[tuple[str, str | None]]:
     """Each value of the catalogue's XMP packet with the name of its property, in the packet's order."""
-    try:
-        return list(_values(_parsed(_unpacked(root["/Metadata"]))))
-    except MemoryError:
-        raise
-    except Exception:  # none, damaged, or over a limit
-        return []
+    return list(_values(_parsed(_unpacked(root["/Metadata"]))))
 
 
 def _unpacked(stream) -> bytes:
-    """The bytes of a metadata stream, never more than one over the limit: pypdf would unpack 75 MB of it.
-    Only a stream that is not packed, or packed with Flate alone, can be stopped like this."""
-    data, filters = stream._data, stream["/Filter"] if "/Filter" in stream else []
-    if filters in ("/FlateDecode", ["/FlateDecode"]):
+    """The bytes of a metadata stream, never more than one over the limit: pypdf would unpack 75 MB of it. Flate,
+    the usual filter, can be stopped like this. What another one packed stays as it is, which is no XML."""
+    data = stream._data
+    if "/Filter" in stream and stream["/Filter"] in ("/FlateDecode", ["/FlateDecode"]):
         data = zlib.decompressobj().decompress(data, XMP_LIMIT + 1)
-    elif filters:
-        raise ValueError(f"XMP packed with {filters}")
     if len(data) > XMP_LIMIT:
         raise ValueError("XMP over the limit")
     return data

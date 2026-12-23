@@ -11,7 +11,7 @@ import pytest
 from pypdf import PdfReader
 from reportlab.pdfgen import canvas
 
-from ragnaroq import Document, convert, write
+from ragnaroq import Document, convert, properties, write
 from ragnaroq.model import Properties
 from ragnaroq.properties import VALUE_LIMIT, XMP_LIMIT, of_pdf, one_line
 
@@ -122,12 +122,26 @@ def test_the_xmp_is_read_where_there_is_no_information_dictionary():
 
 
 def test_xmp_may_write_a_value_as_an_attribute_or_without_a_list():
-    plain = packet("<dc:title>Harbour rules</dc:title>", 'pdf:Producer="Quay" xmp:CreateDate="2024-01-31"')
+    attributes = 'pdf:Producer="Quay&#10;3.1" xmp:CreateDate="2024-01-31"'
+    plain = packet("<dc:title>Harbour rules</dc:title>", attributes)
     assert says(a_pdf(xmp=plain)) == {
         "title": "Harbour rules",
-        "producer": "Quay",
+        "producer": "Quay 3.1",
         "created": "2024-01-31",
     }
+
+
+def test_xmp_tells_of_the_document_and_of_what_was_put_into_it():
+    """A program that places a picture may keep what the picture said of itself."""
+    inside = (
+        "<xmp:Ingredients><rdf:Bag><rdf:li><rdf:Description><dc:title>A gull</dc:title></rdf:Description>"
+        "</rdf:li></rdf:Bag></xmp:Ingredients>"
+    )
+    assert says(a_pdf(xmp=packet(inside))) == {}
+    # RDF need not stand in the element `xmpmeta`.
+    alone = packet(inside + "<dc:title>Harbour rules</dc:title>").replace(b"</x:xmpmeta>", b"")
+    alone = alone.replace(b'<x:xmpmeta xmlns:x="adobe:ns:meta/">', b"")
+    assert says(a_pdf(xmp=alone)) == {"title": "Harbour rules"}
 
 
 def test_the_default_language_of_a_title_comes_first():
@@ -176,6 +190,7 @@ def test_the_information_dictionary_wins_unless_it_says_nothing():
         ("D:20240230120000Z", None),
         ("D:20241301", None),
         ("D:20240131250000", None),
+        ("D:20240131120060", None),
         ("D:20240131120000+25'00'", None),
         ("D:20240131120000+05'75'", None),
         ("D:00000000000000", None),
@@ -205,13 +220,16 @@ def test_dates_are_iso_8601_or_left_out(given, read):
         ("Rules".encode("utf-16-le"), "Rules"),
         ("Re\u0300gles".encode(), "Règles"),
         (b"Rules\r\n\tof the\x07 harbour\x00\x00", "Rules of the harbour"),
-        (codecs.BOM_UTF16_BE + "Rules\u2028of the\ufeff harbour".encode("utf-16-be"), "Rules of the harbour"),
+        (
+            codecs.BOM_UTF16_BE + "Rules\u2028of\x9cthe\ufeff harbour".encode("utf-16-be"),
+            "Rules of the harbour",
+        ),
         (codecs.BOM_UTF16_BE + b"\x00A\xd8\x00\x00B", "A\ufffdB"),  # half of a pair
         (codecs.BOM_UTF16_BE + b"\x00A\x00", "A"),  # cut inside a character
         (codecs.BOM_UTF8 + "Le pré".encode()[:-1], "Le pr\ufffd"),
         # An escape says in which language the text after it is (ISO 32000-1, 7.9.2.2)
-        (codecs.BOM_UTF16_BE + b"\0\x1benUS\0\x1b" + "Rules".encode("utf-16-be"), "Rules"),
-        (codecs.BOM_UTF8 + "Rules\x1bfr\x1bRègles".encode(), "Rules Règles"),
+        (codecs.BOM_UTF16_BE + b"\0\x1ben\0\x1b" + "Rules".encode("utf-16-be"), "Rules"),
+        (codecs.BOM_UTF8 + "Rules\x1bfrFR\x1bRègles".encode(), "Rules Règles"),
         (b"", None),
         (b" \t ", None),
         (b"\x00\x00\x00", None),
@@ -261,12 +279,24 @@ def test_an_entry_that_cannot_be_read_costs_no_other():
     assert says(a_pdf(info, more=more, catalogue=b"/Lang /en")) == {"producer": "Quay 3.1"}
 
 
+@pytest.mark.parametrize("step", ["_decoded", "_parsed"])
+def test_no_memory_is_not_taken_for_a_file_that_says_nothing(step, monkeypatch):
+    """The file is then read again, once there is room."""
+
+    def full(data):
+        raise MemoryError
+
+    monkeypatch.setattr(properties, step, full)
+    with pytest.raises(MemoryError):
+        says(a_pdf(b"<< /Title (Harbour rules) >>", packet()))
+
+
 def test_xmp_is_read_as_it_stands_or_packed_the_usual_way():
     xmp = packet("<dc:title>Harbour rules</dc:title>")
     for packed in (b"/Filter /FlateDecode", b"/Filter [/FlateDecode]"):
         assert says(a_pdf(xmp=zlib.compress(xmp), packed=packed)) == {"title": "Harbour rules"}
     assert says(a_pdf(xmp=xmp, packed=b"/Filter []")) == {"title": "Harbour rules"}
-    # Packed in a way whose size cannot be told before all of it is unpacked, or damaged
+    # Packed in another way, or damaged
     assert says(a_pdf(b"<< /Author (B) >>", xmp.hex().encode(), packed=b"/Filter /ASCIIHexDecode")) == {
         "author": "B"
     }
