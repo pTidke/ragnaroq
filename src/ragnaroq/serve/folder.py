@@ -1,33 +1,45 @@
-"""A read-only view of an indexed folder: what `ragnaroq index` wrote under `.ragnaroq/`, loaded once
+"""A read-only view of an indexed folder: what `ragnaroq index` wrote under `.ragnaroq/`, opened once
 for search and for the server.
 
-Nothing here writes. `ServedFolder.open` reads `manifest.json` first, then `chunks.jsonl` and
-`metadata.json`, and takes them only when the chunks are the ones the manifest lists, so one load never
-holds two runs. A run writes `manifest.json` last: `fresh` loads again when it changed, and keeps the last
-load while the new one fails, as it does while a run is writing. A vector index beside the chunks
-(`.ragnaroq/index/`, see `index.py`) is read by the first search that asks for it, and read again whenever
+Nothing here writes. `ServedFolder.open` reads `manifest.json` first, then takes `chunks.jsonl` and
+`metadata.json` only when the chunks are the ones the manifest lists, so one load never holds two runs.
+A run writes `manifest.json` last: `fresh` loads again when it changed, and keeps the last load while the
+new one fails, as it does while a run is writing.
+
+With the keyword index a run leaves beside the chunks (`keyword.py`), the folder answers from the disk: it
+reads the counts of a query's words and the chunks it returns, and holds none of the rest. Without a whole one
+of these chunks, or when that can no longer be read, it reads every chunk and answers from memory. The answers
+are the same. A vector index (`index.py`) is read by the first search that asks for it, and read again whenever
 an update has swapped in a new one, which leaves `manifest.json` as it was."""
 
+import contextlib
 import hashlib
 import os
 import shlex
 import stat
+from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from pydantic import ValidationError
 
+from .. import keyword
 from ..chunkeval.bm25 import BM25
 from ..export.citing import citation
 from ..folder import MANIFEST_VERSION, STATE, Manifest
-from ..jsonl import read_rows
+from ..jsonl import rows
+from ..keyword import Damaged, Held, Stored, open_stored
 from ..model import Document
 from ..semantic.folder import FolderMetadata
+from .filters import Filters
 
 if TYPE_CHECKING:
     from .index import VectorIndex
+
+Answer = TypeVar("Answer")
 
 SHOWN = ("accepted", "flagged")  # the lines a document page shows: those the chunks hold
 LINE_CHARS = len('{"id": "", "cite": "", "text": "", "status": ""}, ')  # a served line beside its values
@@ -115,29 +127,115 @@ class DocumentPage:
     next_line: int | None  # the `from_line` of the next page; None after the last line
 
 
+def _chunks(root: Path, data: bytes) -> list[dict]:
+    """The chunks of `data`, the bytes of the folder's `chunks.jsonl`."""
+    chunks = []
+    try:
+        for number, row in rows(data):
+            if not (
+                isinstance(row, dict)
+                and isinstance(row.get("id"), str)
+                and isinstance(row.get("metadata"), dict)
+            ):
+                raise ValueError(f"line {number}: not a chunk")
+            chunks.append(row)
+    except ValueError as error:
+        raise _not_indexed(root, f"{STATE}/chunks.jsonl cannot be read ({_why(error)})") from None
+    return chunks
+
+
+def _documents(root: Path, data: bytes) -> list[dict]:
+    """The documents of `data`, the bytes of the folder's `metadata.json`."""
+    try:
+        master = FolderMetadata.model_validate_json(data)
+    except ValueError as error:
+        raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
+    return [document.model_dump(mode="json") for document in master.documents]
+
+
+class _InMemory:
+    """What `keyword.Stored` answers from the disk, answered from the chunks and the BM25 of a served folder."""
+
+    def __init__(self, served: "ServedFolder") -> None:
+        self._served = served
+
+    def allowed(self, filters: Filters) -> list[int]:
+        return [
+            place for place, chunk in enumerate(self._served.chunks) if filters.matches(chunk["metadata"])
+        ]
+
+    def top(self, query: str, k: int, allowed: Sequence[int] | None = None) -> list[tuple[int, float]]:
+        return self._served.bm25.top(query, k, allowed)
+
+    def row(self, place: int) -> dict:
+        return self._served.chunks[place]
+
+    def place_of(self, chunk_id: str) -> int | None:
+        return self._served.by_id.get(chunk_id)
+
+    def near(self, place: int, key: str) -> list[int]:
+        wanted = self._served.chunks[place]["metadata"][key]
+        return [
+            other
+            for other, chunk in enumerate(self._served.chunks)
+            if other != place
+            and chunk["metadata"][key] == wanted
+            and chunk["metadata"]["status"] != "blocked"
+        ]
+
+    def counts(self) -> Counter[tuple[str, str]]:
+        return Counter(
+            (chunk["metadata"]["path"], chunk["metadata"]["status"]) for chunk in self._served.chunks
+        )
+
+    def ids(self) -> list[str]:
+        return [chunk["id"] for chunk in self._served.chunks]
+
+    def text_sha(self) -> list[str]:
+        from .index import text_sha256
+
+        return [text_sha256(chunk["embedding_text"]) for chunk in self._served.chunks]
+
+
 class ServedFolder:
-    """`chunks` are the rows of `chunks.jsonl` in file order, `by_id` the place of each chunk id in them,
-    `documents` the documents of the folder's `metadata.json`, and `stamp` the SHA-256 of the bytes of
-    the `manifest.json` they were loaded with. `bm25` ranks the chunks, and `vector_index` gives the vectors
-    of an embedding model's index beside them."""
+    """An indexed folder as it was when it was opened; `stamp` is the SHA-256 of the bytes of its
+    `manifest.json`. A chunk is named by its place in `chunks.jsonl`, from 0.
+
+    `allowed`, `top`, `row`, `place_of`, `near` and `counts` answer from the keyword index on disk while there is
+    one (`on_disk`), else from `chunks`, all the rows of `chunks.jsonl` in file order. Whoever asks for `chunks`,
+    `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder answers from them from then
+    on. `documents` are the documents of the folder's `metadata.json`, and `vector_index` gives the vectors of
+    an embedding model's index."""
 
     def __init__(
-        self, root: Path, stamp: str, manifest: Manifest, chunks: list[dict], documents: list[dict]
+        self,
+        root: Path,
+        stamp: str,
+        manifest: Manifest,
+        stored: Stored | None = None,
+        metadata: Held | None = None,
     ) -> None:
         self.root = root
         self.stamp = stamp
-        self.chunks = chunks
-        self.by_id = {chunk["id"]: place for place, chunk in enumerate(chunks)}
-        self.documents = documents
         self._file_ids = {
             entry.path: entry.file_id for entry in manifest.files if entry.status in ("ok", "review")
         }
         self._vectors: dict[str, tuple] = {}  # each key's index, with what its index.json was when read
+        self._stored, self._metadata = stored, metadata
+
+    def __reduce__(self):
+        """A copy, such as `multiprocessing` makes for another process, opens the folder itself."""
+        return type(self).open, (self.root,)
 
     @classmethod
     def open(cls, root: Path | str) -> "ServedFolder":
-        """Load the folder's index. One that is missing, written by another version, unreadable or
+        """Open the folder's index. One that is missing, written by another version, unreadable or
         half-written raises FolderNotIndexed."""
+        return cls.with_manifest(root)[0]
+
+    @classmethod
+    def with_manifest(cls, root: Path | str) -> "tuple[ServedFolder, Manifest]":
+        """The same, with the manifest that was read."""
         root = Path(root)
         state = root / STATE
         try:
@@ -156,51 +254,123 @@ class ServedFolder:
             raise _not_indexed(
                 root, f"the index has schema {manifest.schema_version}, not {MANIFEST_VERSION}"
             )
-        chunks = []
+        stamp = hashlib.sha256(data).hexdigest()
+        ids = [chunk_id for entry in manifest.files for chunk_id in entry.chunk_ids]
+        stored = open_stored(state, ids)
+        if stored is not None:
+            try:
+                return cls(root, stamp, manifest, stored, Held(state / "metadata.json")), manifest
+            except OSError as error:
+                raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
+        served = cls(root, stamp, manifest)
         try:
-            for number, row in read_rows(state / "chunks.jsonl"):
-                if not (
-                    isinstance(row, dict)
-                    and isinstance(row.get("id"), str)
-                    and isinstance(row.get("metadata"), dict)
-                ):
-                    raise ValueError(f"line {number}: not a chunk")
-                chunks.append(row)
-        except (OSError, ValueError) as error:
+            served.chunks = _chunks(root, (state / "chunks.jsonl").read_bytes())
+        except OSError as error:
             raise _not_indexed(root, f"{STATE}/chunks.jsonl cannot be read ({_why(error)})") from None
-        if [chunk["id"] for chunk in chunks] != [i for entry in manifest.files for i in entry.chunk_ids]:
+        if [chunk["id"] for chunk in served.chunks] != ids:
             raise _not_indexed(
                 root, f"{STATE}/chunks.jsonl does not match manifest.json (an index run may be under way)"
             )
         try:
-            master = FolderMetadata.model_validate_json((state / "metadata.json").read_bytes())
-        except (OSError, ValueError) as error:
+            served.documents = _documents(root, (state / "metadata.json").read_bytes())
+        except OSError as error:
             raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
-        documents = [document.model_dump(mode="json") for document in master.documents]
-        return cls(root, hashlib.sha256(data).hexdigest(), manifest, chunks, documents)
+        return served, manifest
 
     def fresh(self) -> "ServedFolder":
-        """This folder while its `manifest.json` is unchanged or a new load fails, else the new load."""
+        """This folder while its `manifest.json` is unchanged and nothing was written into the files it holds, or
+        while a new load fails; else the new load."""
         try:
-            if hashlib.sha256((self.root / STATE / "manifest.json").read_bytes()).hexdigest() == self.stamp:
+            now = hashlib.sha256((self.root / STATE / "manifest.json").read_bytes()).hexdigest()
+            if now == self.stamp and all(file.whole() for file in (self._stored, self._metadata) if file):
                 return self
             return self.open(self.root)
         except (OSError, FolderNotIndexed):
             return self
 
+    @property
+    def on_disk(self) -> bool:
+        """Whether it answers from the keyword index on disk, not from all the chunks in memory."""
+        return self._stored is not None and "chunks" not in vars(self)
+
+    def _ask(self, question: "Callable[[Stored | _InMemory], Answer]") -> Answer:
+        if self.on_disk:
+            with contextlib.suppress(Damaged):
+                return question(self._stored)
+        return question(_InMemory(self))
+
+    def allowed(self, filters: Filters) -> list[int]:
+        """The places of the chunks that `filters` lets through, in order."""
+        if type(filters).matches is not Filters.matches:  # a test of the caller's own looks at each chunk
+            return _InMemory(self).allowed(filters)
+        return self._ask(lambda index: index.allowed(filters))
+
+    def top(self, query: str, k: int, allowed: Sequence[int] | None = None) -> list[tuple[int, float]]:
+        """The `k` chunks of `allowed` (all when None) that rank best by BM25 over each `embedding_text`, as
+        `BM25.top` gives them: (place, score)."""
+        return self._ask(lambda index: index.top(query, k, allowed))
+
+    def row(self, place: int) -> dict:
+        """The chunk at `place`."""
+        return self._ask(lambda index: index.row(place))
+
+    def place_of(self, chunk_id: str) -> int | None:
+        """The place of the chunk with this id, None when there is none."""
+        return self._ask(lambda index: index.place_of(chunk_id))
+
+    def near(self, place: int, key: str) -> list[int]:
+        """The places of the other chunks with the `key` (`parent_id` or `path`) of the one at `place`, blocked
+        ones left out, in order."""
+        return self._ask(lambda index: index.near(place, key))
+
+    def counts(self) -> Counter[tuple[str, str]]:
+        """How many chunks each path has with each status, by (path, status)."""
+        return self._ask(lambda index: index.counts())
+
     @cached_property
-    def bm25(self) -> BM25:
-        """BM25 over the chunks' `embedding_text`, in file order: made on the first search, then kept with
-        this load."""
-        return BM25([chunk["embedding_text"] for chunk in self.chunks])
+    def ids(self) -> list[str]:
+        """The id of each chunk, in file order."""
+        return self._ask(lambda index: index.ids())
 
     @cached_property
     def text_sha(self) -> list[str]:
         """The SHA-256 of each chunk's `embedding_text`, in file order, as a vector index records the text of
         each row: made on the first search that reads vectors, then kept with this load."""
-        from .index import text_sha256
+        return self._ask(lambda index: index.text_sha())
 
-        return [text_sha256(chunk["embedding_text"]) for chunk in self.chunks]
+    @cached_property
+    def chunks(self) -> list[dict]:
+        """The rows of `chunks.jsonl`, in file order."""
+        with keyword.ASKING:  # threads that need them at once read them once
+            if "chunks" not in vars(self):
+                try:
+                    data = self._stored.read()
+                except Damaged:
+                    reason = f"{STATE}/chunks.jsonl changed while it was in use"
+                    raise _not_indexed(self.root, reason) from None
+                vars(self)["chunks"] = _chunks(self.root, data)
+            return vars(self)["chunks"]
+
+    @cached_property
+    def by_id(self) -> dict[str, int]:
+        return {chunk["id"]: place for place, chunk in enumerate(self.chunks)}
+
+    @cached_property
+    def bm25(self) -> BM25:
+        """BM25 over the chunks' `embedding_text`, in file order: made on the first search from memory, then kept
+        with this load."""
+        return BM25([chunk["embedding_text"] for chunk in self.chunks])
+
+    @cached_property
+    def documents(self) -> list[dict]:
+        """The documents of the folder's `metadata.json`, read when they are first asked for."""
+        try:
+            data = self._metadata.read()
+        except ValueError:
+            raise _not_indexed(self.root, f"{STATE}/metadata.json changed while it was in use") from None
+        except OSError as error:
+            raise _not_indexed(self.root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
+        return _documents(self.root, data)
 
     def vector_index(self, key: str) -> "VectorIndex | None":
         """The vector index of the embedding model `key` in the folder, None when there is none (see

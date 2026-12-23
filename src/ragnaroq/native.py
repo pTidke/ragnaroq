@@ -1,5 +1,6 @@
 """Read the PDF's own text layer, with a source box for every line and table cell."""
 
+import math
 import statistics
 import unicodedata
 
@@ -8,11 +9,27 @@ from .config import Config
 from .model import Box, Cell, Flag, Line, Page, Table
 
 
+def pixels(page, dpi: int) -> float:
+    """How many pixels the page has when it is drawn at `dpi`."""
+    return (float(page.width) * dpi / 72) * (float(page.height) * dpi / 72)
+
+
+def fitting_dpi(page, dpi: int, max_pixels: int) -> int:
+    """The resolution to draw the page at: `dpi`, or the largest whole number below it that gives at most
+    `max_pixels`, which is 0 for a page too large for any."""
+    if pixels(page, dpi) <= max_pixels:
+        return dpi
+    fits = int(dpi * math.sqrt(max_pixels / pixels(page, dpi)))
+    while pixels(page, fits) > max_pixels:  # one off at most, where the square root was rounded
+        fits -= 1
+    while pixels(page, fits + 1) <= max_pixels:
+        fits += 1
+    return fits
+
+
 def render(page, dpi: int, max_pixels: int):
     """Page image for OCR and blank detection. `page` is a pdfplumber page."""
-    width = float(page.width) * dpi / 72
-    height = float(page.height) * dpi / 72
-    if width * height > max_pixels:
+    if pixels(page, dpi) > max_pixels:
         raise ValueError("Render exceeds the pixel budget")
     return page.to_image(resolution=dpi, antialias=True).original.convert("RGB")
 
@@ -185,10 +202,11 @@ def read_page(page, number: int, config: Config) -> Page:
                 )
             )
     else:
-        image = render(page, 72, config.max_render_pixels)
-        dark = dark_fraction(image)
-        metrics["dark_fraction"] = round(dark, 6)
-        kind = "blank" if dark < config.blank_dark_fraction else "scanned"
+        kind = "scanned"
+        if dpi := fitting_dpi(page, 72, config.max_render_pixels):
+            dark = dark_fraction(render(page, dpi, config.max_render_pixels))
+            metrics["dark_fraction"] = round(dark, 6)
+            kind = "blank" if dark < config.blank_dark_fraction else "scanned"
         lines, tables = [], []
     return Page(
         number=number,

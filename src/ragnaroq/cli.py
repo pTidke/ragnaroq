@@ -13,21 +13,26 @@ it at once, as SIGINT does (130 in a shell).
 """
 
 import argparse
+import contextlib
+import ctypes
 import json
 import math
 import os
 import re
 import signal
 import sys
+from collections import Counter
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from . import __version__, evaluate, folder, isolation, reference
+from . import __version__, evaluate, folder, isolation, reference, status
 from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
 from .isolation import BudgetExceeded
+from .jobs import MEMORY_A_JOB, MOST, says_parallel
 from .model import Document
 from .ocr import EngineUnavailable, available
+from .ocr.easyocr import EasyOcr
 from .pipeline import ConversionError, convert, name_outputs, write
 from .policy import needs_review
 from .readers import ReaderRefused, ReaderUnavailable, detect
@@ -73,6 +78,13 @@ def _chunk_chars(text: str) -> int:
     return value
 
 
+def _jobs(text: str) -> int:
+    """`--jobs`: a whole number, 0 for one a processor."""
+    if not (text.isascii() and text.isdigit()):
+        raise argparse.ArgumentTypeError("must be a whole number, 0 or more")
+    return int(text)
+
+
 def _seconds(text: str) -> float:
     """`--semantic-seconds`: a finite number of seconds greater than 0 (what NamesSettings accepts)."""
     try:
@@ -95,7 +107,23 @@ def _budget(text: str) -> float:
     return value
 
 
+def _one_heap() -> None:
+    """Let the threads of this command share one heap, as one thread would use it. glibc gives each its own, and
+    much of what is freed in one stays there: four jobs kept some 900 MB of pages that were long done, and in
+    one heap less than half. Where there is no glibc nothing happens, and a setting of the user's own stays.
+
+    It is not for a command that reads with a model in this process. The threads that a model computes with ask
+    for memory all the time: in one heap they wait for each other, and EasyOCR takes a third longer for a page."""
+    if "MALLOC_ARENA_MAX" in os.environ or "arena_max" in os.environ.get("GLIBC_TUNABLES", ""):
+        return
+    with contextlib.suppress(AttributeError, OSError, TypeError):
+        ctypes.CDLL(None).mallopt(-8, 1)  # M_ARENA_MAX
+
+
 def main(argv: list[str] | None = None) -> int:
+    for name, mode in (("stdin", "r"), ("stdout", "w"), ("stderr", "w")):
+        if getattr(sys, name) is None:  # closed from the start, as by `>&-`: in this order each gets its own
+            setattr(sys, name, open(os.devnull, mode))  # noqa: SIM115 - descriptor, which a file would take
     parser = argparse.ArgumentParser(prog="ragnaroq", description=__doc__.splitlines()[0])
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -124,6 +152,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     idx.add_argument("folder")
     idx.add_argument("--fresh", action="store_true", help="Read every file again")
+    idx.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Only say which files the run would read, or cut again from their last reading, and why. It writes "
+        "nothing and fetches no model",
+    )
+    told = idx.add_mutually_exclusive_group()
+    told.add_argument("--quiet", action="store_true", help="Say on stderr only what went wrong")
+    told.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Say of each file what was done with it, why, and how many seconds that took",
+    )
     idx.add_argument("--ocr", choices=["auto", "none"], default="auto")
     idx.add_argument("--lang", default="eng", help="OCR languages joined by +, for example eng+hin")
     idx.add_argument("--dpi", type=int, default=200)
@@ -146,6 +187,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Then bring the vector index in .ragnaroq/index/ up to date: a local embedding model "
         "(ragnaroq[embed]) embeds only the chunk texts it has not embedded before",
     )
+    state = sub.add_parser(
+        "status",
+        help="Say how the files of an indexed folder are, why some need a person, and what its search indexes "
+        "cover",
+    )
+    state.add_argument("folder")
+    state.add_argument("--json", action="store_true", help="Print one JSON object")
     seek = sub.add_parser(
         "search",
         help="Search the chunks of an indexed folder by keyword (BM25), and by the vectors of their meaning "
@@ -242,6 +290,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     for command in (run, check, idx):
         command.add_argument(
+            "--jobs",
+            type=_jobs,
+            default=0,
+            metavar="N",
+            help="How many pages of a PDF, and files of a folder, to read at once (default: one for each processor "
+            f"and each {MEMORY_A_JOB // 1024**2} MB of memory, up to {MOST}). The result is the same. Each may use "
+            f"up to {f'{Config().page_memory_mb:,} MB' if command is check else '--page-memory-mb'}",
+        )
+        command.add_argument(
             "--third-reader",
             action="store_true",
             help="Let a vision-language model settle lines the two readers disagree on",
@@ -291,7 +348,9 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument(
             "--trust-native",
             action="store_true",
-            help="Accept clean text-layer lines with no OCR cross-check",
+            help="Accept the clean text-layer lines that no OCR has read: with no engine installed, with --ocr none, "
+            "and on a page that the engine could not read. An engine that is installed still checks every page, so "
+            "this saves no time",
         )
         command.add_argument(
             "--same-letters",
@@ -300,6 +359,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         command.add_argument(
             "--page-timeout", type=float, help="Seconds a PDF page may take to read (default 60)"
+        )
+        command.add_argument(
+            "--ocr-timeout",
+            type=_seconds,
+            metavar="SECONDS",
+            help=f"Seconds Tesseract may take for one page or image (default {Config().ocr_timeout_seconds:g})",
         )
         command.add_argument(
             "--page-memory-mb",
@@ -348,23 +413,41 @@ def main(argv: list[str] | None = None) -> int:
             help="Fetch missing EasyOCR model files into --easyocr-models",
         )
     args = parser.parse_args(argv)
+    dry = args.command == "index" and args.dry_run
 
-    def engines_here(languages=("eng",)):
-        return available(
-            languages, easyocr_models=args.easyocr_models, easyocr_download=args.easyocr_download
+    def engines_here(config=None):
+        config = config or Config()
+        found = available(
+            config.languages,
+            easyocr_models=args.easyocr_models,
+            easyocr_download=args.easyocr_download and not dry,
+            timeout=config.ocr_timeout_seconds,
         )
+        if dry and args.easyocr_download and not any(engine.name == EasyOcr.name for engine in found):
+            engine = EasyOcr(args.easyocr_models)
+            with contextlib.suppress(EngineUnavailable):  # else the run fetches its models and reads with it
+                engine.version()
+                found.append(engine)
+        return found
+
+    def readers(config):
+        """The OCR engines for a command that reads, which is about to begin."""
+        engines = engines_here(config) if getattr(args, "ocr", "auto") == "auto" else []
+        if all(map(says_parallel, [*engines, *filter(None, [third_reader, describer])])):
+            _one_heap()
+        return engines
 
     if args.command == "schema":
         if args.metadata:
             from .semantic.model import DocumentMetadata
 
-            print(json.dumps(DocumentMetadata.model_json_schema(), indent=2))
+            _print(json.dumps(DocumentMetadata.model_json_schema(), indent=2))
         else:
-            print(json.dumps(Document.model_json_schema(), indent=2))
+            _print(json.dumps(Document.model_json_schema(), indent=2))
         return 0
     if args.command == "engines":
         for engine in engines_here():
-            print(engine.name, engine.version())
+            _print(f"{engine.name} {engine.version()}")
         return 0
     if args.command == "reference":
         made = []
@@ -377,8 +460,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps({"error": str(error), "pdf": pdf, "profile": profile}), file=sys.stderr)
                     return 1
                 made.append({"pdf": str(pdf_path), "truth": str(truth_path)})
-        print(json.dumps({"references": made}))
+        _print(json.dumps({"references": made}))
         return 0
+    if args.command == "status":
+        return _status(args)
     if args.command == "search":
         return _search(args)
     if args.command == "serve":
@@ -387,15 +472,24 @@ def main(argv: list[str] | None = None) -> int:
         # Said before any model is checked: a check may import torch and download a model for nothing.
         print(json.dumps({"error": folder.UNSUPPORTED}), file=sys.stderr)
         return 1
+
+    def ready(check, libraries, fetches: bool) -> bool:
+        """Whether a model can run, asked before any file is read; when it cannot, the reason is printed. A dry
+        run fetches nothing, so where the run would fetch the files it asks only for the libraries."""
+        try:
+            libraries() if dry and fetches else check()
+        except (EngineUnavailable, OSError) as error:
+            print(json.dumps({"error": str(error)}), file=sys.stderr)
+            return False
+        return True
+
     third_reader = None
     if args.command in ("convert", "evaluate", "index") and args.third_reader:
         from .ocr.paddle_vl import PaddleOcrVl
 
         third_reader = PaddleOcrVl(model_dir=args.vlm_models, download=args.vlm_download)
-        try:
-            third_reader.prepare()
-        except (EngineUnavailable, OSError) as error:
-            print(json.dumps({"error": str(error)}), file=sys.stderr)
+        prepared = third_reader.check if dry else third_reader.prepare
+        if not ready(prepared, third_reader.version, args.vlm_download):
             return 1
 
     namer = None
@@ -405,43 +499,31 @@ def main(argv: list[str] | None = None) -> int:
         from .semantic.namer import LocalNamer
 
         namer = LocalNamer(model_dir=args.semantic_models, download=args.semantic_download)
-        try:
-            namer.check()
-        except (EngineUnavailable, OSError) as error:
-            print(json.dumps({"error": str(error)}), file=sys.stderr)
+        if not ready(namer.check, namer.version, args.semantic_download):
             return 1
     elif args.command == "evaluate" and args.semantic and not args.names:
-        print("--semantic has no effect on evaluate.", file=sys.stderr)
+        _say("--semantic has no effect on evaluate.")
 
     describer = None
     if args.command == "index" and args.describe_images:
         from .ocr.describe import SmolVlm
 
         describer = SmolVlm(model_dir=args.describe_models, download=args.describe_download)
-        try:
-            describer.check()
-        except (EngineUnavailable, OSError) as error:
-            print(json.dumps({"error": str(error)}), file=sys.stderr)
+        if not ready(describer.check, describer.version, args.describe_download):
             return 1
     elif args.command == "convert" and args.describe_images:
         # A PDF has no figures in this version, so there is nothing to describe, and no model to load.
-        print("--describe-images has no effect on a PDF: its pages have no figures yet.", file=sys.stderr)
+        _say("--describe-images has no effect on a PDF: its pages have no figures yet.")
 
     embedder = None
     if args.command == "index" and args.embed:
         embedder = LocalEmbedder(
             model_dir=args.embed_models, download=args.embed_download, pin=args.embed_model or EMBED_DEFAULT
         )
-        try:
-            embedder.check()  # before any file is read or anything is written
-        except (EngineUnavailable, OSError) as error:
-            print(json.dumps({"error": str(error)}), file=sys.stderr)
+        if not ready(embedder.check, lambda: embedder._libraries(), args.embed_download):
             return 1
     elif args.command == "index" and (args.embed_model or args.embed_models or args.embed_download):
-        print(
-            "--embed-model, --embed-models and --embed-download have no effect without --embed.",
-            file=sys.stderr,
-        )
+        _say("--embed-model, --embed-models and --embed-download have no effect without --embed.")
 
     def with_budget(config):
         if args.third_reader_budget is None:
@@ -451,7 +533,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "evaluate":
         config = Config(
-            dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
+            dpi=args.dpi,
+            languages=tuple(args.lang.split("+")),
+            exclude_scripts=tuple(args.exclude_script),
+            jobs=args.jobs,
         )
         if args.min_similarity is not None:
             config = replace(config, policy=replace(config.policy, min_similarity=args.min_similarity))
@@ -466,10 +551,8 @@ def main(argv: list[str] | None = None) -> int:
             report = evaluate.run(
                 args.folder,
                 config=config,
-                engines=engines_here(config.languages),
-                progress=lambda done, total, name: print(
-                    f"[{done}/{total}] {name}", file=sys.stderr, flush=True
-                ),
+                engines=readers(config),
+                progress=lambda done, total, name: _say(f"[{done}/{total}] {name}"),
                 cache=None if args.fresh else Path(args.out) / "cache",
                 third_reader=third_reader,
             )
@@ -486,12 +569,12 @@ def main(argv: list[str] | None = None) -> int:
                 "ok": len(report.exact.files) - len(failed),
                 "failed": failed,
             }
-        print(json.dumps(printed))
+        _print(json.dumps(printed))
         limit = args.max_critical_false_accepts
         too_high = limit is not None and (rates["critical_false_accept_rate"] or 0) > limit
         return 3 if too_high else 1 if failed else 0
     if args.command == "index":
-        return _index(args, with_budget, engines_here, third_reader, describer, namer, embedder)
+        return _index(args, with_budget, readers, third_reader, describer, namer, embedder)
     config = _output_options(
         args,
         Config(
@@ -516,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         images = None
         if fmt == "pdf" or (fmt is None and suffix == "pdf"):  # the latter: convert says why it is not
-            engines = engines_here(config.languages) if args.ocr == "auto" else []
+            engines = readers(config)
             document = convert(data, config=config, engines=engines, filename=name, third_reader=third_reader)
         else:  # a name that says a supported format goes to its reader, which may refuse the bytes
             result = isolation.read_file(data, name, config, base=None)
@@ -553,13 +636,14 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"error": f"The names could not be written ({what})."}), file=sys.stderr)
             return 1
         _failed_names_note(Path(args.out))
-    print(json.dumps({"summary": document.summary, "files": {k: str(v) for k, v in files.items()}}))
+    _print(json.dumps({"summary": document.summary, "files": {k: str(v) for k, v in files.items()}}))
     return 2 if needs_review(document) else 0
 
 
 def _output_options(args, config: Config) -> Config:
-    """The options convert and index share: chunk size, the two policy switches, and the page limits."""
-    config = replace(config, chunk_chars=args.chunk_chars)
+    """The options convert and index share: chunk size, how much is read at once, the two policy switches, and
+    the page limits."""
+    config = replace(config, chunk_chars=args.chunk_chars, jobs=args.jobs)
     if args.trust_native:
         config = replace(config, policy=replace(config.policy, accept_native_without_crosscheck=True))
     if args.same_letters:
@@ -570,6 +654,8 @@ def _output_options(args, config: Config) -> Config:
         config = replace(config, page_memory_mb=args.page_memory_mb)
     if args.file_timeout is not None:
         config = replace(config, file_timeout_seconds=args.file_timeout)
+    if args.ocr_timeout is not None:
+        config = replace(config, ocr_timeout_seconds=args.ocr_timeout)
     return _names_limits(args, config)
 
 
@@ -592,20 +678,31 @@ def _failed_names_note(out: Path) -> None:
         flags = json.loads((out / "metadata.json").read_text(encoding="utf8"))["flags"]
         failed = {f["rule"] for f in flags} & {"names.timeout", "names.failed", "names.budget"}
         if failed:
-            print(
-                f"The document could not be read by the names model ({', '.join(sorted(failed))}).",
-                file=sys.stderr,
-            )
+            _say(f"The document could not be read by the names model ({', '.join(sorted(failed))}).")
     except (OSError, ValueError, KeyError, TypeError):
         pass
 
 
 def _plain(text: str) -> str:
-    """A name that is safe to print: control characters (C0, C1 and DEL) written as \\xNN."""
+    """A name that is safe to print: control characters (C0, C1 and DEL) written as \\xNN, and so is a byte of
+    a name that is not UTF-8, which Python holds as a surrogate."""
+    text = re.sub(r"[\udc80-\udcff]", lambda found: f"\\x{ord(found.group()) - 0xDC00:02x}", text)
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda found: f"\\x{ord(found.group()):02x}", text)
 
 
-def _index(args, with_budget, engines_here, third_reader, describer=None, namer=None, embedder=None) -> int:
+def _print(text: str) -> None:
+    """Print on stdout what a command has to give."""
+    with _may_close(sys.stdout):
+        print(text)
+
+
+def _say(line: str) -> None:
+    """Print a line on stderr. A stderr that is closed, or on a full disk, stops nothing."""
+    with contextlib.suppress(OSError), _may_close(sys.stderr):
+        print(_plain(line), file=sys.stderr)
+
+
+def _index(args, with_budget, readers, third_reader, describer=None, namer=None, embedder=None) -> int:
     config = Config(
         dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
     )
@@ -614,52 +711,174 @@ def _index(args, with_budget, engines_here, third_reader, describer=None, namer=
         config = replace(config, max_cells=args.max_cells)
     config = with_budget(config)
     try:
-        engines = engines_here(config.languages) if args.ocr == "auto" else []
+        reading = {
+            "engines": readers(config),
+            "third_reader": third_reader,
+            "describer": describer,
+            "namer": namer,
+            "fresh": args.fresh,
+        }
+        if args.dry_run:
+            return _planned(folder.plan(args.folder, config, **reading), args)
         report = folder.index(
-            args.folder,
-            config,
-            engines=engines,
-            third_reader=third_reader,
-            describer=describer,
-            namer=namer,
-            fresh=args.fresh,
-            progress=lambda path, status: print(f"{status:8} {_plain(path)}", file=sys.stderr, flush=True),
+            args.folder, config, **reading, each=lambda entry, step: _file_done(entry, step, args)
         )
     except (folder.FolderError, EngineUnavailable, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
+    except MemoryError:
+        print(
+            json.dumps({"error": "No memory was left, so the run stopped before its end."}), file=sys.stderr
+        )
+        return 1
     update, failure = None, None
     if embedder is not None:  # the chunks are written: their vectors now
         try:
-            update = update_index(
-                Path(args.folder), embedder, progress=lambda note: print(note, file=sys.stderr, flush=True)
-            )
+            update = update_index(Path(args.folder), embedder, progress=None if args.quiet else _say)
         except (folder.FolderError, FolderNotIndexed, EngineUnavailable, OSError, ValueError) as error:
             failure = str(error)
     changed = report.changes.chunks_added or report.changes.chunks_changed
     behind = _vector_indexes_behind(Path(args.folder)) if embedder is None and changed else []
-    # The same hint for many files is said once. Printing is the last thing and best-effort: a
-    # closed pipe changes no exit code.
+    # The same hint for many files is said once.
     hints = {e.error.rsplit(": ", 1)[-1] for e in report.manifest.files if e.rule == "reader.unavailable"}
-    try:
-        for note in report.notes:
-            print(_plain(note), file=sys.stderr)
-        for hint in sorted(hints):
-            print(f"Some files were not read, because a library is missing: {_plain(hint)}", file=sys.stderr)
-        for line in behind:
-            print(_plain(line), file=sys.stderr)
-        if failure is not None:
-            print(json.dumps({"error": failure}), file=sys.stderr)
-        if update is not None:
-            print(
-                f"embedded {update.embedded:,}, reused {update.reused:,}, dropped {update.dropped:,} "
-                f"in {update.seconds:.1f} s",
-                file=sys.stderr,
-            )
+    for note in report.notes:
+        _say(note)
+    for hint in sorted(hints):
+        _say(f"Some files were not read, because a library is missing: {hint}")
+    for line in behind:
+        _say(line)
+    if failure is not None:
+        _say(json.dumps({"error": failure}))
+    if update is not None and not args.quiet:
+        _say(
+            f"embedded {update.embedded:,}, reused {update.reused:,}, dropped {update.dropped:,} "
+            f"in {update.seconds:.1f} s"
+        )
+    if not args.quiet:
+        for line in _run_lines(report, args.folder):
+            _say(line)
+    with contextlib.suppress(OSError):  # the work is done, whoever reads of it
         _summary(report, args.folder, update)
-    except OSError:
-        pass
     return 1 if report.failed or failure is not None else 2 if report.needs_review else 0
+
+
+@contextlib.contextmanager
+def _may_close(stream):
+    """Print here on `stream` what a reader may stop reading early (`| head`): that changes no exit code, and
+    what is left goes nowhere."""
+    try:
+        yield
+        stream.flush()  # here, so a closed pipe is met here and not at exit
+    except BrokenPipeError:
+        with contextlib.suppress(AttributeError, OSError):  # a notebook's stream has no descriptor
+            os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+
+
+def _status(args) -> int:
+    try:
+        found = status.look(args.folder)
+    except (FolderNotIndexed, OSError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    if args.json:
+        _print(json.dumps(found.model_dump()))
+    else:
+        _print("\n".join(map(_plain, status.lines(found))))
+    return 0
+
+
+def _file_done(entry, step, args) -> None:
+    """Say of a file that is done its status and path, why it failed, and with --verbose what was done with it.
+    With --quiet only a file that failed is named, or a file or folder that could not be opened."""
+    unopened = entry.skipped.startswith("unreadable")
+    if args.quiet and entry.status != "failed" and not unopened:
+        return
+    line = f"{entry.status:8} {entry.path}"
+    if args.verbose:
+        did = {"read": "read in", "cut": "cut again in"}.get(step.action)
+        said = f"{did} {step.seconds:.1f} s: {step.why}" if did else step.why or step.action
+        if step.unchecked_pages:
+            said += f"; {_pages(step.unchecked_pages)} not cross-checked"
+        line += f" ({said})"
+    elif unopened:
+        line += f" ({entry.skipped})"
+    if entry.status == "failed" and entry.rule != "reader.unavailable":  # said once for all, at the end
+        line += f": {entry.error}"
+    _say(line)
+
+
+def _pages(count: int) -> str:
+    return f"{count:,} page{'' if count == 1 else 's'}"
+
+
+def _files(count: int) -> str:
+    return f"{count:,} file{'' if count == 1 else 's'}"
+
+
+def _skipped(steps) -> str:
+    """How many files are skipped, by reason: "3 skipped (2 hidden, 1 empty)"."""
+    why = Counter(step.why for step in steps if step.action == "skipped")
+    reasons = ", ".join(f"{count:,} {reason}" for reason, count in why.most_common())
+    return f"{why.total():,} skipped ({reasons})"
+
+
+def _run_lines(report, root) -> list[str]:
+    """What a run did, in a few lines."""
+    did = Counter(step.action for step in report.steps)
+    parts = [
+        f"{did[action]:,} {said}"
+        for action, said in (("read", "read"), ("cut", "cut again"), ("reused", "reused"))
+        if did[action]
+    ]
+    if did["skipped"]:
+        parts.append(_skipped(report.steps))
+    lines = [
+        f"{_files(len(report.steps))} in {report.seconds:.1f} s: {', '.join(parts) or 'nothing to read'}."
+    ]
+    states = Counter(entry.status for entry in report.manifest.files)
+    parts = [f"{states['failed']:,} failed"] if states["failed"] else []
+    if review := states["review"]:
+        parts.append(f"{review:,} need{'s' if review == 1 else ''} review")
+    if parts:
+        lines.append(f"{' and '.join(parts)}: {status.status_command(root)} says why.")
+    if unchecked := sum(step.unchecked_pages for step in report.steps):
+        verb, them = ("was", "it") if unchecked == 1 else ("were", "them")
+        lines.append(f"{_pages(unchecked)} read {verb} not cross-checked: no second reader read {them}.")
+    return lines
+
+
+def _planned(plan, args) -> int:
+    """Say what a run would do (`--dry-run`): a line on stderr for each file that would be read, cut again or
+    removed, then how many there are, as JSON on stdout too."""
+    did = Counter(step.action for step in plan.steps)
+    why = Counter(step.why for step in plan.steps if step.action in ("read", "cut"))
+    lines = [*plan.notes]
+    if not args.quiet:
+        for step in plan.steps:
+            if step.action in ("read", "cut") or args.verbose:
+                lines.append(f"{step.action:8} {step.path}{f' ({step.why})' if step.why else ''}")
+        lines += [f"{'remove':8} {path}" for path in plan.removed]
+        parts = [
+            f"{count:,} would be {said}"
+            for count, said in ((did["read"], "read"), (did["cut"], "cut again"), (did["reused"], "reused"))
+            if count
+        ]
+        if did["skipped"]:
+            parts.append(_skipped(plan.steps))
+        if plan.removed:
+            parts.append(f"the chunks of {_files(len(plan.removed))} would be removed")
+        lines.append(
+            f"{_files(len(plan.steps))}: {', '.join(parts) or 'nothing to do'}. Nothing was written."
+        )
+        later = [flag for flag, given in (("--semantic", args.semantic), ("--embed", args.embed)) if given]
+        if later:
+            lines.append(f"What {' and '.join(later)} would do afterwards is not in this plan.")
+    counts = {action: did[action] for action in ("read", "cut", "reused", "skipped")}
+    for line in lines:
+        _say(line)
+    with contextlib.suppress(OSError):
+        _print(json.dumps({"dry_run": {**counts, "removed": len(plan.removed)}, "why": dict(why)}))
+    return 0
 
 
 def _vector_indexes_behind(root: Path) -> list[str]:
@@ -696,7 +915,7 @@ def _summary(report, root, update=None) -> None:
     """One JSON line: the files by status, the changes, where they are, and with --embed what the update of
     the vector index did."""
     changes = report.changes
-    print(
+    _print(
         json.dumps(
             {
                 "files": {
@@ -735,7 +954,7 @@ def _names(args, config, namer) -> int:
         | {"proposals_right": s.proposals_right, "proposals_wrong": s.proposals_wrong}
         for role, s in (("issuer", report.issuer), ("parties", report.parties))
     }
-    print(
+    _print(
         json.dumps(
             {
                 **shown,
@@ -777,7 +996,7 @@ def _chunking(args, config) -> int:
         name: {"top1": s.top1, "top3": s.top3, "top10": s.top10, "mrr": round(s.mrr, 3)}
         for name, s in report.scores.items()
     }
-    print(
+    _print(
         json.dumps(
             {
                 "scores": scores,
@@ -810,25 +1029,20 @@ def _search(args) -> int:
     except (FolderNotIndexed, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
-    try:
-        if args.json:
-            print(json.dumps(asdict(result)))
-        else:
-            if result.note:
-                print(_plain(result.note), file=sys.stderr)
-            if not result.hits:
-                print("no hits", file=sys.stderr)
-            blocks = []
-            for rank, hit in enumerate(result.hits, start=1):
-                text = " ".join(hit.text.split())
-                shown = text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 1] + "…"
-                blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
-            if blocks:
-                print("\n\n".join(blocks))
-        sys.stdout.flush()  # here, so a closed pipe is met here and not at exit
-    except BrokenPipeError:
-        # A reader that stopped early (`| head`) changes no exit code; what is left goes nowhere.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    if args.json:
+        _print(json.dumps(asdict(result)))
+        return 0
+    if result.note:
+        _say(result.note)
+    if not result.hits:
+        _say("no hits")
+    blocks = []
+    for rank, hit in enumerate(result.hits, start=1):
+        text = " ".join(hit.text.split())
+        shown = text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 1] + "…"
+        blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
+    if blocks:
+        _print("\n\n".join(blocks))
     return 0
 
 

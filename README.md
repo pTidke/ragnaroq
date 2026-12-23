@@ -48,12 +48,15 @@ pip install "ragnaroq[formats]"          # ragnaroq, spelt with a q; [formats] a
 ragnaroq index ./my-docs
 ```
 
-It prints one line for each file on stderr, then a summary as JSON on stdout. Here it ran on a copy of the 48 sample documents in this repository's [`references/names/tuning`](https://github.com/pTidke/ragnaroq/tree/main/references/names/tuning) folder, with no OCR engine installed; to try the same, run `git clone https://github.com/pTidke/ragnaroq.git` and `cp -r ragnaroq/references/names/tuning my-docs`. The search results, the chunk and the question below come from those documents too.
+On stderr it prints one line for each file, then what the run did; on stdout, the counts as JSON. Here it ran on a copy of the 48 sample documents in this repository's [`references/names/tuning`](https://github.com/pTidke/ragnaroq/tree/main/references/names/tuning) folder, with no OCR engine installed; to try the same, run `git clone https://github.com/pTidke/ragnaroq.git` and `cp -r ragnaroq/references/names/tuning my-docs`. The search results, the chunk and the question below come from those documents too.
 
 ```
 ok       generated/circular-clinics.md
 review   generated/consultancy-rao.pdf
 ...
+48 files in 8.7 s: 48 read.
+25 need review: ragnaroq status ./my-docs says why.
+192 pages read were not cross-checked: no second reader read them.
 {"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-docs/.ragnaroq"}
 ```
 
@@ -97,7 +100,7 @@ my-docs/
     chunking-plan.md    how each document was cut into chunks, and why
     chunking-plan.json  the same plan, as JSON
     files/<file-id>/    one folder a file: document.json (everything, line by line), document.md, and more
-    index/              the vector index, after ragnaroq index --embed
+    index/              for search: the keyword index, and the vector index after ragnaroq index --embed
 ```
 
 One chunk, trimmed to its main keys (a chunk has 33 metadata keys in all; this PDF line is `flagged` because no OCR engine was installed):
@@ -143,9 +146,9 @@ Every line gets one of three verdicts, by fixed rules, never by an engine's conf
 | `flagged` | Kept, but a rule wants a person to look; `rules` names it. Without an OCR engine every text-layer PDF line gets `crosscheck.not-run` (nothing to check it against); `crosscheck.disagreement` means an OCR reading differed | Use it with care, review it, or leave it out with `--filter status=accepted` |
 | `blocked` | Not usable as it stands, such as a scanned page with no OCR engine to read it | Blocked lines are in no text chunk; a table or image judged blocked keeps its chunk, which search leaves out unless you give `--filter status=all`. Fix the cause (often: [install Tesseract](#install)) and index again |
 
-**Lines and files have different statuses.** Each line, and each chunk, gets a verdict: `accepted`, `flagged` or `blocked`; a chunk takes the lowest status of its lines. Each file gets a status, on screen and in the manifest: `ok` (everything in it passed), `review` (a line, table or image is not accepted, or something was not read with certainty), `failed` (it could not be read; the manifest says why) or `skipped` (hidden, empty, over 100 MiB, a link that leads outside the folder, or of a type it does not read).
+**Lines and files have different statuses.** Each line, and each chunk, gets a verdict: `accepted`, `flagged` or `blocked`; a chunk takes the lowest status of its lines. Each file gets a status, on screen and in the manifest: `ok` (everything in it passed), `review` (a line, table or image is not accepted, or something was not read with certainty), `failed` (it could not be read; the manifest says why) or `skipped` (hidden, empty, over 100 MiB, a link that leads outside the folder, or of a type it does not read). `ragnaroq status ./my-docs` lists each file that is `review` or `failed`, with the reason.
 
-**Each format is judged its own way.** Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV hold their own text, so their lines are `accepted` unless a rule flags something (hidden HTML text, a number format Excel does not know). A PDF's text layer can be wrong, so a PDF line is `accepted` only when an independent OCR reading of the page agrees with it: similar overall, and identical on every number and negation. A scanned line needs two OCR readers that agree; with Tesseract alone it is `flagged` (`ocr.single-reading`). If you trust your PDFs' text layers, `--trust-native` accepts their clean lines without a cross-check.
+**Each format is judged its own way.** Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV hold their own text, so their lines are `accepted` unless a rule flags something (hidden HTML text, a number format Excel does not know). A PDF's text layer can be wrong, so a PDF line is `accepted` only when an independent OCR reading of the page agrees with it: similar overall, and identical on every number and negation. A scanned line needs two OCR readers that agree; with Tesseract alone it is `flagged` (`ocr.single-reading`). `--trust-native` accepts the clean text-layer lines that no OCR has read, for PDFs whose text layer you trust. Where an OCR engine is installed it still checks every page, so the option saves no time; `--ocr none` leaves the check out.
 
 [docs/output.md](https://github.com/pTidke/ragnaroq/blob/main/docs/output.md) describes every file and key, and [docs/how-it-works.md](https://github.com/pTidke/ragnaroq/blob/main/docs/how-it-works.md) every rule.
 
@@ -170,7 +173,7 @@ ragnaroq engines                         # lists the OCR engines found, such as:
 
 **Where it runs.** `ragnaroq index` runs on Linux and macOS only; on Windows it exits with code `1`, so use [WSL](https://learn.microsoft.com/windows/wsl/install) and install RAGnaroq inside it. `ragnaroq convert` (one file) works anywhere. The extras `embed`, `semantic`, `describe` and `vlm` need PyTorch 2.15 or newer, which installs on Linux and on Apple-silicon Macs with macOS 14 or newer, not on Intel Macs.
 
-**What it needs.** No GPU. The core install fetches no model. The optional models run on the CPU, offline: the names model peaked at 4.50 GiB of memory on a 4-CPU machine with 15.7 GiB of RAM ([docs/names.md](https://github.com/pTidke/ragnaroq/blob/main/docs/names.md)), and keyword search over 50,000 chunks holds about 337 MiB for its index beside 544 MiB for the chunks ([docs/serving.md](https://github.com/pTidke/ragnaroq/blob/main/docs/serving.md#limits)).
+**What it needs.** No GPU. The core install fetches no model. The optional models run on the CPU, offline: the names model peaked at 4.50 GiB of memory on a 4-CPU machine with 15.7 GiB of RAM ([docs/names.md](https://github.com/pTidke/ragnaroq/blob/main/docs/names.md)), and a keyword search over 50,000 chunks takes about 67 MiB ([docs/serving.md](https://github.com/pTidke/ragnaroq/blob/main/docs/serving.md#the-keyword-index)).
 
 | Extra | What it adds | Notes |
 | --- | --- | --- |
@@ -309,13 +312,13 @@ for hit in result.hits:
     print(hit.cite, hit.status, hit.text)
 ```
 
-Each call given a path loads the folder from disk again. For many searches, load the folder and the embedding model once and pass them in:
+Each call given a path opens the folder again. For many searches, open the folder and load the embedding model once and pass them in:
 
 ```python
 from ragnaroq import search
 from ragnaroq.serve import LocalEmbedder, ServedFolder, parse_filters
 
-folder = ServedFolder.open("my-docs")      # load the index once
+folder = ServedFolder.open("my-docs")      # open the index once
 embedder = LocalEmbedder()                 # vectors need ragnaroq[embed]; the model loads on the first search
 result = search(folder, "when are returns due", k=5, filters=parse_filters(["file_type=pdf"]), embedder=embedder)
 print(result.retriever, result.note)       # the ranking that ran, and why: hybrid where the folder has a vector index and the model's files are found
@@ -424,7 +427,7 @@ Every command also exits `2` when its command line is wrong (an unknown option, 
 
 ## Status and limits
 
-Version 0.6.1: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are one chunk each, not cut into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
+Version 0.6.2: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are one chunk each, not cut into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
 
 ## The name
 

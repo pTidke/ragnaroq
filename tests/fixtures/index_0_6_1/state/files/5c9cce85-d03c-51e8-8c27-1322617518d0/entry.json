@@ -1,0 +1,37 @@
+{
+  "path": "rates.csv",
+  "file_id": "5c9cce85-d03c-51e8-8c27-1322617518d0",
+  "sha256": "f81b1b2ae28a5a0bac729e676a86370d4090c4652c8a9e46683c28e67bc0ad56",
+  "bytes": 28,
+  "format": "csv",
+  "reader": "python 3.12.3",
+  "settings": "f150484a5187432d9a7b6c4bc8807dc8c197e01d4359111b13512abfbdc50c92",
+  "chunking": "79c9ee9d55fcfe4a899faf013969e6b694060e395b655ad47c4e35da4394cbbc",
+  "strategy": "single",
+  "status": "ok",
+  "counts": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 6,
+    "accepted": 6,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 1,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0,
+    "chunks": 2
+  },
+  "chunk_ids": [
+    "4f567a4d-d183-5b4e-b99c-d805727fba44",
+    "ffc8b465-a280-5e9d-9f02-7cd1f51442c1"
+  ],
+  "error": "",
+  "skipped": "",
+  "rule": "",
+  "attempts": 0,
+  "limit": 0.0,
+  "names": "c757cc5f7ef3967296fc86816d204a797365df0add863f6b887e9f65a937c68d"
+}

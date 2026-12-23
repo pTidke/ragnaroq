@@ -45,7 +45,7 @@ print(result.retriever, result.note)
 folder = folder.fresh()                    # before a later search: picks up a newer index, if there is one
 ```
 
-A hit has the chunk's `id`, `text` (whole), `cite`, `status`, `path`, `heading_path`, `parent_id` and `kind`, its `score`, and `ranks`, its place in each ranking (`{"bm25": 3, "vector": 1}`, `None` where it has none). The result also gives `retriever`, the one that ran, `note`, `total`, the chunks searched (those the filters let through), and `covered`, those of them the vectors ranked. A query is whitespace-collapsed and cut to its first 2,000 characters, with a note. Keep the folder and the embedder for many searches: the folder's BM25 is built by its first search, and the embedder, a `LocalEmbedder` (see [Embedding models](#embedding-models)), loads its model on the first search that embeds a query, so a new one loads it again. A search given no `embedder=` uses the default model, and keeps it for the next search while it works. A kept folder serves the index it loaded: `folder = folder.fresh()` before a search picks up a newer one; it loads again only when `manifest.json` has changed and the new load succeeds, and otherwise keeps the last load.
+A hit has the chunk's `id`, `text` (whole), `cite`, `status`, `path`, `heading_path`, `parent_id` and `kind`, its `score`, and `ranks`, its place in each ranking (`{"bm25": 3, "vector": 1}`, `None` where it has none). The result also gives `retriever`, the one that ran, `note`, `total`, the chunks searched (those the filters let through), and `covered`, those of them the vectors ranked. A query is whitespace-collapsed and cut to its first 2,000 characters, with a note. Keep the folder and the embedder for many searches: opening the folder checks its [keyword index](#the-keyword-index), or reads every chunk where there is none, and the embedder, a `LocalEmbedder` (see [Embedding models](#embedding-models)), loads its model on the first search that embeds a query, so a new one loads it again. A search given no `embedder=` uses the default model, and keeps it for the next search while it works. A kept folder serves the index it loaded: `folder = folder.fresh()` before a search picks up a newer one; it loads again only when `manifest.json` has changed, or something was written into the files that the folder holds open, and the new load succeeds. Otherwise it keeps the last load. A kept folder can be used from several threads, and by processes that are forked after it was opened.
 
 ## Retrievers
 
@@ -90,7 +90,7 @@ On the command line they are `--filter KEY=VALUE`; in Python, `parse_filters(["K
 
 ## The tools
 
-`ragnaroq serve ./my-folder` runs an MCP server over stdio for a host on the same machine. It loads the folder once and checks `manifest.json` before each call, so it serves a new index as soon as `ragnaroq index` has written one whole, and the last whole one while a run is writing. It writes nothing, and every tool is marked read-only. A call that fails (a folder no longer indexed, an unknown path or id, a bad filter, an argument of the wrong type) is a tool error of one line. Each tool returns one JSON object as its text.
+`ragnaroq serve ./my-folder` runs an MCP server over stdio for a host on the same machine. It opens the folder once and checks `manifest.json` before each call, so it serves a new index as soon as `ragnaroq index` has written one whole, and the last whole one while a run is writing. It writes nothing, and every tool is marked read-only. A call that fails (a folder no longer indexed, an unknown path or id, a bad filter, an argument of the wrong type) is a tool error of one line. Each tool returns one JSON object as its text.
 
 A host starts it as a command and its arguments:
 
@@ -130,6 +130,21 @@ Gets one chunk, whole, by its `id`, with its `context`: `parent` (the default) g
 
 Search serves the chunks as `ragnaroq index` judged them. Each text carries its `status`: `accepted` text passed every trust rule, and `flagged` text did not. Every tool's description ends with what the model must know of it: "`flagged` text did not pass the trust rules, so treat it as unverified and say so when you use it. Cite every answer with the `cite` of the text it rests on." Blocked chunks are left out unless `status` asks for them, and `get_chunk` never gives one as context. A chunk's `cite` (`p. 3`, `Rates!C7`, `lines 40–42`) and its ids lead back to its lines in `document.json`.
 
+## The keyword index
+
+`ragnaroq index` leaves `.ragnaroq/index/keyword.sqlite` beside the chunks, so that a search need not read them all. It holds, for each word, the chunks that hold it and how often, and for each chunk, where it is in `chunks.jsonl` and the values that filters look at. A search reads what its words and filters need, and then only the chunks it returns. The scores are worked out from the same counts by the same code as from the chunks in memory, so the hits, their order and their scores are the same to the bit.
+
+It is used only when it is whole and of the chunks beside it. It records the SHA-256 of `chunks.jsonl`, the version of its own format, the version of the rule that splits text into words, the version of Unicode in the Python that made it, and a checksum of itself, and all five are checked when the folder is opened. When one is not right, or the file is missing, the folder is searched from memory: every chunk is read first, which gives the same answer but takes longer. That is also how a folder last indexed by an earlier release is searched. The next `ragnaroq index` puts the file right, and otherwise leaves it alone.
+
+| 50,000 chunks, `chunks.jsonl` of 132 MB | With the keyword index | From memory |
+| --- | --- | --- |
+| One `ragnaroq search` in a new process | 0.7 s, 67 MiB | 8.5 s, 925 MiB |
+| Opening the folder in Python or the server | 0.2 s | 3.4 s, and 2.6 s more at the first search |
+
+The file takes 40 MB for these chunks, and writing it takes 7 s of the run in which they changed ([measured](../references/results/2026-12-faster-reading.md)). When it cannot be written, for want of disk space or because this Python has no `sqlite3`, the run says so in a note and goes on.
+
+An open folder, such as the one a server serves, keeps three files of `.ragnaroq/` open: the keyword index, `chunks.jsonl` and `metadata.json`. `ragnaroq index` puts new files in their place, so the folder answers from the old ones until it is opened again. Bring an index from another machine in the same way: copy it beside the old one, then rename it. `cp` onto the old files writes into the ones that are open. A search never answers from what it finds there. Until the copy is complete, it says that `chunks.jsonl` changed while it was in use.
+
 ## The vector index
 
 The index of a model is in `.ragnaroq/index/<key>/`, beside the chunks, and nothing else in `.ragnaroq/` changes when it is made. `<key>` names the model, its revision, pooling, dimensions and a digest of its prefixes and token cap, as in `baai-bge-small-en-v1-5-5c38ec7c405e-cls-384-258db32f`, so the vectors of two models never mix.
@@ -161,7 +176,7 @@ ragnaroq evaluate references/names/tuning --chunking references/retrieval/tuning
 
 - **Local only.** The server speaks stdio to a host on the same machine and serves one folder. There is no HTTP transport, login or container recipe yet.
 - **Keyword search splits Devanagari and similar scripts at their combining marks.** A word is a run of letters and digits (`\w+`), and the vowel signs and the virama are neither, so `किताब` is searched as `क`, `त` and `ब`, and BM25 ranks such text on fragments. Use the vectors of `multilingual-e5-small` for it.
-- **The BM25 is held in memory,** built by a load's first search: 337 MiB for 50,000 chunks of 649 characters, beside 544 MiB for the loaded chunks. A first search over 50,000 such chunks takes about 3 s, and a query 85 ms ([measured](../references/results/2026-12-08-serve-scale.md)).
+- **Opening a folder reads `chunks.jsonl` and the [keyword index](#the-keyword-index) once,** to check that they are whole and belong together, and any change to the chunks makes the whole keyword index again. A folder without a keyword index is held in memory: 337 MiB for the BM25 of 50,000 chunks of 649 characters, beside 544 MiB for the loaded chunks. Its first search takes about 3 s, and a query 85 ms ([measured](../references/results/2026-12-08-serve-scale.md)).
 - **Vector and hybrid search need `ragnaroq[embed]` and a vector index made by `ragnaroq index FOLDER --embed`,** of the model searched with. Without them `auto` runs BM25 and says why.
 - **A hybrid query reads every vector, and fuses the rankings in Python:** 416.4 ms over 50,000 chunks, the median of 20, and 4 of the 20 queries took over 1 s in each of three runs, up to 1.62 s. Past a few hundred thousand chunks, a vector database is the place for the vectors.
 - **The vector index is kept on Linux and macOS only,** as `ragnaroq index` is.

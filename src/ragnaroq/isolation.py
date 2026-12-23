@@ -12,23 +12,30 @@ OCR itself runs in the calling process: the page image it reads is already bound
 time limit.
 """
 
+import errno
 import io
 import json
+import math
 import os
 import pickle
 import queue
+import re
 import signal
 import struct
 import subprocess
 import sys
-import threading
+import time
 from collections import deque
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import native
 from .config import Config
-from .model import Page
+from .model import Flag, Page
+from .ocr import EngineKilled
+from .threads import LOOK, Helper
 
 # The worker is a new interpreter running this line, never the caller's script. (The
 # `spawn` start method of multiprocessing runs the caller's `__main__` again in the
@@ -45,19 +52,60 @@ _FILES_BOOTSTRAP = (
     "from ragnaroq.isolation import _serve, _answer_files; _serve(_answer_files)"
 )
 
+# The same, for the worker that writes what was read (`Writer`).
+_CALLS_BOOTSTRAP = (
+    "import json, sys; sys.path[:] = json.loads(sys.argv[1]); "
+    "from ragnaroq.isolation import _serve, _answer_calls; _serve(_answer_calls)"
+)
+
 # Messages both ways are pickles, each after its length as 8 bytes, big-endian.
 _HEADER = struct.Struct("!Q")
 _GONE = object()  # the worker's replies ended
+_FULL = object()  # they ended because this process had no memory for one
+# What ended a worker when it was not the file it read: the system had no process or thread left for it, or
+# killed it. A crash of its own is `page.crashed` or `file.crashed`.
+NOT_STARTED, KILLED = "reader.not-started", "reader.killed"
+NO_ROOM = "a limit on processes, open files or memory was reached"
+_NO_ROOM = frozenset({errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE})
+_NO_MEMORY = ("allocate memory", "Insufficient memory")  # as torch and OpenCV say it, in errors of their own
+
+
+def _words(error: BaseException) -> str:
+    """What an error says, or nothing: some need for it what they did not get."""
+    try:
+        return str(error)
+    except Exception:
+        return ""
+
+
+def no_room(error: BaseException) -> bool:
+    """Whether an error says that the system had no process, thread, open file or memory left to give. With less
+    beside it, another try may go well."""
+    if isinstance(error, OSError):
+        return error.errno in _NO_ROOM
+    if isinstance(error, BudgetExceeded):
+        return error.rule in (NOT_STARTED, KILLED)
+    if isinstance(error, (MemoryError, EngineKilled)):
+        return True
+    said = _words(error)
+    return said == "can't start new thread" or any(words in said for words in _NO_MEMORY)
 
 
 def _send(stream, message) -> None:
-    body = pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL)
+    _send_body(stream, pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL))
+
+
+def _send_body(stream, body: bytes) -> None:
     stream.write(_HEADER.pack(len(body)))
     stream.write(body)
     stream.flush()
 
 
 def _receive(stream):
+    return pickle.loads(_receive_body(stream))
+
+
+def _receive_body(stream) -> bytes:
     header = stream.read(_HEADER.size)
     if len(header) < _HEADER.size:
         raise EOFError
@@ -65,7 +113,7 @@ def _receive(stream):
     body = stream.read(size)
     if len(body) < size:
         raise EOFError
-    return pickle.loads(body)
+    return body
 
 
 class BudgetExceeded(Exception):
@@ -81,6 +129,64 @@ class PageRead:
     page: Page
     image: object | None  # the page drawn for OCR (PIL image, dpi in .info), or None
     hidden: int  # characters outside the visible area
+
+
+@dataclass
+class Packed:
+    """A file's `ReadResult` as the worker sent it. Opening it takes about as long as reading a small file did,
+    so a `Writer` can be given it as it is."""
+
+    data: bytes
+    lines: int
+    figures: bool  # whether the document shows any image
+    images: bool  # whether the bytes of one came with it
+
+    def load(self):
+        return pickle.loads(self.data)
+
+
+def say(error: Exception, where: str = "") -> str:
+    """An error for a flag: its type and its message, on one line, without what cannot be shown and without
+    memory addresses, which are others in every run."""
+    text = re.sub(r"\b0x[0-9a-fA-F]{4,}", "0x…", " ".join(_words(error).split()))[:200]
+    text = "".join(char if char.isprintable() else "\ufffd" for char in text)
+    return type(error).__name__ + where + (f": {text}" if text else "")
+
+
+def _drawn(page: Page, raw, dpi: int, config: Config):
+    """The page drawn at `dpi`, or at the largest resolution that fits; None, and a flag that says so, when
+    it is too large for that too."""
+    fits = native.fitting_dpi(raw, dpi, config.max_render_pixels)
+    least = min(dpi, config.min_render_dpi)
+    size = f"{round(page.width / 72, 1):g} × {round(page.height / 72, 1):g} inches"
+    limit = f"the limit of {config.max_render_pixels:,}"
+    if fits < least:
+        scanned = page.kind == "scanned"
+        if scanned:
+            page.kind = "failed"  # nothing was read of it
+        page.flags.append(
+            Flag(
+                rule="render.too-large",
+                severity="blocking" if scanned else "review",
+                message=f"The page is {size}. Even at {least} dots an inch it has "
+                f"{native.pixels(raw, least):,.0f} pixels, more than {limit}, so "
+                + ("it was not read." if scanned else "OCR did not check its text."),
+            )
+        )
+        return None
+    if fits < dpi:
+        page.flags.append(
+            Flag(
+                rule="render.reduced",
+                severity="review",
+                message=f"The page is {size}. It was drawn for OCR at {fits} dots an inch, not {dpi}, "
+                f"to stay within {limit} pixels.",
+            )
+        )
+    page.metrics["render_dpi"] = fits
+    image = native.render(raw, fits, config.max_render_pixels)
+    image.info["dpi"] = (fits, fits)
+    return image
 
 
 def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
@@ -103,9 +209,7 @@ def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
                 page.metrics["source_dpi"] = round(found, 1)
                 if found < config.low_res_source_dpi:
                     dpi = max(dpi, config.low_res_render_dpi)
-        page.metrics["render_dpi"] = dpi
-        image = native.render(raw, dpi, config.max_render_pixels)
-        image.info["dpi"] = (dpi, dpi)
+        image = _drawn(page, raw, dpi, config)
     return PageRead(page=page, image=image, hidden=hidden)
 
 
@@ -121,9 +225,24 @@ def _limit_memory(megabytes: int) -> None:
         pass
 
 
+def first_to_go(process: int | str = "self") -> None:
+    """Have the system end this process before the one it works for, when memory runs out. Linux ends the process
+    that has most of it, and this counts as having all of it. A run whose worker is ended does that piece of work
+    again, with less beside it; if the run itself is ended, all is lost."""
+    try:
+        file = os.open(f"/proc/{process}/oom_score_adj", os.O_WRONLY)
+        try:
+            os.write(file, b"1000")
+        finally:
+            os.close(file)
+    except OSError:  # another system, or the process has ended
+        pass
+
+
 def _serve(answer=None) -> None:
     """The worker: reads requests on stdin and answers on stdout until stdin closes."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C is for the caller, who then stops us
+    first_to_go()
     requests, replies = os.fdopen(os.dup(0), "rb"), os.fdopen(os.dup(1), "wb")
     if sys.platform == "win32":
         import msvcrt
@@ -149,7 +268,7 @@ def _answer(requests, replies) -> None:
 
         pdf = pdfplumber.open(io.BytesIO(data))
     except Exception as error:
-        _send(replies, ("error", type(error).__name__))
+        _send(replies, ("error", say(error)))
         return
     with pdf:
         _send(replies, ("ready", len(pdf.pages)))
@@ -168,7 +287,7 @@ def _answer(requests, replies) -> None:
                     ),
                 )
             except Exception as error:
-                reply = ("error", type(error).__name__)
+                reply = ("error", say(error, " while reading"))
             _send(replies, reply)
 
 
@@ -211,7 +330,7 @@ def _answer_files(requests, replies) -> None:
         reply = _read_file(data, name, config, base)
         del data, request
         try:
-            _send(replies, reply)
+            _send_result(replies, reply[1]) if reply[0] == "ok" else _send(replies, reply)
         except (EOFError, BrokenPipeError):
             raise
         except MemoryError:
@@ -220,14 +339,51 @@ def _answer_files(requests, replies) -> None:
             _send(replies, ("error", type(error).__name__))
 
 
+def _send_result(stream, result) -> None:
+    """Send a `ReadResult`, and before it what `Packed` says of it."""
+    body = pickle.dumps(result, protocol=pickle.HIGHEST_PROTOCOL)  # first: it can fail
+    pages = result.document.pages
+    about = sum(len(page.lines) for page in pages), any(page.figures for page in pages), bool(result.images)
+    _send(stream, ("packed", about))
+    _send_body(stream, body)
+
+
+def _answer_calls(requests, replies) -> None:
+    """Calls the functions it is sent, one after another, until stdin closes."""
+    while True:
+        try:
+            request = _receive(requests)
+            if request is None:
+                break
+            function, args = request
+            reply = ("ok", function(*args))
+        except (EOFError, BrokenPipeError):
+            raise
+        except Exception as error:
+            reply = ("error", type(error).__name__)
+        request = function = args = None
+        try:
+            _send(replies, reply)
+        except (EOFError, BrokenPipeError):
+            raise
+        except Exception as error:  # a result that cannot be sent (pickled)
+            _send(replies, ("error", type(error).__name__))
+
+
 def _collect(stream, replies: queue.Queue) -> None:
-    """In the caller, a thread per worker: every reply goes to `replies`, then _GONE."""
+    """In the caller, a thread per worker: every reply goes to `replies`, then _GONE or _FULL."""
+    end = _GONE
     try:
         while True:
-            replies.put(_receive(stream))
+            reply = _receive(stream)
+            if reply[0] == "packed":  # the result comes next, and is not opened here
+                reply = ("ok", Packed(_receive_body(stream), *reply[1]))
+            replies.put(reply)
+    except MemoryError:
+        end = _FULL
     except Exception:  # EOFError when the worker exits; anything else ends it as well
         pass
-    replies.put(_GONE)
+    replies.put(end)
 
 
 def _relay(stream, last: deque) -> None:
@@ -242,14 +398,18 @@ def _relay(stream, last: deque) -> None:
             pass
 
 
-def _feed(stream, message) -> None:
+def _feed(stream, message, replies: queue.Queue) -> None:
     try:
         _send(stream, message)
     except OSError:  # the worker died before reading; _collect reports it
         pass
+    except MemoryError:
+        replies.put(_FULL)
 
 
-def _how_it_stopped(code: int | None, fault: str = "the PDF parser") -> str:
+def how_it_stopped(code: int | None, fault: str) -> str:
+    """How a program ended that gave this exit code (None: it did not end) and no reason. `fault` is what may
+    have broken in it."""
     if code is None:
         how = "stopped answering"
     elif code < 0:
@@ -263,11 +423,20 @@ def _how_it_stopped(code: int | None, fault: str = "the PDF parser") -> str:
     return how
 
 
+def was_killed(code: int | None) -> bool:
+    """Whether a program that gave this exit code was killed (SIGKILL), as the system does when memory runs out.
+    Windows has no such signal, and no such exit code."""
+    return hasattr(signal, "SIGKILL") and code == -signal.SIGKILL
+
+
 class _Worker:
     """A worker process and the plumbing to talk to it: replies on a queue, its stderr kept
     for an error message, and the ways it can stop."""
 
     _process = None
+    _killed = False
+    _asked = False  # whether an answer is still to come
+    _helpers: Sequence[Helper] = ()  # the threads that carry what it is asked and what it says
     _crash_rule = "page.crashed"
     _who = "The reader"  # how a crash message names what stopped
     _fault = "the PDF parser"
@@ -282,46 +451,96 @@ class _Worker:
         path = [os.fspath(entry) for entry in sys.path if isinstance(entry, (str, os.PathLike))]
         # The caller's -O, -X and -W options, passed on as multiprocessing does.
         flags = getattr(subprocess, "_args_from_interpreter_flags", list)()
-        try:
+        with self._whole():
             self._process = subprocess.Popen(
                 [sys.executable, *flags, "-c", bootstrap, json.dumps(path)],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
-        except OSError as error:
-            raise BudgetExceeded(rule, f"The reader could not be started ({error}).") from None
-        self._replies: queue.Queue = queue.Queue()
-        self._last: deque = deque(maxlen=5)
-        threading.Thread(target=_collect, args=(self._process.stdout, self._replies), daemon=True).start()
-        self._relay = threading.Thread(target=_relay, args=(self._process.stderr, self._last), daemon=True)
-        self._relay.start()
+            if self._killed:  # while it was being started
+                self._process.kill()
+            self._replies: queue.Queue = queue.Queue()
+            self._last: deque = deque(maxlen=5)
+            self._asked, self._helpers = False, []
+            self._helper(_collect, self._process.stdout, self._replies)
+            self._relay = self._helper(_relay, self._process.stderr, self._last)
+
+    def _ready(self) -> bool:
+        """Whether the process runs, and has answered whatever it was asked. When an error came in between, its
+        answer would be taken for that to the next question."""
+        return self._process is not None and self._process.poll() is None and not self._asked
 
     def _send(self, message) -> None:
         # In a thread, so the time limit holds even if the worker never reads it.
-        threading.Thread(target=_feed, args=(self._process.stdin, message), daemon=True).start()
+        self._asked = True
+        with self._whole():
+            del self._helpers[2:]  # that of the last message
+            self._helper(_feed, self._process.stdin, message, self._replies)
 
-    def _wait(self, seconds: float, late: tuple[str, str], when: str):
-        """The worker's next reply. Raises BudgetExceeded, with `late` after `seconds`,
-        or with page.crashed, saying how and `when`, if the worker stopped."""
+    @contextmanager
+    def _whole(self) -> Iterator[None]:
+        """What is started in it, or nothing: a process without its threads is stopped, because it would be
+        waited for in vain."""
         try:
-            reply = self._replies.get(timeout=seconds)
-        except queue.Empty:
+            yield
+        except (OSError, RuntimeError, MemoryError) as error:  # no process, thread or memory was left
             self._stop()
-            raise BudgetExceeded(*late) from None
+            why = f": {NO_ROOM}" if no_room(error) else ""
+            raise BudgetExceeded(NOT_STARTED, f"{self._who} could not be started{why} ({error}).") from None
+
+    def _helper(self, work: Callable, *args) -> Helper:
+        thread = Helper(work, *args)
+        thread.start()
+        self._helpers.append(thread)
+        return thread
+
+    def _reply(self, seconds: float | None):
+        """The next that comes from the process, or None after `seconds` (None waits as long as it takes). _FULL when
+        one of the threads between it and this one found no memory to go on."""
+        until = math.inf if seconds is None else time.monotonic() + seconds
+        while True:
+            left = until - time.monotonic()
+            try:
+                return self._replies.get(timeout=max(0.0, min(left, LOOK)))
+            except queue.Empty:
+                if left <= LOOK:
+                    return None
+            if any(helper.lost() for helper in self._helpers):
+                return _FULL
+
+    def _wait(self, seconds: float | None, late: tuple[str, str], when: str):
+        """The worker's next reply. Raises BudgetExceeded, with `late` after `seconds` (None waits
+        as long as it takes), or with page.crashed or `KILLED`, saying how and `when`, if the worker stopped."""
+        reply = self._reply(seconds)
+        if reply is None:
+            self._stop()
+            raise BudgetExceeded(*late)
+        if reply is _FULL:
+            self._stop()
+            full = "no memory was left to take its answer"
+            raise BudgetExceeded(KILLED, f"{self._who} was stopped {when}: {full}.")
         if reply is not _GONE:
+            self._asked = False
             return reply
         process = self._process
         try:
             code = process.wait(5)
         except subprocess.TimeoutExpired:
             code = None
-        self._relay.join(2)  # its last words, if it wrote any
-        message = f"{self._who} {_how_it_stopped(code, self._fault)} {when}."
+        self._relay.wait(time.monotonic() + 2)  # its last words, if it wrote any
+        message = f"{self._who} {how_it_stopped(code, self._fault)} {when}."
         if self._last:
             message += f" It last wrote: {self._last[-1][:300]}"
         self._stop()
-        raise BudgetExceeded(self._crash_rule, message)
+        raise BudgetExceeded(KILLED if was_killed(code) else self._crash_rule, message)
+
+    def kill(self) -> None:
+        """End the worker's process for good, from any thread. What waits for it then fails at once."""
+        self._killed = True
+        process = self._process
+        if process is not None and process.poll() is None:
+            process.kill()
 
     def _stop(self) -> None:
         process, self._process = self._process, None
@@ -358,7 +577,11 @@ class PageReader(_Worker):
         else:
             # Started now, so a PDF that cannot be opened within the limits fails as
             # a whole, before any page is attempted.
-            self._start()
+            try:
+                self._start()
+            except BaseException:  # Ctrl-C too: nobody has the reader yet, to close it
+                self._stop()
+                raise
 
     def _start(self) -> None:
         self._spawn(_BOOTSTRAP, "pdf.open-failed", "read the pages")
@@ -376,10 +599,18 @@ class PageReader(_Worker):
     def read(self, number: int, crosscheck: bool) -> PageRead:
         """Read one page, or raise BudgetExceeded (with the rule to flag) or RuntimeError."""
         if self._pdf is not None:
-            return read_one(self._pdf, number, self.config, crosscheck)
-        if self._process is None or self._process.poll() is not None:
+            try:
+                return read_one(self._pdf, number, self.config, crosscheck)
+            except BudgetExceeded:
+                raise
+            except MemoryError:  # of this process, which other pages use too
+                raise BudgetExceeded(KILLED, "No memory was left to read this page.") from None
+            except Exception as error:
+                raise RuntimeError(say(error, " while reading")) from error
+        if not self._ready():
             self._stop()
             self._start()
+        self._asked = True
         try:
             _send(self._process.stdin, (number, crosscheck))
         except OSError:  # it died since the last page; _wait says how
@@ -397,7 +628,7 @@ class PageReader(_Worker):
             return payload
         if kind == "budget":
             raise BudgetExceeded(*payload)
-        raise RuntimeError(f"{payload} while reading")
+        raise RuntimeError(payload)
 
     def close(self) -> None:
         if self._pdf is not None:
@@ -417,12 +648,13 @@ class FileReader(_Worker):
     memory cap and a time limit for each file. The worker is started when first needed and
     kept for the next file; a file that breaks a limit or kills it fails alone, and the
     next file gets a new worker. With `Config.isolate_pages` off, files are read in this
-    process: no time or memory limit."""
+    process: no time or memory limit. With `packed`, a file read by the worker is returned as the
+    worker sent it."""
 
     RECYCLE = 200  # files read by one worker before a new one takes over
 
-    def __init__(self, config: Config):
-        self.config = config
+    def __init__(self, config: Config, packed: bool = False):
+        self.config, self._packed = config, packed
         self._served = 0
 
     def _start(self) -> None:
@@ -439,7 +671,7 @@ class FileReader(_Worker):
         self._served = 0
 
     def read(self, data: bytes, name: str, base: Path | None = None):
-        """The file's `ReadResult`. Raises `ReaderRefused`, `ReaderUnavailable`, or
+        """The file's `ReadResult`, or `Packed`. Raises `ReaderRefused`, `ReaderUnavailable`, or
         `BudgetExceeded` with the rule file.timeout, file.memory or file.crashed."""
         from .readers import ReaderRefused, ReaderUnavailable, read_bytes
 
@@ -450,7 +682,7 @@ class FileReader(_Worker):
         kind = Path(name).suffix.lower().lstrip(".")
         self._who = f"The reader for {kind} files" if kind else "The file reader"
         self._fault = "a library it uses"
-        if self._process is None or self._process.poll() is not None or self._served >= self.RECYCLE:
+        if not self._ready() or self._served >= self.RECYCLE:
             self._stop()
             self._start()
         self._served += 1
@@ -464,7 +696,7 @@ class FileReader(_Worker):
             "while reading this file",
         )
         if kind == "ok":
-            return payload
+            return payload if self._packed else payload.load()
         if kind == "refused":
             raise ReaderRefused(*payload)
         if kind == "unavailable":
@@ -483,6 +715,44 @@ class FileReader(_Worker):
 
     def __exit__(self, *exc) -> None:
         self.close()
+
+
+class Writer(_Worker):
+    """A process that cuts and writes documents, one at a time, so that several can be written at once: that
+    work is all Python's, which runs one thread at a time in a process.
+
+    It runs this package's own code on a document that was read already, so it has no time limit and no memory
+    cap, like the caller. It is only a faster way to the same files: `call` raises `WriterFailed` when anything
+    goes wrong, and the caller then does the work itself."""
+
+    _who, _crash_rule = "The writer", "writer.crashed"
+
+    def call(self, function: Callable, *args):
+        """What `function(*args)` returns, called in the process. The function is one of a module, and its
+        arguments can be pickled."""
+        try:
+            if not self._ready():
+                self._stop()
+                self._spawn(_CALLS_BOOTSTRAP, self._crash_rule, "write the files")
+            self._asked = True
+            try:
+                _send(self._process.stdin, (function, args))
+            except OSError:  # it has died: _wait says so
+                pass
+            kind, payload = self._wait(None, ("", ""), "while writing the files")
+        except Exception as error:  # it did not start, it died, or something cannot be sent
+            self._stop()  # it must not write while the caller does
+            raise WriterFailed(str(error) or type(error).__name__) from None
+        if kind != "ok":
+            raise WriterFailed(payload)
+        return payload
+
+    def close(self) -> None:
+        self._stop()
+
+
+class WriterFailed(Exception):
+    """The writer did not do what it was asked to."""
 
 
 def read_file(data: bytes, name: str, config: Config, *, base: Path | None, reader: FileReader | None = None):

@@ -1,0 +1,177 @@
+{
+  "schema_version": "0.4.2",
+  "source": {
+    "sha256": "3e128500101c803496f67bd85d6f6813fa6d1443f22c8e865ed8d19066602640",
+    "bytes": 36730,
+    "filename": "contract.docx",
+    "pages": 1,
+    "format": "docx"
+  },
+  "engine": {
+    "name": "ragnaroq",
+    "version": "0.6.1",
+    "policy_version": "0.6",
+    "config_sha256": "701268b934870dda51534783a8864eec212822a5ccee3bd7015a834e88e34f6f",
+    "components": {
+      "python": "3.12.3",
+      "reader:docx": "python-docx 1.2.0"
+    }
+  },
+  "created_at": "2026-01-01T00:00:00+00:00",
+  "title": "Services Agreement",
+  "pages": [
+    {
+      "number": 1,
+      "width": null,
+      "height": null,
+      "rotation": 0,
+      "kind": "body",
+      "name": "contract.docx",
+      "lines": [
+        {
+          "id": "p1-l1",
+          "page": 1,
+          "order": 0,
+          "box": null,
+          "anchor": {
+            "type": "docx",
+            "paragraph": 1,
+            "table": null,
+            "cell": null,
+            "note": null
+          },
+          "value": null,
+          "raw": "Services Agreement",
+          "text": "Services Agreement",
+          "source": "docx",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "heading",
+          "level": 1,
+          "paragraph": 1,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l2",
+          "page": 1,
+          "order": 1,
+          "box": null,
+          "anchor": {
+            "type": "docx",
+            "paragraph": 2,
+            "table": null,
+            "cell": null,
+            "note": null
+          },
+          "value": null,
+          "raw": "This Agreement is made between Acme Ltd and Beta Corp.",
+          "text": "This Agreement is made between Acme Ltd and Beta Corp.",
+          "source": "docx",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 2,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l3",
+          "page": 1,
+          "order": 2,
+          "box": null,
+          "anchor": {
+            "type": "docx",
+            "paragraph": 3,
+            "table": null,
+            "cell": null,
+            "note": null
+          },
+          "value": null,
+          "raw": "Acme Ltd will supply the goods and Beta Corp will pay for them.",
+          "text": "Acme Ltd will supply the goods and Beta Corp will pay for them.",
+          "source": "docx",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 3,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        },
+        {
+          "id": "p1-l4",
+          "page": 1,
+          "order": 3,
+          "box": null,
+          "anchor": {
+            "type": "docx",
+            "paragraph": 4,
+            "table": null,
+            "cell": null,
+            "note": null
+          },
+          "value": null,
+          "raw": "IN WITNESS WHEREOF the parties have signed this Agreement.",
+          "text": "IN WITNESS WHEREOF the parties have signed this Agreement.",
+          "source": "docx",
+          "readings": [],
+          "font_size": null,
+          "bold": false,
+          "scripts": [
+            "Latn"
+          ],
+          "role": "body",
+          "level": 0,
+          "paragraph": 4,
+          "table_id": null,
+          "status": "accepted",
+          "flags": [],
+          "resolution": null,
+          "excluded": null
+        }
+      ],
+      "tables": [],
+      "figures": [],
+      "flags": [],
+      "metrics": {}
+    }
+  ],
+  "flags": [],
+  "summary": {
+    "pages": 1,
+    "pages_failed": 0,
+    "pages_scanned": 0,
+    "lines": 4,
+    "accepted": 4,
+    "flagged": 0,
+    "blocked": 0,
+    "excluded": 0,
+    "tables": 0,
+    "figures": 0,
+    "figures_flagged": 0,
+    "figures_blocked": 0
+  }
+}

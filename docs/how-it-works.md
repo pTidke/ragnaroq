@@ -27,6 +27,7 @@ Rules, in `policy.py`. Nothing is decided by engine confidence, because confiden
 - A scanned line is **accepted** when two engines agree by the same test.
 - Two engines can agree on the same mistake. In text read from an image, a code that mixes letters and digits is therefore flagged when it holds a letter readers take for a digit: `R28C0` read as `R28CO`, `PAN AABTS1181R`. So is a bracket the line never pairs, as in `4a)` read for `4(a)`. Measured: this cut the critical errors let through from 5 to 3 on the IRS set, and from 30 to 0 on the code table.
 - A scanned page whose image holds under 150 dots per inch is read at 300 instead of 200. On low-resolution scans this removed the critical errors no text rule can see, such as `113208` read for `11320B`.
+- A page is drawn with at most 16 million pixels. A larger one (A3 at 300 dots per inch, A0 at 200) is drawn at the highest resolution that fits, and says so (`render.reduced`). Under 100 dots per inch small print is lost, so a page that is too large even for that is not drawn (`render.too-large`). It keeps its text layer, which no OCR has then checked; a scan is **blocked**.
 - In text read from an image, a "|" standing alone is flagged (`glyph.lone-bar`): it is a printed "1", "I" or "l" both readers mistook, or a box or table border read as text. On the reference sets it was never the right text.
 - Anything else is **flagged** with the rule that caused it. PDF tables are always flagged; a table of any other file follows its cells.
 - A ruled region of a PDF page is a table only when it sets text in columns. A region of one column is a box, not a table: contracts filed on SEC EDGAR draw the page's background as one, so a page of running text used to come back as a table and none of its lines could be accepted by rule. A region where no row has text in two cells, and at least half of the text is in cells of 12 words or more, is prose set in a grid, and its lines are read as text too. A grid with text side by side, one whose entries stand one to a row but are short (a signature block), and one that is empty (a form to fill in) stay tables. Measured on 471 CUAD contracts: table lines fell from 16.6% of all lines to 1.7%, and no contract kept more than half its lines in tables ([results](../references/results/2026-12-03-pdf-tables.md)).
@@ -47,10 +48,10 @@ Rules, in `policy.py`. Nothing is decided by engine confidence, because confiden
   - Where EasyOCR read nothing, Tesseract and the model settle the line between them.
   - Negations such as "cannot", and contractions such as "don't", are not recognised as negations (this predates 0.2.0).
   - Superscript digits are folded into plain digits in the two-reader comparison, so "80¹" agrees with "801" there (this predates 0.2.0).
-  - Pages over 16 million pixels at 300 dpi (A3 and larger; A4, Letter and Legal fit) are not read by the third reader; their disputed lines stay with a person.
+  - Pages over 16 million pixels at 300 dpi (A3 and larger; A4, Letter and Legal fit) are not read by the third reader, whose rule was measured at that resolution; their disputed lines stay with a person.
   - The per-line time limit and the budget are wall-clock limits, so on a slow or busy machine they can change which lines are read.
 
-Two switches loosen this when you have no second reader: `Policy.accept_native_without_crosscheck` and `Policy.accept_single_ocr_reading`. Both are off by default. On the command line, `--trust-native` sets the first: clean text-layer lines are accepted with no OCR cross-check.
+Two switches loosen this when you have no second reader: `Policy.accept_native_without_crosscheck` and `Policy.accept_single_ocr_reading`. Both are off by default. On the command line, `--trust-native` sets the first. It changes the verdict only of a text-layer line that no OCR has read, because no engine ran or because the engine failed on the page: when no validator objects, the line is accepted. An engine that runs still checks every page, and a line that it reads differently is flagged with the switch as without it.
 
 One switch tightens it: `Policy.same_letters` (`--same-letters`) makes two readings agree only if they have the same letters and digits, not only if they are similar. It catches letter slips such as `Hf you` for *If you*, at a measured cost: on the IRS set, 82 slips caught for 324 correct lines sent to a person.
 
@@ -61,20 +62,20 @@ The thresholds are starting values, now measured on synthetic scans ([references
 A crafted or broken PDF can make a parser spin for minutes, use memory until the machine stalls, or crash. Each page's text layer is therefore read, and the page drawn for OCR, in a worker process with limits:
 
 - **Time:** `--page-timeout`, 60 seconds by default.
-- **Memory:** `--page-memory-mb`, 2,048 MB by default.
+- **Memory:** `--page-memory-mb`, 2,048 MB by default, for each of the `--jobs` pages or files read at once.
 - **Characters:** 200,000 per page (`Config.max_page_chars`).
 
-A page that breaks a limit fails alone, flagged with the limit (`budget.page-time`, `budget.page-memory`, `budget.page-glyphs`, `page.crashed`), and the rest of the document is read. A PDF that cannot even be opened within the limits fails as a whole. `--no-isolation` reads in the same process: quicker to start, with no time or memory limit.
+A page fails alone, and the rest of the document is read. One that breaks a limit is flagged with the limit (`budget.page-time`, `budget.page-memory`, `budget.page-glyphs`), one on which the parser itself breaks with `page.crashed`, and one whose reader the system killed, or had no room for, with `reader.killed` or `reader.not-started`. Tesseract has its own limit, `--ocr-timeout`, 120 seconds a page or image by default. A page that ran out of time or memory, or for which the system had no room, is [tried once more](commands.md#what-was-left-unread) by the next `ragnaroq index`. A PDF that cannot even be opened within the limits fails as a whole. `--no-isolation` reads in the same process: quicker to start, with no time or memory limit.
 
 ## Files you did not choose
 
 A hostile file must not hang or crash a run, or run anything.
 
 - Each file is read in an isolated worker process, with a time limit (`--file-timeout`, 120 seconds by default) and a memory limit (`--page-memory-mb`, 2,048 MB by default). A PDF's pages also keep their own limits ([PDFs you did not choose](#pdfs-you-did-not-choose)).
-- A file that breaks a limit fails alone, flagged with the limit. It is read again when you raise that limit.
+- A file that breaks a limit fails alone, flagged with the limit. It is read again when you raise that limit, and one that ran out of time is also tried once more by the next run that allows as much.
 - Word, Excel and PowerPoint files are zip files. Their size when unpacked (500 MiB) and entry count (10,000) are checked before any library opens them.
 - XML is read with defusedxml. A file that declares entities or a DTD is refused (`xml.entities`).
 - A file with more cells or lines than `--max-cells` (200,000) is read up to the limit and flagged (`xlsx.cell-limit`, `csv.line-limit`, `json.line-limit`, `xml.line-limit`, `docx.line-limit` and the rest), never refused for its size. JSON or XML nested deeper than 200 levels is refused (`json.too-deep`, `xml.too-deep`).
 - HTML scripts, styles and templates are not run or read. Nothing reaches the network: a remote image is kept with its URL and flagged `image.remote-not-fetched`.
 - Image paths cannot leave the file's folder.
-- `ragnaroq index` never writes into your folder outside `.ragnaroq/`. While it works it uses a private folder in `TMPDIR` for each file in turn, and removes it.
+- `ragnaroq index` never writes into your folder outside `.ragnaroq/`. While it works on a file it uses a private folder in `TMPDIR`, and removes it.

@@ -79,7 +79,8 @@ def stored(root, key=KEY) -> dict[str, bytes]:
 
 
 def listed(root) -> list[str]:
-    return sorted(os.listdir(root / STATE / "index"))
+    """What `.ragnaroq/index/` holds beside the keyword index, which every index run leaves there."""
+    return sorted(set(os.listdir(root / STATE / "index")) - {"keyword.sqlite"})
 
 
 def outside_the_index(root) -> dict[str, tuple[bytes, int]]:
@@ -433,7 +434,7 @@ def test_an_update_needs_an_indexed_folder_and_no_index_run_under_way(root, hash
             update_index(root, hashing)
     finally:
         os.close(held)
-    assert not (root / STATE / "index").exists()
+    assert listed(root) == []
     assert update_index(root, hashing).embedded == len(chunks(root))
 
 
@@ -457,7 +458,7 @@ def test_an_update_that_cannot_take_the_lock_stops_as_an_index_run_does(root, ha
         if code == errno.EWOULDBLOCK
         else f"The folder could not be locked ({os.strerror(code)})."
     )
-    assert not (root / STATE / "index").exists()
+    assert listed(root) == []
 
 
 def test_an_update_opens_the_lock_for_writing_and_creates_nothing(root, hashing, monkeypatch):
@@ -491,7 +492,7 @@ def test_a_lock_that_is_not_a_file_stops_the_update(root, hashing, planted):
         update_index(root, hashing)
     assert str(caught.value) == f"The folder could not be locked ({STATE}/lock is not a file)."
     assert len(os.listdir("/dev/fd")) == open_before  # nothing left open
-    assert not (root / STATE / "index").exists()
+    assert listed(root) == []
 
 
 # --- the command line --------------------------------------------------------------------------------------
@@ -580,6 +581,27 @@ def test_index_embed_lists_no_chunk_in_changes_json(root, hashing, monkeypatch, 
     assert outside_the_index(root) == before
 
 
+def test_quiet_leaves_out_the_progress_of_the_embedding(root, hashing, monkeypatch, capsys):
+    as_cli_embedder(monkeypatch, hashing)
+    assert main(["index", str(root), "--ocr", "none", "--embed", "--quiet"]) == 0
+    printed = capsys.readouterr()
+    assert printed.err == "" and json.loads(printed.out)["embed"]["embedded"] == len(chunks(root))
+
+
+def test_a_closed_stderr_does_not_stop_the_embedding(root, hashing, monkeypatch, capsys):
+    class Closed:
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            pass
+
+    as_cli_embedder(monkeypatch, hashing)
+    monkeypatch.setattr(sys, "stderr", Closed())
+    assert main(["index", str(root), "--ocr", "none", "--embed"]) == 0
+    assert json.loads(capsys.readouterr().out)["embed"]["embedded"] == len(chunks(root))
+
+
 def test_cli_index_embed_without_model_files_exits_1_before_writing(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     monkeypatch.setattr(LocalEmbedder, "_libraries", staticmethod(lambda: (object(), object(), object())))
@@ -599,7 +621,7 @@ def test_cli_index_embed_without_model_files_exits_1_before_writing(tmp_path, mo
     assert said in capsys.readouterr().err
     assert main(["index", str(root), "--ocr", "none", "--embed-model", "multilingual-e5-small"]) == 0
     assert said in capsys.readouterr().err
-    assert not (root / STATE / "index").exists()
+    assert listed(root) == []
 
 
 def test_index_embed_builds_the_index_of_the_model_asked_for(root, hashing, monkeypatch, capsys):

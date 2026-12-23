@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..crosscheck import NEGATIONS
+from ..jobs import apart
 from . import EngineUnavailable, disable_xet
 
 REPO = "HuggingFaceTB/SmolVLM-500M-Instruct"
@@ -206,6 +207,7 @@ def _package_version(name: str) -> str | None:
 
 class SmolVlm:
     name = "smolvlm"
+    parallel = False  # any thread may use the model, one at a time
 
     def __init__(self, model_dir: str | None = None, download: bool = False):
         self.model_dir, self.download = model_dir, download
@@ -286,8 +288,10 @@ class SmolVlm:
         self._found = self._locate()
 
     def prepare(self) -> None:
-        if self._loaded:
-            return
+        if not self._loaded:
+            apart(self._load)
+
+    def _load(self) -> None:
         self._missing(self._folder())
         torch = self._torch()
         try:

@@ -15,6 +15,7 @@ import re
 import time
 from pathlib import Path
 
+from ..jobs import apart
 from . import EngineUnavailable, LineUnreadable, disable_xet
 
 REPO = "PaddlePaddle/PaddleOCR-VL-1.6"
@@ -109,6 +110,7 @@ def _cpu_flags() -> frozenset[str]:
 
 class PaddleOcrVl:
     name = "paddleocr-vl"
+    parallel = False  # any thread may use the model, one at a time
 
     def __init__(self, model_dir: str | None = None, download: bool = False):
         self.model_dir, self.download = model_dir, download
@@ -150,16 +152,28 @@ class PaddleOcrVl:
             )
         return self._version
 
-    def prepare(self) -> None:
-        if self._loaded:
-            return
-        folder = self._folder()
+    def _missing(self, folder: Path) -> list[str]:
+        """The files not in `folder`; without `download`, any missing file is an error."""
         missing = [name for name in FILES if not (folder / name).is_file()]
         if missing and not self.download:
             raise EngineUnavailable(
                 f"PaddleOCR-VL files are missing from {folder} ({', '.join(missing)}). Pass "
                 f"--vlm-download to fetch {REPO} at revision {REVISION[:12]} (1.9 GB)."
             )
+        return missing
+
+    def check(self) -> None:
+        """What a dry run asks for: the files are there and the libraries are installed. Nothing is loaded."""
+        self._missing(self._folder())
+        self.version()
+
+    def prepare(self) -> None:
+        if not self._loaded:
+            apart(self._load)
+
+    def _load(self) -> None:
+        folder = self._folder()
+        missing = self._missing(folder)
         torch = self._torch()
         try:
             import transformers

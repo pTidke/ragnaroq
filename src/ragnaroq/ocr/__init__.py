@@ -2,6 +2,18 @@
 
 An engine reads an image and returns lines with pixel boxes. It never sees another
 engine's output or any expected text.
+
+Pages and files can be read at once, in threads, when every engine says how it may be called
+then, with an attribute `parallel`:
+
+- `True`: from any thread, and several times at once. Its calls share nothing.
+- `False`: from any thread and in any order, but once at a time. No other OCR runs beside it, because a
+  model in this process computes on every processor.
+
+An engine that says nothing is called page after page, in their order, in the thread that
+called `convert` or `index`, so everything is read one after another. What a parent class says
+is about the `read` of that class: one that writes its own says it again. The same holds for a
+third reader (`LineReader`) and an image describer.
 """
 
 from collections.abc import Sequence
@@ -11,6 +23,14 @@ from typing import Protocol, runtime_checkable
 
 class EngineUnavailable(RuntimeError):
     """The engine's program or package is not installed."""
+
+
+class EngineTimeout(RuntimeError):
+    """The engine was stopped at its time limit. Another try, or a longer limit, may read the image."""
+
+
+class EngineKilled(RuntimeError):
+    """The system stopped the engine, as it does when memory runs out. Another try may read the image."""
 
 
 @dataclass(frozen=True)
@@ -34,17 +54,21 @@ def available(
     *,
     easyocr_models: str | None = None,
     easyocr_download: bool = False,
+    timeout: float = 120.0,
 ) -> list[OcrEngine]:
     """Engines that can run on this machine, most established first. The first is the
     one whose lines are kept; the others only confirm or dispute them.
 
     An engine that needs model files is loaded here, so one whose models are missing
-    is left out now instead of failing on every page."""
+    is left out now instead of failing on every page. `timeout` is the seconds Tesseract
+    may take for one image; EasyOCR runs in this process and cannot be stopped."""
     from .easyocr import EasyOcr
     from .tesseract import TesseractCli
 
+    tesseract = TesseractCli(timeout=timeout)
+    tesseract.by_setting = True
     found: list[OcrEngine] = []
-    for engine in (TesseractCli(), EasyOcr(easyocr_models, easyocr_download)):
+    for engine in (tesseract, EasyOcr(easyocr_models, easyocr_download)):
         try:
             engine.version()
             prepare = getattr(engine, "prepare", None)

@@ -17,7 +17,7 @@ from pathlib import Path
 from PIL import Image
 
 from .config import Config, ThirdReaderSettings
-from .isolation import PageReader
+from .isolation import NO_ROOM, PageReader, no_room, say
 from .model import Box, Document, Flag, Line, Reading
 from .ocr import LineReader, LineUnreadable
 from .policy import VLM, settleable
@@ -91,13 +91,16 @@ def _store(cache: Path | None, key: str, entry: dict) -> None:
         pass
 
 
-def _why(error: Exception) -> str:
-    return getattr(error, "message", None) or str(error) or type(error).__name__
+def _unread(page, message: str, error: Exception | None = None) -> None:
+    """Say on a page what the third reader did not read. Where the system had no room for it, another try may
+    go well, as for the engines before it: the flag is theirs then."""
+    rule = "ocr.no-room" if error is not None and no_room(error) else _RULE
+    page.flags.append(Flag(rule=rule, severity="review", message=message))
 
 
-def _unread(page, message: str) -> None:
-    message = f"The page could not be redrawn: {message}"
-    page.flags.append(Flag(rule=_RULE, severity="review", message=message))
+def _not_drawn(page, error: Exception) -> None:
+    why = getattr(error, "message", None) or str(error) or type(error).__name__
+    _unread(page, f"The page could not be redrawn: {why}", error)
 
 
 def read_disputed(
@@ -118,11 +121,13 @@ def read_disputed(
     pages = {page.number: page for page in document.pages}
     start, skipped, prepared = clock(), 0, False
     try:
-        # Drawn again at the third reader's resolution, whatever the source resolution was.
-        pages_again = PageReader(data, replace(config, dpi=s.dpi, low_res_render_dpi=s.dpi))
+        # Drawn again at the third reader's resolution, whatever the source resolution was, and never at a
+        # lower one: what a crop must hold to settle a line was measured at this one.
+        drawn = {"dpi": s.dpi, "low_res_render_dpi": s.dpi, "min_render_dpi": s.dpi}
+        pages_again = PageReader(data, replace(config, **drawn))
     except Exception as error:  # the first decisions stand, each page says why
         for number in wanted:
-            _unread(pages[number], _why(error))
+            _not_drawn(pages[number], error)
         return
     with pages_again:
         for number, lines in wanted.items():
@@ -131,11 +136,13 @@ def read_disputed(
                 skipped += len(lines)  # spent: no page is drawn for lines it cannot read
                 continue
             try:
-                image = pages_again.read(number, crosscheck=True).image
+                again = pages_again.read(number, crosscheck=True)
+                image = again.image
                 if image is None:
-                    raise RuntimeError("The page could not be drawn again.")
+                    why = [flag.message for flag in again.page.flags if flag.rule == "render.too-large"]
+                    raise RuntimeError(*(why or ["It has no image."]))
             except Exception as error:  # one bad page must not lose the others
-                _unread(page, _why(error))
+                _not_drawn(page, error)
                 continue
             for line in lines:
                 piece = crop(image, line.box, s)
@@ -154,13 +161,10 @@ def read_disputed(
                         entry = {"unreadable": str(error) or "the reader gave up"}
                         _store(cache, key, entry)
                     except Exception as error:  # one bad line must not lose the others
-                        page.flags.append(
-                            Flag(
-                                rule=_RULE,
-                                severity="review",
-                                message=f"{line.id}: the third reader failed ({type(error).__name__}).",
-                            )
-                        )
+                        why = f"the third reader failed ({type(error).__name__})"
+                        if no_room(error):
+                            why = f"the system had no room for the third reader: {NO_ROOM} ({say(error)})"
+                        _unread(page, f"{line.id}: {why}.", error)
                         continue
                     else:
                         _store(cache, key, entry)
@@ -168,8 +172,7 @@ def read_disputed(
                     line.readings = [r for r in line.readings if not r.source.startswith(VLM)]
                     line.readings.append(Reading(source=f"{VLM}{reader.name}", text=entry["text"]))
                 else:
-                    message = f"{line.id}: {entry['unreadable']}"
-                    page.flags.append(Flag(rule=_RULE, severity="review", message=message))
+                    _unread(page, f"{line.id}: {entry['unreadable']}")
     if skipped:
         document.flags.append(
             Flag(

@@ -338,7 +338,9 @@ def run(
             sweep=[],
             exact=exact,
         )
-    engines = available(config.languages) if engines is None else list(engines)
+    if engines is None:
+        engines = available(config.languages, timeout=config.ocr_timeout_seconds)
+    engines = list(engines)
     readers = "+".join(f"{engine.name}={engine.version()}" for engine in engines)
     files: list[FileScore] = []
     total = Tally()
@@ -390,16 +392,15 @@ def run(
 def _converted(pdf_path: Path, config: Config, engines, readers: str, cache, convert) -> Document:
     if cache is None:
         return convert(pdf_path, config=config, engines=engines)
-    key = hashlib.sha256(
-        b"|".join(
-            [
-                pdf_path.read_bytes(),
-                config.reading_sha256().encode(),
-                readers.encode(),
-                READING_FORMAT.encode(),
-            ]
-        )
-    ).hexdigest()[:24]
+    parts = [
+        pdf_path.read_bytes(),
+        config.reading_sha256().encode(),
+        readers.encode(),
+        READING_FORMAT.encode(),
+    ]
+    if config.min_render_dpi != Config.min_render_dpi:  # readings stored before there was one keep their key
+        parts.append(f"min_render_dpi={config.min_render_dpi}".encode())
+    key = hashlib.sha256(b"|".join(parts)).hexdigest()[:24]
     stored = Path(cache) / f"{pdf_path.stem}.{key}.json"
     if stored.exists():
         document = Document.model_validate_json(stored.read_text(encoding="utf8"))

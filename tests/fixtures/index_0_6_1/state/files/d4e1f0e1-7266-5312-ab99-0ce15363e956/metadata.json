@@ -1,0 +1,133 @@
+{
+  "schema_version": "0.4.2",
+  "path": "contract.docx",
+  "format": "docx",
+  "sha256": "3e128500101c803496f67bd85d6f6813fa6d1443f22c8e865ed8d19066602640",
+  "title": {
+    "value": "",
+    "text": "Services Agreement",
+    "line_ids": [
+      "p1-l1"
+    ],
+    "cite": "¶1",
+    "status": "accepted"
+  },
+  "kind": {
+    "value": "prose",
+    "because": [
+      "qa_pairs = 0",
+      "numbered_paragraphs = 0",
+      "headings = 1"
+    ]
+  },
+  "dates": [],
+  "periods": [],
+  "amounts": [],
+  "references": [],
+  "files": [],
+  "issuers": [],
+  "parties": [
+    {
+      "value": "",
+      "text": "Acme Ltd",
+      "line_ids": [
+        "p1-l2"
+      ],
+      "cite": "¶2",
+      "status": "accepted",
+      "backed_by": "party.between",
+      "model": "fake fake 1"
+    },
+    {
+      "value": "",
+      "text": "Beta Corp",
+      "line_ids": [
+        "p1-l2"
+      ],
+      "cite": "¶2",
+      "status": "accepted",
+      "backed_by": "party.between",
+      "model": "fake fake 1"
+    }
+  ],
+  "proposed": [],
+  "aliases": [],
+  "places": [
+    {
+      "kind": "opening",
+      "line_ids": [
+        "p1-l1",
+        "p1-l2",
+        "p1-l3",
+        "p1-l4"
+      ]
+    },
+    {
+      "kind": "signature",
+      "line_ids": [
+        "p1-l1",
+        "p1-l2",
+        "p1-l3",
+        "p1-l4"
+      ]
+    },
+    {
+      "kind": "between",
+      "line_ids": [
+        "p1-l2"
+      ]
+    }
+  ],
+  "structure": {
+    "headings": 1,
+    "heading_depth": 1,
+    "numbered_paragraphs": 0,
+    "provisos": 0,
+    "explanations": 0,
+    "qa_pairs": 0,
+    "definitions": [],
+    "tables": 0,
+    "table_share": 0.0,
+    "largest_table_chars": 0,
+    "figures": 0,
+    "slides": 0,
+    "records": 0
+  },
+  "length": {
+    "chars": 193,
+    "parts": 1
+  },
+  "scripts": [
+    {
+      "script": "Latn",
+      "share": 1.0,
+      "excluded": false
+    }
+  ],
+  "trust": {
+    "accepted": 1.0,
+    "flagged": 0.0,
+    "blocked": 0.0
+  },
+  "chunking": {
+    "strategy": "single",
+    "chosen_by": "rules",
+    "parameters": {
+      "max_chars": 1200,
+      "min_chars": 200,
+      "parent": "document",
+      "keep_with_parent": []
+    },
+    "reasons": [
+      "length.chars = 193 < 1500"
+    ],
+    "filters": []
+  },
+  "flags": [
+    {
+      "rule": "names.unquoted",
+      "severity": "review",
+      "message": "1 names the model gave are not in the text it read; they were dropped."
+    }
+  ]
+}

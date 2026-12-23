@@ -15,10 +15,13 @@ def has_lone_surrogate(text: str) -> bool:
 
 
 def read_rows(path: Path) -> Iterator[tuple[int, object]]:
+    """`rows` of the file at `path`. A file that cannot be read raises `OSError`."""
+    yield from rows(Path(path).read_bytes())
+
+
+def rows(data: bytes) -> Iterator[tuple[int, object]]:
     """`(line number, parsed JSON)` for each non-blank line. Lines are split on `\\n` only (U+2028 and U+0085
-    may sit inside a JSON string). A fault raises `ValueError` starting `line N:`; a file that cannot be read
-    raises `OSError`."""
-    data = Path(path).read_bytes()
+    may sit inside a JSON string). A fault raises `ValueError` starting `line N:`."""
     for number, raw in enumerate(data.split(b"\n"), start=1):
         try:
             line = raw.decode("utf8")

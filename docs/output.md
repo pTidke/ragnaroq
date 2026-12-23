@@ -16,16 +16,19 @@ my-folder/
     lock              stops two runs at once
     files/<file-id>/  document.json, document.md, chunks.jsonl, metadata.json, mentions.json, entry.json, images/,
                       and names.json with --semantic
+    index/keyword.sqlite  the keyword index of chunks.jsonl, which ragnaroq search and ragnaroq serve read
     index/<key>/      with --embed: the vector index of one embedding model (vectors.f32, rows.jsonl, index.json)
 ```
 
-A file's id is a UUID made from its path, so an edited file keeps its place. The status of a file is `ok`, `review`, `failed` or `skipped`. A file needs `review` when a line, table or image is not accepted, or when a flag on the file or one of its parts says something was not read or not read with certainty (`chart.not-read`, `md.too-deep`, `json.duplicate-key`, `encoding.guessed`, a line limit and the rest). Three flags only inform and do not count: `image.tiny-skipped`, `docx.headers-footers` and `pptx.footers`. A PDF counts as before: any table, and only blocking flags on the file or a page. Skipped files are listed with the reason: hidden files and folders, symbolic links that lead outside the folder, empty files, files over 100 MiB, and files of a type it does not read (`unsupported`). A symbolic link to a file inside the folder is read.
+A file's id is a UUID made from its path, so an edited file keeps its place. The status of a file is `ok`, `review`, `failed` or `skipped`. A file needs `review` when a line, table or image is not accepted, or when a flag on the file or one of its parts says something was not read or not read with certainty (`chart.not-read`, `md.too-deep`, `json.duplicate-key`, `encoding.guessed`, a line limit and the rest). Three flags only inform and do not count: `image.tiny-skipped`, `docx.headers-footers` and `pptx.footers`. A PDF counts as before: any table, and only blocking flags on the file or a page. Skipped files are listed with the reason: hidden files and folders, symbolic links that lead outside the folder, empty files, files over 100 MiB, and files of a type it does not read (`unsupported`). A symbolic link to a file inside the folder is read. [`ragnaroq status`](commands.md#ragnaroq-status) counts all this for a folder, and lists each file that needs review or that failed, with the reason.
 
 The exit code is `1` when any file failed, else `2` when anything needs a person, else `0`. One file's failure never stops a run.
 
-`.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave one private `ragnaroq-*` folder in `TMPDIR`; it holds nothing the next run needs.
+When a limit or OCR left something of a file unread, the next run [tries again](commands.md#what-was-left-unread), and the file's entry in `manifest.json` says so: `retry` is `page` when a page reached its time or memory limit or the system had no room for its reader, and `ocr` when OCR did not read a page or an image; `ocr_limit` is the OCR time limit, in seconds, that was not enough; and `attempts` is how many times in a row the file has been read under the same limits, the last try included. The count stays when a try has read everything. It is `0` for a file that was read whole the first time, and for one that had failed at a time or memory limit and was read whole once the limit was raised.
 
-`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again. [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. The vector index in `index/<key>/` is described in [serving.md](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
+`.ragnaroq/` is private: its folders are made `0700` and its files `0600`. A run that is killed may leave private `ragnaroq-*` folders in `TMPDIR`, one for each file it was working on; they hold nothing the next run needs.
+
+`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again, or that was read again and now says something else. [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. `index/keyword.sqlite` is described in [serving.md](serving.md#the-keyword-index), the vector index in `index/<key>/` [below it](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
 
 ## Formats and anchors
 
@@ -110,6 +113,6 @@ pip install "ragnaroq[describe]"
 ragnaroq index ./my-folder --describe-images --describe-download
 ```
 
-It is off by default. The files (about 1 GB) are pinned to one revision, checked against SHA-256 sums, and fetched only with `--describe-download`, into `--describe-models` or the Hugging Face cache. No code from the model's repository is run. On 4 CPUs a description takes about 7 seconds an image.
+It is off by default. The files (about 1 GB) are pinned to one revision, checked against SHA-256 sums, and fetched only with `--describe-download`, into `--describe-models` or the Hugging Face cache. No code from the model's repository is run. On 4 CPUs a description takes 7 to 16 seconds an image. A file's images are described only until the file's time limit is reached (`--file-timeout`, 120 seconds by default): the ones left then get no sentence, and nothing says so.
 
 The sentence is a label, marked "(model)" in the chunk's `embedding_text` and in `document.md`. It never changes a status and is never in `text`. It is kept only if it is a whole sentence of three or more words, and every number, currency, percent, date, negation, month and scale word (lakh, crore, million) in it also appears in the image's OCR text. A claim about structure ("a table with 31 rows") is not checked.

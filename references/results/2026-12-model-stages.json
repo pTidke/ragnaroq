@@ -1,0 +1,461 @@
+{
+ "ragnaroq": "0.6.1",
+ "commit": "18aca432f558de3430b24c5965dde72a3b4cbd50",
+ "date": "2026-12-23",
+ "machine": {
+  "cpus": 4,
+  "cpu": "Intel Xeon @ 2.10GHz, native bfloat16",
+  "ram_gib": 15,
+  "gpu": null,
+  "system": "Linux 6.18.44 x86_64",
+  "python": "3.13.18",
+  "tesseract": "5.3.4",
+  "torch": "2.16.0",
+  "torchvision": "0.29.2",
+  "transformers": "5.27.1",
+  "tokenizers": "0.23.3",
+  "easyocr": "1.7.2",
+  "numpy": "2.5.5",
+  "pillow": "13.0.0",
+  "pypdfium2": "5.16.0"
+ },
+ "timed_alone_on_the_machine": {
+  "tesseract": {
+   "irs": {
+    "calls": 8,
+    "pieces": 8,
+    "seconds_total": 52.9,
+    "seconds_a_piece": 6.61,
+    "seconds_median": 6.221,
+    "seconds_p95": 9.494,
+    "seconds_max": 9.494,
+    "load_seconds": null,
+    "peak_memory_mib": 4984,
+    "wall_seconds": 304.8
+   },
+   "code-table": {
+    "calls": 2,
+    "pieces": 2,
+    "seconds_total": 6.8,
+    "seconds_a_piece": 3.421,
+    "seconds_median": 3.421,
+    "seconds_p95": 3.439,
+    "seconds_max": 3.439,
+    "load_seconds": null,
+    "peak_memory_mib": 3966,
+    "wall_seconds": 61.7
+   }
+  },
+  "easyocr": {
+   "irs": {
+    "calls": 8,
+    "pieces": 8,
+    "seconds_total": 240.0,
+    "seconds_a_piece": 30.003,
+    "seconds_median": 29.076,
+    "seconds_p95": 38.296,
+    "seconds_max": 38.296,
+    "load_seconds": 2.24,
+    "peak_memory_mib": 4984,
+    "wall_seconds": 304.8
+   },
+   "code-table": {
+    "calls": 2,
+    "pieces": 2,
+    "seconds_total": 48.8,
+    "seconds_a_piece": 24.421,
+    "seconds_median": 24.421,
+    "seconds_p95": 24.833,
+    "seconds_max": 24.833,
+    "load_seconds": 1.9,
+    "peak_memory_mib": 3966,
+    "wall_seconds": 61.7
+   }
+  },
+  "paddleocr-vl": {
+   "irs": {
+    "calls": 135,
+    "pieces": 135,
+    "seconds_total": 577.0,
+    "seconds_a_piece": 4.274,
+    "seconds_median": 3.878,
+    "seconds_p95": 7.539,
+    "seconds_max": 10.311,
+    "load_seconds": 16.78,
+    "peak_memory_mib": 3073,
+    "wall_seconds": 602.4
+   }
+  },
+  "names": {
+   "tuning": {
+    "calls": 46,
+    "pieces": 46,
+    "seconds_total": 285.5,
+    "seconds_a_piece": 6.207,
+    "seconds_median": 5.377,
+    "seconds_p95": 12.835,
+    "seconds_max": 21.913,
+    "load_seconds": 97.47,
+    "peak_memory_mib": 4691,
+    "wall_seconds": 414.4
+   }
+  },
+  "describer": {
+   "pictures": {
+    "calls": 6,
+    "pieces": 6,
+    "seconds_total": 97.3,
+    "seconds_a_piece": 16.216,
+    "seconds_median": 16.601,
+    "seconds_p95": 19.228,
+    "seconds_max": 19.228,
+    "load_seconds": 23.96,
+    "peak_memory_mib": 3726,
+    "wall_seconds": 128.6
+   }
+  },
+  "embedding": {
+   "tuning": {
+    "calls": 1,
+    "pieces": 911,
+    "seconds_total": 73.8,
+    "seconds_a_piece": 0.081,
+    "seconds_median": 73.826,
+    "seconds_p95": 73.826,
+    "seconds_max": 73.826,
+    "load_seconds": 2.82,
+    "peak_memory_mib": 1459,
+    "wall_seconds": 111.8
+   }
+  },
+  "embedding a question": {
+   "tuning": {
+    "calls": 77,
+    "pieces": 77,
+    "seconds_total": 1.5,
+    "seconds_a_piece": 0.02,
+    "seconds_median": 0.019,
+    "seconds_p95": 0.026,
+    "seconds_max": 0.03,
+    "load_seconds": null,
+    "peak_memory_mib": 1459,
+    "wall_seconds": 111.8
+   }
+  }
+ },
+ "scores": {
+  "easyocr": {
+   "irs": {
+    "lines": 4468,
+    "accepted": 3213,
+    "flagged": 1255,
+    "blocked": 0,
+    "accepted_wrong": 167,
+    "accepted_critical_wrong": 0,
+    "flagged_right": 719,
+    "engines": {
+     "ocr:tesseract": "5.3.4",
+     "ocr:easyocr": "1.7.2"
+    }
+   },
+   "code-table": {
+    "lines": 348,
+    "accepted": 26,
+    "flagged": 322,
+    "blocked": 0,
+    "accepted_wrong": 0,
+    "accepted_critical_wrong": 0,
+    "flagged_right": 184,
+    "engines": {
+     "ocr:tesseract": "5.3.4",
+     "ocr:easyocr": "1.7.2"
+    }
+   }
+  },
+  "third reader": {
+   "irs": {
+    "lines": 4468,
+    "accepted": 3796,
+    "flagged": 672,
+    "blocked": 0,
+    "accepted_wrong": 171,
+    "accepted_critical_wrong": 0,
+    "flagged_right": 164,
+    "third_settled": 583,
+    "third_settled_wrong": 4,
+    "third_held_no_match": 461,
+    "third_held_omission": 68,
+    "third_held_underscore": 9,
+    "third_held_neighbour": 19,
+    "engines": {
+     "ocr:tesseract": "5.3.4",
+     "ocr:easyocr": "1.7.2",
+     "vlm:paddleocr-vl": "PaddlePaddle/PaddleOCR-VL-1.6@132c45f52c0a bfloat16 cpu torch=2.16.0+cu132 transformers=5.27.1 torchvision=0.29.2 recipe=ocr-greedy-1"
+    }
+   },
+   "code-table": {
+    "lines": 348,
+    "accepted": 186,
+    "flagged": 162,
+    "blocked": 0,
+    "accepted_wrong": 0,
+    "accepted_critical_wrong": 0,
+    "flagged_right": 24,
+    "third_settled": 160,
+    "third_held_no_match": 24,
+    "engines": {
+     "ocr:tesseract": "5.3.4",
+     "ocr:easyocr": "1.7.2",
+     "vlm:paddleocr-vl": "PaddlePaddle/PaddleOCR-VL-1.6@132c45f52c0a bfloat16 cpu torch=2.16.0+cu132 transformers=5.27.1 torchvision=0.29.2 recipe=ocr-greedy-1"
+    }
+   }
+  },
+  "names": {
+   "model": "namer Qwen/Qwen3-1.7B@70d244cc86cc bfloat16 torch=2.16.0+cu132 transformers=5.27.1 recipe=names-1",
+   "issuer": {
+    "right": 7,
+    "wrong": 0,
+    "labelled": 23,
+    "covered": 7,
+    "proposals_right": 1,
+    "proposals_wrong": 24
+   },
+   "parties": {
+    "right": 30,
+    "wrong": 0,
+    "labelled": 45,
+    "covered": 30,
+    "proposals_right": 2,
+    "proposals_wrong": 9
+   },
+   "dropped": 5,
+   "documents_asked": 46,
+   "seconds_summary": {
+    "maximum": 21.912470434999705,
+    "median": 5.376610443499885,
+    "p95": 12.835267531001591
+   },
+   "missed": [
+    [
+     "generated/circular-schools.html",
+     "issuer",
+     "calder-vale-education-trust"
+    ],
+    [
+     "generated/employment-pryce.docx",
+     "parties",
+     "rowan-hill-dental-ltd"
+    ],
+    [
+     "real/cuad-agency-agreements-11.pdf",
+     "parties",
+     "tribute-pharmaceuticals-inc"
+    ],
+    [
+     "real/cuad-development-11.pdf",
+     "parties",
+     "pelican-delivers-inc"
+    ],
+    [
+     "real/cuad-distributor-11.pdf",
+     "parties",
+     "scansource-brazil-distribuidora-de-technologias-ltda"
+    ],
+    [
+     "real/cuad-distributor-11.pdf",
+     "parties",
+     "scansource-de-mexico-s-de-r-l-de-c-v"
+    ],
+    [
+     "real/cuad-distributor-11.pdf",
+     "parties",
+     "scansource-inc"
+    ],
+    [
+     "real/cuad-distributor-11.pdf",
+     "parties",
+     "scansource-latin-america-inc"
+    ],
+    [
+     "real/cuad-distributor-11.pdf",
+     "parties",
+     "zebra-technologies-do-brasil-comercio-de-produtos-de-informatica-ltda"
+    ],
+    [
+     "real/cuad-hosting-11.pdf",
+     "parties",
+     "blackwell-science-ltd"
+    ],
+    [
+     "real/cuad-hosting-11.pdf",
+     "parties",
+     "healthgate-data-corp"
+    ],
+    [
+     "real/cuad-hosting-11.pdf",
+     "parties",
+     "ncc-escrow-international-limited"
+    ],
+    [
+     "real/cuad-maintenance-11.pdf",
+     "parties",
+     "bank-of-america-na"
+    ],
+    [
+     "real/cuad-outsourcing-11.pdf",
+     "parties",
+     "espacio-information-technology-sa"
+    ],
+    [
+     "real/cuad-outsourcing-11.pdf",
+     "parties",
+     "silicon-smelters-pty-ltd"
+    ],
+    [
+     "real/cuad-supply-11.pdf",
+     "parties",
+     "shenzhen-lohas-supply-chain-management-co-ltd"
+    ],
+    [
+     "real/fr-2026-22890.html",
+     "issuer",
+     "commodity-futures-trading-commission"
+    ],
+    [
+     "real/fr-2026-22900.html",
+     "issuer",
+     "tennessee-valley-authority"
+    ],
+    [
+     "real/fr-2026-22972.html",
+     "issuer",
+     "committee-for-purchase-from-people-who-are-blind-or-severely-disabled"
+    ],
+    [
+     "real/fr-2026-23088.html",
+     "issuer",
+     "securities-and-exchange-commission"
+    ],
+    [
+     "real/fr-2026-23203.html",
+     "issuer",
+     "commodity-futures-trading-commission"
+    ],
+    [
+     "real/fr-2026-23325.html",
+     "issuer",
+     "securities-and-exchange-commission"
+    ],
+    [
+     "real/fr-2026-24115.html",
+     "issuer",
+     "institute-of-museum-and-library-services"
+    ],
+    [
+     "real/fr-2026-24163.html",
+     "issuer",
+     "institute-of-museum-and-library-services"
+    ],
+    [
+     "real/irs-a-25-02.pdf",
+     "issuer",
+     "department-of-the-treasury"
+    ],
+    [
+     "real/irs-a-25-02.pdf",
+     "issuer",
+     "internal-revenue-service"
+    ],
+    [
+     "real/irs-n-26-01.pdf",
+     "issuer",
+     "internal-revenue-service"
+    ],
+    [
+     "real/irs-rp-25-08.pdf",
+     "issuer",
+     "internal-revenue-service"
+    ],
+    [
+     "real/irs-rp-25-09.pdf",
+     "issuer",
+     "internal-revenue-service"
+    ],
+    [
+     "real/irs-rp-26-09.pdf",
+     "issuer",
+     "internal-revenue-service"
+    ],
+    [
+     "real/irs-rp-26-10.pdf",
+     "issuer",
+     "internal-revenue-service"
+    ]
+   ]
+  },
+  "retrieval": {
+   "tuning": {
+    "questions": 77,
+    "0.3": {
+     "top1": 30,
+     "top3": 46,
+     "top10": 54,
+     "mrr": 0.5019107190183056,
+     "chunks": 545
+    },
+    "0.4": {
+     "top1": 29,
+     "top3": 36,
+     "top10": 44,
+     "mrr": 0.44248661178071436,
+     "chunks": 911
+    },
+    "0.4/vector": {
+     "top1": 37,
+     "top3": 51,
+     "top10": 63,
+     "mrr": 0.5975453859136041,
+     "chunks": 911
+    },
+    "0.4/hybrid": {
+     "top1": 32,
+     "top3": 44,
+     "top10": 60,
+     "mrr": 0.5242426923805728,
+     "chunks": 911
+    }
+   },
+   "generated": {
+    "questions": 61,
+    "0.3": {
+     "top1": 40,
+     "top3": 51,
+     "top10": 58,
+     "mrr": 0.7640236682769088,
+     "chunks": 117
+    },
+    "0.4": {
+     "top1": 44,
+     "top3": 57,
+     "top10": 60,
+     "mrr": 0.8304872495446266,
+     "chunks": 86
+    },
+    "0.4/vector": {
+     "top1": 48,
+     "top3": 55,
+     "top10": 60,
+     "mrr": 0.8615534738485559,
+     "chunks": 86
+    },
+    "0.4/hybrid": {
+     "top1": 48,
+     "top3": 58,
+     "top10": 60,
+     "mrr": 0.8777198211624441,
+     "chunks": 86
+    }
+   }
+  }
+ }
+}

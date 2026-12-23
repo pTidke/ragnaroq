@@ -127,6 +127,28 @@ def test_a_run_with_no_namer_is_not_changed_by_a_run_before_it_that_had_one(root
         )
 
 
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_the_answers_of_the_model_are_not_lost_for_want_of_descriptors(root, jobs, monkeypatch):
+    """Taken for missing, the model would be asked again: minutes a file on a processor."""
+    namer, config = FakeNamer(EVERY), Config(jobs=jobs)
+    run(root, config, namer=namer)
+    asked, real, full = len(namer.calls), os.open, [1]
+
+    def open_(path, *args, **named):
+        if path == "names.json" and full:
+            full.pop()
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(path, *args, **named)
+
+    monkeypatch.setattr(os, "open", open_)
+    again = Config(jobs=jobs, chunk_chars=500)
+    if jobs == 1:
+        with pytest.raises(OSError, match="Too many open files"):
+            run(root, again, namer=namer)
+    run(root, again, namer=namer)
+    assert not full and len(namer.calls) == asked and entry_of(root, "contract.md").names
+
+
 # ---------------------------------------------------------------- turning it on
 
 
@@ -500,6 +522,35 @@ def test_the_name_tables_with_the_stage_off_are_a_note(root):
     assert run(root).notes == []  # [chunking] is applied with the stage off, so nothing is said
 
 
+def test_a_plan_says_when_the_names_would_go(root):
+    """Such a run reads and cuts nothing, and yet changes chunks."""
+
+    def notes(namer=None):
+        return folder.plan(root, Config(), engines=[], namer=namer).notes
+
+    assert notes() == []
+    run(root, namer=FakeNamer(EVERY))
+    labelled = [path for path in FILES if entry_of(root, path).labels]
+    assert labelled == ["contract.md", "notice.md"] and notes(FakeNamer(EVERY)) == []
+    taken = "have an issuer or parties on their chunks, which a run without --semantic takes off."
+    assert notes() == [f"2 files {taken}"]
+    (root / "notice.md").unlink()  # its chunks go altogether
+    assert notes() == [
+        "1 file has an issuer or parties on its chunks, which a run without --semantic takes off."
+    ]
+    table = '[confirm]\n"gone.md" = { parties = ["Acme Ltd"] }\n'
+    (root / "ragnaroq.toml").write_text(table, encoding="utf8")
+    assert (
+        notes()[0]
+        == f"{OFF_NOTE.replace('[names], [confirm] and [reject] are', '[confirm] is')} (pass --semantic)."
+    )
+    assert notes(FakeNamer(EVERY)) == [
+        "ragnaroq.toml line 2: gone.md is not a file of the folder that was read; its [confirm] is not applied."
+    ]
+    run(root)
+    assert len(notes()) == 1  # the names are gone
+
+
 def test_the_name_tables_with_the_stage_on_are_not_a_note(root):
     (root / "ragnaroq.toml").write_text('[names]\n"Acme Limited" = ["Acme Ltd"]\n', encoding="utf8")
     assert run(root, namer=FakeNamer(EVERY)).notes == []
@@ -696,7 +747,7 @@ def test_the_files_the_pass_writes_are_private_and_nothing_is_written_outside_th
     assert not (root / STATE / "tmp").exists()
 
 
-def test_keep_names_cache_copies_the_cache_and_ignores_what_is_not_one(tmp_path):
+def test_the_kept_answer_is_the_plain_names_json_of_the_file(tmp_path):
     state = tmp_path / ".ragnaroq"
     (state / "files" / "abc").mkdir(parents=True)
     (state / "tmp").mkdir()
@@ -704,20 +755,15 @@ def test_keep_names_cache_copies_the_cache_and_ignores_what_is_not_one(tmp_path)
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
     held = folder._State(fds[0], fds[0], fds[1], fds[2])
-    out = tmp_path / "out"
-    out.mkdir()
     try:
-        folder._keep_names_cache(held, "abc", out)  # no names.json: nothing
-        folder._keep_names_cache(held, "zzz", out)  # no folder: nothing
-        assert list(out.iterdir()) == []
+        assert folder._kept_answer(held, "abc") is None  # no names.json
+        assert folder._kept_answer(held, "zzz") is None  # no folder
         (state / "files" / "abc" / "names.json").write_bytes(b"cached bytes")
-        folder._keep_names_cache(held, "abc", out)
-        assert (out / "names.json").read_bytes() == b"cached bytes"
-        (out / "names.json").unlink()
+        assert folder._kept_answer(held, "abc") == b"cached bytes"
         (state / "files" / "abc" / "names.json").unlink()
+        (tmp_path / "elsewhere").write_bytes(b"not ours")
         os.symlink(tmp_path / "elsewhere", state / "files" / "abc" / "names.json")
-        folder._keep_names_cache(held, "abc", out)  # a link is not followed
-        assert list(out.iterdir()) == []
+        assert folder._kept_answer(held, "abc") is None  # a link is not followed
     finally:
         for fd in fds:
             os.close(fd)
@@ -750,14 +796,13 @@ def test_two_runs_with_the_same_files_and_namer_write_the_same_bytes(root):
     assert without_seconds(tree(other)) == without_seconds(first)
 
 
-def test_index_takes_a_namer_and_a_context_carries_it():
+def test_index_takes_a_namer_and_the_names_pass_gets_it():
     import inspect
 
     assert "namer" in inspect.signature(folder.index).parameters
     assert inspect.signature(folder.index).parameters["namer"].default is None
-    assert "namer" in {f.name for f in folder._Context.__dataclass_fields__.values()}
     assert list(inspect.signature(folder._name_files).parameters) == [
-        "held", "entries", "outputs", "chosen", "namer", "config", "notes"
+        "held", "entries", "outputs", "chosen", "namer", "config", "notes", "former"
     ]  # fmt: skip
 
 
@@ -997,7 +1042,7 @@ def test_rewrite_at_removes_its_part_after_a_failed_write(tmp_path, monkeypatch)
             os.close(fd)
 
 
-def test_keep_names_cache_honours_its_limit(tmp_path, monkeypatch):
+def test_the_kept_answer_has_a_limit(tmp_path, monkeypatch):
     state = tmp_path / ".ragnaroq"
     (state / "files" / "abc").mkdir(parents=True)
     (state / "tmp").mkdir()
@@ -1005,16 +1050,12 @@ def test_keep_names_cache_honours_its_limit(tmp_path, monkeypatch):
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
     held = folder._State(fds[0], fds[0], fds[1], fds[2])
-    out = tmp_path / "out"
-    out.mkdir()
     monkeypatch.setattr(folder, "NAMES_LIMIT", 10)
     try:
         (state / "files" / "abc" / "names.json").write_bytes(b"x" * 11)
-        folder._keep_names_cache(held, "abc", out)
-        assert list(out.iterdir()) == []  # one byte over: not a names.json
+        assert folder._kept_answer(held, "abc") is None  # one byte over: not a names.json
         (state / "files" / "abc" / "names.json").write_bytes(b"x" * 10)
-        folder._keep_names_cache(held, "abc", out)
-        assert (out / "names.json").read_bytes() == b"x" * 10
+        assert folder._kept_answer(held, "abc") == b"x" * 10
     finally:
         for fd in fds:
             os.close(fd)
@@ -1445,7 +1486,8 @@ def index_0_4(tmp_path, monkeypatch):
     old_ids, embedded = set(), {}
     with monkeypatch.context() as as_in_0_4_0:
         as_in_0_4_0.setitem(readers.READING_VERSIONS, "pdf", "1")
-        stored = {item["file_id"]: folder._hash(settings, item["format"]) for item in manifest["files"]}
+        # 0.4.0 made its keys the way 0.6.1 did
+        stored = {item["file_id"]: folder._key_0_6_1(settings, item["format"]) for item in manifest["files"]}
     for item in manifest["files"]:  # the readers installed here, not the ones that made the fixture
         item["settings"] = stored[item["file_id"]]
         old_ids.update(item["chunk_ids"])

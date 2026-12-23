@@ -13,6 +13,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+import ragnaroq
 from ragnaroq import Config, convert, evaluate, reference
 from ragnaroq.cli import main
 
@@ -340,6 +341,40 @@ def test_a_cached_reading_is_reused_and_scored_again(clean_reference, tmp_path):
         engine.read = unreadable
     again = evaluate.run(folder, engines=engines, cache=tmp_path / "cache")
     assert again.total.lines == first.total.lines == 3
+
+
+@pytest.mark.parametrize(
+    ("version", "rule"), [(ragnaroq.__version__, "ocr.timeout"), ("0.6.1", "page.failed")]
+)
+def test_a_stored_reading_is_used_as_it_came_out(version, rule, clean_reference, tmp_path):
+    """With what was left unread, too: a run that read it again on a busier machine could lose more of it, and a
+    page that always fails would be read by every run."""
+    folder, _, truth_path = clean_reference
+    engines, cache = _readers(reference.load(truth_path), LINES, LINES), tmp_path / "cache"
+    first = evaluate.run(folder, engines=engines, cache=cache)
+    [stored] = cache.glob("*.json")
+    document = json.loads(stored.read_text(encoding="utf8"))
+    flag = {"rule": rule, "severity": "blocking", "message": "ValueError while reading."}
+    document["pages"][0].update(kind="failed", lines=[], flags=[flag])
+    document["engine"]["version"] = version
+    stored.write_text(json.dumps(document), encoding="utf8")
+    before = stored.read_bytes()
+    again, fresh = (evaluate.run(folder, engines=engines, cache=there) for there in (cache, None))
+    assert (first.total.lines, again.total.lines, fresh.total.lines) == (3, 0, 3)
+    assert list(cache.glob("*.json")) == [stored] and stored.read_bytes() == before
+
+
+def test_evaluate_caches_by_the_floor(clean_reference, tmp_path):
+    """The lowest resolution a page may be drawn at decides what a large page reads as. Every reading stored
+    before there was a floor was made without needing one, so the default leaves the key as it was."""
+    folder, _, truth_path = clean_reference
+    engines = _readers(reference.load(truth_path), LINES, LINES)
+    names = set()
+    for floor in (100, 90, 100):
+        evaluate.run(folder, engines=engines, cache=tmp_path / "cache", config=Config(min_render_dpi=floor))
+        names |= {path.name for path in (tmp_path / "cache").glob("*.json")}
+    assert len(names) == 2
+    assert Config(min_render_dpi=90).reading_sha256() == Config().reading_sha256()
 
 
 def test_dash_styles_do_not_count_as_a_different_number():

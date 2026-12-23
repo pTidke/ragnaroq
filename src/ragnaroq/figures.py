@@ -12,6 +12,7 @@ nothing over `max_render_pixels` is decoded at all. Core only; Pillow is a core 
 import hashlib
 import io
 import re
+import threading
 import time
 import warnings
 from collections.abc import Sequence
@@ -65,11 +66,18 @@ class Info:
     too_large: bool = False
     more_frames: bool = False
     broken: bool = False  # the header reads but the pixels do not decode
+    no_memory: bool = False  # none was left to decode it with, so nobody knows whether it is broken
     own_ext: str = "bin"  # the extension a "convert" image keeps if it cannot be converted
 
     @property
     def tiny(self) -> bool:
         return self.measured and self.width < MIN_SIDE and self.height < MIN_SIDE
+
+    @property
+    def readable(self) -> bool:
+        """Whether it has pixels that an engine or a model can be given."""
+        lost = self.too_large or self.tiny or self.broken or self.no_memory
+        return self.kind in ("web", "convert") and not lost
 
 
 _WMF = (b"\x01\x00\x09\x00\x00\x03", b"\x02\x00\x09\x00\x00\x03")
@@ -112,19 +120,59 @@ def _own_extension(fmt: str) -> str:
     return "bin"
 
 
+def _orientation(image: Image.Image) -> int | None:
+    """How the image's EXIF block says that it is to be turned."""
+    try:
+        return image.getexif().get(0x0112)
+    except MemoryError:
+        raise
+    except Exception:  # a damaged EXIF block is not a damaged picture
+        return None
+
+
 def _more_frames(image: Image.Image) -> bool:
     """Whether there is a second frame, by moving to it: never by counting, which walks
     every frame of the file."""
     try:
         image.seek(1)
+    except MemoryError:
+        raise
     except Exception:  # EOFError for one frame; anything else, treated alike
         return False
     finally:
         try:
             image.seek(0)
+        except MemoryError:
+            raise
         except Exception:
             pass
     return True
+
+
+class _Quiet:
+    """A block in which Pillow's warnings are not shown. Python's warning filters belong to the whole process,
+    so the threads that are in such a block share one change of them: the first one in makes it, and the last
+    one out takes it back."""
+
+    def __init__(self):
+        self._lock, self._inside = threading.Lock(), 0
+
+    def __enter__(self) -> None:
+        with self._lock:
+            if not self._inside:
+                self._before = warnings.catch_warnings()
+                self._before.__enter__()
+                warnings.simplefilter("ignore")
+            self._inside += 1
+
+    def __exit__(self, *exc) -> None:
+        with self._lock:
+            self._inside -= 1
+            if not self._inside:
+                self._before.__exit__(None, None, None)
+
+
+_QUIET = _Quiet()
 
 
 def probe(data: bytes, config: Config) -> Info:
@@ -133,32 +181,33 @@ def probe(data: bytes, config: Config) -> Info:
     if _svg(data):
         return Info("svg", "svg")
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # a large image is judged by max_render_pixels, below
+        with _QUIET:  # a large image is judged by max_render_pixels, below
             with Image.open(io.BytesIO(data), formats=ALLOWED) as image:
                 fmt, (width, height) = image.format, image.size
-                try:
-                    orientation = image.getexif().get(0x0112)
-                except Exception:  # a damaged EXIF block is not a damaged picture
-                    orientation = None
                 big = width * height > config.max_render_pixels
-                more = fmt not in WEB and not big and _more_frames(image)
-                broken = False
-                if not big:
-                    try:
+                orientation, more, broken, no_memory = None, False, False, False
+                try:
+                    orientation = _orientation(image)
+                    more = fmt not in WEB and not big and _more_frames(image)
+                    if not big:
                         image.load()
-                    except Exception:
-                        broken = True
+                except MemoryError:
+                    no_memory = True
+                except Exception:
+                    broken = True
     except Image.DecompressionBombError:
         ext = _sniff(data)
         return Info("web" if ext in WEB.values() else "opaque", ext, too_large=True)
+    except MemoryError:
+        ext = _sniff(data)
+        return Info("web" if ext in WEB.values() else "opaque", ext, no_memory=True)
     except Exception:  # unknown, or a header Pillow will not take
         return Info("opaque", _sniff(data))
     if fmt in WEB:
         if orientation in (5, 6, 7, 8):  # a viewer shows it upright
             width, height = height, width
-        return Info("web", WEB[fmt], width, height, True, big, False, broken)
-    return Info("convert", "png", width, height, True, big, more, broken, _own_extension(fmt))
+        return Info("web", WEB[fmt], width, height, True, big, False, broken, no_memory)
+    return Info("convert", "png", width, height, True, big, more, broken, no_memory, _own_extension(fmt))
 
 
 def _flat(image: Image.Image) -> Image.Image:
@@ -181,8 +230,7 @@ def _flat(image: Image.Image) -> Image.Image:
 def _for_ocr(data: bytes, config: Config) -> Image.Image:
     """The first frame, turned upright by its EXIF orientation, in a mode readers can use.
     Raises when the pixels cannot be decoded."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with _QUIET:
         with Image.open(io.BytesIO(data), formats=ALLOWED) as image:
             image.seek(0)
             image.load()
@@ -191,8 +239,7 @@ def _for_ocr(data: bytes, config: Config) -> Image.Image:
 
 def _png(data: bytes) -> tuple[bytes, tuple[int, int]]:
     """The first frame as an upright PNG, and the size of what was written."""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
+    with _QUIET:
         with Image.open(io.BytesIO(data), formats=ALLOWED) as image:
             image.seek(0)
             image.load()
@@ -240,6 +287,9 @@ def _add(figure: Figure, rule: str, message: str) -> None:
 
 
 def _note(figure: Figure, info: Info) -> None:
+    if info.no_memory:
+        _add(figure, "ocr.no-room", "The system had no room to look at this image: no memory was left.")
+        return
     if info.too_large:
         _add(
             figure,
@@ -263,11 +313,14 @@ class _Read:
 
 
 def _read(data: bytes, engines: Sequence[OcrEngine], config: Config) -> _Read:
-    from .pipeline import ocr_lines
+    from .pipeline import ocr_lines, reader_failed
 
     read = _Read()
     try:
         image = _for_ocr(data, config)
+    except MemoryError as error:  # not the image's fault
+        read.flags.append(reader_failed(engines[0], "image", error))
+        return read
     except Exception:
         read.flags.append(
             Flag(rule="image.not-viewable", severity="review", message="The image could not be decoded.")
@@ -286,13 +339,7 @@ def _read(data: bytes, engines: Sequence[OcrEngine], config: Config) -> _Read:
             what="image",
         )
     except Exception as error:
-        read.flags.append(
-            Flag(
-                rule="ocr.reader-failed",
-                severity="review",
-                message=f"ocr:{engines[0].name} could not read this image ({type(error).__name__}).",
-            )
-        )
+        read.flags.append(reader_failed(engines[0], "image", error))
         return read
     if len(read.lines) > MAX_LINES:
         del read.lines[MAX_LINES:]
@@ -339,7 +386,7 @@ def _label(
         if got is None or got[2] is None:
             continue
         sha, data, info = got
-        if info.kind in ("svg", "opaque") or info.too_large or info.tiny or info.broken:
+        if not info.readable:
             continue
         if sha not in labels:
             labels[sha] = None
@@ -388,7 +435,7 @@ def describe(
         _note(figure, info)
         if figure.description_source != "none" or not engines:
             continue
-        if info.kind in ("svg", "opaque") or info.too_large or info.tiny or info.broken:
+        if not info.readable:
             continue
         if sha not in reads:
             if deadline is not None and time.monotonic() >= deadline:
@@ -452,20 +499,17 @@ def _payload(
         ext = _sniff(data) if info is None else info.own_ext
         message = _UNCHECKED if info is None and ext in WEB.values() else _LATE
         return data, ext, [Flag(rule="image.not-viewable", severity="review", message=message)], None
-    if info.kind != "convert" or info.too_large:
+    if info.kind != "convert" or info.too_large or info.no_memory:
         return data, info.ext if info.kind != "convert" else info.own_ext, [], None
     flags = []
     try:
         payload, size = _png(data)
-    except Exception:
-        flags.append(
-            Flag(
-                rule="image.not-viewable",
-                severity="review",
-                message="The image could not be converted for the web.",
-            )
-        )
-        return data, info.own_ext, flags, None
+    except Exception as error:
+        rule, message = "image.not-viewable", "The image could not be converted for the web."
+        if isinstance(error, MemoryError):
+            rule = "ocr.no-room"
+            message = "The system had no room to convert this image for the web: no memory was left."
+        return data, info.own_ext, [Flag(rule=rule, severity="review", message=message)], None
     if info.more_frames:
         flags.append(
             Flag(rule="image.first-frame-only", severity="review", message="Only the first frame was kept.")
@@ -473,13 +517,21 @@ def _payload(
     return payload, "png", flags, size
 
 
-def save(result: "ReadResult", out: str | Path, config: Config, deadline: float | None = None) -> None:
+def save(
+    result: "ReadResult",
+    out: str | Path,
+    config: Config,
+    deadline: float | None = None,
+    *,
+    parents: bool = True,
+) -> None:
     """Write each distinct image once to `out/images/` and set `Figure.path` to
     `images/<name>.<ext>`, then decide the document again. Figures with no bytes keep the path
     their reader set. An image under 32x32 pixels is not saved: it is dropped, and counted in
     the document flag `image.tiny-skipped`, unless its description is the file's own, when it
     stays without a file. An image not looked at or converted before `deadline` is written
-    as it came, with `image.not-viewable`."""
+    as it came, with `image.not-viewable`. `out` is made when it is needed, and so are the folders
+    above it, unless `parents` is off."""
     out = Path(out)
     index = _index(result, config)
     placed: dict[str, tuple[str, list[Flag], tuple[int, int] | None]] = {}
@@ -506,7 +558,9 @@ def save(result: "ReadResult", out: str | Path, config: Config, deadline: float 
                 late = deadline is not None and time.monotonic() >= deadline
                 payload, ext, flags, size = _payload(data, info, late)
                 path = f"images/{_unique(_base(figure), taken)}.{ext}"
-                (out / "images").mkdir(parents=True, exist_ok=True)
+                if not placed:
+                    out.mkdir(parents=parents, exist_ok=True)
+                (out / "images").mkdir(exist_ok=True)
                 (out / path).write_bytes(payload)
                 placed[sha] = (path, flags, size)
             path, flags, size = placed[sha]

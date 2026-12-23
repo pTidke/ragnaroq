@@ -5,6 +5,12 @@ import json
 import math
 from dataclasses import asdict, dataclass, field
 
+# The version of the trust rules for each kind of text. A file's reading key holds those of its format, so a
+# release that changes a rule reads again only the files the rule judges. It raises the kinds the rule belongs
+# to, and `Policy.version`: a check in validators.DEFAULT belongs to every kind, one in validators.READING to
+# "image".
+RULE_VERSIONS = {"text layer": "0.6", "image": "0.6", "third reader": "0.6", "exact": "0.6"}
+
 
 @dataclass(frozen=True)
 class Policy:
@@ -111,6 +117,10 @@ class Config:
     # and a quarter of all accepted mistakes, for about 1.7 times the reading time.
     low_res_source_dpi: int = 150
     low_res_render_dpi: int = 300
+    # A page with more than `max_render_pixels` at its resolution is drawn at the largest that fits
+    # (`render.reduced`), but not under this one: small print is lost there. A page too large even for that
+    # is not drawn (`render.too-large`). It keeps its text layer, which nothing then checks.
+    min_render_dpi: int = 100
     # Safety limits for PDFs you did not choose (see isolation.py). Each page's text
     # layer is read, and the page drawn, in a worker process that is stopped after
     # `page_timeout_seconds` and may use at most `page_memory_mb`; a page with more
@@ -122,6 +132,9 @@ class Config:
     page_memory_mb: int = 2048
     # The time one file that is not a PDF may take to read (the worker is stopped after it).
     file_timeout_seconds: float = 120.0
+    # The time Tesseract may take for one page or image, counted from when it starts. What it did not
+    # read is tried once more by the next run, and again under a longer limit (FileEntry.ocr_limit).
+    ocr_timeout_seconds: float = 120.0
     max_page_chars: int = 200_000
     # Limits for structured files (JSON, CSV, XML): nesting depth, and cells or lines read.
     max_depth: int = 200
@@ -135,13 +148,17 @@ class Config:
     # Most OCR lines copied onto the figures of one document; past it a figure keeps its
     # description and loses its lines (each figure holds its own copy of an image's lines).
     max_figure_ocr_lines: int = 20_000
+    # How many pages of a PDF, and files of a folder, are read at once: 0 is what suits the machine, up to 4
+    # (see jobs.py). It changes nothing that is written, so it is in no hash and in no key.
+    jobs: int = 0
     policy: Policy = field(default_factory=Policy)
     third_reader: ThirdReaderSettings = field(default_factory=ThirdReaderSettings)
     names: NamesSettings = field(default_factory=NamesSettings)
 
     def sha256(self) -> str:
-        # The names stage reads document.json and never changes it, so its settings are not part of it.
-        settings = {key: value for key, value in asdict(self).items() if key != "names"}
+        # The names stage reads document.json and never changes it, so its settings are not part of it, and
+        # neither is how much is read at once.
+        settings = {key: value for key, value in asdict(self).items() if key not in ("names", "jobs")}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
     def reading_sha256(self) -> str:
@@ -155,14 +172,17 @@ class Config:
         return self._reading(also_ignored={"chunk_chars"})
 
     def _reading(self, also_ignored: frozenset[str] | set[str] = frozenset()) -> str:
-        # The safety limits decide whether a page is read, not how: left out too.
+        # The safety limits decide whether a page is read, not how: left out too. And so does the lowest
+        # resolution, which is placed in the key of a PDF in a folder, and in that of `evaluate`'s cache.
         ignored = {"policy", "third_reader", "isolate_pages", "page_timeout_seconds", "page_memory_mb"}
-        ignored |= {"file_timeout_seconds"}
+        ignored |= {"min_render_dpi"}
+        ignored |= {"file_timeout_seconds", "ocr_timeout_seconds"}
         # The limits for JSON, CSV, XML and zip-based files do not change how a PDF is read.
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}
         ignored |= {"max_figure_ocr_lines"}
-        # Names are taken from document.json afterwards; they never decide how a file is read.
-        ignored |= {"names"}
+        # Names are taken from document.json afterwards; they never decide how a file is read. Nor does how
+        # much is read at once.
+        ignored |= {"names", "jobs"}
         ignored |= set(also_ignored)
         settings = {key: value for key, value in asdict(self).items() if key not in ignored}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()

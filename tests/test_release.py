@@ -1,6 +1,6 @@
-"""Release 0.6.1, four fixes and the chunking rules version 3: the version, and the documents that describe the
-release, checked against the code and the stored reports they quote. The changelog keeps the 0.6.0.post1, 0.6.0,
-0.4.2, 0.4.1 and 0.4.0 entries, and their tests stay below."""
+"""Release 0.6.2, the same output read faster: the version, and the documents that describe the release, checked
+against the code and the stored reports they quote. The changelog keeps the 0.6.1, 0.6.0.post1, 0.6.0, 0.4.2, 0.4.1
+and 0.4.0 entries, and their tests stay below."""
 
 import ast
 import dataclasses
@@ -17,9 +17,10 @@ import pytest
 import test_chunking_v2
 import test_names
 import test_names_stage
+from test_folder_retry import Late, register
 
 import ragnaroq
-from ragnaroq import Config, folder, native, pipeline
+from ragnaroq import Config, folder, jobs, keyword, native, pipeline
 from ragnaroq.chunkeval import bm25 as serve_bm25
 from ragnaroq.cli import main
 from ragnaroq.config import NamesSettings
@@ -36,7 +37,8 @@ from ragnaroq.serve import index as serve_index
 from ragnaroq.serve import mcp as serve_mcp
 from ragnaroq.serve import search as serve_search
 
-VERSION = "0.6.1"  # the package version, and the version the README and the status page give
+VERSION = "0.6.2"  # the package version, and the version the README and the status page give
+FIXES = "0.6.1"  # four fixes and the chunking rules version 3; its entry is kept as history
 POST = "0.6.0.post1"  # the code of 0.6.0, uploaded again with the new README; its entry is kept as history
 RELEASE = "0.6.0"  # the release of search, embeddings and the MCP server, whose entry the tests below check
 # The stamp of every format: document.json, the chunks, the metadata and the manifest. A format's stamp changes
@@ -94,7 +96,7 @@ def flat(text: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_6_1_everywhere_the_package_version_appears():
+def test_the_version_is_0_6_2_everywhere_the_package_version_appears():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == ragnaroq.__version__ == VERSION
     # what records the version that wrote it: a document's engine, the manifest, a vector index and the server
@@ -107,7 +109,7 @@ def test_the_version_is_0_6_1_everywhere_the_package_version_appears():
     )
     assert Manifest().ragnaroq == VERSION
     assert f"Version {VERSION}:" in README
-    for version in (VERSION, POST, RELEASE):
+    for version in (VERSION, FIXES, POST, RELEASE):
         assert entry(version).startswith(f"## {version} — ")
 
 
@@ -130,12 +132,22 @@ def test_the_format_stamps_stay_0_4_2_because_no_format_changed():
         "the chunk format, the metadata format and the manifest" in changed
     )
     assert f"The vector index has its own stamp, `index_version` `{serve_index.INDEX_VERSION}`" in changed
+    # 0.6.2 added two keys to an entry of the manifest and kept the stamp: a last manifest with another stamp
+    # lists every chunk as changed, and an entry with nothing to say in them is written without them
+    changed = flat(section(entry(VERSION), "Changed"))
+    assert (
+        f"The package version is {VERSION}, and the format stamps stay `{FORMAT}`,** the manifest's included"
+        in changed
+    )
+    assert "A manifest with another stamp would have listed every chunk of the folder" in changed
+    written = folder.FileEntry(path="a.pdf", file_id="1", status="ok")
+    assert not {"retry", "ocr_limit"} & written.model_dump().keys()
 
 
-def test_no_document_or_version_names_a_release_after_0_6_1():
+def test_no_document_or_version_names_a_release_after_0_6_2():
     texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
     for name, text in texts.items():
-        for later in ("0.4.3", "0.6.2", "0.7.0"):
+        for later in ("0.4.3", "0.6.3", "0.7.0"):
             assert later not in text, (name, later)
 
 
@@ -201,8 +213,40 @@ def test_the_pypi_page_summary_is_the_readmes_opening_and_its_links_lead_somewhe
     assert not any(c.startswith("License ::") for c in project["classifiers"])
 
 
+def test_the_changelog_of_0_6_2_says_what_it_added_changed_and_fixed():
+    added, changed, fixed = (flat(section(entry(VERSION), title)) for title in ("Added", "Changed", "Fixed"))
+    assert (jobs.MOST, Config().ocr_timeout_seconds, Config().min_render_dpi) == (4, 120, 100)
+    assert Config().max_render_pixels == 16_000_000
+    for phrase in (
+        f"one for each processor the process may use and each {jobs.MEMORY_A_JOB // 1024**2} MB of memory",
+        f"up to {jobs.MOST}",
+        "it is in no key and no hash",
+        "`parallel = True`, as Tesseract's now does",
+        "`ragnaroq index FOLDER --dry-run`",
+        "`ragnaroq status FOLDER`",
+        f"`.ragnaroq/index/{keyword.NAME}`",
+        "The hits, their order and their scores are the same to the bit",
+        f"the time Tesseract may take for one page or image, {Config().ocr_timeout_seconds:g} by default",
+    ):
+        assert phrase in added, phrase
+    for phrase in (
+        "The next run now reads such a file once more",
+        "the versions of the trust rules for that kind of file (`RULE_VERSIONS`)",
+        "in grey when the page has no colour",
+    ):
+        assert phrase in changed, phrase
+    for phrase in (
+        "A page of more than 16 million pixels at the resolution in use",
+        "`render.reduced`",
+        f"Where even {Config().min_render_dpi} dots per inch is too much, it is not drawn",
+        "`render.too-large`",
+        "`ocr.timeout`",
+    ):
+        assert phrase in fixed, phrase
+
+
 def test_the_changelog_of_0_6_1_says_what_it_fixed_and_changed():
-    fixed, changed = (flat(section(entry(VERSION), title)) for title in ("Fixed", "Changed"))
+    fixed, changed = (flat(section(entry(FIXES), title)) for title in ("Fixed", "Changed"))
     # the error of a query that is not UTF-8 text, as the code words it
     source = (ROOT / "src" / "ragnaroq" / "serve" / "search.py").read_text(encoding="utf8")
     assert 'f"the query is not UTF-8 text: character {error.start + 1} is an undecodable byte"' in source
@@ -215,7 +259,7 @@ def test_the_changelog_of_0_6_1_says_what_it_fixed_and_changed():
         assert phrase in fixed, phrase
     for phrase in (
         f"**`CHUNKING_VERSION` is `{rules.CHUNKING_VERSION}`.** It is part of every file's chunking key",
-        f"The package version is {VERSION}, and the format stamps stay `{FORMAT}`",
+        f"The package version is {FIXES}, and the format stamps stay `{FORMAT}`",
         "5 of the 911 chunks listed, in a run of 3 seconds",
     ):
         assert phrase in changed, phrase
@@ -740,11 +784,37 @@ def test_a_release_runs_every_command_of_the_ci_test_job():
     ]
     for command in ci:
         assert command in build, command
+    # it does all that CI does and builds, so with less time it could be stopped where CI passed
+    ci_limit, limit = (
+        int(re.search(r"\n    timeout-minutes: (\d+)\n", text.split(f"\n  {job}:\n")[1]).group(1))
+        for text, job in ((checks, "test"), (release, "build"))
+    )
+    assert limit >= ci_limit
+
+
+def test_the_docs_say_how_to_upgrade_from_0_6_1():
+    block = flat(_upgrade(FIXES))
+    for phrase in (
+        "so no file is read or cut again, and `changes.json` lists nothing",
+        "a file with something left unread, such as a page that failed or whose OCR ran out of time, is "
+        "[read once more](commands.md#what-was-left-unread)",
+        "Another version of Tesseract, or of a library that reads files",
+        "the names model is asked again only about a file that was read once more",
+        "copy it beside the old one, then rename it",
+        f"The manifest stays `{FORMAT}`; only its `ragnaroq` field, the version that wrote it, becomes `{VERSION}`",
+        "Upgrade first",
+        f"`.ragnaroq/index/{keyword.NAME}`",
+        "`--jobs 1` reads one at a time",
+        f"{FIXES} works on a folder that {VERSION} has indexed, but it reads every file again, once",
+    ):
+        assert phrase in block, phrase
+    assert "(upgrading.md#upgrading-from-061)" in DOCS["vector-databases.md"]
 
 
 def test_the_docs_say_how_to_upgrade_from_0_6_0_and_0_4_2():
     assert (
-        UPGRADING.index(f"\n## Upgrading from {RELEASE} or {POST}\n")
+        UPGRADING.index(f"\n## Upgrading from {FIXES}\n")
+        < UPGRADING.index(f"\n## Upgrading from {RELEASE} or {POST}\n")
         < UPGRADING.index(f"\n## Upgrading from {PREVIOUS}\n")
         < UPGRADING.index(f"\n## Upgrading from {NAMES_RELEASE}\n")
     )
@@ -775,17 +845,12 @@ def test_the_docs_say_how_to_upgrade_from_0_6_0_and_0_4_2():
     guide = DOCS["vector-databases.md"]
     assert "(upgrading.md#upgrading-from-060-or-060post1)" in guide
     assert f"# the first run of {VERSION} on a {RELEASE}, {POST} or {PREVIOUS} folder only" in guide
-    assert (
-        'markdown = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_type"] == "md"]'
-        in guide
-    )
-    assert 'relabelled = [i for i in markdown if by_id[i]["embedding_text"] == embedded.get(i)]' in guide
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
 def test_upgrade_from_0_6_0_or_0_4_2_reads_nothing_and_changes_only_the_markdown_cites(tmp_path, monkeypatch):
     """A folder indexed as 0.4.2 and 0.6.0 left it, with the stamps of 0.4.2, the chunking key of rules 2 and
-    a Markdown cite as rules 2 gave it, then indexed by 0.6.1: no file is read again, every file is cut again,
+    a Markdown cite as rules 2 gave it, then indexed by this one: no file is read again, every file is cut again,
     `changes.json` lists every file and every chunk as changed under the same ids, and only the Markdown
     chunk differs, in its cites alone."""
     root = tmp_path / "folder"
@@ -869,6 +934,67 @@ def test_upgrade_from_0_6_0_or_0_4_2_reads_nothing_and_changes_only_the_markdown
     stored = json.loads((state / "manifest.json").read_text(encoding="utf8"))
     assert (stored["schema_version"], stored["ragnaroq"]) == (FORMAT, VERSION)
     assert report.manifest.schema_version == FORMAT
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
+@pytest.mark.parametrize("ocr_timeout", [120.0, 300.0])
+def test_a_store_that_follows_the_upgrade_notes_holds_what_the_folder_holds(
+    ocr_timeout, tmp_path, monkeypatch
+):
+    """The lines that docs/vector-databases.md gives for the first run on a 0.6.0 folder, run as they are
+    printed, when that run also reads two PDFs once more: a page of the one failed in 0.6.0, so its chunk gets
+    another id; a page of the other was not checked by OCR in time, so its chunk gets another verdict. The run
+    may give OCR more time than 0.6.0 did."""
+    root = tmp_path / "folder"
+    root.mkdir()
+    (root / "notes.md").write_text("# Returns\n\nReturns are due by the end of July.\n", encoding="utf8")
+    (root / "rates.csv").write_text("item,rate\nfood,5%\nfuel,18%\n", encoding="utf8")
+    (root / "failed.pdf").write_bytes(register(3))
+    (root / "late.pdf").write_bytes(register(2))
+    state, config = root / ".ragnaroq", Config(isolate_pages=False)
+    read = native.read_page
+
+    def read_page(page, number, config):
+        if number == 3:
+            raise ValueError("too large")
+        return read(page, number, config)
+
+    with monkeypatch.context() as as_in_0_6_0:
+        as_in_0_6_0.setattr(native, "read_page", read_page)
+        as_in_0_6_0.setattr(folder, "CHUNKING_VERSION", "2")
+        report = folder.index(root, config, engines=[Late(2)])
+    for file in report.manifest.files:
+        file.retry, file.attempts, file.ocr_limit = "", 0, 0  # which 0.6.0 did not write
+        file.settings = folder._key_0_6_1(folder._settings(config, [Late()], None), file.format)
+        (state / "files" / file.file_id / "entry.json").write_text(file.model_dump_json(), encoding="utf8")
+    (state / "manifest.json").write_text(
+        Manifest(files=report.manifest.files).model_dump_json(), encoding="utf8"
+    )
+
+    def rows():
+        return {c["id"]: c for c in map(json.loads, (state / "chunks.jsonl").read_text("utf8").splitlines())}
+
+    store = rows()
+    embedded = {i: chunk["embedding_text"] for i, chunk in store.items()}
+    folder.index(root, dataclasses.replace(config, ocr_timeout_seconds=ocr_timeout), engines=[Late()])
+    by_id, changes = rows(), json.loads((state / "changes.json").read_text("utf8"))
+    guide = DOCS["vector-databases.md"]
+    [lines] = [
+        code
+        for code in re.findall(r"```python\n(.*?)```", guide, re.S)
+        if code.startswith(f"# the first run of {VERSION} on a {RELEASE}, {POST} or {PREVIOUS} folder only\n")
+    ]
+    monkeypatch.chdir(root)
+    names = {"json": json, "Path": Path, "changes": changes, "by_id": by_id, "embedded": embedded}
+    exec(lines, names)
+    assert {by_id[i]["metadata"]["path"] for i in names["relabelled"]} == {"notes.md", "late.pdf"}
+    for i in names["relabelled"]:
+        store[i] = {**store[i], "metadata": by_id[i]["metadata"], "text": by_id[i]["text"]}  # its payload
+    for i in {*names["differ"], *changes["chunks_added"]} - {*names["relabelled"]}:
+        store[i] = by_id[i]
+    for i in changes["chunks_removed"]:
+        del store[i]
+    assert store == by_id and any("Page 3 of" in chunk["text"] for chunk in store.values())
 
 
 def test_the_roadmap_marks_0_6_done_locally_with_remote_next_and_0_5_still_to_come():
@@ -1149,7 +1275,7 @@ def test_every_upgrade_doc_says_a_summary_whose_table_moved_changes_its_id():
         *_MOVED_SUMMARY,
         "Such a summary can take the id that another summary of its page had; that id is then in "
         "`chunks_changed`, with the new summary's `text` and `embedding_text`",
-        "embed it again only when it is such a PDF's chunk whose `embedding_text` changed",
+        "embed it again only when its `embedding_text` changed",
         "(for a table's summary chunk, its table's id, as `p1-t2`: the table's number on its page)",
         "So has a table's summary chunk when a new reading finds another number of tables before its table on "
         "the page",
@@ -1174,8 +1300,8 @@ def test_the_docs_say_how_to_upgrade_from_0_4_1():
         f"the manifest becomes `{FORMAT}`",
         "Every PDF is read again, once, because what counts as a PDF table changed",
         f"the PDF reading is version {READING_VERSIONS['pdf']}",
-        "No other file is read again",
-        "The chunking rules are version 2",
+        "No other file is read again, but for one with something left unread (as from 0.6.1, above)",
+        f"The chunking rules are version {rules.CHUNKING_VERSION}",
         "every file is in `changed`",
         "the names model is asked again for each PDF, once",
         "Every other file keeps the answer in its `names.json`",
@@ -1194,14 +1320,15 @@ def test_the_docs_say_how_to_upgrade_from_0_4_1():
         "the next run reads the PDFs again and lists every chunk again",
         f"Every document's `metadata.json`, and the folder's, is made again and stamped `{FORMAT}`",
         "The folder's file gains `confirm` ([What the stage writes](names.md#what-the-stage-writes))",
-        "unless its file is a PDF that the new reading reads otherwise",
+        "unless its file is a PDF that the new reading reads otherwise, a Markdown file (as from 0.6.0, above) "
+        "or one that was read once more",
         "picks none here",
         "that section gives the lines to use on this upgrade instead",
         "A path that `[confirm]` or `[reject]` holds twice still stops the run, now with a message that names "
         "both lines",
         'when the path is written under its `[confirm]` or `[reject]` header or in a `[confirm."path"]` table; '
         "written another way, it keeps TOML's message",
-        "only the new chunks, and the chunks of such a PDF whose `embedding_text` changed, need embedding",
+        "only the new chunks, and the chunks of such a file whose `embedding_text` changed, need embedding",
         *_MOVED_SUMMARY,
         "Such a summary can take the id that another summary of its page had; that id is then in "
         "`chunks_changed`, with the new summary's `text` and `embedding_text`",
@@ -1217,10 +1344,14 @@ def test_the_docs_say_how_to_upgrade_from_0_4_1():
     assert "the version of the rules" not in writes
     guide = DOCS["vector-databases.md"]
     assert "(upgrading.md#upgrading-from-041)" in guide
-    assert f"# the first run of {PREVIOUS} on a {NAMES_RELEASE} or 0.4.0 folder only" in guide
     assert (
-        'if by_id[i]["metadata"]["file_type"] != "pdf" or by_id[i]["embedding_text"] == embedded.get(i)'
-        in guide
+        f"# the first run of {VERSION} on a {NAMES_RELEASE} or 0.4.0 folder only\n"
+        'relabelled = [i for i in changes["chunks_changed"] if by_id[i]["embedding_text"] == embedded.get(i)]\n'
+    ) in guide
+    from_0_4_1 = flat(guide.split("**Upgrading from 0.4.1.**")[1])
+    assert (
+        f"as the chunking rules are version {rules.CHUNKING_VERSION}, so every file is in `changed`"
+        in from_0_4_1
     )
 
 
@@ -1574,17 +1705,19 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_6_1_and_keeps_0_6_0_post1_0_6_0_0_4_2_0_4_1_and_0_4_0():
+def test_the_changelog_opens_with_0_6_2_and_keeps_the_entries_before_it():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:6] == [
-        f"{VERSION} — 10 December 2026",
+    assert headings[:7] == [
+        f"{VERSION} — 23 December 2026",
+        f"{FIXES} — 10 December 2026",
         f"{POST} — 8 December 2026",
         f"{RELEASE} — 8 December 2026",
         f"{PREVIOUS} — 4 December 2026",
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Fixed", "Changed"]
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Added", "Changed", "Fixed", "Measured"]
+    assert re.findall(r"^### (.*)$", entry(FIXES), re.M) == ["Fixed", "Changed"]
     assert re.findall(r"^### (.*)$", entry(POST), re.M) == ["Changed"]
     assert re.findall(r"^### (.*)$", entry(RELEASE), re.M) == ["Added", "Changed", "Measured", "Known limits"]
     assert re.findall(r"^### (.*)$", entry(PREVIOUS), re.M) == [
@@ -2132,7 +2265,8 @@ def test_the_docs_say_how_to_upgrade_from_0_4_0():
     flat = " ".join(block.split())
     for phrase in (
         f"the manifest becomes `{FORMAT}`",
-        f"Every PDF is read again, once, and no other file, as in the upgrade from {NAMES_RELEASE}",
+        "Every PDF is read again, once, and no other file but one with something left unread, as in the "
+        f"upgrade from {NAMES_RELEASE}",
         "Every other file is cut again from its stored `document.json`, so every file is in `changed`",
         f"stamped `{FORMAT}`, so the first run lists every chunk of the folder once",
         "every other chunk keeps its id and is in `chunks_changed`",
@@ -2140,11 +2274,10 @@ def test_the_docs_say_how_to_upgrade_from_0_4_0():
         "run ends",
         "Every document's `metadata.json`, its entry in the folder's `documents` and the folder's "
         f"`metadata.json` are stamped `{FORMAT}`, and change as on the upgrade from {NAMES_RELEASE}",
-        "only the new chunks, and the chunks of a PDF read otherwise whose `embedding_text` changed, need "
-        "embedding",
+        "only the new chunks, and those whose `embedding_text` changed, need embedding",
         "keep its vector ([Payload-only updates](vector-databases.md#payload-only-updates) shows how for "
-        "each store), except for a chunk of a PDF read otherwise whose `embedding_text` changed, which you "
-        "embed again",
+        "each store), except for a chunk whose `embedding_text` changed (of a PDF read otherwise, a Markdown "
+        "file or a file read once more), which you embed again",
         '`[""]`',
         "`--semantic`",
         _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),
@@ -2170,9 +2303,9 @@ def test_the_upgrade_from_0_3_lands_on_the_0_4_2_format():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_and_the_status_page_are_about_0_6_1():
+def test_the_readme_and_the_status_page_are_about_0_6_2():
     for text in (README, STATUS):
-        assert f"Version {VERSION}:" in text and f"Version {RELEASE}:" not in text
+        assert f"Version {VERSION}:" in text and f"Version {FIXES}:" not in text
         assert "versioned `0.4.0`" not in text and f"versioned `{NAMES_RELEASE}`" not in text
     assert f"versioned `{FORMAT}`; a 0.1 to {NAMES_RELEASE} `document.json` still loads" in STATUS
     # the limits of the names, which 0.4.2 was the last to change
@@ -2543,6 +2676,37 @@ def test_the_docs_have_an_upgrade_section_and_the_vector_guide_points_to_it():
     for phrase in ("chunks_removed", "read once more", "OCR", "200 to 4,000", "embed the whole folder again"):
         assert phrase in block, phrase
     assert "(upgrading.md#upgrading-from-03)" in DOCS["vector-databases.md"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
+def test_the_limits_page_lists_only_file_types_that_are_skipped(tmp_path):
+    """Its entry goes when a type gets its reader."""
+    import docx
+
+    part = DOCS["limits.md"].split("\n## Files it does not read\n")[1].split("\n## ")[0]
+    suffixes = set(re.findall(r"`(\.[a-z]+)`", part))
+    assert len(suffixes) == 40
+    docx.Document().save(tmp_path / "package")
+    package = (tmp_path / "package").read_bytes()
+    (tmp_path / "package").unlink()
+    root = tmp_path / "root"
+    root.mkdir()
+    for number, suffix in enumerate(["", *sorted(suffixes)]):
+        for kind, data in {"text": b"The council keeps the register.\n", "package": package}.items():
+            (root / f"{number}-{kind}{suffix}").write_bytes(data)
+    steps = folder.plan(root, Config(), engines=[]).steps
+    assert len(steps) == 82 and {(step.action, step.why) for step in steps} == {("skipped", "unsupported")}
+
+
+def test_every_page_that_explains_trust_native_says_that_an_engine_still_checks(capsys):
+    """The policy is read only for a line that has no other reading (`policy.decide_line`), as
+    `test_trust_native_with_an_engine_still_cross_checks` shows."""
+    with pytest.raises(SystemExit):
+        main(["index", "--help"])
+    told = {"--help": capsys.readouterr().out, "README.md": README}
+    told |= {name: DOCS[name] for name in ("ocr.md", "how-it-works.md")}
+    for where, text in told.items():
+        assert "still checks every page" in flat(text), where
 
 
 def test_the_docs_say_which_schema_the_command_prints_and_which_scripts_a_chunk_names():

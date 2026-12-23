@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -480,6 +481,17 @@ def test_strategy_rejects_an_unknown_name_and_help_names_the_four_files(tmp_path
         main(["--help"])
     shown = " ".join(capsys.readouterr().out.split())
     assert "metadata.json" in shown and "three files" not in shown
+
+
+@pytest.mark.parametrize("command", ["convert", "index", "status", "search", "serve", "evaluate"])
+def test_the_help_of_a_command_names_no_option_that_it_does_not_take(command, monkeypatch, capsys):
+    monkeypatch.setenv("COLUMNS", "1000")
+    with pytest.raises(SystemExit):
+        main([command, "--help"])
+    options = capsys.readouterr().out.split("\noptions:\n")[1]
+    taken = re.findall(r"--[a-z-]+", " ".join(re.findall(r"^  (-.*?)(?:  |$)", options, re.M)))
+    options = options.replace("(ragnaroq index FOLDER --embed)", "")  # of another command, as that says
+    assert set(re.findall(r"--[a-z]+[a-z-]*", options)) <= set(taken)
 
 
 def test_the_same_file_twice_gives_byte_identical_outputs(tmp_path):

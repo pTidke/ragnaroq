@@ -39,6 +39,13 @@ def mtimes(root):
     return {str(path.relative_to(root)): path.stat().st_mtime_ns for path in sorted(root.rglob("*"))}
 
 
+def put(path, data):
+    """`data` in the place of the file `path`, as a run puts it there: a new file, moved in."""
+    part = path.with_name(path.name + ".new")
+    part.write_bytes(data)
+    part.replace(path)
+
+
 def assert_run_index(caught, root):
     message = str(caught.value)
     assert "\n" not in message
@@ -135,16 +142,31 @@ def test_open_an_old_manifest_says_run_index(root):
     assert_run_index(caught, root)
 
 
-def test_open_a_broken_index_says_run_index_in_one_line(root):
+def test_a_broken_metadata_json_says_run_index_in_one_line(root):
     state = root / STATE
-    (state / "metadata.json").write_text('{"documents": [', encoding="utf8")
+    for broken in ('{"documents": [', '{"catalogue": 3}'):  # not JSON, and a validation error, which is long
+        (state / "metadata.json").write_text(broken, encoding="utf8")
+        served = ServedFolder.open(root)  # no search needs it, so it is read when it is asked for
+        assert served.top("invoice", 1)
+        with pytest.raises(FolderNotIndexed, match="metadata.json") as caught:
+            served.documents  # noqa: B018
+        assert_run_index(caught, root)
+    (state / "metadata.json").unlink()
     with pytest.raises(FolderNotIndexed, match="metadata.json") as caught:
         ServedFolder.open(root)
     assert_run_index(caught, root)
-    (state / "metadata.json").write_text('{"catalogue": 3}', encoding="utf8")  # a validation error is long
-    with pytest.raises(FolderNotIndexed, match="metadata.json") as caught:
-        ServedFolder.open(root)
-    assert_run_index(caught, root)
+
+
+def test_open_a_broken_index_with_no_keyword_index_says_run_index_in_one_line(root):
+    state = root / STATE
+    (state / "index" / "keyword.sqlite").unlink()
+    for name, broken in (("metadata.json", '{"documents": ['), ("chunks.jsonl", '{"id": 3}\n')):
+        whole = (state / name).read_bytes()
+        (state / name).write_text(broken, encoding="utf8")
+        with pytest.raises(FolderNotIndexed, match=name) as caught:
+            ServedFolder.open(root)
+        assert_run_index(caught, root)
+        (state / name).write_bytes(whole)
 
 
 def test_fresh_keeps_the_last_load_while_files_are_half_written(root):
@@ -153,10 +175,11 @@ def test_fresh_keeps_the_last_load_while_files_are_half_written(root):
     chunks, manifest = state / "chunks.jsonl", state / "manifest.json"
     whole = chunks.read_bytes()
     for cut in (len(whole) // 2, whole.index(b"\n") + 1):  # inside a line, then after the first chunk
-        chunks.write_bytes(whole[:cut])
+        put(chunks, whole[:cut])
         manifest.write_bytes(manifest.read_bytes() + b"\n")
         assert served.fresh() is served
-        assert len(served.chunks) == 3
+        assert len(served.top("notes item amount", 3)) == 3
+    assert len(served.chunks) == 3
 
 
 def test_fresh_reloads_after_a_new_index(root):

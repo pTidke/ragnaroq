@@ -237,8 +237,8 @@ def _table_definitions(para: Para) -> list[Definition]:
         lines.append((offset, offset + len(line), line))
         offset += len(line) + 1
     found, cursor = [], 2
-    for row in range(1, table.rows):
-        term = cells.get((row, 0), "")
+    for row in sorted(row for row, column in cells if row and not column):  # not all that the table spans
+        term = cells[row, 0]
         if not term:
             continue
         start, end = 0, len(para.text)

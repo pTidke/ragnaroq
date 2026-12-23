@@ -53,7 +53,7 @@ my-folder/
     metadata.json      the master metadata file for the whole folder         (0.4)
     chunking-plan.json, chunking-plan.md   each document's strategy and why   (0.4)
     review.json        decisions made by people in the review UI             (0.5)
-    index/             the vector index                                      (0.6)
+    index/             the keyword index and the vector index                (0.6)
 ```
 
 ## The stages
@@ -119,6 +119,7 @@ Decisions are written to `review.json` and become readings by a person. They als
 | 0.4.x | Semantic layer, with a model | Issuer and parties done in 0.4.1: a pinned local model reads the places where a document names them, a rule backs each name's role, and the names reach two filter keys on every chunk (`issuer`, `parties`) with no new embeddings; `[names]`, `[confirm]` and `[reject]` in `ragnaroq.toml`; `ragnaroq evaluate --names`. Held-out set A, scored once, failed the gate (2 wrong parties, 35% of the parties), so the party rules were fixed on a development set of real documents and held-out set B was scored once: no wrong value, parties 23 of 40 (57.5%), issuer 0 of 27. Issuer coverage is low, because many issuers are named only where the rules do not look, such as the Federal Register's `AGENCY:` field or the subject of "the IRS published". Later: the document's own type, its topics, its main date and other entities, and a local model's second opinion on the chunking plan, settled by a questions file or a person. |
 | 0.5 | Review UI | The local review UI, where a person settles the flagged lines; hosted models optional. Still to come. |
 | **0.6** ✓ | Serve, local first | Done in 0.6.0, on your machine: `ragnaroq search` with filters, from the command line and Python; an optional local embedding model (bge-small-en-v1.5) and a vector index beside the chunks, kept up to date incrementally; hybrid search; and `ragnaroq serve`, a read-only MCP server over stdio with four tools. Measured on a held-out question set scored once: hybrid MRR 0.513 against BM25's 0.425. 0.6 came before 0.5. Next, as 0.6.x: the remote half, an HTTP transport, logins, several folders behind one server and a container recipe; then store adapters. |
+| **0.6.2** ✓ | Faster, with the same output | Done in 0.6.2: up to four pages or files read at once, more than three times as fast on a 60-page PDF with 4 CPUs; a keyword search over 50,000 chunks in under 1 s instead of 6 to 8; larger pages (A3 at 300 dots per inch, A0); a second try for what a time limit left unread; a summary of each run, `--dry-run` and `ragnaroq status`. |
 | Later | Harder PDFs | Scan recovery, tables on scans, very long documents, more languages (see `porting-from-the-lab.md`). |
 
 ## Open questions

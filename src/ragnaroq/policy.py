@@ -10,6 +10,7 @@ Every outcome other than "accepted" carries the rule that caused it.
 
 import re
 import unicodedata
+from collections import Counter
 
 from . import validators
 from .config import Policy
@@ -25,7 +26,7 @@ from .crosscheck import (
     shares_words,
     without_marks,
 )
-from .model import Document, Figure, Flag, Line, Resolution
+from .model import Document, Figure, Flag, Line, Reading, Resolution
 
 # Text read straight from a file's content: no second reader exists, and none is needed.
 EXACT_SOURCES = {"docx", "xlsx", "pptx", "html", "md", "json", "xml", "csv"}
@@ -49,10 +50,16 @@ def _flag(line: Line | Figure, rule: str, message: str, severity="review") -> No
     line.flags.append(Flag(rule=rule, severity=severity, message=message))
 
 
+def _others(line: Line) -> list[Reading]:
+    """What the other readers made of a line. A third reading does not count: it settles what two readers
+    disagree on, and confirms nothing."""
+    return [r for r in line.readings if r.source != line.source and not r.source.startswith(VLM)]
+
+
 def decide_line(line: Line, policy: Policy, image_backed: bool) -> None:
     exact = line.source in EXACT_SOURCES
     line.flags.extend(validators.run(line.text, ocr=not exact and line.source != "native"))
-    others = [r for r in line.readings if r.source != line.source and not r.source.startswith(VLM)]
+    others = _others(line)
     if line.role == "table" and not exact:
         _flag(line, "table.member", "Part of a table; table structure is never accepted by rule.")
     if others:
@@ -276,19 +283,33 @@ def decide(document: Document, policy: Policy) -> None:
 INFORMATIONAL = {"image.tiny-skipped", "docx.headers-footers", "pptx.footers"}
 
 
-def needs_review(document: Document) -> bool:
-    """Whether a person must look at the document: a line, table or figure that is not accepted,
-    or a flag that says something was not read, or not read with certainty.
+def review_reasons(document: Document) -> Counter[str]:
+    """Why a person must look at the document: by rule, how many of its lines, tables and figures are not
+    accepted for it, and how many of its flags say that something was not read, or not with certainty.
 
     For a PDF only blocking document and page flags count, as before. For any other file every
     document and page flag counts except the INFORMATIONAL ones."""
-    pdf = document.source.format == "pdf"
-    flags = [*document.flags, *(flag for page in document.pages for flag in page.flags)]
-    return bool(
-        document.summary.get("flagged")
-        or document.summary.get("blocked")
-        or any(table.status != "accepted" for page in document.pages for table in page.tables)
-        or document.summary.get("figures_flagged")
-        or document.summary.get("figures_blocked")
-        or any(flag.severity == "blocking" if pdf else flag.rule not in INFORMATIONAL for flag in flags)
-    )
+    pdf, found, bare = document.source.format == "pdf", Counter(), Counter()
+    for page in document.pages:
+        lines = (line for line in page.lines if not line.excluded)
+        for item in (*lines, *page.tables, *page.figures):
+            if item.status != "accepted":
+                found.update({flag.rule for flag in item.flags})
+                bare[item.status] += not item.flags  # a table that is not accepted because of its lines
+    for flag in (*document.flags, *(flag for page in document.pages for flag in page.flags)):
+        if flag.severity == "blocking" if pdf else flag.rule not in INFORMATIONAL:
+            found[flag.rule] += 1
+    return found or +bare
+
+
+def needs_review(document: Document) -> bool:
+    """Whether a person must look at the document (see `review_reasons`)."""
+    return bool(review_reasons(document))
+
+
+def unchecked_pages(document: Document) -> int:
+    """How many pages of a PDF hold text of which no second reader read a line. The text of any other file is
+    exact."""
+    if document.source.format != "pdf":
+        return 0
+    return sum(bool(page.lines) and not any(map(_others, page.lines)) for page in document.pages)

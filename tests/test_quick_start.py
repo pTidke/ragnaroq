@@ -47,16 +47,22 @@ def test_the_quick_start_prints_what_the_readme_shows(tmp_path, monkeypatch, cap
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "available", lambda *args, **kwargs: [])  # no OCR engine installed
 
-    # 1. Index a folder: some of its lines on stderr, the summary on stdout, and exit code 2 for the review.
+    # 1. Index a folder: some of its lines on stderr, then what the run did in as many seconds as it took, the
+    # counts on stdout, and exit code 2 for the review.
     index = "ragnaroq index ./my-docs"
-    *shown, elided, summary = _output_of(index).strip().splitlines()
-    assert elided == "..."
+    *shown, summary = _output_of(index).strip().splitlines()
+    elided = shown.index("...")
     code, out, err = _run(index, capfd)
     assert code == 2
     assert out.strip() == summary
-    printed = err.splitlines()
-    for line in shown:
+    printed = [re.sub(r" in \d+\.\d s:", " in 8.7 s:", line) for line in err.splitlines()]
+    assert printed[-3:] == shown[elided + 1 :]
+    for line in shown[:elided]:
         assert line in printed, line
+
+    # The page of the commands shows the same run, on a folder of another name.
+    commands = (ROOT / "docs" / "commands.md").read_text(encoding="utf8")
+    assert _output_of(index).replace("my-docs", "my-folder") in commands
 
     # 2. Search it: the hits as shown, and the note on stderr that keyword search ran, with no vector index.
     query = 'ragnaroq search ./my-docs "when will the water supply be interrupted" --k 2'

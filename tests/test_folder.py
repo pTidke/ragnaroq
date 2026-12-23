@@ -427,6 +427,21 @@ def test_a_path_that_is_not_utf8_is_skipped_and_named_safely(tmp_path):
     assert found["a.json"].status in ("ok", "review")
 
 
+def test_a_file_named_as_another_is_shown_is_read_only_once(tmp_path, monkeypatch):
+    """A name that is not UTF-8 is shown with a backslash, and a file can have just that name."""
+    root = tmp_path / "f"
+    root.mkdir()
+    small(root, **{"bad\\xff.json": '{"a": 1}'})
+    try:
+        os.close(os.open(os.fsencode(root) + b"/bad\xff.json", os.O_CREAT | os.O_WRONLY))
+    except OSError:
+        pytest.skip("this filesystem does not allow such names")
+    was, name = run(root).manifest, "bad\\xff.json"
+    assert sorted((e.path, e.status) for e in was.files) == [(name, "ok"), (name, "skipped")]
+    reads = count_reads(monkeypatch)
+    assert run(root).manifest == was and reads.paths == []
+
+
 def test_an_interrupted_run_leaves_the_last_manifest_and_the_next_run_recovers(demo):
     first = run(demo)
     manifest = (demo / STATE / "manifest.json").read_bytes()
@@ -608,7 +623,7 @@ def test_the_settings_decide_whether_a_file_is_read_again(demo):
     assert read["rates.csv"].settings != entries(first)["rates.csv"].settings  # a format limit counts
     assert run(demo, replace(Config(), max_cells=1_000), fresh=True).changes.changed == []  # same output
 
-    # The OCR engines count, and so does the timeout not.
+    # The OCR engines count for a file that may hold images, and the timeout does not.
     class Engine:
         name = "fake"
 
@@ -616,9 +631,10 @@ def test_the_settings_decide_whether_a_file_is_read_again(demo):
             return "1"
 
     other = run(demo, replace(Config(), max_cells=1_000), engines=[Engine()])
-    assert entries(other)["rates.csv"].settings != read["rates.csv"].settings
+    assert entries(other)["rates.xlsx"].settings != read["rates.xlsx"].settings
+    assert entries(other)["rates.csv"].settings == read["rates.csv"].settings
     same = run(demo, replace(Config(), max_cells=1_000, file_timeout_seconds=5), engines=[Engine()])
-    assert entries(same)["rates.csv"].settings == entries(other)["rates.csv"].settings
+    assert entries(same)["rates.xlsx"].settings == entries(other)["rates.xlsx"].settings
 
 
 def test_progress_is_called_once_for_every_file(demo):
@@ -777,16 +793,29 @@ def test_the_originals_are_never_changed(demo):
         assert path.read_bytes() == data and path.stat().st_mtime_ns == mtime
 
 
-def test_a_folder_that_cannot_be_listed_is_skipped_and_named(demo, monkeypatch):
-    real = os.fwalk
+def locked(patched):
+    """No folder of this name can be opened, wherever it is."""
+    real = os.open
 
-    def walking(top, *args, onerror=None, **kwargs):
-        yield from real(top, *args, onerror=onerror, **kwargs)
-        onerror(PermissionError(13, "Permission denied", "./locked"))
+    def opening(path, *args, **kwargs):
+        if path == "locked":
+            raise PermissionError(13, "Permission denied", path)
+        return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(folder.os, "fwalk", walking)
+    patched.setattr(os, "open", opening)
+
+
+def test_folders_that_cannot_be_opened_are_skipped_and_named_with_their_whole_paths(demo, monkeypatch):
+    """`os.fwalk` says only the last name of such a path."""
+    for name in ("a/locked", "a/open", "b/c/locked/d", "locked", "z/locked"):
+        (demo / name).mkdir(parents=True)
+        (demo / name / "note.md").write_text("# Note\n\nWords.\n", encoding="utf8")
+    locked(monkeypatch)
     found = entries(run(demo))
-    assert found["locked"].skipped == "unreadable folder" and found["readme.md"].status in ("ok", "review")
+    left_out = sorted(path for path, entry in found.items() if entry.skipped == "unreadable folder")
+    assert left_out == ["a/locked", "b/c/locked", "locked", "z/locked"]
+    assert [path for path in found if path.endswith("note.md")] == ["a/open/note.md"]
+    assert found["readme.md"].status in ("ok", "review")
 
 
 # ---------------------------------------------------------------- fix round 1 (R29)
@@ -1343,28 +1372,6 @@ def test_index_passes_convert_options_and_max_cells_to_the_run(tmp_path, monkeyp
     assert config.policy.accept_native_without_crosscheck and config.policy.same_letters
 
 
-def test_every_option_that_changes_output_changes_the_settings_hash():
-    def digest(fmt, **changes):
-        config = replace(Config(), **changes)
-        return folder._hash(folder._settings(config, [], None), fmt)
-
-    base = {fmt: digest(fmt) for fmt in ("pdf", "csv", "docx")}
-    # chunk_chars moved to the chunking key: changing it never reads a file again.
-    assert all(digest(fmt, chunk_chars=300) == base[fmt] for fmt in base)
-    for change in (
-        {"max_cells": 5000},
-        {"policy": replace(Config().policy, accept_native_without_crosscheck=True)},
-        {"policy": replace(Config().policy, same_letters=True)},
-    ):
-        assert all(digest(fmt, **change) != base[fmt] for fmt in base), change
-    # A PDF's pages are read under the page limits, so they change its output; other files are
-    # read whole under file_timeout_seconds and page_memory_mb, and a failure records its limit.
-    for change in ({"page_timeout_seconds": 30.0}, {"page_memory_mb": 4096}):
-        assert digest("pdf", **change) != base["pdf"], change
-        assert digest("csv", **change) == base["csv"] and digest("docx", **change) == base["docx"], change
-    assert digest("csv", file_timeout_seconds=9.0) == base["csv"]
-
-
 # --- Task 16: the chunking key, re-chunking, the 0.3 upgrade and the folder's files ---------------
 
 GENERATED = Path(__file__).parents[1] / "references" / "chunking" / "generated"
@@ -1680,7 +1687,7 @@ def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_re
     assert replace(config, chunk_chars=300).reading_sha256() != config.reading_sha256()  # evaluate's key
     assert replace(config, dpi=300).folder_reading_sha256() != config.folder_reading_sha256()
     settings = folder._settings(config, [], None)
-    assert "ragnaroq" not in settings and settings["reading"] == config.folder_reading_sha256()
+    assert "ragnaroq" not in folder._body(settings, "docx")
     assert {fmt: readers.READING_VERSIONS[fmt] for fmt in ("pdf", "xlsx", "csv")} == {
         "pdf": "2",
         "xlsx": "1",
@@ -1850,7 +1857,7 @@ def test_upgrading_a_0_4_0_index_reads_its_pdf_again_and_carries_every_other_fil
     with monkeypatch.context() as as_in_0_4_0:  # the keys 0.4.0 stored, for the readers installed here
         as_in_0_4_0.setitem(readers.READING_VERSIONS, "pdf", "1")
         for item in manifest["files"]:
-            item["settings"] = folder._hash(settings, item["format"])
+            item["settings"] = folder._key_0_6_1(settings, item["format"])  # 0.4.0 made its keys the same way
             own = root / STATE / "files" / item["file_id"] / "entry.json"
             kept = json.loads(own.read_text(encoding="utf8"))
             kept["settings"] = item["settings"]
@@ -1937,7 +1944,7 @@ def test_a_rechunk_is_installed_whole_or_not_at_all(tmp_path, monkeypatch):
 
     monkeypatch.setattr(folder, "write", flaky)
     reads = count_reads(monkeypatch)
-    second = run(root, replace(Config(), chunk_chars=500))
+    second = run(root, replace(Config(), chunk_chars=500, jobs=1))  # in this process, where `write` fails
     assert failed and reads.paths == ["essay.md"]  # it was read again instead; manual.md was rechunked
     assert {c["id"] for c in chunks_of(root)} == {i for e in second.manifest.files for i in e.chunk_ids}
     assert all(
@@ -1947,7 +1954,7 @@ def test_a_rechunk_is_installed_whole_or_not_at_all(tmp_path, monkeypatch):
     assert first.manifest.files
 
 
-def test_rechunk_returns_the_entry_with_its_new_chunking(tmp_path):
+def test_a_file_cut_again_gets_an_entry_with_its_new_chunking(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     small(root, **GENERATED_SUBSET)
@@ -1959,8 +1966,11 @@ def test_rechunk_returns_the_entry_with_its_new_chunking(tmp_path):
     descriptors = [os.open(root, os.O_RDONLY), os.open(state, os.O_RDONLY)]
     descriptors += [os.open(state / "files", os.O_RDONLY), os.open(state / "tmp", os.O_RDONLY)]
     try:
-        held = folder._State(*descriptors)
-        new = folder._rechunk(held, entry, None, config)
+        held, out = folder._State(*descriptors), tmp_path / "out"
+        data = folder._copy_stored(held, entry, out)
+        with isolation.FileReader(config) as worker:
+            new = folder._rechunk(folder._Context(config, [], None, worker), entry, data, out, None)
+        folder._install(held, out, new)
     finally:
         for descriptor in descriptors:
             os.close(descriptor)
@@ -2237,16 +2247,15 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
 
 
 def an_interrupt_after_installing(monkeypatch, paths):
-    """Make `_rechunk` raise KeyboardInterrupt once the file in `paths` has been installed."""
-    real = folder._rechunk
+    """Make `_install` raise KeyboardInterrupt once the file in `paths` has been installed."""
+    real = folder._install
 
-    def interrupted(held, entry, override, config):
-        renewed = real(held, entry, override, config)
+    def interrupted(held, out, entry):
+        real(held, out, entry)
         if entry.path in paths:
             raise KeyboardInterrupt
-        return renewed
 
-    monkeypatch.setattr(folder, "_rechunk", interrupted)
+    monkeypatch.setattr(folder, "_install", interrupted)
     return real
 
 
@@ -2258,8 +2267,8 @@ def test_an_interrupted_rechunk_costs_no_reading_on_the_next_run(tmp_path, monke
     config = replace(Config(), chunk_chars=600)
     real = an_interrupt_after_installing(monkeypatch, {"manual.md"})
     with pytest.raises(KeyboardInterrupt):
-        run(root, config)  # essay.md was installed first, then manual.md, then the interrupt
-    monkeypatch.setattr(folder, "_rechunk", real)
+        run(root, config)  # essay.md may have been installed before manual.md, or not
+    monkeypatch.setattr(folder, "_install", real)
     reads = count_reads(monkeypatch)
     report = run(root, config)
     assert reads.paths == []  # the installed files are not read again
@@ -2275,7 +2284,7 @@ def test_an_interrupted_0_3_upgrade_reads_no_pdf_on_the_next_run(tmp_path, monke
     real = an_interrupt_after_installing(monkeypatch, {"circular.pdf"})
     with pytest.raises(KeyboardInterrupt):
         run(root)
-    monkeypatch.setattr(folder, "_rechunk", real)
+    monkeypatch.setattr(folder, "_install", real)
     reads = count_reads(monkeypatch)
     report = run(root)
     assert "circular.pdf" not in reads.paths and "broken.pdf" not in reads.paths
@@ -2370,7 +2379,7 @@ def test_a_stale_interrupted_folder_is_not_kept_when_the_settings_go_back(tmp_pa
     real = an_interrupt_after_installing(monkeypatch, {"deck.pptx"})
     with pytest.raises(KeyboardInterrupt):
         run(root, config)
-    monkeypatch.setattr(folder, "_rechunk", real)
+    monkeypatch.setattr(folder, "_install", real)
     reads = count_reads(monkeypatch)
     run(root)  # back to the settings of the first run
     assert reads.paths == []

@@ -506,7 +506,7 @@ def test_missing_model_files_fall_back_to_bm25_with_a_note(tmp_path, monkeypatch
     assert str(raised.value) == f"the hybrid retriever cannot run: {NEEDS}"
 
 
-def test_a_served_folder_builds_its_bm25_once_on_the_first_search(root, monkeypatch):
+def test_a_served_folder_builds_its_bm25_at_most_once(root, monkeypatch):
     built = []
 
     def counted(docs):
@@ -514,9 +514,12 @@ def test_a_served_folder_builds_its_bm25_once_on_the_first_search(root, monkeypa
         return BM25(docs)
 
     monkeypatch.setattr("ragnaroq.serve.folder.BM25", counted)
+    first = search(ServedFolder.open(root), "invoice total")
+    assert built == []  # the keyword index has its counts
+    monkeypatch.setattr("ragnaroq.serve.folder.open_stored", lambda *_: None)  # there is none
     served = ServedFolder.open(root)
     assert built == []  # loading makes none
-    first = search(served, "invoice total")
+    assert search(served, "invoice total") == first
     assert search(served, "ink").hits and search(served.fresh(), "invoice total") == first
     assert built == [len(served.chunks)]
 

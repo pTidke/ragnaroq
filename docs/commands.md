@@ -5,6 +5,7 @@
 | Command | What it does |
 | --- | --- |
 | [`ragnaroq index FOLDER`](#ragnaroq-index) | Reads every file of a folder and writes `.ragnaroq/` inside it: the chunks, the metadata and a manifest. Run it again after the folder changes |
+| [`ragnaroq status FOLDER`](#ragnaroq-status) | Says how the files of an indexed folder are, why some need a person, and what its search indexes cover |
 | [`ragnaroq search FOLDER QUERY`](#ragnaroq-search) | Searches an indexed folder |
 | [`ragnaroq serve FOLDER`](#ragnaroq-serve) | Serves an indexed folder to an AI assistant on the same machine, over MCP |
 | [`ragnaroq convert FILE --out DIR`](#ragnaroq-convert) | Reads one file and writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` into `DIR` |
@@ -19,22 +20,76 @@
 ragnaroq index ./my-folder
 ```
 
-It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again. A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
+It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again, and files of which [something was left unread](#what-was-left-unread). A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
 
 `ragnaroq index` works on Linux and macOS only (POSIX). On Windows it exits with code `1`. `ragnaroq convert` works anywhere.
 
-It prints a line for each file on stderr, its status and its path, and a summary as JSON on stdout:
+On stderr it prints a line for each file, its status and its path, then what the run did. On stdout it prints the counts as JSON:
 
 ```
 ok       generated/circular-clinics.md
 review   generated/consultancy-rao.pdf
 ...
+48 files in 8.7 s: 48 read.
+25 need review: ragnaroq status ./my-folder says why.
+192 pages read were not cross-checked: no second reader read them.
 {"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
 ```
 
-[output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds.
+[output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds. Each file of the folder is in exactly one of the counts of the first line:
 
-The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--page-memory-mb`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+- **read**: it is new, or it changed, or a setting did.
+- **cut again**: only its chunks were made again, from its stored `document.json`.
+- **reused**: neither, because what the last run made of it still holds.
+- **skipped**, by reason, such as `hidden`, `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
+
+The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. With no OCR engine installed that is every page with a text layer; a scanned page has no text then, and `ragnaroq status` lists it as `ocr.unavailable`. With one engine it is each scanned page, and each other page that the engine could not read.
+
+- `--verbose` also says of each file what was done with it, why, and how many seconds that took.
+- `--quiet` names only the files that failed, those that could not be opened, and what else went wrong. The JSON is the same with both.
+
+### What a run would do
+
+```bash
+ragnaroq index ./my-folder --dry-run
+```
+
+It says which files the run would read, or only cut again, and why, and changes nothing:
+
+```
+cut      notice.html (the chunking settings or rules changed)
+read     readme.md (its content changed)
+remove   rates.csv
+24 files: 1 would be read, 1 would be cut again, 7 would be reused, 15 skipped (13 unsupported, 1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.
+{"dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
+```
+
+Give it the options that the run will get: a changed option can be the reason. It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
+
+A file is read for one of these reasons:
+
+| Reason | Meaning |
+| --- | --- |
+| `new` | The last run did not have it, or skipped it |
+| `its content changed` | |
+| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or of the library that reads the format (for CSV and JSON, Python itself), or an engine that is new or gone |
+| `it failed last time` | And it may not fail again: it ran out of time, the system had no room for its reader, or its library was missing |
+| `something in it was left unread last time` | A page or its OCR ran out of time, or the system had no room for it ([below](#what-was-left-unread)) |
+| `its stored output is missing or damaged` | Something changed or removed files in `.ragnaroq/` |
+| `--fresh` | |
+
+### Options
+
+The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+
+`--jobs N` sets how many files, and pages of a PDF, are read at once. Unless you say otherwise it is one for each processor and each 512 MB of memory, up to 4. The result does not depend on it. Four things do:
+
+- **Memory.** Each file or page being read may use up to `--page-memory-mb` (2,048 MB by default), so four jobs can need four times that. Few files come near it; for a folder of very large ones, lower either. That limit does not count what `ragnaroq` itself holds: the documents being read, and at most one drawn page more than there are jobs. Over A4 scans, four jobs took about 1.3 GB in all, and one job 0.4 GB. The memory that counts for the default is the machine's, or what a container or service may use of it.
+- **Processes.** Four jobs are up to 17 processes with some 60 threads. Where a container or a `ulimit` allows fewer, or memory runs out, the run goes on with fewer jobs, says so, and gives the same result. Whatever `--jobs` says, no more are started than the limits of the process on open files and memory (`ulimit -n`, `-v` and `-d`) have room for, and a run that could open fewer than 20 files stops before it reads anything. A program that calls `folder.index` for many folders at the same time has one such limit for all of them: with more than about eight under the 256 open files that macOS allows, give each `Config(jobs=1)` or raise the limit.
+- **Models.** EasyOCR, the third reader and the image describer compute on every processor, so they take one page, line or picture at a time, and no other OCR runs beside them. A scan that EasyOCR reads too gains less from more jobs.
+- **Time limits.** They are measured by the clock. On a machine that is busy, or with more jobs than processors, a page takes longer and may reach its limit.
+
+`--jobs 1` reads one page at a time.
 
 More options, each with its own page:
 
@@ -44,6 +99,19 @@ More options, each with its own page:
 - `--third-reader`, with `--vlm-models`, `--vlm-download` and `--third-reader-budget`, and `--easyocr-models` with `--easyocr-download`: more OCR readers for scanned pages ([ocr.md](ocr.md)).
 
 A `ragnaroq.toml` at the folder's root can choose the chunking of a file or a pattern ([chunking.md](chunking.md#overrides-ragnaroqtoml)) and settle names ([names.md](names.md#ragnaroqtoml-names-confirm-and-reject)).
+
+### What was left unread
+
+On a busy machine OCR may run out of time on a page, a page may reach a limit of its own, or the system may have no process or memory left for it. The file is still indexed, with everything else in it. The run names the file and the pages on stderr, and says what can help:
+
+```
+report.pdf: OCR ran out of time on pages 2-4 and 9 (--ocr-timeout is 120 seconds). The next run tries again; a longer --ocr-timeout or fewer --jobs can help.
+```
+
+The next run reads the file once more. The new reading replaces the last one unless it has less of some page or image, so a second try on a busier machine takes nothing away. If something is left unread again, the file stays as it is until its content, a setting or the limit changes.
+
+- `--ocr-timeout SECONDS` is the time Tesseract may take for one page or image, 120 by default. A longer one reads again only the files that reached the old one. Under a shorter one they are not tried again.
+- `--page-timeout` and `--page-memory-mb` are the limits of a PDF page. A new value reads every PDF again.
 
 ## `ragnaroq convert`
 
@@ -57,7 +125,7 @@ It reads one file, of any format it supports, and writes `document.json`, `docum
 {"summary": {"pages": 1, "pages_failed": 0, "pages_scanned": 0, "lines": 11, "accepted": 0, "flagged": 11, "blocked": 0, "excluded": 0, "tables": 0, "figures": 0, "figures_flagged": 0, "figures_blocked": 0}, "files": {"document": "out/document.json", "markdown": "out/document.md", "chunks": "out/chunks.jsonl", "metadata": "out/metadata.json"}}
 ```
 
-It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--page-memory-mb`, and the model options above but `--embed`), and two of its own:
+It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, and the model options above but `--embed`), and two of its own:
 
 - `--strategy NAME` cuts the chunks with that strategy instead of the one the rules choose ([chunking.md](chunking.md#overrides-ragnaroqtoml)).
 - `--no-isolation` reads in the same process: quicker to start, with no time or memory limit ([how-it-works.md](how-it-works.md#pdfs-you-did-not-choose)).
@@ -73,6 +141,33 @@ document = convert("notification.pdf", config=Config(languages=("eng",)))
 print(document.summary)        # the count of lines accepted, flagged and blocked, and more
 write(document, "out/")
 ```
+
+## `ragnaroq status`
+
+```bash
+ragnaroq status ./my-folder
+```
+
+It says how the last run left the folder. It reads what `index` wrote, not your documents, and changes nothing:
+
+```
+my-folder: indexed 3 days ago (2026-12-22 19:46 UTC) by ragnaroq 0.6.2
+files: 2 ok, 7 review, 1 failed, 13 skipped (12 unsupported, 1 empty)
+chunks: 16 accepted, 4 flagged, 0 blocked
+keyword index: covers every chunk
+vector index of bge-small-en-v1.5: covers 17 of 20 chunks; run: ragnaroq index my-folder --embed
+failed   bomb.xml: bomb.xml declares entities or a DTD, which are not read.
+review   guide.docx: docx.comments 1, docx.tracked-changes 1
+...
+```
+
+- **Every file that failed**, with the error, and **every file that needs a person**, with the rules that hold it back and how many of its lines, tables, images and flags each one concerns. The file's `document.json` has every flag with a message that says what is wrong, beside its line ([how it decides](how-it-works.md#how-it-decides)).
+- **The keyword index.** Without one that fits the chunks, search still works, but each search reads every chunk first ([serving.md](serving.md#limits)).
+- **Each vector index**, with how many of the chunks have a vector. The others rank by keyword only.
+
+`--json` prints one JSON object with the same: `folder`, `indexed_at`, `ragnaroq`, `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error) and `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read).
+
+It cannot tell whether files changed since the last run: `ragnaroq index ./my-folder --dry-run` can.
 
 ## `ragnaroq search`
 
@@ -121,6 +216,8 @@ ragnaroq evaluate refs/ --out results/            # how often an accepted line i
 | --- | --- | --- | --- | --- |
 | `convert` | Nothing needs a person: every line, table and image was accepted by rule, and the file carries no flag that needs a person | The files were written, and something needs a person | The file could not be processed | |
 | `index` | Every file is `ok` | The files were written, and something needs a person (a file is `review`) | A file failed; or, with `--embed`, the model is missing or the vector index could not be made; or the folder cannot be indexed (not a folder, Windows, a mistake in `ragnaroq.toml`, the model files of `--semantic` missing) | |
+| `index --dry-run` | It said what the run would do, whatever that is | | The folder cannot be indexed | |
+| `status` | It said how the folder is, whatever that is | | The folder is not indexed, or by another version of the format | |
 | `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
 | `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |
 | `evaluate` | Every file with an answer key scored `ok` | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read | `3`: more critical errors let through than `--max-critical-false-accepts` allows |
