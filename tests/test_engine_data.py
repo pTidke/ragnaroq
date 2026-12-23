@@ -8,13 +8,11 @@ import pytest
 from PIL import Image, ImageDraw
 from test_describe import Says
 from test_folder import count_reads, entries, file_folder, small
-from test_folder_keys import ALL, PDF, PICTURES, Named, keys, moved
-from test_folder_retry import as_0_6_1
+from test_folder_keys import PDF, PICTURES, Named, keys, moved
 from test_jobs import FOUR, ONE, Bars, bars, index, pages_with_images, state
 from test_tesseract import needs_tesseract, sha, with_data
 
 from ragnaroq import Config, convert, evaluate, folder, reference
-from ragnaroq.config import RULE_VERSIONS
 from ragnaroq.ocr import data_of
 from ragnaroq.ocr.tesseract import TesseractCli
 
@@ -188,16 +186,6 @@ def test_the_third_reader_and_the_describer_are_not_asked():
     assert settings["third"] == settings["describe"] == ["tesseract", "5.3.4"]
 
 
-def test_a_key_of_0_6_1_stands_only_where_no_data_is_missing_from_it():
-    """0.6.1 did not record the data. It had the engines in the key of every format, also of those they never
-    read a file of."""
-    plain, versed = (
-        keys(engines=[engine], key=folder._key_0_6_1) for engine in (Named(), Versed({"eng": "1"}))
-    )
-    assert {fmt for fmt in ALL if versed[fmt]} == ALL - PDF - PICTURES
-    assert all(plain[fmt] == versed[fmt] for fmt in ALL - PDF - PICTURES)
-
-
 def test_with_other_data_the_files_that_ocr_reads_are_read_again(tmp_path, monkeypatch):
     root = a_mixed_folder(tmp_path / "root")
     engine = with_data(tmp_path, eng=FAST)
@@ -223,18 +211,6 @@ def test_data_that_stays_unknown_reads_nothing_again(ask, tmp_path, monkeypatch)
     before, reads = kept(root), count_reads(monkeypatch)
     index(root, ONE, [VersedBars(ask)])
     assert reads.paths == [] and kept(root) == before
-
-
-def test_an_index_of_0_6_1_is_read_again_only_where_the_data_is_missing(tmp_path, monkeypatch):
-    for part in RULE_VERSIONS:  # as if nothing else had changed since
-        monkeypatch.setitem(RULE_VERSIONS, part, "0.6")
-    root = a_mixed_folder(tmp_path / "root")
-    as_0_6_1(root, index(root, ONE, [Bars()]), engines=[Bars()])
-    reads = count_reads(monkeypatch)
-    index(root, ONE, [Bars()])
-    assert reads.paths == []
-    index(root, ONE, [VersedBars(lambda languages: {"eng": "1"})])
-    assert set(reads.paths) == MAY_HOLD_A_PICTURE
 
 
 @pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four jobs"])

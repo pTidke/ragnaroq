@@ -6,7 +6,6 @@ import json
 import math
 import shutil
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,11 +19,10 @@ from test_jobs import Bars, a_program, bars, expected
 from ragnaroq import Config, convert, folder, isolation, native, read_bytes
 from ragnaroq.cli import main
 from ragnaroq.config import Policy
-from ragnaroq.folder import STATE, FileEntry, Manifest
+from ragnaroq.folder import STATE, FileEntry
 from ragnaroq.isolation import BudgetExceeded
 from ragnaroq.ocr import EngineTimeout
 from ragnaroq.ocr.tesseract import TesseractCli
-from ragnaroq.pipeline import ConversionError
 
 ONE = Config(jobs=1)
 NOTHING = {"added": [], "changed": [], "removed": []}
@@ -423,21 +421,6 @@ def test_a_kept_reading_is_cut_again_when_the_chunk_size_changed(tmp_path):
     assert sum("/images/" in name for name in wanted) == 3
 
 
-def test_a_kept_reading_of_0_6_1_gets_this_releases_key(tmp_path, monkeypatch):
-    """An upgrade gives such a file its one more try, and may do so on a busy machine."""
-    root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late(3)
-    namer = FakeNamer(reply())
-    as_0_6_1(root, run(root, ONE, engines=[engine], namer=namer))
-    asked, engine.late = len(namer.calls), {1, 2, 3, 4}
-    entry = entries(run(root, ONE, engines=[engine], namer=namer))["scan.pdf"]
-    assert tried(entry) == ("review", "ocr", 2, 120) and set(rules(root, entry)) == {3}
-    assert entry.settings == folder._hash(folder._settings(ONE, [engine], None), "pdf")
-    assert changes(root) == NOTHING and len(namer.calls) == asked
-    reads = count_reads(monkeypatch)
-    assert entries(run(root, ONE, engines=[engine], namer=namer))["scan.pdf"] == entry
-    assert reads.paths == [] and changes(root) == NOTHING and len(namer.calls) == asked
-
-
 def test_a_kept_reading_that_is_gone_is_replaced(tmp_path, monkeypatch):
     """What an earlier run read is lost while this one reads: then what this one read is all there is."""
     root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late(3)
@@ -693,27 +676,7 @@ def test_an_engine_without_a_time_limit_leaves_an_index_that_can_be_read(limit, 
     assert run(root, ONE, engines=[engine]).notes == []
 
 
-# ---- an index that 0.6.1 made
-
-
-def as_0_6_1(root: Path, report, edit=lambda document: None, engines=None) -> None:
-    """Give the index the keys 0.6.1 gave it, and its documents what `edit` says."""
-    engines = [Late()] if engines is None else engines
-    old = []
-    for entry in report.manifest.files:
-        if entry.status == "skipped":
-            old.append(entry)
-            continue
-        was = entry.model_copy(update={"retry": "", "attempts": 0, "ocr_limit": 0})
-        was.settings = folder._key_0_6_1(folder._settings(Config(jobs=1), engines, None), entry.format)
-        place = file_folder(root, entry)
-        document = json.loads((place / "document.json").read_bytes())
-        edit(document)
-        (place / "document.json").write_text(json.dumps(document), encoding="utf8")
-        (place / "entry.json").write_text(was.model_dump_json(indent=2), encoding="utf8")
-        old.append(was)
-    manifest = Manifest(files=old, ragnaroq="0.6.1")
-    (root / STATE / "manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf8")
+# ---- a run that cannot use, or did not finish, what is there
 
 
 def test_a_file_whose_stored_output_turns_out_unusable_is_in_no_list_of_those_kept(tmp_path, monkeypatch):
@@ -721,7 +684,7 @@ def test_a_file_whose_stored_output_turns_out_unusable_is_in_no_list_of_those_ke
     root = tmp_path / "root"
     root.mkdir()
     (root / "a.md").write_text("# Harbour rules", encoding="utf8")
-    as_0_6_1(root, run(root, ONE, engines=[Late()]))
+    run(root, ONE, engines=[Late()])
 
     def broken(*args):
         raise ValueError("no such entry")
@@ -729,246 +692,21 @@ def test_a_file_whose_stored_output_turns_out_unusable_is_in_no_list_of_those_ke
     def crashed(*args):
         raise BudgetExceeded("file.crashed", "The reader for md files crashed.")
 
-    monkeypatch.setattr(folder, "_rekey", broken)
+    monkeypatch.setattr(folder, "_copy_stored", broken)
     monkeypatch.setattr(isolation.FileReader, "read", crashed)
-    report = run(root, ONE, engines=[Late()])
+    report = run(root, replace(ONE, chunk_chars=500), engines=[Late()])
     assert [(step.action, step.why) for step in report.steps] == [
         ("read", folder.LOST)
     ] and report.failed == 1
     assert "Harbour rules" not in (root / STATE / "metadata.json").read_text(encoding="utf8")
 
 
-def test_a_0_6_1_entry_with_ocr_reader_failed_gets_one_more_try(tmp_path, monkeypatch):
-    root = a_root(tmp_path, bad_pdf=register(3), good_pdf=register(2))
-    an_image(root)
-    engine = Late(1, 3)
-    as_0_6_1(root, run(root, ONE, engines=[engine]))
-    reads = count_reads(monkeypatch)
-    found = entries(run(root, ONE, engines=[engine]))
-    assert sorted(reads.paths) == ["bad.pdf", "good.pdf", "look.html"]
-    assert {path: entry.attempts for path, entry in found.items()} == {
-        "bad.pdf": 2,  # its reading by 0.6.1 was the first
-        "good.pdf": 2,
-        "look.html": 2,
-        "note.md": 0,
-        "picture.png": 0,
-    }
-    assert changes(root)["changed"] == []
-    reads.paths.clear()
-    run(root, ONE, engines=[engine])
-    assert reads.paths == []
-
-
-@pytest.mark.parametrize(
-    ("setting", "seconds", "commands"),
-    [
-        (120, (5,), False),
-        (5, (5,), False),
-        (120, (120,), False),
-        (120, (300,), False),
-        (300, (300,), False),
-        (60, (None,), False),  # an engine that does not say when it stops
-        (300, (None,), False),
-        (120, (120, 60), True),  # beside the Tesseract of the commands
-        (120, (120, 300), True),
-    ],
-)
-def test_a_0_6_1_entry_gets_one_more_try_whatever_its_engines_allow(
-    setting, seconds, commands, tmp_path, monkeypatch
-):
-    """0.6.1 did not store how long an engine had. An engine of the caller's own had what it has now, whether the
-    caller has told the setting or not. Taken for the 120 seconds of the commands' Tesseract, less than that seemed
-    to be less than was not enough, and more seemed to be a new limit, with two more tries."""
-    engines = [Late(2) for _ in seconds]
-    for number, (engine, own) in enumerate(zip(engines, seconds, strict=True)):
-        engine.name, engine.by_setting = f"bars {number}", commands and not number
-        if own:
-            engine.timeout = own
-    root, config = a_root(tmp_path, bad_pdf=register(3)), replace(ONE, ocr_timeout_seconds=setting)
-    as_0_6_1(root, run(root, ONE, engines=engines), engines=engines)
-    reads = count_reads(monkeypatch)
-    assert tried(entries(run(root, config, engines=engines))["bad.pdf"])[1:3] == ("ocr", 2)
-    run(root, config, engines=engines)
-    assert reads.paths == ["bad.pdf"]
-
-
-def test_a_0_6_1_entry_that_read_everything_is_not_read_again(tmp_path, monkeypatch):
-    root = a_root(tmp_path, good_pdf=register(2), scan_pdf=bars(2))
-    an_image(root)
-    (root / "about.md").write_text("The flag `ocr.reader-failed` or page.failed is set.\n", encoding="utf8")
-    as_0_6_1(root, run(root, ONE, engines=[Late()]))
-    reads = count_reads(monkeypatch)
-    run(root, ONE, engines=[Late()])
-    assert reads.paths == [] and changes(root) == NOTHING
-
-
-KILLED_IN_0_6_1 = "was killed by {}, perhaps for running out of memory or by a fault in the PDF parser"
-
-
-@pytest.mark.parametrize(
-    ("rule", "said", "again"),
-    [
-        ("page.failed", "TimeoutExpired", True),
-        ("budget.page-time", "The page took too long", True),
-        ("budget.open-time", "The file took too long", True),
-        ("budget.page-memory", "The page needed too much", True),
-        ("budget.page-glyphs", "The page holds too much", False),
-        ("budget.page-limit", "The file has too many pages", False),
-        ("page.crashed", "The page reader exited with code 7", False),
-        ("page.crashed", f"The page reader {KILLED_IN_0_6_1.format('SIGSEGV')}", False),
-        ("page.crashed", f"The page reader {KILLED_IN_0_6_1.format('SIGKILL')}", True),  # by the system
-        ("pdf.open-failed", "The reader could not be started ([Errno 12] Cannot allocate memory)", True),
-        ("pdf.open-failed", "The PDF could not be opened (PDFSyntaxError)", False),
-    ],
-)
-def test_a_page_that_failed_in_0_6_1_gets_one_more_try(rule, said, again, tmp_path, monkeypatch):
-    root = a_root(tmp_path, scan_pdf=bars(2))
-
-    def fail(document):
-        if document["source"]["format"] == "pdf":
-            flag = {"rule": rule, "severity": "blocking", "message": f"{said} while reading."}
-            document["pages"][1].update(kind="failed", lines=[], flags=[flag])
-
-    as_0_6_1(root, run(root, ONE, engines=[Late()]), fail)
-    reads = count_reads(monkeypatch)
-    for _ in range(2):
-        entry = entries(run(root, ONE, engines=[Late()]))["scan.pdf"]
-    assert reads.paths == (["scan.pdf"] if again else []) and entry.retry == ""
-
-
-@pytest.mark.parametrize(
-    ("path", "error", "again"),
-    [
-        (
-            "note.md",
-            f"The reader for md files {KILLED_IN_0_6_1.format('SIGSEGV')} while reading this file.",
-            False,
-        ),
-        (
-            "note.md",
-            f"The reader for md files {KILLED_IN_0_6_1.format('SIGKILL')} while reading this file.",
-            True,
-        ),
-        ("note.md", "The reader could not be started ([Errno 12] Cannot allocate memory).", True),
-        ("note.md", "Reading the file ran out of memory.", True),  # of the run's own process
-        ("note.md", "Reading the file needed more than 2,048 MB; it was stopped.", False),
-        ("good.pdf", f"The reader {KILLED_IN_0_6_1.format('SIGKILL')} before it could open the PDF.", True),
-        ("good.pdf", "The reader could not be started ([Errno 11] Resource temporarily unavailable).", True),
-        ("good.pdf", "The PDF could not be opened within the time limit.", True),
-        ("good.pdf", "The PDF could not be opened (PDFSyntaxError).", False),
-        ("good.pdf", "The PDF is encrypted.", False),
-    ],
-)
-def test_a_file_that_the_system_kept_0_6_1_from_reading_gets_one_more_try(
-    path, error, again, tmp_path, monkeypatch
-):
-    """0.6.1 filed it as a crash or as a broken PDF, which would come again."""
-    root = a_root(tmp_path, good_pdf=register(2))
-    memory = error.startswith("Reading the file ")
-    rule = "file.memory" if memory else "file.crashed" if path == "note.md" else "pdf.unreadable"
-
-    def fail(*args, **named):
-        raise ConversionError(error) if rule == "pdf.unreadable" else BudgetExceeded(rule, error)
-
-    with monkeypatch.context() as as_in_0_6_1:
-        if path == "note.md":
-            as_in_0_6_1.setattr(isolation, "read_file", fail)
-        else:
-            as_in_0_6_1.setattr(folder, "convert", fail)
-        report = run(root, ONE, engines=[Late()])
-    assert (entries(report)[path].rule, tried(entries(report)[path])) == (rule, ("failed", "", 0, 0))
-    as_0_6_1(root, report)
-    reads = count_reads(monkeypatch)
-    entry = entries(run(root, ONE, engines=[Late()]))[path]
-    assert reads.paths == ([path] if again else [])
-    assert (entry.status == "failed") is not again
-    assert changes(root)["changed"] == ([entry.file_id] if again else [])
-
-
-def test_an_upgrade_under_a_shorter_limit_lists_no_file_that_it_leaves_alone(tmp_path, monkeypatch):
-    """0.6.1 did not note that OCR ran out of time on a page. This run does, and does not take the file for one
-    that an interrupted run has read."""
-    root, shorter = a_root(tmp_path, good_pdf=register(2)), replace(ONE, ocr_timeout_seconds=60)
-    as_0_6_1(root, run(root, ONE, engines=[Late()]), as_it_was_flagged("TimeoutExpired"))
-    reads = count_reads(monkeypatch)
-    entry = entries(run(root, shorter, engines=[Late()]))["good.pdf"]
-    assert tried(entry)[1:] == ("ocr", 1, 120) and entry.chunk_ids
-    assert reads.paths == [] and changes(root) == NOTHING
-
-
-def as_it_was_flagged(why: str) -> Callable[[dict], None]:
-    """What 0.6.1 made of page 2 of a PDF whose OCR failed for `why`: the name of an error, and no more."""
-
-    def edit(document):
-        if document["source"]["format"] == "pdf":
-            page, flag = document["pages"][1], {"rule": "ocr.reader-failed", "severity": "review"}
-            flag["message"] = f"ocr:bars could not read this page ({why})."
-            if page["kind"] == "scanned":
-                page.update(kind="failed", lines=[])
-                flag = {"rule": "page.failed", "severity": "blocking", "message": f"{why} while reading."}
-            page["flags"] = [flag]
-
-    return edit
-
-
-@pytest.mark.parametrize("make", [register, bars])
-def test_a_time_out_of_0_6_1_counts_with_the_limit_it_had(make, tmp_path):
-    """120 seconds: a shorter one reads nothing again, and a longer one starts the tries again."""
-    root, engine, did = a_root(tmp_path, it_pdf=make(3)), Late(2), []
-    as_0_6_1(root, run(root, ONE, engines=[Late()]), as_it_was_flagged("TimeoutExpired"))
-    for limit in (60, 120, 120, 300, 300, 300, 120):
-        report = run(root, replace(ONE, ocr_timeout_seconds=limit), engines=[engine])
-        step = next(step for step in report.steps if step.path == "it.pdf")
-        did.append((limit, step.action, *tried(entries(report)["it.pdf"])[1:]))
-    assert did == [
-        (60, "reused", "ocr", 1, 120),
-        (120, "read", "ocr", 2, 120),
-        (120, "reused", "ocr", 2, 120),
-        (300, "read", "ocr", 1, 300),
-        (300, "read", "ocr", 2, 300),
-        (300, "reused", "ocr", 2, 300),
-        (120, "reused", "ocr", 2, 300),
-    ]
-
-
-def test_a_page_that_failed_twice_does_not_keep_out_one_that_was_read(tmp_path):
-    """0.6.1 flagged a page that OCR did not read in time by another rule. There is nothing of it either way."""
-    root = a_root(tmp_path, scan_pdf=bars(4))
-    late = as_it_was_flagged("TimeoutExpired")
-
-    def both(document):
-        late(document)
-        if document["source"]["format"] == "pdf":
-            document["pages"][2] = {**document["pages"][1], "number": 3}
-
-    as_0_6_1(root, run(root, ONE, engines=[Late()]), both)
-    entry = entries(run(root, ONE, engines=[Late(2)]))["scan.pdf"]
-    assert rules(root, entry) == {2: {"ocr.timeout"}} and entry.counts["lines"] == 3
-
-
-@pytest.mark.parametrize(
-    ("why", "said"),
-    [
-        ("TimeoutExpired", "OCR ran out of time on page 2 (--ocr-timeout was 120 seconds)"),
-        ("RuntimeError", "page 2 failed (the flags in its document.json say why)"),
-    ],
-)
-def test_a_reading_of_0_6_1_that_is_kept_says_what_it_leaves_unread(why, said, tmp_path):
-    root = a_root(tmp_path, scan_pdf=bars(3))
-    as_0_6_1(root, run(root, ONE, engines=[Late()]), as_it_was_flagged(why))
-    longer = replace(ONE, ocr_timeout_seconds=300)
-    (note,) = run(root, longer, engines=[Late(2, 3)]).notes
-    assert note.startswith(
-        f"scan.pdf: {said}. This try read less of page 3, so the earlier reading is kept. "
-    )
-
-
 @pytest.mark.parametrize("wrong", [4, 2])
-def test_an_upgrade_stopped_after_its_extra_try_says_what_changed(wrong, tmp_path, monkeypatch):
+def test_a_run_stopped_after_its_extra_try_says_what_changed(wrong, tmp_path, monkeypatch):
     """With 2, the page that nothing checked is now read otherwise: its line is flagged as before, for another
     reason, so no count tells the two readings apart."""
     root, engine = a_root(tmp_path, register_pdf=register(4)), Stubborn(2, wrong=wrong)
-    as_0_6_1(root, run(root, ONE, engines=[engine]))
+    run(root, ONE, engines=[engine])
     engine.late.clear()
     real = an_interrupt_after_installing(monkeypatch, {"register.pdf"})
     with pytest.raises(KeyboardInterrupt):

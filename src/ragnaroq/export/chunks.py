@@ -21,7 +21,7 @@ from ..anchors import PdfAnchor, cite
 from ..chunking.pieces import Piece, StrategyContext
 from ..chunking.strategies import pieces, strategy_of
 from ..config import Config
-from ..model import SCHEMA_VERSION, Document, Line
+from ..model import Document, Line
 from ..semantic import find
 from ..semantic.describe import describe
 from ..semantic.model import Chunking, DocumentMetadata
@@ -32,6 +32,7 @@ from .citing import anchor_json, chunk_anchors, citation
 from .words import HYPHENS
 from .words import RULE as JOINED_WORD
 
+CHUNK_VERSION = "0.4.2"  # of the form of a chunk, which changes less often than that of document.json
 NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/pTidke/ragnaroq")
 
 METADATA_KEYS = (
@@ -205,7 +206,7 @@ def _chunk(
     dates = _found(find.dates, text)
     heading = piece.heading_path[-1] if piece.heading_path else ""
     metadata = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": CHUNK_VERSION,
         "file_id": file_id,
         "path": path,
         "file_type": document.source.format,
@@ -302,7 +303,7 @@ def relabel_jsonl(text: str, issuer: list[str], parties: list[str]) -> tuple[str
     """`text` (chunks as JSON Lines) with every chunk's `issuer` and `parties` set to the given names
     (each through `_listed`), and the ids of the chunks whose bytes changed: a list differs, or a key
     was missing. Nothing else in a chunk changes. A chunk that lacks a key (one written by 0.4.0) gets
-    the key order of METADATA_KEYS with the missing keys filled and is stamped with SCHEMA_VERSION.
+    the key order of METADATA_KEYS with the missing keys filled and is stamped with CHUNK_VERSION.
     Every line stays, in order, and is written as `to_jsonl` writes it. A line that is not a chunk
     object raises ValueError naming its number."""
     lists = {"issuer": _listed(list(issuer)), "parties": _listed(list(parties))}
@@ -329,7 +330,7 @@ def relabel_jsonl(text: str, issuer: list[str], parties: list[str]) -> tuple[str
             if missing:
                 raise ValueError(f"line {number}: the chunk lacks the metadata keys {missing}")
             meta = {key: lists[key] if key in NAME_KEYS else meta[key] for key in METADATA_KEYS}
-            meta["schema_version"] = SCHEMA_VERSION
+            meta["schema_version"] = CHUNK_VERSION
             chunk["metadata"] = meta
             changed.append(chunk["id"])
         elif any(meta[key] != lists[key] for key in NAME_KEYS):

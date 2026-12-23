@@ -802,7 +802,7 @@ def test_index_takes_a_namer_and_the_names_pass_gets_it():
     assert "namer" in inspect.signature(folder.index).parameters
     assert inspect.signature(folder.index).parameters["namer"].default is None
     assert list(inspect.signature(folder._name_files).parameters) == [
-        "held", "entries", "outputs", "chosen", "namer", "config", "notes", "former"
+        "held", "entries", "outputs", "chosen", "namer", "config", "notes"
     ]  # fmt: skip
 
 
@@ -1469,9 +1469,8 @@ def test_an_interrupted_relabel_is_listed_by_the_next_run(tmp_path, monkeypatch)
     assert issuers_on(root, "x1.md") == issuers_on(root, "x2.md") == {(FULL,)}
 
 
-def index_0_4(tmp_path, monkeypatch):
-    """A copy of the 0.4.0 index fixture, with the reading keys 0.4.0 would store for the readers installed
-    here (its PDF reading was version 1), as (root, its manifest, the ids of its chunks, each chunk's text and
+def index_0_4(tmp_path):
+    """A copy of the 0.4.0 index fixture, as (root, its manifest, the ids of its chunks, each chunk's text and
     embedded text by id)."""
     source = Path(__file__).parent / "fixtures" / "index_0_4"
     root = tmp_path / "root"
@@ -1482,44 +1481,30 @@ def index_0_4(tmp_path, monkeypatch):
     assert (
         json.loads((root / STATE / "metadata.json").read_text(encoding="utf8"))["schema_version"] == "0.4.0"
     )
-    settings = folder._settings(Config(), [], None)
     old_ids, embedded = set(), {}
-    with monkeypatch.context() as as_in_0_4_0:
-        as_in_0_4_0.setitem(readers.READING_VERSIONS, "pdf", "1")
-        # 0.4.0 made its keys the way 0.6.1 did
-        stored = {item["file_id"]: folder._key_0_6_1(settings, item["format"]) for item in manifest["files"]}
-    for item in manifest["files"]:  # the readers installed here, not the ones that made the fixture
-        item["settings"] = stored[item["file_id"]]
+    for item in manifest["files"]:
         old_ids.update(item["chunk_ids"])
-        own = root / STATE / "files" / item["file_id"] / "entry.json"
-        kept = json.loads(own.read_text(encoding="utf8"))
-        kept["settings"] = item["settings"]
-        own.write_text(json.dumps(kept), encoding="utf8")
         if item["chunk_ids"]:
             lines = (root / STATE / "files" / item["file_id"] / "chunks.jsonl").read_text().splitlines()
             assert all("issuer" not in json.loads(line)["metadata"] for line in lines)
             for chunk in map(json.loads, lines):
                 assert chunk["metadata"]["schema_version"] == "0.4.0"
                 embedded[chunk["id"]] = (chunk["text"], chunk["embedding_text"])
-    (root / STATE / "manifest.json").write_text(json.dumps(manifest), encoding="utf8")
     assert len(old_ids) >= 4
     return root, manifest, old_ids, embedded
 
 
 @pytest.mark.parametrize("stage", ["off", "on"])
-def test_upgrading_a_0_4_0_index_reads_only_its_pdf_again_and_lists_every_chunk(stage, tmp_path, monkeypatch):
-    root, manifest, old_ids, embedded = index_0_4(tmp_path, monkeypatch)
+def test_upgrading_a_0_4_0_index_reads_every_file_again_and_lists_every_chunk(stage, tmp_path, monkeypatch):
+    root, manifest, old_ids, embedded = index_0_4(tmp_path)
     reads = count_reads(monkeypatch)
     namer = FakeNamer(CBDT) if stage == "on" else None
     report = run(root, namer=namer)
-    # the PDF reading is version 2 (0.4.2), so the PDF is read again; no ruled box of it changes its mind, so
-    # its lines and its chunk ids are the same
-    assert reads.paths == ["circular.pdf"]
-    assert changes(root)["chunks_changed"] == sorted(old_ids)
-    # CHUNKING_VERSION 2 (0.4.2): every other file is cut again from its stored document.json, so every file
-    # is changed; the fixture holds no definition, so every chunk keeps its id
+    assert sorted(reads.paths) == sorted(item["path"] for item in manifest["files"])
     assert sorted(changes(root)["changed"]) == sorted(item["file_id"] for item in manifest["files"])
     assert changes(root)["added"] == changes(root)["removed"] == []
+    # nothing in the fixture reads otherwise now, so every chunk keeps its id
+    assert changes(root)["chunks_changed"] == sorted(old_ids)
     assert changes(root)["chunks_added"] == changes(root)["chunks_removed"] == []
     found = chunks_of(root)
     assert {c["id"] for c in found} == old_ids
@@ -1561,12 +1546,10 @@ def test_upgrading_a_0_4_0_index_reads_only_its_pdf_again_and_lists_every_chunk(
     assert changes(root)["chunks_changed"] == changes(root)["changed"] == [] and reads.paths == []
 
 
-def test_a_new_pdf_reading_asks_the_model_again_for_each_pdf_alone(tmp_path, monkeypatch):
-    # A file's names key holds its reading key, and the reading key holds its format's reading version. 0.4.2
-    # raises the PDF reading to version 2, so the upgrade from 0.4.1 reads every PDF again and, with the stage
-    # on, sends its places to the model again, even when they are the same text; every other file keeps its
-    # cached answer, as its key and its input are the same. 0.4.2 also raises the chunking version and the
-    # backing stamp, so every file is cut again and named again, the other files from their kept answers.
+def test_new_rules_name_every_file_again_from_what_the_model_said(tmp_path, monkeypatch):
+    """A release raises the versions of its readers and rules, and with them the reading key of every file. Each is
+    read again, and named again, but the model is asked only when what it would be shown has changed."""
+    from ragnaroq import config
     from ragnaroq.semantic import stage
 
     root = tmp_path / "root"
@@ -1576,10 +1559,11 @@ def test_a_new_pdf_reading_asks_the_model_again_for_each_pdf_alone(tmp_path, mon
     for name in files:
         shutil.copy(source / name, root / name)
     namer = FakeNamer(reply(issuer=["CBDT"]))
-    with monkeypatch.context() as as_in_0_4_1:
-        as_in_0_4_1.setitem(readers.READING_VERSIONS, "pdf", "1")
-        as_in_0_4_1.setattr(folder, "CHUNKING_VERSION", "1")
-        as_in_0_4_1.setattr(stage, "BACKING_VERSION", "1")
+    with monkeypatch.context() as before:
+        before.setitem(readers.READING_VERSIONS, "pdf", "1")
+        before.setitem(config.RULE_VERSIONS, "exact", "0.6")
+        before.setattr(folder, "CHUNKING_VERSION", "1")
+        before.setattr(stage, "BACKING_VERSION", "1")
         run(root, namer=namer)
     first = list(namer.calls)
     assert len(first) == 4 and first[0].startswith("[opening]\nCircular 12\n")  # every file has places
@@ -1592,9 +1576,7 @@ def test_a_new_pdf_reading_asks_the_model_again_for_each_pdf_alone(tmp_path, mon
 
     monkeypatch.setattr(folder, "_name_one", counting)
     report = run(root, namer=namer)
-    assert reads.paths == ["circular.pdf"]
-    assert namer.calls[len(first) :] == [first[0]]  # the PDF alone, asked again with the same input
-    assert sorted(named) == sorted(files)  # every file is named again, the others from their kept answers
+    assert sorted(reads.paths) == sorted(named) == sorted(files) and namer.calls == first
     for entry in report.manifest.files:  # under the backing rules of this release
         key = stage.names_key(entry.sha256, entry.settings, stage.reader_identity(namer))
         assert entry.names == stage.result_key(key, None, None)
@@ -1602,7 +1584,7 @@ def test_a_new_pdf_reading_asks_the_model_again_for_each_pdf_alone(tmp_path, mon
     reads.paths.clear()
     named.clear()
     run(root, namer=namer)
-    assert reads.paths == named == [] and len(namer.calls) == len(first) + 1
+    assert reads.paths == named == [] and namer.calls == first
 
 
 class _Stopped(BaseException):
@@ -1614,17 +1596,18 @@ class _Stopped(BaseException):
 def test_an_interrupted_upgrade_from_0_4_0_lists_every_chunk_on_the_next_run(
     stop, stage, tmp_path, monkeypatch
 ):
-    # The upgrade run stops after the first file is read or cut again and installed, or at the manifest's
-    # write (its changes.json, already written, is not applied by a consumer of a run that failed). The
-    # manifest is still 0.4.0 and holds the PDF's old reading key, so the next run reads the PDF again, cuts
-    # every other file again and lists every chunk again, those already cut and stamped too.
-    root, _, old_ids, embedded = index_0_4(tmp_path, monkeypatch)
+    # The upgrade run stops after the first file is read again and installed, or at the manifest's write (its
+    # changes.json, already written, is not applied by a consumer of a run that failed). The manifest is still
+    # 0.4.0, so the next run, which reads only what that one did not come to, lists every chunk again.
+    root, _, old_ids, embedded = index_0_4(tmp_path)
     namer = FakeNamer(CBDT) if stage == "on" else None
+    installed = []  # any file can be the first, as several are read at once
     if stop == "chunks":
         real = folder._install
 
         def stopping(held, out, entry):
             real(held, out, entry)
+            installed.append(entry.path)
             raise _Stopped
 
         monkeypatch.setattr(folder, "_install", stopping)
@@ -1650,10 +1633,12 @@ def test_an_interrupted_upgrade_from_0_4_0_lists_every_chunk_on_the_next_run(
     assert manifest["schema_version"] == "0.4.0"
     reads = count_reads(monkeypatch)
     run(root, namer=namer)
-    assert reads.paths == ["circular.pdf"]
+    files = {"circular.pdf", "contract.docx", "notice.md", "ruling.md"}
+    assert len(installed) == (stop == "chunks")
+    assert sorted(reads.paths) == (sorted(files - {*installed}) if stop == "chunks" else [])
     assert changes(root)["chunks_changed"] == sorted(old_ids)
     assert changes(root)["chunks_added"] == changes(root)["chunks_removed"] == []
-    assert len(changes(root)["changed"]) == 4  # every file, the one cut before the stop too
+    assert len(changes(root)["changed"]) == 4  # every file, the one read before the stop too
     found = chunks_of(root)
     assert {c["id"]: (c["text"], c["embedding_text"]) for c in found} == embedded
     assert {c["metadata"]["schema_version"] for c in found} == {"0.4.2"}

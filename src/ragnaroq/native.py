@@ -6,9 +6,6 @@ import statistics
 import unicodedata
 from functools import lru_cache
 
-from pdfplumber.utils.geometry import objects_to_bbox
-from pdfplumber.utils.text import chars_to_textmap, extract_text
-
 from . import footnotes, forms, layout
 from .anchors import pdf_anchor
 from .config import Config
@@ -142,6 +139,8 @@ def text_of(page, ruled: list[layout.Box]) -> tuple[list[dict], list[layout.Grid
     grids = [grid for region in regions for grid in layout.grids(region)]
     if len(regions) == 1:
         return page.extract_text_lines(return_chars=True), grids
+    from pdfplumber.utils.text import chars_to_textmap
+
     return [line for region in regions for line in chars_to_textmap(region.chars).extract_text_lines()], grids
 
 
@@ -261,6 +260,9 @@ def read_page(page, number: int, config: Config) -> Page:
             Table(id="", page=number, box=box(*found.bbox), rows=rows, columns=columns, cells=cells)
         )
 
+    if grids:
+        from pdfplumber.utils.geometry import objects_to_bbox
+        from pdfplumber.utils.text import extract_text
     for grid in grids:
         cells = [
             Cell(

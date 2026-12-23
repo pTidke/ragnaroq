@@ -27,9 +27,10 @@ from .reference import Truth, Word
 
 MARGIN = 3.0  # points around a line's box that still count as inside
 # The form of a stored reading, in the cache key. It changes only when a stored reading can no
-# longer be decided again like a fresh one; a new schema that still loads it is not such a change
-# (0.3.0 loads 0.2 readings), so stored PDF readings, hours of OCR, keep their keys.
-READING_FORMAT = "0.2.0"
+# longer be decided again like a fresh one, as in 0.7.0, which reads a PDF in another order. A new
+# schema that still loads it is not such a change (0.3.0 loads 0.2 readings), so stored PDF
+# readings, hours of OCR, keep their keys then.
+READING_FORMAT = "0.7.0"
 THRESHOLDS = (0.80, 0.85, 0.88, 0.90, 0.92, 0.94, 0.96, 0.98, 1.00)
 
 

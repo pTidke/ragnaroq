@@ -27,7 +27,7 @@ The text of a PDF comes out in the order in which a person reads it, without wha
 
 ## What the document gains
 
-`SCHEMA_VERSION` becomes `0.7.0`. All new fields have defaults, so an older `document.json` still loads.
+`SCHEMA_VERSION` becomes `0.7.0`. All new fields have defaults, so an older `document.json` still loads. The form of a chunk does not change, so chunks get a stamp of their own, `CHUNK_VERSION`, which stays `0.4.2` **(call)**.
 
 | Field | Meaning |
 | --- | --- |
@@ -38,6 +38,12 @@ The text of a PDF comes out in the order in which a person reads it, without wha
 | `Source.properties: Properties \| None = None` | What the file says about itself (M2). |
 
 A PDF line's `source` can be `pdf-form` (F1).
+
+## What is read again
+
+`READING_VERSIONS["pdf"]` is 3 and `CHUNKING_VERSION` 4. All four `RULE_VERSIONS` and `Policy.version` are 0.7, the one for exact text too: L5 changes the check of dates, which judges every kind of text (`31⁴ May 2020` was flagged). So every file is read again once, not only cut again **(call:** the plan reads only PDFs and files with images again**)**. A reading by 0.6.1 or older can no longer be told to be up to date, and the code that did so is gone.
+
+Two things keep that cheap. What the names model said of a file is kept when the file is read again, and counts as long as the model would be shown the same text. And a run that goes on after one that was interrupted reads only the files that one did not come to.
 
 ## L1: columns and sidebars
 
@@ -101,7 +107,7 @@ New module `src/ragnaroq/furniture.py`, `mark(document, config) -> None`, for PD
 - **Where.** The bands are the top and the bottom 12% of a page, and the outer 5% of its width, where a printer sets marks upright **(call)**. A page with no line in its top band is judged by its first line, down to 25%: a book's page printed on a larger sheet **(call)**. Only lines that belong to no table can be furniture.
 - **What repeats.** A line's form is its text without case and spaces, each run of digits as one `#`. A `#` at either end is left out, because the page's number changes sides **(call)**. A line goes when its form stands at one height (within 3 points, on scans 12) on at least 3 pages, each at most two after the one before, or on at least half of the pages of a document of 2 to 5 pages and at least 2.
 - **What names the chapter.** A line at the height of furniture already found needs only 2 pages. Lines at one height that begin or end with the same two words or more go too, when those words are at least half of most of them, each line is the outermost of its page, and none ends as a sentence does **(call)**.
-- **What stays all the same (call).** A line with no white space between it and the text on most of its pages: the first row of a table. A line set 1.3 times larger than the text, unless 80% of the pages have the same words there: slide titles. A line with a changing number that neither counts the pages nor stands in the text: `Schedule 2`. The letterhead of the first page: a header of two lines or more, or one set larger than the text. And a number of four digits or more that stands in no other line is kept once, with its line.
+- **What stays all the same (call).** What somebody typed into a form (F1). A line with no white space between it and the text on most of its pages: the first row of a table. A line set 1.3 times larger than the text, unless 80% of the pages have the same words there: slide titles. A line with a changing number that neither counts the pages nor stands in the text: `Schedule 2`. The letterhead of the first page: a header of two lines or more, or one set larger than the text. And a number of four digits or more that stands in no other line is kept once, with its line.
 - **Page numbers.** A line that holds nothing but a number of up to 4 digits or a Roman numeral, with or without dashes around it, `Page` before it and `of N` after it, with nothing further out on the page but furniture. The numbers must go up with the pages, on two pages at most two apart. A number that stands alone in a band and is the page's own needs no second page, nor does a line that shows what it is (`Page 1`) in a document of one or two pages. A year needs three pages **(call)**.
 - On scanned pages the forms may differ in one letter of ten, since OCR misreads.
 - `Line.excluded` becomes `furniture:header`, `furniture:footer` or `furniture:page-number`, and the document gets the flag `pdf.headers-footers` that says how many lines were left out. A document flag that does not block sends no PDF to a person.
@@ -161,7 +167,11 @@ New module `src/ragnaroq/headings.py`, called by `structure.apply`. The plan has
 
 The last three must stand alone: after a gap, a heading or a finished sentence, and not above a text that goes on from them in lower case. Without a gap below, the line must end so early that the next word would have had room.
 
-**What is none**, whatever it looks like: a line of a table or a form; text in brackets or in quotes; dates, signatures, and labels to fill in; words that a sentence goes on past, or that a sentence of the page starts with (a quote set large); a word beside a paragraph, such as TIP; the names of people under a letter or with their office below them; the entries of a contents list, with or without page numbers; three or more numbered headings with no text between them, which are a list. A line that ends in a comma, a semicolon or a dash is none, nor is one that ends in a colon, unless it is in capitals, or bold with a number.
+**What is none**, whatever it looks like: a line of a table or a form; text in brackets or in quotes; dates, signatures, and labels to fill in; words that a sentence goes on past, or that a sentence of the page starts with (a quote set large); a word beside a paragraph, such as TIP; the names of people under a letter or with their office below them; the entries of a contents list, with or without page numbers; three or more numbered headings with no text between them, which are a list, but not when they are counted (`Article 1`, `Article 2`); what is typed into a form, and the label in the text's own type right above it. A line that ends in a comma, a semicolon or a dash is none, nor is one that ends in a colon, unless it is in capitals, or bold with a number.
+
+The title of a contents list is a heading, once: where it runs on over its pages it is a header (L2).
+
+**Work.** A page of 20,000 short lines must not take minutes. A line looks at most 100 lines ahead or back for what it goes on to, and at most 50 marks of quotation are paired, so the time grows with the length of the text.
 
 **Joined.** A part and its name (`ARTICLE 1` above `FEES`) and the pieces of a title around "and", "between" or "to the" are one heading.
 

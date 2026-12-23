@@ -884,7 +884,8 @@ SLOW = {
 
 @pytest.mark.parametrize("shape", SLOW)
 def test_the_time_grows_with_the_text(shape):
-    """Nothing limits the time of this step, so no file may be made to take hours."""
+    """Nothing limits the time of this step, so no file may be made to take hours. Eight times the text takes
+    8 to 11 times as long. The time is the processor's, so that it does not matter what else runs."""
 
     def seconds(count: int) -> float:
         document = document_of(SLOW[shape](count))
@@ -892,10 +893,10 @@ def test_the_time_grows_with_the_text(shape):
         for _ in range(3):
             for one in document.lines():
                 one.role = "body"
-            start = time.perf_counter()
+            start = time.process_time()
             structure.apply(document, Config())
             structure.levels(document)
-            times.append(time.perf_counter() - start)
+            times.append(time.process_time() - start)
         return min(times)
 
     assert seconds(4_000) < 24 * max(seconds(500), 0.01)

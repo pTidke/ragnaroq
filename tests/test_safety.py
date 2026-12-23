@@ -53,6 +53,15 @@ def test_a_reader_out_of_memory_fails_the_document_plainly(dense_then_plain):
         convert(dense_then_plain, engines=[], config=replace(Config(), page_memory_mb=40))
 
 
+def test_no_command_loads_the_library_that_reads_pdfs_before_it_reads_one():
+    """It takes as long to load as the rest of ragnaroq, which a search would wait for. And the worker loads it
+    after its memory limit is set."""
+    code = "import sys, ragnaroq.cli, ragnaroq.isolation, ragnaroq.serve.search; print(*sys.modules)"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    loaded = {name.partition(".")[0] for name in done.stdout.split()}
+    assert "ragnaroq" in loaded and not loaded & {"pdfplumber", "pdfminer", "pypdf", "pypdfium2"}
+
+
 def test_reading_in_process_gives_the_same_result(native_pdf):
     isolated = convert(native_pdf, engines=[])
     in_process = convert(native_pdf, engines=[], config=replace(Config(), isolate_pages=False))
