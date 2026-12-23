@@ -156,6 +156,16 @@ def test_an_answer_that_says_nothing_is_unknown(said):
     assert data_of(Versed(said), ("eng",)) == {"eng": "unknown"}
 
 
+@pytest.mark.parametrize(
+    ("said", "recorded"),
+    [({"\udcff": "1"}, "1"), ({"\udcff": "\udcff"}, "?"), ({"\udcff": ""}, "unknown"), (None, "unknown")],
+    ids=["its data", "a hash that is none", "not found", "none"],
+)
+def test_an_answer_that_is_no_text_can_still_be_written(said, recorded):
+    """A language comes from the command line, which can hold bytes that are no text."""
+    assert data_of(Versed(said), ("\udcff",)) == {"?": recorded}
+
+
 def test_an_engine_that_has_no_such_method_is_known_by_its_version_alone():
     odd = Named()
     odd.data = {"eng": "not a method"}
@@ -247,12 +257,13 @@ def test_an_index_of_0_6_1_is_read_again_only_where_the_data_is_missing(tmp_path
     assert set(reads.paths) == MAY_HOLD_A_PICTURE
 
 
-def test_a_run_asks_once_for_its_keys_and_once_for_its_documents(tmp_path):
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four jobs"])
+def test_a_run_asks_once_for_its_keys_and_once_for_its_documents(config, tmp_path):
     root = tmp_path / "root"
     pages_with_images(root, 3)
     for name in "abc":
         (root / f"{name}.pdf").write_bytes(bars(3))
-    index(root, ONE, [with_data(tmp_path, eng=FAST)])
+    index(root, config, [with_data(tmp_path, eng=FAST)])
     asked = (tmp_path / "asked").read_text().split()
     assert asked.count("stdin") == 9 + 3 and asked.count("--list-langs") == 2
 
@@ -332,3 +343,11 @@ def test_the_report_names_the_data_by_the_start_of_its_hash(references, tmp_path
     report = evaluate.run(references, engines=engines, config=Config(languages=("eng", "fra")))
     said = f"Engines: tesseract 5.3.4 (eng {sha(FAST)[:12]}, fra unknown), bars 1. "
     assert said in evaluate.to_markdown(report)
+
+
+def test_a_language_that_is_no_text_is_scored_like_one_that_tesseract_has_not(references, tmp_path):
+    config = Config(languages=("eng", "\udcff"))
+    report = evaluate.run(
+        references, engines=[with_data(tmp_path, eng=FAST)], config=config, cache=tmp_path / "cache"
+    )
+    assert "? unknown" in evaluate.to_markdown(report)

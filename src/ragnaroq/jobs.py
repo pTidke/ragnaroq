@@ -365,6 +365,7 @@ class Slots:
         self._model: Pool | None = None  # the thread that calls the models of this turn, once there is one
         self._versions: dict[int, tuple[object, str]] = {}  # by id(); the thing itself keeps it valid
         self._data: dict[int, tuple[object, dict[str, str]]] = {}  # the same
+        self._asking = threading.Lock()  # for the data: the files that a run starts with ask all at once
         self._watched: list = []
         self._guard = threading.Lock()
         self._stopping = threading.Event()
@@ -462,8 +463,9 @@ class Slots:
         if not hasattr(engine, "data"):  # nothing to ask, so nothing to wait for
             return {}
         if id(engine) not in self._data:
-            with self.turn(engine):
-                self._data[id(engine)] = (engine, data_of(engine, languages))
+            with self.turn(engine), self._asking:
+                if id(engine) not in self._data:
+                    self._data[id(engine)] = (engine, data_of(engine, languages))
         return self._data[id(engine)][1]
 
     def image(self, look: Callable[[], None] = lambda: None) -> Callable[[], None]:

@@ -93,14 +93,20 @@ def data_of(engine: OcrEngine, languages: Sequence[str]) -> dict[str, str]:
     ask = getattr(engine, "data", None)
     if not callable(ask):
         return {}
+    said = dict.fromkeys(languages, "")
     try:
-        said = ask(languages)
-        if all(isinstance(name, str) and isinstance(value, str) for name, value in said.items()):
-            return {name: value or "unknown" for name, value in said.items()}
+        answer = ask(languages)
+        if all(isinstance(name, str) and isinstance(value, str) for name, value in answer.items()):
+            said = answer
     except Exception as error:
         if no_room(error):
             raise
-    return dict.fromkeys(languages, "unknown")
+    return {_writable(name): _writable(value) or "unknown" for name, value in said.items()}
+
+
+def _writable(text: str) -> str:
+    """`text` with "?" for what no file can hold: a name on the command line may have bytes that are no text."""
+    return text.encode("utf8", "replace").decode("utf8")
 
 
 def disable_xet() -> None:
