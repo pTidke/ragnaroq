@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
-from ..footnotes import blanked
+from ..footnotes import blanked, raised_at
 from ..validators.dates import MONTHS
 
 
@@ -209,6 +209,7 @@ _AMOUNT = re.compile(
 )
 _PERCENT = re.compile(rf"{_NUMBER}\s*(?:%|(?i:per\s*cent\b|percent\b))")
 _SCALE_PART = re.compile(rf"(?i:{_SCALE_WORD}|cr\.?|mn|bn|[km])")
+CENTS = 2  # so many raised digits after a price are its cents
 # More digits than this are not read as a value: the number would not read back from JSON.
 _MAX_DIGITS = 30
 # "1.000,50" and "1.000.000" group with the dot: read as a decimal they would be wrong.
@@ -231,15 +232,20 @@ def _readable(m: re.Match) -> bool:
     return len(m["num"].replace(",", "")) + len(m["frac"] or "") <= _MAX_DIGITS
 
 
-@_past_marks
 def amounts(text: str) -> list[Match]:
-    found = []
-    for m in _AMOUNT.finditer(text):
+    """Raised digits are read as a space here too, but for two: "$5⁹⁹" is 5.99, and "$10⁶" is no amount of 10."""
+    found, plain = [], blanked(text)
+    for m in _AMOUNT.finditer(plain):
         currency = m["pre"] or m["post"]
         if currency is None or not _readable(m):
             continue
         number = m["num"] + (m["frac"] or "")
-        after = text[m.start("num") + len(number) :]
+        place = m.start("num") + len(number)
+        after, raised, end = plain[place:], raised_at(text, place), m.end()
+        if raised and number == "10":
+            continue
+        if len(raised) == CENTS and not m["frac"] and not m["scale"]:
+            number, end = f"{number}.{raised}", max(end, place + CENTS)
         if m["frac"] and len(m["frac"]) == 4 and _DOT_GROUPED.match(after):
             continue
         if _RANGE.match(after):
@@ -248,12 +254,15 @@ def amounts(text: str) -> list[Match]:
         for part in _SCALE_PART.findall(m["scale"] or ""):
             value *= _SCALES[part.lower()]
         code = _CURRENCIES[currency.lower()]
-        found.append(_match(m, {"amount": _plain(value), "currency": code}))
-    for m in _PERCENT.finditer(text):
+        found.append(
+            Match(text[m.start() : end], {"amount": _plain(value), "currency": code}, m.start(), end)
+        )
+    for m in _PERCENT.finditer(plain):
         if not _readable(m):
             continue
         number = m["num"] + (m["frac"] or "")
-        found.append(_match(m, {"percent": _plain(_decimal(number))}))
+        value = {"percent": _plain(_decimal(number))}
+        found.append(Match(text[m.start() : m.end()], value, m.start(), m.end()))
     return _keep(found)
 
 

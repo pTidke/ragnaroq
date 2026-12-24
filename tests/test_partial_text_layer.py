@@ -196,3 +196,28 @@ def test_trusting_the_text_layer_does_not_lose_the_body():
     trust = replace(Config(), policy=Policy(accept_native_without_crosscheck=True))
     (page,) = convert(stamped(), config=trust, engines=[Counting("one", [*SCAN, ON_STAMP])]).pages
     assert [line.text for line in page.lines] == [*BODY, STAMP] and page.lines[0].status == "flagged"
+
+
+@pytest.mark.parametrize("size, turned", [(60, 0), (90, 50)])
+def test_a_watermark_hides_no_line_of_the_scan(size, turned):
+    """Its box, in large or turned type, holds many lines. They are lines of the page, and no readings of it."""
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+
+    def draw(page):
+        page.translate(100, 560 if turned else 700)
+        page.rotate(turned)
+        page.setFont("Helvetica-Bold", size)
+        page.drawString(0, 0, "DRAFT COPY")
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(stamped())))
+    writer.pages[0].merge_page(PdfReader(io.BytesIO(cases._made(draw))).pages[0])
+    out = io.BytesIO()
+    writer.write(out)
+    (page,) = convert(out.getvalue(), engines=[Counting("one", [*SCAN, ON_STAMP])]).pages
+    assert [line.text for line in page.lines if line.source == "ocr:one"] == list(BODY)
+    marks = [line for line in page.lines if line.source == "native" and line.text != STAMP]
+    assert sorted("".join(line.text for line in marks).replace(" ", "")) == sorted("DRAFTCOPY")
+    assert {reading.text for line in marks for reading in line.readings} == {""}
+    assert page.lines[-1].text == STAMP and page.lines[-1].status == "accepted"

@@ -149,5 +149,29 @@ def test_the_check_of_dates_reads_past_a_mark():
     assert flag.rule == "date.day-out-of-range" and '"41³ March"' in flag.message
 
 
+@pytest.mark.parametrize(
+    "text, found",
+    [
+        ("costs $5⁹⁹ at the door", [("$5⁹⁹", 5.99)]),
+        ("costs EUR 1,299⁰⁰ with tax", [("EUR 1,299⁰⁰", 1299)]),
+        ("costs 1,299⁵⁰ EUR with tax", [("1,299⁵⁰ EUR", 1299.5)]),
+        ("from $5⁹⁹ - $7⁴⁹ each", [("$7⁴⁹", 7.49)]),  # the first of a range has no value, as in "$5 - $7"
+        ("a fine of $100² a day", [("$100", 100)]),
+        ("a fine of $5.50¹² a day", [("$5.50", 5.5)]),  # it has its cents
+        ("a fund of $5¹² million", [("$5¹² million", 5_000_000)]),
+        ("a budget of $10⁶ was set", []),
+        ("a budget of 10⁶ EUR was set", []),
+        ("a fee of $10 and $110³", [("$10", 10), ("$110", 110)]),
+    ],
+)
+def test_raised_cents_and_powers_are_no_marks(text, found):
+    matches = find.amounts(text)
+    assert [(m.text, m.value["amount"]) for m in matches] == found
+    assert all(text[m.start : m.end] == m.text for m in matches)
+
+
 def test_a_search_finds_a_number_with_a_mark():
-    assert tokens("changed in 2024⁴ by the council³") == ["changed", "in", "2024", "by", "the", "council"]
+    """And the raised digits as a number of their own, since they may be cents, minutes or a power."""
+    text = "changed in 2024⁴ by the council³, for $5⁹⁹ (see 7¹,³ and h²)"
+    words = "changed in 2024 4 by the council for 5 99 see 7 1 3 and h"
+    assert tokens(text) == words.split()

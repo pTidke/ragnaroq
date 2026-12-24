@@ -269,6 +269,100 @@ def test_a_label_stays_with_the_line_it_names(label, lines):
     assert len(layout.regions(page)) == 1
 
 
+FAULTS = [
+    "What you see",
+    "The pump does not start at all.",
+    "The pump starts and then stops.",
+    "The water comes out too slowly.",
+    "There is a loud noise from it.",
+]
+REMEDIES = [
+    "What to do",
+    "Check that the main fuse is in.",
+    "Clean the filter and the pipe.",
+    "Open the valve on its left side",  # a new sentence after it, without a full stop
+    "Tighten the bolts of the frame.",
+]
+
+
+CAPITALS = [
+    "THE MASTER KEEPS A FULL LIST.",
+    "OF EVERY BOAT IT TELLS THE NAME",
+    "AND THE BERTH. FEES ARE DUE ON",
+    "THE LAST DAY OF THE MONTH.",
+]
+
+
+def test_rows_of_two_sentences_are_read_across():
+    assert len(layout.regions(column(50, 100, FAULTS) + column(230, 100, REMEDIES))) == 1
+
+
+@pytest.mark.parametrize(
+    "left, right, shift",
+    [
+        (FAULTS, REMEDIES, 5),  # not level
+        (LEFT, RIGHT, 0),  # they go on from line to line
+        (FAULTS, RIGHT, 0),
+        (CAPITALS, CAPITALS, 0),  # where a capital does not say that something begins
+        # The items of a list that is set in two columns.
+        ([f"{n}. {t}" for n, t in enumerate(FAULTS, 1)], [f"{n}. {t}" for n, t in enumerate(REMEDIES, 6)], 0),
+    ],
+)
+def test_what_are_no_rows_of_two_sentences(left, right, shift):
+    page = column(50, 100, left) + column(240, 100 + shift, right)
+    assert read(layout.regions(page)) == [left, right]
+
+
+def cells_beside(rows, step=12, gap=8) -> list[dict]:
+    page, y = [], 100.0
+    for left, right in rows:
+        page += column(50, y, left, step) + column(230, y, right, step)
+        y += step * max(len(left), len(right)) + gap
+    return page
+
+
+QUESTIONS = [
+    (["Who may moor at the north quay?"], ["Any vessel with the consent of", "the harbour master."]),
+    (["What does a day at the quay", "cost for a boat of ten metres?"], ["The fee is on the list."]),
+    (["When is the office open?"], ["From eight to noon, each day", "but Sunday."]),
+]
+
+
+def test_rows_of_several_lines_are_read_cell_by_cell():
+    """When the same white divides both sides. Paragraphs that only happen to be as long are two columns."""
+    page = cells_beside(QUESTIONS)
+    assert read(layout.regions(page)) == [cell for row in QUESTIONS for cell in row]
+    equal = [(LEFT[:2] + ["it."], RIGHT[:2] + ["so."])] * 3
+    assert len(layout.regions(cells_beside(equal))) == 2
+
+
+POLICY = [
+    "We pay back the full price within",
+    "thirty days of the sale.",
+    "We mend the goods free of charge",
+    "for two years after the sale.",
+    "We do not exchange what was made",
+    "to order, or cut to a length.",
+]
+
+
+@pytest.mark.parametrize("gap", [0, 6])
+def test_labels_in_small_type_stay_with_the_lines_they_name(gap):
+    page = []
+    for n, label in enumerate(("Refunds", "Repairs", "Exchanges")):
+        y = 100 + n * (24 + gap)
+        page += put(50, y, label, 7) + column(120, y, POLICY[2 * n : 2 * n + 2])
+    assert len(layout.regions(page)) == 1
+
+
+def test_notes_beside_the_middle_of_a_text_are_no_labels():
+    """On the left of lines that go on from the one before, or on the right of lines that go on in the next."""
+    text = LEFT + RIGHT + LEFT
+    for x, order in ((4, slice(None)), (220, slice(None, None, -1))):
+        page = column(50, 100, text) + put(x, 112, "Lists.", 6) + put(x, 172, "Boats.", 6)
+        assert read(layout.regions(page)) == [["Lists.", "Boats."], text][order]
+
+
 # ---- what is read across
 
 
@@ -528,3 +622,81 @@ def test_leaders_are_no_cells():
     page = table(rows)
     page += [char for n in range(4) for char in put(172, 100 + 14 * n, "....")]
     assert [len(row) for row in cells(page)[0]] == [3] * 4
+
+
+SHIPS = [
+    ["Port", "2021", "2022", "2023"],
+    ["North", "410", "395", "380"],
+    ["South", "12", "11", "9"],
+    ["East", "7", "8", "6"],
+]
+
+
+def test_a_table_ends_at_a_ruled_one():
+    """Every second row stands on a grey field for each of its cells, and is a ruled table of its own."""
+    page = table([SHIPS[0], *SHIPS[1:], *SHIPS[1:]], step=16)
+    ruled = [(45, 100 + 16 * n - 12, 400, 100 + 16 * n + 3) for n in (1, 3, 5)]
+    assert cells(page, ruled) == []
+    page += table(SHIPS, y=300)
+    assert cells(page, ruled) == [SHIPS]
+
+
+@pytest.mark.parametrize(
+    "x, caption",
+    [
+        (120, "Ships that came in at each of the ports"),
+        (50, "Table 1. The ships that came in"),
+        (160, "Ships that came in, by year"),
+    ],
+)
+def test_a_caption_does_not_widen_the_columns(x, caption):
+    above = put(x, 84, caption)
+    assert cells(above + table(SHIPS)) == [SHIPS]
+    assert cells(put(x, 70, caption) + above + table(SHIPS)) == [SHIPS]
+
+
+def test_a_heading_over_two_columns_does_not_make_them_one():
+    heads = put(50, 72, "Port") + put(170, 72, "Ships of the two kinds") + put(330, 72, "Tons")
+    more = put(50, 86, "Name") + put(170, 86, "that came in to them") + put(330, 86, "in all")
+    assert cells(heads + more + table(SHIPS)) == [SHIPS]
+
+
+def test_the_sign_of_a_currency_is_no_column():
+    """The heading stands over the sign and the number, which are one cell."""
+    page = put(50, 100, "Port") + put(172, 100, "Fees of 2021") + put(292, 100, "Fees of 2022")
+    for n, (port, one, two) in enumerate(
+        [("North", "410", "395"), ("South", "12", "11"), ("East", "7", "8")]
+    ):
+        y = 114 + 14 * n
+        page += put(50, y, port) + put(170, y, "$") + put(220, y, one) + put(290, y, "$") + put(340, y, two)
+    assert cells(page)[0][:2] == [["Port", "Fees of 2021", "Fees of 2022"], ["North", "$410", "$395"]]
+
+
+def test_a_row_with_a_long_label_does_not_end_a_table():
+    total = "Total of the goods for the quay"
+    rows = [
+        ["Item", "Qty", "Price"],
+        ["Rope", "4", "25.00"],
+        ["Fender", "2", "60.00"],
+        [total, "", "220.00"],
+        ["The goods for the other quay", "", ""],
+        ["Lamp", "1", "61.00"],
+        ["Paint", "3", "22.00"],
+    ]
+    assert cells(table(rows)) == [rows]
+    # Such a row at the end is a line of the text, and so are several of them.
+    assert cells(table(rows[:4])) == [rows[:3]]
+    apart = [*rows[:3], *[[f"{total} {n}"] for n in range(3)], rows[0], *rows[5:]]
+    assert cells(table(apart)) == [rows[:3], [rows[0], *rows[5:]]]
+
+
+def test_small_type_that_hangs_below_its_line_is_part_of_the_row():
+    rows = [["Gas", "2021", "2022"], ["CO", "410", "395"], ["Soot", "3", "4"], ["PM", "12", "11"]]
+    page = table(rows) + put(60, 100 + 14 + 3, "2", 6) + put(60, 100 + 42 + 3, "10", 6)
+    assert cells(page) == [[rows[0], ["CO2", *rows[1][1:]], rows[2], ["PM10", *rows[3][1:]]]]
+
+
+def test_a_cell_that_stands_a_little_lower_is_part_of_the_row():
+    rows = [*SHIPS, ["West", "21", "", "23"]]
+    page = table(rows) + put(250, 100 + 14 * 4 + 3, "22")
+    assert cells(page) == [[*SHIPS, ["West", "21", "22", "23"]]]

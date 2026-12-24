@@ -273,12 +273,14 @@ def read_page(page, number: int, config: Config) -> Page:
     if grids:
         from pdfplumber.utils.geometry import objects_to_bbox
         from pdfplumber.utils.text import extract_text
+    in_grid: dict[int, Table] = {}  # the table without ruled lines that a character stands in
     for grid in grids:
         cells = [
             Cell(
                 row=r,
                 column=c,
-                text=extract_text(chars) if chars else None,
+                # A row is one line, and what hangs below it a part of its word: "CO2".
+                text=extract_text(chars, y_tolerance=height) if chars else None,
                 box=box(*objects_to_bbox(chars)) if chars else None,
             )
             for r, row in enumerate(grid.rows)
@@ -289,6 +291,7 @@ def read_page(page, number: int, config: Config) -> Page:
         tables.append(
             Table(id="", page=number, box=bounds, rows=rows, columns=columns, cells=cells, borderless=True)
         )
+        in_grid.update((id(char), tables[-1]) for row in grid.rows for chars in row for char in chars)
     if grids:
         tables.sort(key=lambda table: table.box.top)
     for place, table in enumerate(tables, start=1):
@@ -300,10 +303,14 @@ def read_page(page, number: int, config: Config) -> Page:
         chars = found["chars"]
         line_box = box(found["x0"], found["top"], found["x1"], found["bottom"])
         middle_x, middle_y = (line_box.x0 + line_box.x1) / 2, (line_box.top + line_box.bottom) / 2
-        table = next(
-            (t for t in tables if t.box.x0 <= middle_x <= t.box.x1 and t.box.top <= middle_y <= t.box.bottom),
-            None,
-        )
+        inside = [
+            t for t in tables if t.box.x0 <= middle_x <= t.box.x1 and t.box.top <= middle_y <= t.box.bottom
+        ]
+        table = next((t for t in inside if not t.borderless), None)
+        said = [in_grid.get(id(char)) for char in chars if layout.is_cell(char)]
+        if table is None and all(t is said[0] for t in said):
+            # Only the cells of a table are written: a line that is not all in them stays one of the text.
+            table = said[0] if said else next(iter(inside), None)
         sizes = [float(c["size"]) for c in chars if c.get("size")]
         lines.append(
             Line(

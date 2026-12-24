@@ -27,6 +27,8 @@ from .ocr import EngineTimeout, LineReader, OcrEngine, OcrLine, available
 from .semantic.overrides import Override
 from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identity, run_stage
 
+LAYER_TIMES = 2  # a line of the text layer is at most so many times as high as what OCR read of it
+
 
 class ConversionError(Exception):
     """The file could not be processed at all. `rule` names a failure that was not the file's own."""
@@ -218,7 +220,9 @@ def _checked(page: Page, image, engines: Sequence[OcrEngine], config: Config) ->
     layer = [line for line in page.lines if line.source != forms.SOURCE]
     apart = [(name, forms.apart(page.lines, read)) for name, read in readings]
     for line in layer:
-        _attach(line, apart)
+        # What stands under a watermark is a line of its own now, and no reading of it.
+        own = [(name, [pair for pair in read if _reads(pair[0], line.box)]) for name, read in apart]
+        _attach(line, own if unread else apart)
     if unread:
         read = [_ocr_line(engines[0].name, *pair, readings[1:], page.number) for pair in unread]
         lines = _in_rows(layer + read, f"p{page.number}")
@@ -238,12 +242,18 @@ def _characters(found: list[tuple[Box, OcrLine]]) -> int:
     return sum(len(read.text.strip()) for _, read in found)
 
 
+def _reads(read: Box, line: Box) -> bool:
+    """Whether what OCR read in the box `read` can be `line` of the text layer: it stands in the line and is about as
+    high. The box of a watermark or a stamp, in large or turned type, holds whole lines of the scan."""
+    return lies_in(read, line) and line.bottom - line.top <= LAYER_TIMES * (read.bottom - read.top)
+
+
 def _unread(page: Page, found: list[tuple[Box, OcrLine]]) -> list[tuple[Box, OcrLine]]:
     """What OCR found on a page outside its text layer, when that is most of the text of a scan, else nothing."""
     if not is_image_backed(page):
         return []
     layer = [line.box for line in page.lines if line.source != forms.SOURCE]
-    outside = [pair for pair in found if not any(lies_in(pair[0], box) for box in layer)]
+    outside = [pair for pair in found if not any(_reads(pair[0], box) for box in layer)]
     enough = max(PARTIAL_CHARACTERS, PARTIAL_TIMES * page.metrics["native_characters"])
     return outside if _characters(outside) >= enough else []
 
