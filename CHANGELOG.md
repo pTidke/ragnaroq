@@ -2,7 +2,7 @@
 
 ## 0.7.0 — 24 December 2026
 
-The text of a PDF comes out in the order in which a person reads it, without what only the layout added. Columns, sidebars and blocks that stand side by side are read one after the other. Running headers, footers and page numbers, hyphens at the ends of lines and the marks of footnotes no longer stand in the middle of a chunk's text. Tables are found without ruled lines and over several pages, headings by how they look and where they stand, and what was typed into a form is read. The first run of 0.7.0 on a folder of any older release reads every file again, once, and most chunks of PDFs change (`docs/upgrading.md`).
+The text of a PDF now comes out nearly always in the order in which a person reads it, and without what only the layout added. Columns, sidebars and blocks that stand side by side are read one after the other. Running headers, footers and page numbers, hyphens at the ends of lines and the marks of footnotes no longer stand in the middle of a chunk's text. Tables are found without ruled lines and over several pages, headings by how they look and where they stand, and what was typed into a form is read. The first run of 0.7.0 on a folder of any older release reads every file again, once, and most chunks of PDFs change (`docs/upgrading.md`).
 
 ### Added
 
@@ -58,7 +58,17 @@ On 26 labelled pages that nobody who wrote a rule had seen, read from the text l
 - **Verdicts.** On the two public sets of scans, the IRS forms and the code table, every line that is still scored has the verdict it had, and no accepted line is wrong on a number, date or negation. 26 page numbers, headers and footers are no longer scored.
 - **Names.** On the 48 documents of the tuning set, `--semantic` gives 7 of 23 issuers and 29 of 45 parties, none wrong. 0.6.2 gave 7 and 30: the model now reads two contracts without their footers and with one place to sign after the other, and answers a little otherwise.
 - **Time.** `convert` takes as long as 0.6.2's: 57 to 60 s for a PDF of 60 pages with a text layer (0.6.2: 62 to 63 s), and 18 to 24 s for a scan of 20 pages (17 to 20 s).
-- **An upgrade.** On a folder of 120 files, an upgrade of 0.6.2's index gives the index that a new run gives, the same to the byte but for `changes.json`, and the run after it lists nothing. `--jobs 1` gives what `--jobs 4` gives.
+- **An upgrade.** On a folder of 120 files, an upgrade of 0.6.2's index gives the index that a new run gives, to the byte but for `changes.json` and the time (`created_at`) in each `document.json`, and the run after it lists nothing. `--jobs 1` gives what `--jobs 4` gives.
+
+Search finds as much by keyword as in 0.6.2, and a little less by vector. These are the answers among the first 1, 3 and 10 chunks, of the 77 questions in the tuning half of the paraphrase set (`references/retrieval/`), which are worded unlike their answers:
+
+| | 0.6.2 | 0.7.0 | 0.7.0 with `--keep-furniture` |
+| --- | --- | --- | --- |
+| Keyword | 29, 36, 44 | 29, 37, 44 | 29, 37, 44 |
+| Vector | 37, 51, 63 | 33, 52, 61 | 32, 53, 62 |
+| Hybrid | 32, 44, 60 | 31, 44, 58 | 32, 45, 59 |
+
+By vector 16 answers rose and 18 fell. Five lost the first place, four of them in contracts whose footer names a company: 0.6.2 had the footer in the chunk, or took it for the title of the contract. The 61 questions about generated documents find what they found.
 
 ## 0.6.2 — 23 December 2026
 
