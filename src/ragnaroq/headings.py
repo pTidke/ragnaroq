@@ -75,6 +75,10 @@ _QUOTED = re.compile(r"[“„«\"'‘].*[”“»\"'’]\W?")
 _BRACKETED = re.compile(r"\[.*\]")
 _QUOTE_MARKS = " \"'“”„‘’«»…."
 _DASHES = re.compile(r"[-–—=_]{3,}")
+_BYLINE = re.compile(r"[Bb]y\s+[A-Z]")
+_RAISED = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹*†‡]")  # the marks of the notes on a name
+# What stands beside a paragraph in a picture, and names nothing.
+_MARKS = frozenset("attention caution danger example hint important info note notes tip tips warning".split())
 # Words that join two parts of a title, and that end no heading.
 _LINKS = frozenset(
     "among and as at between by for from in into of on or that the this to whereas with &".split()
@@ -249,9 +253,11 @@ class _Marker:
         self.white = _usual(gaps) if gaps else 0.0  # between two lines of a paragraph
         self.columns = {id: column for lines in self.pages for id, column in _columns(lines)}
         self.foot = _foot(self.pages)
+        self.in_margin: set[str] = set()
 
     def mark(self) -> set[str]:
         pages = [self._blocks(lines) for lines in self.pages]
+        self.in_margin = _in_margin(pages)
         for lines, blocks in zip(self.pages, pages, strict=True):
             listed = _entries_of_contents(lines)
             for block in blocks:
@@ -268,12 +274,13 @@ class _Marker:
             goes_on.update(line.id for line in block.lines[1:])
         return goes_on
 
-    def _look(self, line: Line) -> _Look:
+    def _look(self, line: Line, text_size: float | None) -> _Look:
+        """How a line looks on a page whose text is set in type of this size."""
         size = line.font_size or 0.0
         if line.role == "table" or line.id in self.entries:
             return _Look(TABLE if line.role == "table" else PLAIN, size, False, False)
         bold, italic = line.bold and self.bold_marks, line.italic and self.italic_marks
-        if self.size and size >= LARGER * self.size:
+        if text_size and size >= LARGER * text_size:
             kind = LARGER_TYPE
         elif bold or italic:
             kind = BOLD if bold else ITALIC
@@ -284,9 +291,10 @@ class _Marker:
     def _blocks(self, lines: list[Line]) -> list[_Block]:
         gaps = _within(_pairs(lines))
         white = _usual(gaps) if len(gaps) >= ENOUGH_LINES else self.white
+        size = self._text_size(lines)
         blocks: list[_Block] = []
         for line in lines:
-            look, previous = self._look(line), blocks[-1] if blocks else None
+            look, previous = self._look(line, size), blocks[-1] if blocks else None
             above = previous.lines[-1] if previous else None
             is_under = bool(above) and "table" not in (above.role, line.role) and _is_below(line, above)
             gap = APART * min(_height(line), _height(above)) if is_under else 0.0
@@ -298,6 +306,18 @@ class _Marker:
             if previous:
                 previous.following = blocks[-1]
         return blocks
+
+    def _text_size(self, lines: list[Line]) -> float | None:
+        """The type size of a page's text: the document's, or its own where much of it is running text in larger
+        type, as the text of a book is beside the many small lines of its index."""
+        sizes = [
+            line.font_size
+            for line in lines
+            if line.font_size and line.role != "table" and _is_running(line.text)
+        ]
+        if not self.size or len(sizes) < ENOUGH_LINES:
+            return self.size
+        return max(self.size, statistics.median(sizes))
 
     def _goes_on(self, block: _Block, line: Line) -> bool:
         """Whether a line that looks like the block right above it goes on with it."""
@@ -332,7 +352,8 @@ class _Marker:
             or _BRACKETED.fullmatch(text)
             or _QUOTED.fullmatch(text)
             or _interrupts(block)
-            or _stands_beside(block)
+            or (_stands_beside(block) and block.lines[0].id not in self.in_margin)
+            or _is_byline(block)
         ):
             return False
         if kind == LARGER_TYPE:
@@ -371,11 +392,8 @@ class _Marker:
         """Whether it is the name of somebody: under the last line of a letter, a line to sign on or "write to:", or
         with one short line for the office below it, at the foot of the text or, of several people, under its title.
         Elsewhere such words above a short line are a heading: "Security Deposit" above "Two months of rent"."""
-        names = [
-            [word for word in name.split() if word.casefold() not in _JOINS_NAMES]
-            for name in re.split(r",|\s(?:and|&)\s", block.lines[0].text.strip())
-        ]
-        if not all(2 <= len(name) <= 3 and all(word[0].isupper() for word in name) for name in names):
+        names = _names(block.lines[0].text)
+        if not names:
             return False
         above, office = block.before, block.after
         is_led_to = above and (above.end == "," or (above.is_open and above.end == ":"))
@@ -551,6 +569,56 @@ def _stands_beside(block: _Block) -> bool:
     beside = after.lines[0]
     near = first.box.top - BESIDE * max(_height(last), _height(beside))
     return beside.box.x0 >= last.box.x1 and beside.box.top > near
+
+
+def _in_margin(pages: list[list[_Block]]) -> set[str]:
+    """The ids of the lines of headings in the margin, each beside the first line of its text: there are several,
+    which look alike, start at one place and say different things."""
+    found: list[list[_Block]] = []
+    for blocks in pages:
+        for block in blocks:
+            if not _stands_beside(block) or block.look.kind in (PLAIN, ITALIC, TABLE):
+                continue
+            first, beside = block.lines[0].box, block.following.lines[0].box
+            if first.top >= beside.bottom or beside.top >= first.bottom:
+                continue
+            for others in found:
+                one = others[0]
+                if one.look.is_like(block.look) and abs(one.lines[0].box.x0 - first.x0) <= ALIGNED:
+                    others.append(block)
+                    break
+            else:
+                found.append([block])
+    return {
+        block.lines[0].id
+        for others in found
+        if 1 < len({block.text.casefold() for block in others} - _MARKS) >= 0.8 * len(others)
+        for block in others
+        if block.text.casefold() not in _MARKS
+    }
+
+
+def _is_byline(block: _Block) -> bool:
+    """Whether it belongs to what stands above it: it says who wrote what the heading there names, or is a line in
+    italics with white under it and none above it."""
+    above, below = block.before, block.after
+    if not above:
+        return False
+    if above.is_heading:
+        is_larger = block.look.kind == LARGER_TYPE
+        return bool(_BYLINE.match(block.text)) or (is_larger and len(_names(block.text)) > 1)
+    if block.look.kind != ITALIC or block.is_apart or _is_start(block.text):
+        return False
+    return not below or below.is_apart
+
+
+def _names(text: str) -> list[list[str]]:
+    """The names of people that a text consists of, each as its words, or none when it holds anything else."""
+    names = [
+        [word for word in name.split() if word.casefold() not in _JOINS_NAMES]
+        for name in re.split(r"[,;]|\s(?:and|&)\s", _RAISED.sub("", text).strip())
+    ]
+    return names if all(2 <= len(name) <= 3 and all(word[0].isupper() for word in name) for name in names) else []
 
 
 def _is_running(text: str) -> bool:

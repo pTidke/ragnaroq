@@ -386,20 +386,6 @@ def test_what_belongs_together_is_read_across():
     assert across(["1.", "2.", "3.", "4.", "5."], LEFT) == 1
     labels = ["Name of the vessel", "Its owner", "Length in metres", "Year it was built"]
     assert across(labels, ["Grey Heron", "A. Marsh", "11.4", "1998"]) == 1
-    sign = [
-        "For the Harbour Council Ltd",
-        "By: /s/ Alex B. Marsh",
-        "Name: Alex B. Marsh",
-        "Its: Chair of the Board",
-    ]
-    assert across(sign, [line.replace("Marsh", "Heron") for line in sign]) == 1
-    address = [
-        "Grey Heron Shipping Company, Inc.",
-        "Attn: The General Counsel",
-        "14 Quay Street, Suite 100",
-        "Port",
-    ]
-    assert across(address, address) == 1
 
 
 def test_the_cells_of_a_table_are_not_columns_of_text():
@@ -518,7 +504,8 @@ def test_what_is_no_table(rows):
 def test_places_to_sign_side_by_side_are_no_table():
     names = ["By:", "/s/ Alex Marsh", "By:", "/s/ Kim Heron"], ["Name:", "Alex Marsh", "Name:", "Kim Heron"]
     rows = [*names, ["Title:", "Chair", "Title:", "Clerk"], ["Date:", "7 May", "Date:", "9 May"]]
-    assert cells(table(rows)) == []
+    regions = layout.regions(table(rows, places=(0, 40, 200, 240)))
+    assert [layout.grids(region) for region in regions] == [[], []]
 
 
 def test_a_column_that_only_the_text_around_a_table_fills_is_none_of_its_own():
@@ -714,3 +701,198 @@ def test_a_cell_that_stands_a_little_lower_is_part_of_the_row():
     rows = [*SHIPS, ["West", "21", "", "23"]]
     page = table(rows) + put(250, 100 + 14 * 4 + 3, "22")
     assert cells(page) == [[*SHIPS, ["West", "21", "22", "23"]]]
+
+
+# ---- blocks that are no running text
+
+
+SOLD = ["Sold to:", "Grey Heron Shipping Ltd", "14 Quay Street", "Port Amsel"]
+SHIP = ["Ship to:", "Marsh and Daughters", "Unit 3, Long Yard", "Norrvale"]
+
+
+def parts(page) -> list[list[str]]:
+    return read(layout.regions(page))
+
+
+def test_two_addresses_under_their_labels_are_read_one_after_the_other():
+    assert parts(column(50, 100, SOLD) + column(300, 100, SHIP)) == [SOLD, SHIP]
+    # A value that stands beside its label is read with it.
+    assert across(["Sold to:", "Date:", "Order:"], ["Grey Heron Ltd", "4 May", "118"]) == 1
+
+
+def test_blocks_whose_lines_do_not_stand_level_are_read_one_after_the_other():
+    left, right = SOLD[1:], ["Marsh and Daughters", "Long Yard", "Norrvale", "Westmark"]
+    assert parts(column(50, 100, left) + column(300, 105, right)) == [left, right]
+    assert parts(column(50, 100, left) + column(300, 100, right, step=15)) == [left, right]
+
+
+def test_values_that_stand_a_little_lower_than_their_labels_are_read_with_them():
+    labels, values = ["Vessel", "Owner", "Length", "Built"], ["Grey Heron", "A. Marsh", "Eleven metres", "In 1998"]
+    page = column(50, 100, labels, step=20) + column(200, 102, values, step=20)
+    assert len(layout.regions(page)) == 1
+
+
+def test_a_label_in_the_middle_of_its_cell_is_read_with_it():
+    page = []
+    for n, name in enumerate(["Berths", "Repairs", "Notices"]):
+        page += put(50, 106 + 40 * n, name) + column(200, 100 + 40 * n, ["Ask at the office", "of the harbour"])
+    assert len(layout.regions(page)) == 1
+
+
+def test_a_block_above_another_is_not_beside_it():
+    page = column(50, 100, ["Exhibit C", "Form of notice"]) + column(300, 140, ["Port Amsel", "Norrvale"])
+    assert len(layout.regions(page)) == 1
+
+
+def test_places_to_sign_are_read_one_after_the_other():
+    one = ["For the Harbour Council", "By: /s/ Alex Marsh", "Name: Alex Marsh", "Title: Chair"]
+    other = ["For Grey Heron Shipping", "By: /s/ Kim Heron", "Name: Kim Heron", "Title: Clerk"]
+    assert parts(column(50, 100, one) + column(300, 100, other)) == [one, other]
+
+
+def test_a_text_and_its_translation_are_read_one_after_the_other():
+    one = ["1. Berths", "2. Fees and when", "3. Repairs"]
+    other = ["1. Liegeplätze", "2. Gebühren, wann", "3. Arbeiten"]
+    assert parts(column(50, 100, one) + column(300, 100, other)) == [one, other]
+
+
+@pytest.mark.parametrize(
+    "left, right",
+    [
+        (["1 Bow line", "2 Stern line", "3 Fender"], ["4 Anchor", "5 Chain", "6 Bell"]),  # by number
+        (  # by the alphabet
+            ["anchor, 4", "bell, 12", "berth, 3", "bow line, 8", "chain, 9"],
+            ["fees, 14", "fender, 2", "mast, 7", "quay, 1", "stern, 5"],
+        ),
+        (["• long nights", "• strong tea", "• wet ropes"], ["• cold hands", "• good friends", "• clean air"]),
+    ],
+)
+def test_a_list_in_two_columns_is_read_down(left, right):
+    assert parts(column(50, 100, left) + column(300, 100, right)) == [left, right]
+
+
+def test_rows_that_are_sorted_on_one_side_only_are_read_across():
+    vessels = ["Avocet", "Bittern", "Curlew", "Dunlin", "Egret"]
+    assert across(vessels, ["Norrvale", "Port Amsel", "Elmsworth", "Wexbridge", "Harrow"]) == 1
+
+
+def test_two_tables_with_the_same_columns_are_read_one_after_the_other():
+    ropes = ["R 10", "short", "8.90"], ["R 12", "long", "11.40"], ["R 15", "thick", "14.20"]
+    bells = ["B 10", "brass", "18.90"], ["B 12", "steel", "21.40"], ["B 15", "tin", "4.20"]
+    page = table(ropes, x=50, places=(0, 40, 150)) + table(bells, x=300, places=(0, 40, 150))
+    first, second = parts(page)
+    assert (first[0], second[0]) == ("R 10short8.90", "B 10brass18.90")
+    # Columns that all stand equally far apart are those of one table.
+    rows = [[f"{n}{letter}" for letter in "abcdef"] for n in range(1, 5)]
+    assert len(layout.regions(table(rows, places=[70 * n for n in range(6)]))) == 1
+
+
+def test_a_heading_at_the_foot_of_the_left_column_goes_with_what_stands_below():
+    page = column(50, 100, SOLD) + column(300, 100, SHIP[:3]) + put(50, 165, "Conditions", 14)
+    below = "All prices are in pounds, and the fee for a berth is due on the first day."
+    assert parts(page + put(50, 185, below)) == [SOLD, SHIP[:3], ["Conditions", below]]
+
+
+def test_a_greeting_under_two_addresses_is_read_after_both():
+    text = "We thank you for your order, which we will send on the first day of May."
+    page = column(50, 100, SOLD) + column(300, 100, SHIP) + put(50, 200, "Dear Ms Marsh,") + put(50, 220, text)
+    assert parts(page) == [SOLD, SHIP, ["Dear Ms Marsh,", text]]
+
+
+def test_a_number_in_the_corner_above_two_blocks_is_read_first():
+    page = put(400, 60, "Exhibit 7") + column(50, 100, SOLD) + column(300, 100, SHIP)
+    assert parts(page) == [["Exhibit 7"], SOLD, SHIP]
+    page = put(300, 60, "The harbour") + column(50, 100, LEFT) + column(230, 100, RIGHT)
+    assert parts(page) == [["The harbour"], LEFT, RIGHT]
+
+
+def test_the_line_at_the_foot_of_a_page_is_read_after_both_columns():
+    page = column(50, 100, LEFT) + column(230, 100, RIGHT)
+    assert parts(page + put(50, 200, "Rules") + put(370, 200, "31")) == [LEFT, RIGHT, ["Rules31"]]
+    assert parts(page + put(50, 200, "Rules")) == [LEFT, RIGHT, ["Rules"]]
+    # The notes at the foot of each column stay in it.
+    notes = put(50, 200, "* Paid in May.") + put(230, 200, "* Paid in June.")
+    assert parts(page + notes) == [[*LEFT, "* Paid in May."], [*RIGHT, "* Paid in June."]]
+
+
+def test_what_stands_beside_the_middle_of_a_text_is_no_part_of_it():
+    """Its lines stand level with those of the text by accident, for both are set alike."""
+    text = [*LEFT[:3], "the berth it was given each time", "that it enters one of the basins", "of the port."]
+    who = ["Kim Heron", "Port Amsel", "Alex Marsh"]
+    assert parts(column(50, 100, text) + column(300, 112, who)) == [text, who]
+    # Who has to do what a paragraph says stands beside its last line.
+    page = []
+    for n, name in enumerate(who):
+        page += column(50, 100 + 50 * n, LEFT[:3]) + put(300, 124 + 50 * n, f"Action: {name}")
+    assert len(layout.regions(page)) == 1
+
+
+def test_the_name_at_the_head_of_a_letter_stands_beside_its_address():
+    name = put(50, 105, "Kim Heron", 24) + put(50, 124, "Harbour master")
+    address = ["14 Quay Street", "01632 960 418", "kim@harbour.example"]
+    assert parts(name + column(300, 100, address)) == [["Kim Heron", "Harbour master"], address]
+
+
+def test_the_numbers_of_the_items_on_the_right_stay_with_them():
+    """The white on the right of the numbers is no gutter, though it is wider than that on their left."""
+    questions = ["What is a berth?", "Who lowers a fee?", "When is it due?", "Who keeps the list?"]
+    page = column(50, 100, LEFT[:4]) + column(230, 104, [f"{n}." for n in range(5, 9)])
+    page += column(262, 104, questions)
+    right = [f"{n}.{question}" for n, question in enumerate(questions, start=5)]
+    assert parts(page) == [LEFT[:4], right]
+
+
+HEADED = [
+    ("PROFILE", ["Harbour master with nine years at sea", "and four on the quay of Port Amsel."]),
+    ("WORK", ["Harbour of Port Amsel, since 2019", "Runs the berths and the list of fees", "for ninety vessels."]),
+    ("SCHOOLS", ["Nautical College, Norrvale", "Certificate of a coastal master", "First aid at sea", "Radio"]),
+]
+
+
+def headed(rows, step: float = 12) -> list[dict]:
+    page, y = [], 100.0
+    for name, lines in rows:
+        page += put(50, y, name) + column(150, y, lines, step)
+        y += step * len(lines) + 8
+    return page
+
+
+def test_headings_in_the_margin_are_read_before_the_text_beside_them():
+    assert parts(headed(HEADED)) == [part for name, lines in HEADED for part in ([name], lines)]
+
+
+def test_a_heading_of_two_lines_in_the_margin():
+    page = headed(HEADED) + put(50, 100 + 12 * 5 + 16 + 12, "AND COURSES")
+    assert parts(page)[-2:] == [["SCHOOLS", "AND COURSES"], HEADED[-1][1]]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("Profile", "Work", "Schools"),  # set like the text beside them
+        ("PROFILE:", "WORK:", "SCHOOLS:"),  # labels
+        ("III.", "XIII.", "VIII."),  # the numbers of items
+    ],
+)
+def test_what_is_no_heading_in_the_margin(names):
+    page = headed([(name, lines) for name, (_, lines) in zip(names, HEADED, strict=True)])
+    assert len(layout.regions(page)) == 1
+
+
+def test_labels_in_capitals_stay_with_their_values():
+    values = ["Grey Heron", "A. Marsh", "Eleven metres"]
+    assert len(layout.regions(headed([(n, [v]) for n, v in zip(("VESSEL", "OWNER", "LENGTH"), values, strict=True)]))) == 1
+
+
+def test_the_words_of_a_justified_line_are_one_piece():
+    """In a narrow column the white between them can be as wide as a gutter."""
+    whole = column(50, 100, ["we buy old rope and nets"] * 2)  # each 120 points wide
+
+    def words(*places) -> list[int]:
+        third = [char for x, word in places for char in put(x, 124, word)]
+        return [piece.words for piece in layout.pieces(whole + third)][2:]
+
+    assert words((50, "ring"), (90, "us"), (120, "after"), (165, "x")) == [4]
+    assert words((50, "ring"), (90, "us"), (120, "at"), (150, "six")) == [1, 1, 1, 1]  # it ends too early
+    assert words((50, "ring"), (80, "us"), (120, "after"), (165, "x")) == [1, 1, 1, 1]  # its white is uneven
+    assert words((50, "11"), (80, "22"), (110, "333"), (145, "44444")) == [1, 1, 1, 1]  # numbers in columns

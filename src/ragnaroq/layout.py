@@ -3,8 +3,12 @@ stands in the rows and columns of a table that has no ruled lines.
 
 A page is looked at as pieces: runs of characters on one baseline with no wide gap in them. A gutter is an
 upright band that no piece stands in. It divides the text beside it when both sides are running text, or when
-one is and the other is a sidebar or a note in the margin. What else stands side by side (numbers and their
-items, labels and their values, a contents list and its page numbers) belongs together and is read across.
+one is and the other is a sidebar or a note in the margin. It also divides blocks that are no running text, such
+as addresses, places to sign and lists, when something shows that their lines are no rows: they do not stand
+level, both sides begin with the same numbers or labels, a list goes on from the one to the other, or both hold
+tables with the same columns. A heading in the margin is read before the text beside it. What else stands side by
+side (numbers and their items, labels and their values, a contents list and its page numbers) belongs together
+and is read across.
 
 All of this goes by places and counts, and gives the same answer every time. Lengths are in points, and y grows
 downwards.
@@ -13,11 +17,17 @@ downwards.
 import re
 import statistics
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 Box = tuple[float, float, float, float]  # x0, top, x1, bottom
+
+# How the name of a font says bold: "Arial-BoldMT", "AvantGarde-Demi", "HelveticaLTStd-Blk".
+BOLD = re.compile(r"bold|black|heavy|demi|[-,](?:bd|blk|hv)(?:cn)?(?:it|obl)?$", re.IGNORECASE)
+_BULLETS = frozenset("•‣▪●◦∙–*")
+_ITEM = re.compile(r"\(?(\d{1,3})[.)]?\s")  # the number of an item, and the white after it
 
 GAP = 0.6  # a gap wider than this part of the type size ends a piece
 BASELINE = 1.0  # characters whose feet are at most this far apart stand on one baseline
@@ -31,12 +41,22 @@ CLOSING = frozenset(".!?:;।。")  # what ends a sentence
 ASIDE_LINES = 3  # a sidebar has at least so many lines
 SAME_START = 0.5  # two pieces that start at most this far apart start at one place
 LEVEL = 1.0  # two lines whose feet are at most this far apart stand at one height
+STEP = 0.5  # the feet of labels and their values differ by the same amount, give or take this much
+STEP_SIZE = 0.35  # which is at most this part of the type size
+TWINS = 2  # two blocks have at least so many lines that begin with the same number or label
+LABEL_WORDS, PHONE_DIGITS = 5, 6  # a label has at most so many words, a telephone number at least so many digits
+LIST_LINES = 5  # a list set in columns has at least so many entries in each
+MARGIN_LINES = 3  # the text beside a heading in the margin has at least so many lines, taken over all of them
+HEAD_LINES = 3  # a heading at the foot of a column, with the lines under it, has at most so many
+LARGER = 1.1  # a heading is set in type at least this many times as large as the text, or it is bold
 SMALL_TYPE = 0.85  # a note in the margin is set in type at most this part of the text's
 OTHER_TYPE = 0.6  # and what is set in type this much smaller is never part of the same line
 # Lines side by side are rows when at least this share of them stand level, and this one are units of their own.
 ROWS_LEVEL, ROWS_UNITS = 0.8, 0.9
 ROW_COUNT = 3  # cells of several lines side by side are rows when there are at least so many
 APART = 0.3  # white wider than the usual between two lines by this part of the type size divides them
+MEASURES = 20  # how many widths of lines are looked at, the most common first
+INDENT, WIDEST = 3.0, 4.0  # a justified line is set in, and its white is wide, by at most this many type sizes
 MARK_LINES, MARK_WORDS = 2, 2  # the words in a picture beside a paragraph are no more than this
 MARK_GAP = 4.0  # and the white between them and the paragraph is at least so wide
 RULE = 36.0  # a drawn line shorter than this divides nothing
@@ -101,11 +121,51 @@ def pieces(chars: Sequence[dict]) -> list[Piece]:
             rows.append([])
             foot = char["bottom"]
         rows[-1].append(char)
-    found: list[Piece] = []
     for row in rows:
         row.sort(key=lambda c: c["x0"])
-        found += _cut(row)
+    return _filled([list(_cut(row)) for row in rows])
+
+
+def _filled(rows: list[list[Piece]]) -> list[Piece]:
+    """The pieces of all rows, with the words of a justified line as one piece, however wide the white between them
+    is. Such a line fills the width that other lines of its column have, and all of its white is the same."""
+    widths = Counter((round(p.x0), round(p.x1)) for row in rows for p in row if p.words >= TEXT_WORDS)
+    common = [width for width, count in widths.most_common(MEASURES) if count > 1]
+    found: list[Piece] = []
+    for row in rows:
+        for x0, x1 in common if len(row) > 2 else ():
+            inside = [n for n, p in enumerate(row) if p.x0 >= x0 - LEVEL and p.x1 <= x1 + LEVEL]
+            if len(inside) > 2 and _fills(some := row[inside[0] : inside[-1] + 1], x0, x1):
+                row = [*row[: inside[0]], _joined(some), *row[inside[-1] + 1 :]]
+        found += row
     return found
+
+
+def _fills(some: list[Piece], x0: float, x1: float) -> bool:
+    """Whether pieces side by side are the words of a line justified between `x0` and `x1`."""
+    size = some[0].size
+    whites = [right.x0 - left.x1 for left, right in zip(some, some[1:], strict=False)]
+    return (
+        some[0].x0 <= x0 + INDENT * size
+        and some[-1].x1 >= x1 - LEVEL
+        and max(whites) <= min(whites) + LEVEL
+        and max(whites) <= WIDEST * size
+        and 2 * sum(piece.letters > 0 for piece in some) > len(some)
+    )
+
+
+def _joined(some: list[Piece]) -> Piece:
+    """Pieces side by side as one."""
+    return replace(
+        some[0],
+        top=min(p.top for p in some),
+        x1=some[-1].x1,
+        bottom=max(p.bottom for p in some),
+        words=sum(p.words for p in some),
+        letters=sum(p.letters for p in some),
+        last=some[-1].last,
+        chars=[char for p in some for char in p.chars],
+    )
 
 
 def _cut(row: list[dict]) -> Iterable[Piece]:
@@ -219,6 +279,13 @@ class _Side:
         letters = [c["text"] for line in self.lines for p in line for c in p.chars if c["text"].isalpha()]
         return 10 * sum(letter.islower() for letter in letters) < len(letters)
 
+    def is_heading(self, line: list[Piece]) -> bool:
+        """Whether a line is set like a heading of this side: in larger type, or in bold where the others are not."""
+        if min(piece.size for piece in line) >= LARGER * self.size():
+            return True
+        bold = [_is_bold(other) for other in self.lines]
+        return _is_bold(line) and 2 * sum(bold) < len(bold)
+
     def groups(self) -> list[Lines]:
         """Its lines, divided where the white between two of them is wider than usual. The usual white is that of the
         closer half. Where all of it is as wide as between columns, each line stands alone."""
@@ -244,6 +311,10 @@ class _Side:
         return sum(ends) >= ROWS_UNITS * len(ends)
 
 
+def _is_bold(line: list[Piece]) -> bool:
+    return all(BOLD.search(c.get("fontname", "")) for p in line for c in p.chars if not c["text"].isspace())
+
+
 def _goes_on(last: str, first: str) -> bool:
     """Whether a line that ends in `last` goes on in one that starts with `first`: a letter that is no capital.
     The letters of many scripts are neither capital nor small."""
@@ -251,9 +322,9 @@ def _goes_on(last: str, first: str) -> bool:
 
 
 Band = tuple[float, float, float, float]  # x0, x1, top, bottom
-Rank = tuple[int, int, int, float]
+Rank = tuple[int, int, int, float, bool]  # the last says that both sides are text
 COLUMNS, ASIDE, MARK = 3, 2, 1
-NONE: Rank = (0, 0, 0, 0.0)
+NONE: Rank = (0, 0, 0, 0.0, False)
 
 
 class _Page:
@@ -308,12 +379,17 @@ class _Page:
         waiting = [found]
         while waiting:
             part = waiting.pop()
-            gutter = self._gutter(part) if len(part) > 1 else None
+            gutter, rank = self._gutter(part) if len(part) > 1 else (None, NONE)
             whole = self._whole_tables(part, [gutter[:2]] if gutter else self.known)
             if whole:
                 waiting.append(whole)
             elif gutter:
                 above, left, right, below = _divided(part, gutter)
+                is_text = rank[-1]
+                if rank[0] == COLUMNS:
+                    above, right = _higher(above, left, right, is_text)
+                    left, right, below = _foot(left, right, below)
+                    left, below = _with_next(left, right, below, is_text)
                 beside = _by_rows(left, right, _row_tops(_Side(left), _Side(right)))
                 waiting += [group for group in reversed([above, *beside, below]) if group]
             elif any(piece.chars for piece in part):
@@ -331,31 +407,107 @@ class _Page:
                 left = [piece for piece in cells if piece.x1 <= x0 + LEVEL]
                 right = [piece for piece in cells if piece.x0 >= x1 - LEVEL]
                 sides = _Side(left), _Side(right)
-                if min(len(side.lines) for side in sides) >= GRID_ROWS and not any(
-                    side.is_wide() and side.runs_on() for side in sides
+                if min(len(side.lines) for side in sides) >= GRID_ROWS and not (
+                    any(side.is_wide() and side.runs_on() for side in sides) or _are_alike(*sides)
                 ):
                     merged.append(_table(cells))
                     break
         inside = {id(piece) for table in merged for piece in table.cells}
         return [*(piece for piece in found if id(piece) not in inside), *merged] if merged else []
 
-    def _gutter(self, found: list[Piece]) -> Band | None:
-        """The band that divides the text best: columns before sidebars, and the one beside the most lines."""
+    def _gutter(self, found: list[Piece]) -> tuple[Band | None, Rank]:
+        """The band that divides the text best: columns before sidebars, and the one beside the most lines. And
+        how well it does."""
         best, best_rank = None, NONE
         for band in self._bands(found):
             self._spend(len(found))
             _, left, right, _ = _divided(found, band)
             # No side has more lines than pieces.
             most = min(len(side) + TEXT_LINES * sum(p.table for p in side) for side in (left, right))
-            if not most or (best_rank[0] == COLUMNS and most < best_rank[1]):
+            if not most or (best_rank[0] == COLUMNS and most < best_rank[1]) or _ends_in_marks(left, right):
                 continue
             x0, x1 = max(p.x1 for p in left), min(p.x0 for p in right)
             rank = _rank(_Side(left), _Side(right), x1 - x0, self._is_known(x0, x1))
             if rank > best_rank:
                 best, best_rank = (x0, x1, *band[2:]), rank
-        if best and best_rank[0] == COLUMNS:
+        if best and best_rank[-1]:
             self.gutters.append(best[:2])
-        return best
+        return best, best_rank
+
+
+def _by_headings(parts: list[list[Piece]]) -> list[list[Piece]]:
+    """The regions of a page, with each heading in the margin as one of its own, before the text beside it."""
+    places = {place for part in parts if (place := _margin(part))}
+    found = []
+    for part in parts:
+        headings = [heading for place in places for heading in _in_margin(lines(part), *place)[0]]
+        headings.sort(key=lambda heading: heading[0].top)
+        tops = [heading[0].top - LEVEL for heading in headings]
+        held = {id(piece) for heading in headings for piece in heading}
+        texts: list[list[Piece]] = [[] for _ in range(len(tops) + 1)]
+        for piece in part:
+            if id(piece) not in held:
+                texts[sum(top <= (piece.top + piece.bottom) / 2 for top in tops)].append(piece)
+        found += [texts[0], *(group for pair in zip(headings, texts[1:], strict=True) for group in pair)]
+    return [part for part in found if any(piece.chars for piece in part)]
+
+
+def _margin(part: list[Piece]) -> tuple[float, float] | None:
+    """Where the headings in the left margin of a region start, and where the texts beside them do, as in many a
+    curriculum vitae. Their texts have several lines, where the value beside a label has one, and nothing else
+    stands in the margin."""
+    rows = lines(part)
+    places = Counter(
+        (round(row[0].x0), round(row[1].x0)) for row in rows if len(row) > 1 and _is_title(row[0], row[1])
+    )
+    if not places or (most := places.most_common(1)[0])[1] < 2:
+        return None
+    headings, count = _in_margin(rows, *most[0])
+    return most[0] if len(headings) > 1 and count >= MARGIN_LINES * len(headings) else None
+
+
+def _in_margin(rows: Lines, x0: float, x1: float) -> tuple[list[list[Piece]], int]:
+    """The headings that start at `x0`, each beside the first line of a text that starts at `x1`, and how many lines
+    these texts have. Nothing when something else stands beside the texts."""
+    headings: list[list[Piece]] = []
+    count = seen = 0  # lines from the first heading on, and those of the texts beside the headings
+    for row in rows:
+        first = row[0]
+        last = headings[-1][-1] if headings else None
+        is_beside = len(row) > 1 and abs(row[1].x0 - x1) <= 1
+        if last and abs(first.x0 - x0) <= 1 and first.x1 < x1 and _is_next_line(last, first):
+            headings[-1].append(first)
+            count, seen = count + is_beside, seen + is_beside
+        elif is_beside and abs(first.x0 - x0) <= 1 and _is_title(first, row[1]):
+            if seen < count:
+                return [], 0
+            headings.append([first])
+            count, seen = count + 1, seen + 1
+        elif headings:
+            count, seen = count + 1, seen + (first.x0 >= x1 - 1 - LEVEL)
+    return headings, seen
+
+
+def _is_next_line(above: Piece, below: Piece) -> bool:
+    """Whether two pieces look alike and have no more white between them than the lines of one heading have."""
+    white = below.top - above.bottom
+    return above.size == below.size and _is_bold([above]) == _is_bold([below]) and white <= GAP * above.size
+
+
+def _is_title(piece: Piece, text: Piece) -> bool:
+    """Whether a piece is set like a heading of the text beside it: in larger type, in bold or in capitals, where the
+    text is not. The number of an item, the label of a value and a term that its definition goes on from are none."""
+    if piece.words > LABEL_WORDS or piece.letters < 3 or _PAGE_NUMBER.fullmatch(_text([piece])):
+        return False
+    if not piece.last.isalnum() or _goes_on(piece.last, text.first):
+        return False
+    if piece.size >= LARGER * text.size or (_is_bold([piece]) and not _is_bold([text])):
+        return True
+    return piece.size > SMALL_TYPE * text.size and _is_upper(piece) and not _is_upper(text)
+
+
+def _is_upper(piece: Piece) -> bool:
+    return not any(char["text"].islower() for char in piece.chars)
 
 
 def _table(cells: list[Piece]) -> Piece:
@@ -420,7 +572,7 @@ def _level(some: Lines, others: Lines, near: float = LEVEL) -> int:
 def _row_tops(left: _Side, right: _Side) -> list[float]:
     """Where the rows of a table begin whose cells have several lines, on both sides of a gutter: the same white
     divides both sides into units that stand level. None when the left side is read to its end first."""
-    if not (left.lines and right.lines):
+    if not (left.lines and right.lines) or _are_twins(left, right):
         return []
     one, other = left.groups(), right.groups()
     # Paragraphs of the same length stand level in two columns of text too. After cells of two lengths only the
@@ -454,6 +606,109 @@ def _are_labels(small: _Side, large: _Side, on_left: bool) -> bool:
     return 2 * _level(small.lines, named, near) > count
 
 
+def _higher(
+    above: list[Piece], left: list[Piece], right: list[Piece], is_text: bool
+) -> tuple[list[Piece], list[Piece]]:
+    """What stands above two blocks, and the right one, where the lines of the right side that end above the left
+    side begins stand above both, such as the number of an exhibit in the corner over a title. Of a column of text
+    this is only a line with much white under it, such as the title of a book over each page."""
+    start = min(p.top for p in left)
+    side = _Side(right)
+    if is_text:
+        alone = len(side.lines) > 1 and _white(*side.lines[:2]) > GRID_STEP * side.size()
+        groups = [side.lines[:1]] if alone else []
+    else:
+        groups = side.groups()
+    first = [
+        piece
+        for group in groups
+        if max(p.bottom for line in group for p in line) <= start
+        for line in group
+        for piece in line
+    ]
+    held = set(map(id, first))
+    return above + first, [p for p in right if id(p) not in held]
+
+
+def _foot(
+    left: list[Piece], right: list[Piece], below: list[Piece]
+) -> tuple[list[Piece], list[Piece], list[Piece]]:
+    """The two sides and what stands below both, where the line at the foot of a page goes below. It has much white
+    above it. Its parts are the last lines of both sides, and stand level at the outer edges, where the note at the
+    foot of a column does not. Or all of it stands at the left, lower than the right side ends."""
+    sides = [_Side(found) for found in (left, right)]
+    if below or min(len(side.lines) for side in sides) < 2:
+        return left, right, below
+    alone = [_white(*side.lines[-2:]) > GRID_STEP * side.size() for side in sides]
+    last = [side.lines[-1] for side in sides]
+    edge = min(line[0].x0 for line in sides[1].lines)
+    if all(alone) and abs(last[0][0].bottom - last[1][0].bottom) <= LEVEL and last[1][0].x0 > edge + LEVEL:
+        foot = {id(piece) for line in last for piece in line}
+    elif alone[0] and min(p.top for p in last[0]) >= max(p.bottom for p in right):
+        foot = {id(piece) for piece in last[0]}
+    else:
+        return left, right, below
+    left, right, moved = (
+        [p for p in found if (id(p) in foot) is wanted]
+        for found, wanted in ((left, False), (right, False), (left + right, True))
+    )
+    return left, right, moved + below
+
+
+def _with_next(
+    left: list[Piece], right: list[Piece], below: list[Piece], is_text: bool
+) -> tuple[list[Piece], list[Piece]]:
+    """The left side and what stands below both, where a heading at the foot of the left side, under the end of the
+    right one, goes with what stands below: nobody leaves a heading at the foot of a column. So does all that has
+    much more white above it than there is in a block, such as the greeting under the addresses of a letter."""
+    if not (right and below):
+        return left, below
+    side = _Side(left)
+    end, start = max(p.bottom for p in right), min(p.top for p in below)
+    if not is_text:
+        widest = GRID_STEP * side.size()
+        for n, (one, other) in enumerate(zip(side.lines, side.lines[1:], strict=False), start=1):
+            white = _white(one, other)
+            if min(p.top for p in other) >= end and white > 1.5 * widest:
+                rest = {id(piece) for line in side.lines[n:] for piece in line}
+                return [p for p in left if id(p) not in rest], [p for p in left if id(p) in rest] + below
+            widest = max(widest, white)
+    groups = side.groups()
+    moved: set[int] = set()
+    while len(groups) > 1:
+        last = [piece for line in groups[-1] for piece in line]
+        top, bottom = min(p.top for p in last), max(p.bottom for p in last)
+        if (
+            len(groups[-1]) > HEAD_LINES
+            or top < end
+            or start - bottom > GRID_STEP * side.size()
+            or not side.is_heading(groups[-1][0])
+        ):
+            break
+        moved.update(map(id, last))
+        start = top
+        groups.pop()
+    if not moved:
+        return left, below
+    return [p for p in left if id(p) not in moved], [p for p in left if id(p) in moved] + below
+
+
+def _ends_in_marks(left: list[Piece], right: list[Piece]) -> bool:
+    """Whether the left side ends in the numbers of the items on the right side: the gutter is on their left."""
+    marks = [p for p in left if p.words and not p.letters and _ITEM.fullmatch(_text([p]) + " ")]
+    others = [p.x1 for p in left if p.words and p.letters]
+    if len(marks) < 2 or not others:
+        return False
+    beside = [p for p in marks if p.x0 >= max(others) + MARK_GAP]
+    if len(beside) < 2:
+        return False
+    numbers = [int(_ITEM.match(_text([p]) + " ")[1]) for p in sorted(beside, key=lambda p: p.bottom)]
+    return all(b == a + 1 for a, b in zip(numbers, numbers[1:], strict=False)) and all(
+        any(abs(p.bottom - other.bottom) <= STEP_SIZE * other.size for other in right if other.words)
+        for p in beside
+    )
+
+
 def _by_rows(left: list[Piece], right: list[Piece], tops: list[float]) -> list[list[Piece]]:
     """What stands on the two sides of a gutter in the order in which it is read: the left side and then the right
     one, or row by row where rows begin at `tops`."""
@@ -471,21 +726,201 @@ def _rank(left: _Side, right: _Side, width: float, known: bool) -> Rank:
     count = min(left.height, right.height)
     score = count, left.height + right.height, width
     if known and left.is_wide() and right.is_wide():
-        return COLUMNS, *score
+        return COLUMNS, *score, True
     gutter = any(width >= least and count >= many for least, many in GUTTERS)
     texts = [left.is_text(), right.is_text()]
     only_table = any(side.tables and not side.lines for side in (left, right))
     if all(texts) and _are_rows(left, right):
         return NONE
     if gutter and (all(texts) or (any(texts) and only_table)):
-        return COLUMNS, *score
+        return COLUMNS, *score, True
     if _are_labels(left, right, True) or _are_labels(right, left, False):
         return NONE
     if _is_aside(left, right, texts[1], gutter) or _is_aside(right, left, texts[0], gutter):
-        return ASIDE, *score
+        return ASIDE, *score, False
     if gutter and _is_other_type(left, right):
-        return ASIDE, *score
-    return (MARK, *score) if _is_mark(left, right) else NONE
+        return ASIDE, *score, False
+    if _are_blocks(left, right, width, gutter):
+        return COLUMNS, *score, False
+    return (MARK, *score, False) if _is_mark(left, right) else NONE
+
+
+def _are_blocks(left: _Side, right: _Side, width: float, gutter: bool) -> bool:
+    """Whether the two sides are blocks of their own though they are no running text: addresses, places to sign,
+    the parts of a list or of an index. Their lines are no rows."""
+    if not (left.has_words() and right.has_words()):
+        return False
+    if gutter and (_are_twins(left, right) or _goes_on_beside(left, right) or _are_alike(left, right)):
+        return True
+    count = min(len(left.lines), len(right.lines))
+    if width < GUTTERS[0][0] and not gutter or count < 2 or not _are_beside(left, right):
+        return False
+    if any(
+        _is_other_size(side.lines[0][0].size, other.size()) for side, other in ((left, right), (right, left))
+    ):
+        return True  # the name at the head of a letter, with the address beside it
+    steps = _steps(left, right)
+    usual = statistics.median(steps)
+    size = min(left.size(), right.size())
+    if abs(usual) <= STEP_SIZE * size and sum(
+        abs(step - usual) <= STEP for step in steps
+    ) >= ROWS_LEVEL * len(steps):
+        return False  # labels and their values, whose feet differ a little
+    level = sum(abs(step) <= LEVEL for step in steps)
+    return (level * 2 < count if gutter else level == 0) and not _are_centred(left, right)
+
+
+def _are_beside(left: _Side, right: _Side) -> bool:
+    """Whether the two sides stand beside each other. A block that stands above or below the other one, or in the
+    white between two of its lines, does not."""
+    shares = []
+    for side, other in ((left, right), (right, left)):
+        top, bottom = other.lines[0][0].top - LEVEL, other.lines[-1][0].bottom + LEVEL
+        beside = sum(line[0].bottom > top and line[0].top < bottom for line in side.lines)
+        if beside < 2:
+            return False
+        shares.append(beside / len(side.lines))
+    return max(shares) > 0.5
+
+
+def _steps(left: _Side, right: _Side) -> list[float]:
+    """How much lower the nearest line of the other side stands, for each line of the side that has fewer. What
+    counts is the piece that stands next to the gutter."""
+    one, other = [line[-1].bottom for line in left.lines], [line[0].bottom for line in right.lines]
+    if len(one) > len(other):
+        one, other = other, one
+    other.sort()
+    return [_nearest(other, foot) for foot in one]
+
+
+def _nearest(feet: list[float], foot: float) -> float:
+    """How much lower the nearest one of the sorted `feet` is."""
+    at = bisect_left(feet, foot)
+    return min((other - foot for other in feet[max(0, at - 1) : at + 1]), key=abs)
+
+
+def _are_centred(left: _Side, right: _Side) -> bool:
+    """Whether the groups of lines on both sides are cells that stand in the middle of their row."""
+    one, other = (
+        [(group[0][0].top + group[-1][0].bottom) / 2 for group in side.groups()] for side in (left, right)
+    )
+    return len(one) == len(other) > 1 and all(
+        abs(a - b) <= 2 * LEVEL for a, b in zip(one, other, strict=True)
+    )
+
+
+def _are_twins(left: _Side, right: _Side) -> bool:
+    """Whether lines that stand level begin with the same number, label or bullet on both sides, as those of two
+    places to sign or of a text and its translation do, or both sides begin with a label that has its value below
+    it: "Sold to:", "Ship to:". The cells of a row do neither."""
+    for one, other in ((left.lines, right.lines), (right.lines, left.lines)):
+        beside = (line for line in other if abs(line[0].bottom - one[0][0].bottom) <= LEVEL)
+        if _is_label(one[0]) and _is_label(next(beside, [])):
+            return True
+    feet: dict[str, list[float]] = {}
+    for line in right.lines:  # from the top
+        feet.setdefault(_label(line), []).append(line[0].bottom)
+    for same in feet.values():
+        same.sort()
+    labels = [(label, line[0].bottom) for line in left.lines if (label := _label(line)) and label in feet]
+    return sum(abs(_nearest(feet[label], foot)) <= LEVEL for label, foot in labels) >= TWINS
+
+
+def _is_label(line: list[Piece]) -> bool:
+    """Whether a line is a label that has nothing beside it."""
+    text = _text(line)
+    return len(line) == 1 and text.endswith(":") and len(text.split()) <= LABEL_WORDS
+
+
+def _label(line: list[Piece]) -> str:
+    """What says of which kind a line is: the bullet or the number before its text ("2.1"), the first word of its
+    label ("Name:", "If to the owner:"), or that it is a telephone number or an address for mail. Nothing for any
+    other line."""
+    text = _text(line[:1])
+    words = text.casefold().split()
+    if not words:
+        return ""
+    before, colon, _ = text.partition(":")
+    if colon and len(before.split()) <= LABEL_WORDS:
+        return words[0].rstrip(":") + ":"
+    if "@" in text:
+        return "@"
+    digits = sum(char.isdigit() for char in text)
+    if digits >= PHONE_DIGITS and digits * 2 > len(text) and not any(char.isalpha() for char in text):
+        return "0"
+    is_mark = words[0] in _BULLETS or any(char.isdigit() for char in words[0])
+    return words[0] if is_mark and (len(words) > 1 or len(line) > 1) else ""
+
+
+def _goes_on_beside(left: _Side, right: _Side) -> bool:
+    """Whether a list goes on from the foot of the left side to the head of the right one: in the order of the
+    alphabet, or of its numbers."""
+    numbers = [_item_numbers(side) for side in (left, right)]
+    if all(len(found) >= 2 for found in numbers) and numbers[1][0] == numbers[0][-1] + 1:
+        return True
+    entries = [_entries(side) for side in (left, right)]
+    if min(map(len, entries)) < LIST_LINES or not entries[0][-1][:1] <= entries[1][0][:1]:
+        return False
+    return all(_is_sorted(found) for found in entries)
+
+
+def _are_alike(left: _Side, right: _Side) -> bool:
+    """Whether both sides hold tables with the same columns, as the pages of a catalogue do: one table goes from
+    one side to the other with other columns. When all columns are as far apart as the two sides are, nobody can
+    say."""
+    shapes = []
+    for side in (left, right):
+        counts = Counter(len(line) for line in side.lines if len(line) > 1)
+        usual, times = max(counts.items(), key=lambda item: (item[1], item[0]), default=(0, 0))
+        if times < GRID_ROWS:
+            return False
+        rows = [line for line in side.lines if len(line) == usual]
+        shapes.append(
+            [
+                (
+                    statistics.median(p.x0 for p in cells),
+                    statistics.median(p.x1 for p in cells),
+                    2 * sum(p.letters > 0 for p in cells) > len(cells),
+                )
+                for cells in zip(*rows, strict=True)
+            ]
+        )
+    one, other = shapes
+    if len(one) != len(other) or (len(one) == 2 and one[0][2] == one[1][2]):
+        return False
+    shift = other[0][0] - one[0][0]
+    if any(
+        a[2] != b[2] or min(abs(b[k] - a[k] - shift) for k in (0, 1)) > LEVEL
+        for a, b in zip(one, other, strict=True)
+    ):
+        return False
+    steps = [b[0] - a[0] for a, b in zip([*one, *other], [*one[1:], *other], strict=False)]
+    return max(steps) - min(steps) > SAME_ROW * max(steps)
+
+
+def _item_numbers(side: _Side) -> list[int]:
+    """The numbers of the items on a side when each is one more than the last, and nothing otherwise."""
+    found = [
+        int(match[1])
+        for line in side.lines
+        if (match := _ITEM.match(_text(line[:1]) + " " * (len(line) > 1)))
+        and any(piece.letters for piece in line)
+    ]
+    return found if all(b == a + 1 for a, b in zip(found, found[1:], strict=False)) else []
+
+
+def _entries(side: _Side) -> list[str]:
+    """The lines of a side that start at its left edge, as the entries of a list do and their parts do not."""
+    edge = min(line[0].x0 for line in side.lines)
+    starts = [_text(line[:1]).casefold() for line in side.lines if line[0].x0 <= edge + LEVEL]
+    return [text for text in starts if text[:1].isalpha()]
+
+
+def _is_sorted(entries: list[str]) -> bool:
+    """Whether a list is in the order of the alphabet, and does not only repeat a few words."""
+    letters = [entry[0] for entry in entries]
+    rising = sum(a <= b for a, b in zip(entries, entries[1:], strict=False))
+    return letters == sorted(letters) and rising >= ROWS_UNITS * (len(entries) - 1) and letters[0] < letters[-1]
 
 
 def _is_aside(small: _Side, large: _Side, is_text: bool, gutter: bool) -> bool:
@@ -497,8 +932,17 @@ def _is_aside(small: _Side, large: _Side, is_text: bool, gutter: bool) -> bool:
         if small.size() <= SMALL_TYPE * large.size():
             return True  # a note in the margin, of any number of lines
         if gutter and len(small.lines) >= ASIDE_LINES:
-            # The parts of one line stand at one height.
-            return _level(small.lines, large.lines) * 2 < len(small.lines)
+            # The parts of one line stand at one height, and what belongs to a line of a text stands where something
+            # begins or ends in it.
+            named = []
+            for group in large.groups():
+                goes_on = [
+                    _goes_on(above[-1].last, below[0].first)
+                    for above, below in zip(group, group[1:], strict=False)
+                ]
+                inside = zip([False, *goes_on], [*goes_on, False], strict=True)
+                named += [line for line, both in zip(group, inside, strict=True) if not all(both)]
+            return _level(small.lines, named) * 2 < len(small.lines)
     return False
 
 
@@ -555,6 +999,7 @@ def regions(chars: Sequence[dict], tables: Iterable[Box] = (), rules: Iterable[B
             parts = [again for part in parts for again in page.split(part)]
     except _TooMuch:
         return whole
+    parts = _by_headings(parts)
     if len(parts) < 2:
         return whole
     place = {id(char): n for n, char in enumerate(chars)}

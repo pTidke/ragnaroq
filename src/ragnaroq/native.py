@@ -9,15 +9,16 @@ from functools import lru_cache
 from . import footnotes, forms, layout
 from .anchors import pdf_anchor
 from .config import Config
+from .layout import BOLD
 from .model import Box, Cell, Flag, Line, Page, Table
 
 # A scan with a stamp: OCR finds at least so many characters that the text layer does not have, and at least so
 # many times as many as it has. A picture under real text can seem to hold some.
 PARTIAL_CHARACTERS, PARTIAL_TIMES = 200, 3
-# How the name of a font says bold and italic: "Arial-BoldMT", "AvantGarde-Demi", "HelveticaLTStd-Blk".
-BOLD = re.compile(r"bold|black|heavy|demi|[-,](?:bd|blk|hv)(?:cn)?(?:it|obl)?$", re.IGNORECASE)
+# How the name of a font says italic, as `BOLD` does for bold.
 ITALIC = re.compile(r"italic|oblique|[-,](?:bd|blk|hv|md|lt|cn)*(?:it|obl)$", re.IGNORECASE)
 MARK = re.compile(r"(\(?(?:[A-Za-z]|[ivxlcIVXLC]{1,5}|[\d.]{1,10})[.)])\s+\S")
+SMALL_CAPITALS = 0.65  # the small ones are at least this part of the size of the large ones
 NEAR_LINES = 6  # how many lines above and below show how wide a column is
 WORD_SPACE = 0.15  # the white between two words, at least, as a part of the type size
 
@@ -198,6 +199,23 @@ def lines_set_in(look: re.Pattern, found: list[dict]) -> list[bool]:
     return whole
 
 
+def _type_size(chars: list[dict]) -> float | None:
+    """The type size of a line: the usual one of its characters. In small capitals that is the size of the large
+    ones, with which its words start."""
+    sizes = [float(c["size"]) for c in chars if c.get("size")]
+    if not sizes:
+        return None
+    usual = statistics.median(sizes)
+    letters = [c for c in chars if c["text"].isalpha() and c.get("size")]
+    if letters and all(c["text"].isupper() for c in letters):
+        largest = max(float(c["size"]) for c in letters)
+        starts = {id(word[0]) for word in _split(chars)}
+        large = [id(c) in starts for c in letters if float(c["size"]) == largest]
+        if usual < largest <= usual / SMALL_CAPITALS and 2 * sum(large) > len(large):
+            usual = largest
+    return round(usual, 2)
+
+
 def _mark_length(text: str) -> int:
     """How many characters the mark at the start of an item or a heading has ("C.", "(ii)"), if another word follows:
     it often has type of its own."""
@@ -311,7 +329,6 @@ def read_page(page, number: int, config: Config) -> Page:
         if table is None and all(t is said[0] for t in said):
             # Only the cells of a table are written: a line that is not all in them stays one of the text.
             table = said[0] if said else next(iter(inside), None)
-        sizes = [float(c["size"]) for c in chars if c.get("size")]
         lines.append(
             Line(
                 id=f"p{number}-l{order + 1}",
@@ -322,7 +339,7 @@ def read_page(page, number: int, config: Config) -> Page:
                 raw=found["text"],
                 text=unicodedata.normalize("NFC", found["text"]),
                 source="native",
-                font_size=round(statistics.median(sizes), 2) if sizes else None,
+                font_size=_type_size(chars),
                 bold=bold[order],
                 italic=italic[order],
                 role="table" if table else "body",

@@ -1090,6 +1090,24 @@ def test_a_label_that_ends_in_the_next_line_is_no_line_of_its_own(font):
     assert not any(one.bold or one.italic for one in found)
 
 
+def test_the_type_size_of_small_capitals_is_that_of_the_large_ones():
+    def chars(*words: tuple[str, float]) -> list[dict]:
+        found, x = [], 50.0
+        for word, size in words:
+            x += 4 if size == 10 else 0  # a new word starts with a large one
+            for letter in word:
+                found.append({"text": letter, "size": size, "x0": x, "x1": x + 5})
+                x += 5
+        return found
+
+    small = chars(("L", 10), ("ATE", 8), ("P", 10), ("AYMENT", 8))
+    assert native._type_size(small) == 10
+    assert native._type_size(chars(("LATE", 8), ("PAYMENT", 8))) == 8
+    assert native._type_size(chars(("L", 10), ("ate", 8), ("P", 10), ("ayment", 8))) == 8  # no capitals
+    assert native._type_size(chars(("T", 30), ("HE", 8), ("HARBOUR", 8))) == 8  # a large first letter
+    assert native._type_size([{"text": "a"}]) is None
+
+
 @pytest.mark.parametrize("label", ["Late payment. ", "3.1 Late payment. "])
 def test_a_heading_above_a_text_that_starts_with_a_label_is_a_line_of_its_own(label):
     found = drawn(
@@ -1119,6 +1137,68 @@ def test_a_heading_above_a_text_that_starts_with_a_label_is_a_line_of_its_own(la
 def test_the_name_of_a_font_tells_its_look(font, bold, italic):
     char = {"text": "a", "fontname": font}
     assert (native.is_set_in(native.BOLD, [char]), native.is_set_in(native.ITALIC, [char])) == (bold, italic)
+
+
+# ---- headings in the margin, bylines, small capitals, two sizes of text
+
+
+def in_margin(*names: str, **look) -> list[dict]:
+    """A page with each name on the left of a text of its own, level with its first line."""
+    rows, y = [], 60.0
+    for name in names:
+        rows.append(line(name, x=50.0, y=y, **look))
+        rows += [line(one, x=170.0, y=y + STEP * n) for n, one in enumerate(TEXT)]
+        y += STEP * len(TEXT) + 10
+    return rows
+
+
+@pytest.mark.parametrize("look", [{"bold": True}, {"size": 14.0}, {}])
+def test_headings_in_the_margin(look):
+    names = ["PROFILE", "EMPLOYMENT", "SCHOOLS"]
+    assert headings(in_margin(*names, **look)) == names
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["TIP", "NOTE", "WARNING"],  # what stands in pictures beside a text
+        ["BERTH", "BERTH", "BERTH"],  # the same each time
+        ["PROFILE"],  # one alone may be such a mark
+    ],
+)
+def test_marks_beside_paragraphs_are_no_headings(names):
+    assert headings(in_margin(*names, bold=True)) == []
+
+
+@pytest.mark.parametrize("gap", [0.0, 8.0])
+def test_who_wrote_a_text_is_no_heading(gap):
+    title = line("The harbour after the storm", size=16.0)
+    byline = line("By Alex Marsh", bold=True, gap=gap)
+    assert headings([title, byline, *text(), *text()]) == [title["text"]]
+
+
+def test_the_names_of_the_authors_below_a_title_are_no_heading():
+    title = line("The harbour after the storm", size=16.0)
+    names = line("Alex Marsh¹, Kim Heron² and Sam de Vries¹", size=12.0, gap=8.0)
+    assert headings([title, names, *text(), *text()]) == [title["text"]]
+    # Where no names stand, a second line in larger type is a heading.
+    other = line("What the council paid for", size=12.0, gap=8.0)
+    assert headings([title, other, *text(), *text()]) == [title["text"], other["text"]]
+
+
+def test_a_line_in_italics_that_closes_a_paragraph_is_no_heading():
+    details = line("Long quay, free", italic=True)
+    rows = [*text(), details, *text(), details, *text()]
+    assert headings(rows) == []
+    # With white above it, it belongs to what follows.
+    assert headings([*text(), details | {"gap": 8.0}, *text(gap=0.0)]) == [details["text"]]
+
+
+def test_the_text_of_a_page_is_no_heading_where_the_rest_is_set_smaller():
+    """A list of books, and more lines of an index in smaller type on the next page."""
+    books = [line(f"Marsh, Alex. Fees for a Berth. Port Elm, {1960 + n}.", gap=8.0) for n in range(12)]
+    index = [line(f"berths in the north basin, fees for, {n}", size=8.0) for n in range(40)]
+    assert headings([line("Books", size=14.0), *books], index) == ["Books"]
 
 
 NAMES = ["Fees for a berth", "Quiet hours", "Repairs on deck"]
