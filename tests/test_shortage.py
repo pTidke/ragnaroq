@@ -34,6 +34,7 @@ from test_jobs import (
     state,
     texts,
 )
+from test_safety import with_entry
 
 from ragnaroq import Config, convert, folder, isolation, jobs, pipeline
 from ragnaroq.isolation import FileReader, PageReader, Writer
@@ -773,6 +774,23 @@ def test_a_pdf_for_which_pypdf_had_no_memory_is_read_by_the_next_run(error, tmp_
     assert (entry.status, entry.rule) == ("failed", "reader.killed")
     assert entry.error == "Reading the file ran out of memory."
     assert index(root, ONE).failed == 0
+
+
+@pytest.mark.parametrize("error", [MemoryError(), of_pypdf(MemoryError())], ids=["as it is", "wrapped"])
+def test_an_object_that_pypdf_had_no_memory_to_look_up_is_not_taken_for_an_action(error, monkeypatch):
+    data = with_entry("/OpenAction 9 0 R")  # it has no object 9, and so no action
+    real = pypdf.PdfReader.get_object
+
+    def look_up(reader, reference):
+        if getattr(reference, "idnum", reference) == 9:
+            raise error
+        return real(reader, reference)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pypdf.PdfReader, "get_object", look_up)
+        with pytest.raises(MemoryError):
+            convert(data, engines=[])
+    assert convert(data, engines=[]).flags == []
 
 
 @pytest.mark.parametrize(

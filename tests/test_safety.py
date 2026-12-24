@@ -129,6 +129,7 @@ DAMAGED = b"""%PDF-1.4
 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj
 5 0 obj 5 0 R endobj
+6 0 obj null endobj
 trailer << /Root 1 0 R /Encrypt 5 0 R >>
 startxref
 0
@@ -153,6 +154,7 @@ def test_without_its_damage_the_same_pdf_is_read():
         pytest.param(damaged(b"/Root 1 0 R", b"/Size 6"), id="trailer"),
         pytest.param(damaged(b"/Catalog", b"/Catalog /AcroForm << /Fields [5 0 R] >>"), id="form"),
         pytest.param(damaged(b"/Catalog", b"/Catalog /Names 5"), id="names"),
+        pytest.param(damaged(b"/Catalog", b"/Catalog /Names []"), id="names that are a list"),
         # pypdf quotes it, and an error with these words can also say that the system had no memory
         pytest.param(damaged(b"<< /Type /Pages", b"Cannot allocate memory"), id="words"),
     ],
@@ -184,3 +186,51 @@ def test_a_pdf_that_is_refused_before_it_is_parsed_says_why():
         with pytest.raises(ConversionError) as raised:
             convert(data, engines=[], config=config)
         assert str(raised.value) == why
+
+
+# ---- catalog entries that hold nothing
+
+
+def with_entry(entry: str) -> bytes:
+    """The sound PDF with one more entry in its catalog. Its object 5 refers to itself, its object 6 is null, and it
+    has no object 9."""
+    return damaged(b"/Pages 2 0 R", b"/Pages 2 0 R " + entry.encode())
+
+
+@pytest.fixture(scope="module")
+def pages_without():
+    return convert(SOUND, engines=[]).pages
+
+
+@pytest.mark.parametrize("nothing", ["null", "6 0 R", "9 0 R", "<< >>"])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "/Names {}",
+        "/OpenAction {}",
+        "/AA {}",
+        "/Names << /JavaScript {} >>",
+        "/Names << /EmbeddedFiles {} >>",
+    ],
+)
+def test_a_catalog_entry_that_holds_nothing_is_as_good_as_left_out(entry, nothing, pages_without):
+    """The standard says so of null, and of a reference to no object (ISO 32000-1, 7.3.9 and 7.3.10)."""
+    document = convert(with_entry(entry.format(nothing)), engines=[])
+    assert document.pages == pages_without
+    assert document.flags == []
+
+
+@pytest.mark.parametrize(
+    "entry, rule",
+    [
+        ("/OpenAction 5 0 R", "pdf.active-content"),
+        ("/AA 5 0 R", "pdf.active-content"),
+        ("/Names << /JavaScript 5 0 R >>", "pdf.active-content"),
+        ("/Names << /EmbeddedFiles 5 0 R >>", "pdf.embedded-files"),
+    ],
+)
+def test_an_action_or_attachment_that_cannot_be_read_is_flagged_and_the_pdf_is_read(entry, rule):
+    """Whether its object holds null cannot be told: pypdf raises on object 5."""
+    document = convert(with_entry(entry), engines=[])
+    assert [flag.rule for flag in document.flags] == [rule]
+    assert [page.kind for page in document.pages] == ["blank"]
