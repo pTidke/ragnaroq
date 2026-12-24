@@ -269,15 +269,16 @@ The exit code is `0` when the set was scored, whatever the scores are: the comma
 
 ### The layout reference set
 
-`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. The held-out half, `references/layout/heldout/`, is closed until a release gate names it, and is scored once ([README](../references/layout/README.md#the-closed-half)).
+`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. The held-out half, `references/layout/heldout/`, has 26 pages and is closed ([README](../references/layout/README.md#the-closed-half)). The gate of 0.7.0 scored it once, when the rules were frozen, and 0.6.2 beside it:
 
-0.6.2 reads a page straight across, so the eight real pages in columns keep at most 4% of their pairs ([report](../references/results/2026-12-layout-before.md)):
+| | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
+| --- | --- | --- | --- | --- | --- | --- |
+| Held-out, 0.6.2 | 23.5% (402 of 1712) | 43.5% (60 of 138) | 70.6% (60 of 85) | 0 | 0.0% (0 of 50) | 0 |
+| Held-out, 0.7.0 | 83.2% (1424 of 1712) | 80.4% (111 of 138) | 94.1% (111 of 118) | 0 | 18.0% (9 of 50) | 0 |
+| Tuning, 0.6.2 | 13.7% (263 of 1916) | 30.9% (46 of 149) | 78.0% (46 of 59) | 0 | 0.0% (0 of 50) | 0 |
+| Tuning, 0.7.0 | 99.5% (1906 of 1916) | 100.0% (149 of 149) | 100.0% (149 of 149) | 0 | 44.0% (22 of 50) | 0 |
 
-| Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| all | 25 | 13.7% (263 of 1916) | 30.9% (46 of 149) | 78.0% (46 of 59) | 0 | 0.0% (0 of 50) | 0 |
-| generated | 15 | 32.9% (158 of 480) | 47.8% (32 of 67) | 78.0% (32 of 41) | 0 | 0.0% (0 of 15) | 0 |
-| real | 10 | 7.3% (105 of 1436) | 17.1% (14 of 82) | 77.8% (14 of 18) | 0 | 0.0% (0 of 35) | 0 |
+The goals were 98% in order, and 95% for the headings found and for the headings right. On the held-out half 0.7.0 misses all three, though it does much better than 0.6.2. The tuning half says too much, because the rules were made on it: for a layout of your own, expect the held-out numbers. The reports: [0.7.0](../references/results/2026-12-layout-after.md), and [0.6.2 on the tuning half](../references/results/2026-12-layout-before.md).
 
 ## Timing tests
 

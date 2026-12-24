@@ -11,7 +11,7 @@ Pages whose lines are written down in the order a person reads them. They measur
 
 `references/layout/heldout/` is closed until a release gate names it, as `CLAUDE.md` says of all held-out data. No command and no script may open, copy, list or index it, and nobody who works on the rules may read it. The gate scores it once, after the rules are frozen. The test of this set, `tests/test_layout_refs.py`, takes only names, counts and hashes from it.
 
-It was made on 2026-12-23, and nothing has read it yet: neither a reader of this project nor the scorer has been run on its pages. It holds 1,788 labelled lines, 138 of them headings. The SHA-256 of its `labels.jsonl`, which has the SHA-256 of each of its PDFs, is `414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87`. A change to the closed half changes that hash. Whatever would tell more about its pages, such as its scripts and its sources, is inside the folder and closed with it.
+It was made on 2026-12-23. The gate of 0.7.0 scored it on 2026-12-24, once with 0.7.0 and once with 0.6.2 to compare, and only the totals were looked at ([the scores](../results/2026-12-layout-after.md)). Nothing had read its pages before. It holds 1,788 labelled lines, 138 of them headings. The SHA-256 of its `labels.jsonl`, which has the SHA-256 of each of its PDFs, is `414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87`. A change to the closed half changes that hash. Whatever would tell more about its pages, such as its scripts and its sources, is inside the folder and closed with it.
 
 Two things open it without meaning to. A search of the whole repository does, so leave the folder out: `rg PATTERN -g '!heldout.questions.jsonl' -g '!**/layout/heldout/**' .` An `.ignore` file in the folder keeps `rg` and `ruff` out as well, and its files are left out of diffs, but `grep -r` reads them all. And the report of a run quotes the lines at which the order broke, so a report on this half shows some of what it holds.
 
@@ -54,7 +54,7 @@ Each line has:
 - **False tables**: the number of tables it gives on pages that have none.
 - **Furniture left out**: the share of the furniture that it keeps out of the text, and the number of other lines it left out by mistake.
 
-[Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) has the details. [Before the work on columns](../results/2026-12-layout-before.md) gives the scores of the tuning half with 0.6.2.
+[Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) has the details. [Before the work on columns](../results/2026-12-layout-before.md) gives the scores of the tuning half with 0.6.2, and [after it](../results/2026-12-layout-after.md) those of both halves with 0.7.0.
 
 ## The generated pages
 

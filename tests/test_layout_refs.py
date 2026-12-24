@@ -148,16 +148,21 @@ def test_the_readme_has_every_source_and_every_page(scripts):
         assert page.layout == cells[0] if page.kind == "generated" else str(len(page.lines)) == cells[1]
 
 
-def test_the_guide_gives_the_scores_of_the_report():
+def test_the_guide_gives_the_scores_of_the_reports():
+    """Its table has a row for each half and version: the totals that the two reports begin with."""
     root = LAYOUT.parent.parent
-    report = (root / "references/results/2026-12-layout-before.md").read_text(encoding="utf8")
+    before, after = (
+        [
+            line.split(" | ", 2)[2]
+            for line in (root / f"references/results/2026-12-layout-{when}.md").read_text("utf8").splitlines()
+            if line.startswith("| all |")
+        ]
+        for when in ("before", "after")
+    )
     guide = (root / "docs/evaluating.md").read_text(encoding="utf8")
-    totals = [
-        line for line in report.splitlines() if line.startswith(("| all |", "| generated |", "| real |"))
-    ]
-    assert len(totals) == 3
-    for line in totals:
-        assert line in guide
+    rows = ("Held-out, 0.7.0", "Held-out, 0.6.2", "Tuning, 0.7.0", "Tuning, 0.6.2")
+    for name, scores in zip(rows, [*after, *before], strict=True):
+        assert f"| {name} | {scores}\n" in guide
 
 
 # --- how a real page is checked against its publisher's text ------------------------------------------------
