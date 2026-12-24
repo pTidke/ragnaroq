@@ -1696,9 +1696,11 @@ def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_re
         "xlsx": "1",
         "csv": "1",
     }
-    assert all(readers.READING_VERSIONS[f] == "2" for f in ("docx", "html", "md", "pptx", "json", "xml"))
+    # docx, html and md 3: a hyphen that never breaks, and raised numbers, are read as the file has them
+    assert all(readers.READING_VERSIONS[f] == "3" for f in ("docx", "html", "md"))
+    assert all(readers.READING_VERSIONS[f] == "2" for f in ("pptx", "json", "xml"))
     before = folder._hash(settings, "docx")
-    monkeypatch.setitem(readers.READING_VERSIONS, "docx", "3")
+    monkeypatch.setitem(readers.READING_VERSIONS, "docx", "4")
     assert folder._hash(settings, "docx") != before
     assert folder._hash(settings, "csv") == folder._hash(folder._settings(config, [], None), "csv")
 

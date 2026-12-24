@@ -78,7 +78,8 @@ def test_the_default_keys_are_pinned(monkeypatch):
         "accept_native_without_crosscheck": False,
         "rules": "0.7",
     }
-    versions = {fmt: "1" if fmt in ("xlsx", "csv") else "2" for fmt in ALL} | {"pdf": "3"}
+    versions = {fmt: "1" if fmt in ("xlsx", "csv") else "2" for fmt in ALL}
+    versions |= dict.fromkeys(("pdf", "docx", "html", "md"), "3")
     for fmt in ALL:
         expected = {
             "format": fmt,

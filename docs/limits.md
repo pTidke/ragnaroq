@@ -36,6 +36,8 @@ The rules check that the words of a line are right, not that the lines are in th
 
 - **Web pages.** Menus, headers and footers are read as text, and can end up in the chunks. The text of a `<pre>` element is one line, however long it is, so its citation is the whole element.
 - **XML** that declares entities is refused, and listed as `failed`.
+- **Raised and lowered text.** In Word, HTML and Markdown a raised number right after a word or a number is written in superscript digits. Whatever else is raised stays where it is: a letter or a sign (`2024a`, `2024*`), a number in brackets (`2024[1]`), and a number after a space. Lowered digits are read in place (`H2O`), and so are the halves of a fraction: 2½ set with a raised 1 and a lowered 2 reads `21⁄2`. PowerPoint and Excel do not look at raised text: `5,000¹` on a slide or in a cell reads `5,0001`. All of these lines are `accepted`.
+- **Symbols of Word.** A character that Word takes from a symbol font (`w:sym`), such as a multiplication sign from the font Symbol, is left out, with no flag: `5 × 6` typed in this way reads `56`. An optional hyphen is left out too, and a hyphen that never breaks is read as a plain hyphen.
 - **Pictures left unread.** When a file reaches its time limit (`--file-timeout`) before all its pictures are read, the rest are flagged `image.ocr-skipped`. Later runs do not try them again; `--fresh` reads every file again.
 - Charts in Word, Excel and PowerPoint, and Excel chart sheets, are not read. Each is flagged `chart.not-read`.
 - Excel cell comments are left out, flagged `xlsx.comments`, and shapes and text boxes on a sheet are flagged `xlsx.shapes-not-read`, not read.

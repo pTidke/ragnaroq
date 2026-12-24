@@ -15,7 +15,7 @@ The plan reviewed is [2026-12-10-audit-plan-of-action.md](2026-12-10-audit-plan-
 ## The short version
 
 1. **0.7.0 was released with its gate missed, and no unseen page has scored the rules that shipped.** The goals were 98% for the order of lines and 95% for headings. The second held-out set gave 95.3% for the order, 82.7% of headings found and 81.4% of headings right; on its real pages, 64.5% of headings were found. Fifteen faults were then mended and released without a new score. The plan has no rule for what a miss means, and that is its one real gap in logic.
-2. **Accepted text can be wrong in Word and HTML files, with no flag.** A non-breaking hyphen in Word is dropped: `FY 2024‑25` is read as `FY 202425`. A `<sup>` in HTML is read in place: `5,000<sup>1</sup>` becomes `5,0001`. Both lines come out `accepted` (*run*). This touches the promise that the text of these formats is exact, and it is the first thing to fix.
+2. **Accepted text can be wrong in Word and HTML files, with no flag.** A non-breaking hyphen in Word is dropped: `FY 2024‑25` is read as `FY 202425`. A `<sup>` in HTML is read in place: `5,000<sup>1</sup>` becomes `5,0001`. Both lines come out `accepted` (*run*). This touches the promise that the text of these formats is exact, and it is the first thing to fix. **Both are mended on this branch since this was written, and not released:** faults E1 and E2 say what is done and what is still open, and step 1.1 holds the words for the release. The project's own answer key had the fault in it: one answer of `references/chunking/public.questions.jsonl` ended in `Mexico.1`, a footnote mark run into the word.
 3. **A first index that is killed loses all of its reading** (*run*). The next run takes over a finished file only when the last manifest already lists it with the same content. So "an interrupted run costs only some reading" holds for an upgrade, and not for a first run or for new and changed files.
 4. **The data that the next phases need does not exist yet.** Both layout held-out sets are spent. The chunking, names and retrieval sets that gate Phases 4 and 5 are not started, and the plan wants them written by a person who does not work on the rules.
 5. **The code is in good order where it matters, and heavy in four places:** `cli.main` (547 lines), `folder.py` (2,663 lines), four copies of the model-file checks, and search code that imports from the evaluation package.
@@ -51,7 +51,7 @@ Ordered by how safe each is. None of group A changes what is written, so none ra
 | B7 | Three modules are called `folder.py` | `folder.py`, `semantic/folder.py`, `serve/folder.py` | Rename the two inner ones when they are next touched | Low |
 | B8 | Other long functions | `native.read_page` 161 lines (`native.py:242`), `chunking/additions._definitions` 113, `semantic/folder.folder_metadata` 111, `serve/mcp.build_server` 111, `serve/search.search` 104 | Only when next touched | |
 | B9 | Very large test files | `tests/test_names.py` 5,274 lines, `test_release.py` 3,002, `test_strategies.py` 2,619, `test_folder.py` 2,261 | Split `test_release.py` into links and anchors, numbers quoted from reports, and changelog history | Low |
-| B10 | Timing tests fail by chance on four workers | One failed here at a ratio of 10.1 against a ceiling of 9 | A `timing` marker; CI runs the rest on four workers and the timing tests alone | Makes H6 dependable, and cuts the 60-minute job |
+| B10 | Timing tests fail by chance on four workers, and one test depends on which of two files is read first | One failed here at a ratio of 10.1 against a ceiling of 9. `tests/test_folder_keys.py::test_an_upgrade_reads_and_lists_every_file_and_asks_the_model_of_none` wants the files handed on in the order of their names, and failed in 5 of 16 runs of its file on four workers at 0.7.0 (*run*) | A `timing` marker; CI runs the rest on four workers and the timing tests alone | Makes H6 dependable, and cuts the 60-minute job |
 | B11 | `furniture.py` and `headings.py` import each other for one function each, and `forms.py:987` imports late for the same reason (*helper*) | `furniture.py:25`, `headings.py:20` | Move `runs_on` and `marked` to a module below both | Low |
 | B12 | `layout.py` (1,399 lines) and `forms.py` (1,030) each hold three or four parts; the same helpers exist twice (the weighted median of type sizes in `headings.py:251` and `furniture.py:260`; box helpers in `furniture.py:153` and `forms.py:314`); `LARGER` means 1.1, 1.15 and 1.3 in three modules (*helper*) | | Only with the heading work of Part 3, which opens these files anyway | Medium: the layout rules are tied to scores |
 
@@ -80,8 +80,8 @@ These are not cleanup. They are listed here so that none is lost; each wants an 
 
 | # | Fault | Where | Checked |
 | --- | --- | --- | --- |
-| E1 | A non-breaking hyphen (`w:noBreakHyphen`) and a symbol (`w:sym`) in Word are dropped: `FY 2024‑25 rate` is read as `FY 202425 rate`, accepted, no flag | `readers/docx_reader.py:22`, `:87-98` | *run* |
-| E2 | `<sup>` in HTML is read in place: `5,000<sup>1</sup>` is `5,0001` and `10<sup>6</sup>` is `106`, accepted, no flag. A superscript run in Word fuses in the same way. PDFs got this right in 0.7.0; `docs/limits.md` does not list it for the others | `readers/html_reader.py:22-25` | *run* (HTML) |
+| E1 | A non-breaking hyphen (`w:noBreakHyphen`) and a symbol (`w:sym`) in Word are dropped: `FY 2024‑25 rate` is read as `FY 202425 rate`, accepted, no flag. **The hyphen is mended on this branch**, and with it a tab to a fixed place (`w:ptab`), which ran `Total 2024` and `5,000` into `Total 20245,000`. **`w:sym` is still open:** `5 × 6` with the sign from the font Symbol reads `56`, accepted | `readers/docx_reader.py` | *run* |
+| E2 | `<sup>` in HTML is read in place: `5,000<sup>1</sup>` is `5,0001` and `10<sup>6</sup>` is `106`, accepted, no flag. A superscript run in Word fuses in the same way. PDFs got this right in 0.7.0; `docs/limits.md` does not list it for the others. **Mended on this branch for HTML, Word and Markdown** (`footnotes.written`); what is still open is fault E20 | `readers/html_reader.py`, `docx_reader.py`, `md_reader.py` | *run* |
 | E3 | An `<img src>` or `![](…)` that names a folder makes the whole HTML or Markdown file fail with `IsADirectoryError` | `readers/_images.py:194` | *run* |
 | E4 | A first index that is killed reads every file again; so does a later run for the new and changed files it had finished | `folder.py:1408-1413`: `previous is None` and a changed hash return before `_stored` is asked | *run* |
 | E5 | A glossary table with an empty row gives wrong definitions: the term `Beta` got Alpha's text | `semantic/describe.py:110` against `export/__init__.py:61-70` | *helper* |
@@ -100,6 +100,8 @@ These are not cleanup. They are listed here so that none is lost; each wants an 
 | E17 | Finding tables without rules is outside the work budget of a page: a page of 199,065 characters took 59 s there against 1.2 s for the order of its lines, so it reaches the 60 s limit and fails where it could be read straight across | `layout.py:1149`, `:1182` | *helper* |
 | E18 | Heading levels are worked out while a document is described, and stored in `document.json`. A change to the level rules that raises only `CHUNKING_VERSION` does not reach stored documents | `structure.py:240`, `semantic/paragraphs.py:109` | *helper*, two passes agree |
 | E19 | Japanese text is given three script names (`Cjk`, `Hira`, `Kata`) and full-width Latin a fourth (`Full`), so lines of one paragraph count as different scripts | `structure.py:53` | *helper* |
+| E20 | What E2 leaves: a raised number in PowerPoint and in a cell of Excel still runs into the number before it (`5,0001`, accepted). A lowered digit is read in place (`5` in base `10` reads `510`), and 2½ set with a raised 1 and a lowered 2 reads `21⁄2` | `readers/pptx_reader.py:41`, `readers/xlsx_reader.py`, `footnotes.py` | *run* |
+| E21 | The finder of periods does not know the Unicode hyphen that never breaks (U+2011): `FY 2024‑25` typed with it gives no period, while `-` and `–` give `2024-04-01/2025-03-31` | `semantic/find.py` | *run* |
 
 E1 and E2 matter most: they are the only ones found where a wrong number is `accepted`. E15 and E16 come next, because they break "a file fails alone". E12 and E13 are in pinned files and belong to M5.
 
@@ -186,13 +188,20 @@ Small, and each starts from a failing test.
 
 | # | Work | Files | Version to raise | Done when |
 | --- | --- | --- | --- | --- |
-| 1.1 | Word: keep `w:noBreakHyphen` as a hyphen and read `w:sym`; Word and HTML: write a raised digit as a superscript, as the PDF reader does since 0.7.0 (faults E1, E2) | `readers/docx_reader.py`, `readers/html_reader.py`, shared code from `footnotes.py` | `READING_VERSIONS` of `docx` and `html`: those files are read again, without OCR but for their pictures | `FY 2024‑25` and `5,000¹` read right; an answer key in `references/demo` covers both |
+| 1.1 | Word: keep `w:noBreakHyphen` as a hyphen and read `w:sym`; Word and HTML: write a raised digit as a superscript, as the PDF reader does since 0.7.0 (faults E1, E2) | `readers/docx_reader.py`, `readers/html_reader.py`, `readers/md_reader.py`, shared code in `footnotes.py` | `READING_VERSIONS` of `docx`, `html` and `md` (Markdown reads its HTML blocks with the HTML reader): those files are read again, without OCR but for their pictures | **Done on this branch, but for `w:sym`** (see E1) **and for PowerPoint and Excel** (E20): `FY 2024-25` and `5,000¹` read right, and the tests of the three readers say so. An answer key in `references/demo` is not written yet |
 | 1.2 | An image link that names a folder is flagged, and the file is read (fault E3) | `readers/_images.py:194` | `html` and `md`, with 1.1 | The file is `ok` or `review`, not `failed` |
 | 1.3 | A killed run keeps its finished files (fault E4): ask `_stored` also when the manifest has no entry for the file, or one with another hash. It already checks the path, the id, the content, the key and the chunk ids | `folder.py` planner; care for `leftover` in `compare` and for `RETRY` of the names | None: nothing that is written changes | A test kills a first run after N files; the next run reads the rest only, and `changes.json` is the same as that of one whole run |
 | 1.4 | `MemoryError` keeps its own rule in the Word and Excel readers (fault E8) | `docx_reader.py:453`, `xlsx_reader.py:278` | None | A file that ran out of memory is read again under a higher limit |
 | 1.5 | The quadratic loops (faults E9, E16) and the three crashes of E15 | `chunking/pieces.py:562`, `readers/csv_reader.py:63`, `headings.py:605`, `furniture.py:341`, `structure.py:291`, `layout.py:639` | None where the output is the same. A page that failed and now reads is new text: raise `READING_VERSIONS["pdf"]` with group 2, not here | A timing test by ratio for each loop, and a test for each crash |
 | 1.6 | Group A of Part 1, and B3, B4, B10 | | None | `ruff` and the suite green |
 | 1.7 | State the limit on interrupted runs truthfully until 1.3 lands | `CLAUDE.md`, `docs/upgrading.md` | | Done in `docs/architecture.md` already |
+
+**What the release must say about step 1.1.** The step is in the code, and the changelog cannot name a release that is not started, so the words wait here for `CHANGELOG.md` and `docs/upgrading.md`:
+
+- *Changed.* In Word, HTML and Markdown a raised number right after a word or a number is written in superscript digits, as in a PDF since 0.7.0: `5,000¹` and `10⁶`, not `5,0001` and `106`. Dates, amounts, references and a keyword search take it as they take a raised digit of a PDF, so a price written as `$5<sup>99</sup>` is 5.99 and no longer 599. No flag is set: the file says which text is raised, and nothing is guessed. Other raised text stays as the file has it.
+- *Fixed.* Word's hyphen that never breaks (`w:noBreakHyphen`) was left out, so `FY 2024‑25` read `FY 202425`, accepted. It is read as a plain hyphen, which every finder knows. A tab to a fixed place (`w:ptab`) was left out too, and ran the words on its two sides together.
+- *Upgrade.* The reading versions of Word, HTML and Markdown rise from 2 to 3. The first run reads each of those files again once, without OCR but for the pictures in them, and reuses every other file; `--dry-run` says so beforehand. `changes.json` lists the chunks whose text changed. No format and no stamp changes.
+- *Known limits.* They are in `docs/limits.md` already, under "Other files".
 
 Faults E5, E6 and E7 change chunks, so they raise `CHUNKING_VERSION` and belong with the next release that cuts again. Hold them for it, each with its test, so that a folder is cut again once and not three times.
 
@@ -260,7 +269,7 @@ No change to their order. Two conditions before Phase 4 (0.8.0) opens: the chunk
 
 1. Decide O1 to O5.
 2. Name the outside writer and start the five sets of group 4.
-3. Point release: faults E1 to E4, E8, E9, E15 and E16, with the cleanup of group A.
+3. Point release: faults E1 and E2 (in the code already, but for `w:sym`, PowerPoint and Excel), E3, E4, E8, E9, E15 and E16, with the cleanup of group A.
 4. Split `folder.py`; CI on four workers, macOS and 3.13; the fuzz test.
 5. Layout: study the spent sets, try the outline, build the validation, held-out and furniture sets, report intervals.
 6. Phase 3: D6, D3, D5, then D8, D9, D1, D2, D7, D10.

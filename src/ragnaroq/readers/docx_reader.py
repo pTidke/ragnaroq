@@ -1,10 +1,12 @@
 """Word (.docx). One body page. Every body paragraph takes the next number, empty ones and
 paragraphs holding only a picture included, so a number never moves when text is added elsewhere.
-Tracked changes are read as accepted, comments, headers and footers are left out, and each is flagged."""
+Tracked changes are read as accepted, comments, headers and footers are left out, and each is flagged.
+A raised number right after a word or a number is written in superscript digits, as on the page of a PDF."""
 
 import io
 import re
 
+from .. import footnotes
 from ..anchors import DocxAnchor, cite
 from ..config import Config
 from ..model import Cell, Figure, Flag, Table
@@ -19,7 +21,17 @@ _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
 _V = "{urn:schemas-microsoft-com:vml}"
 _O = "{urn:schemas-microsoft-com:office:office}"
-_RUN_PARTS = (_W + "t", _W + "tab", _W + "br", _W + "cr")
+# What a run holds besides its text, and how each is read: a tab and a break part the words as a blank does, and
+# a hyphen that never breaks is a hyphen. It is written as the plain one, which every finder of dates, periods
+# and codes knows. An optional hyphen (`w:softHyphen`) shows only where a line breaks at it, and is left out.
+_READ_AS = {
+    _W + "tab": " ",
+    _W + "ptab": " ",
+    _W + "br": " ",
+    _W + "cr": " ",
+    _W + "noBreakHyphen": "-",
+}
+_RUN_PARTS = (_W + "t", *_READ_AS)
 # Text under these is not the paragraph's own: deleted or moved away, a text box, or a fallback copy.
 _NOT_OWN = (_W + "del", _W + "moveFrom", _W + "txbxContent", _MC + "Fallback")
 _CHANGES = (_W + "ins", _W + "del", _W + "moveFrom", _W + "moveTo")
@@ -84,18 +96,56 @@ def _math(paragraph):
     ]
 
 
-def _text(paragraph) -> str:
+def _says_raised(properties) -> bool | None:
+    """What the properties of a run or of a style say: superscript, not, or nothing (None)."""
+    setting = properties.find(_W + "vertAlign") if properties is not None else None
+    return None if setting is None else setting.get(_W + "val") == "superscript"
+
+
+def _raised_styles(document) -> frozenset[str]:
+    """The styles that raise their text, by themselves or by the style that they are based on. Each style is
+    looked at once, and a chain that comes back to itself says nothing."""
+    styles = {style.get(_W + "styleId"): style for style in document.styles.element.findall(_W + "style")}
+    known: dict[str | None, bool] = {}
+    for name in styles:
+        chain, style = [], name
+        while style in styles and style not in known:
+            known[style] = False  # until it is found out
+            chain.append(style)
+            says = _says_raised(styles[style].find(_W + "rPr"))
+            if says is not None:
+                known[style] = says
+                break
+            based = styles[style].find(_W + "basedOn")
+            style = based.get(_W + "val") if based is not None else None
+        for link in chain:
+            known[link] = known.get(style, False)
+    return frozenset(name for name, is_raised in known.items() if is_raised)
+
+
+def _is_raised(run, styles: frozenset[str]) -> bool:
+    """Whether the file says that the run is superscript: by itself, else by its character style."""
+    properties = run.find(_W + "rPr")
+    says = _says_raised(properties)
+    if says is None and properties is not None:
+        style = properties.find(_W + "rStyle")
+        says = style is not None and style.get(_W + "val") in styles
+    return bool(says)
+
+
+def _text(paragraph, raised: frozenset[str] = frozenset()) -> str:
     """The paragraph's own text, as if each tracked change were accepted: `w:delText` is not
     `w:t`, and moved-away text and text boxes are not read here. An equation's symbols are
-    read in place, each followed by a space."""
+    read in place, each followed by a space. `raised` are the styles that raise their text."""
     parts = []
     for node in paragraph.iter(*_RUN_PARTS, _M + "t"):
+        run = node.getparent()
         if node.tag == _M + "t":
-            if node.getparent().tag == _M + "r" and not _inside(node, paragraph, _NOT_OWN):
-                parts.append((node.text or "").strip() + " ")
-        elif node.getparent().tag == _W + "r" and not _inside(node, paragraph, _NOT_OWN):
-            parts.append((node.text or "") if node.tag == _W + "t" else " ")
-    return "".join(parts).strip()
+            if run.tag == _M + "r" and not _inside(node, paragraph, _NOT_OWN):
+                parts.append(((node.text or "").strip() + " ", False))
+        elif run.tag == _W + "r" and not _inside(node, paragraph, _NOT_OWN):
+            parts.append((_READ_AS.get(node.tag) or node.text or "", _is_raised(run, raised)))
+    return footnotes.written(parts).strip()
 
 
 def _boxes(paragraph):
@@ -152,6 +202,7 @@ class _Reader:
         self.config = config
         self.page = page
         self.names = _style_names(document)
+        self.raised = _raised_styles(document)
         self.images: dict[str, bytes] = {}
         self.limited = False
         self.part = document.part  # whose relationships name the pictures being read
@@ -280,7 +331,8 @@ class _Reader:
         """The paragraph's pictures and text, then each text box's paragraphs as lines of their own."""
         self.pictures(element, anchor, caption)
         if own_line:
-            self.line(_text(element), anchor, role, table_id, equation=bool(_math(element)), level=level)
+            text = _text(element, self.raised)
+            self.line(text, anchor, role, table_id, equation=bool(_math(element)), level=level)
         for box in _boxes(element):
             self.blocks(_blocks(box), anchor, "table" if table_id else "body", table_id)
 
@@ -309,7 +361,7 @@ class _Reader:
                     continue
                 items = list(_blocks(cell))
                 own = [item for item in items if item.tag == _W + "p"]
-                text = "\n".join(t for t in (_text(para) for para in own) if t)
+                text = "\n".join(t for t in (_text(para, self.raised) for para in own) if t)
                 anchor = DocxAnchor(table=number, cell=(r, start))
                 first = len(self.page.lines)
                 if text:
@@ -341,7 +393,7 @@ class _Reader:
             following = items[index + 1] if index + 1 < len(items) else None
             if following is not None and following.tag == _W + "p":
                 if self.style_of(following).lower().startswith("caption"):
-                    caption = _text(following) or None
+                    caption = _text(following, self.raised) or None
             style = self.style_of(item)
             role = "heading" if _is_heading(style) else "body"
             level = _heading_level(style) if role == "heading" else 0
@@ -381,7 +433,7 @@ class _Reader:
             anchor = DocxAnchor(note=f"{kind} {number}")
             items = list(_blocks(notes[note_id]))
             own = [item for item in items if item.tag == _W + "p"]
-            text = " ".join(t for t in (_text(para) for para in own) if t)
+            text = " ".join(t for t in (_text(para, self.raised) for para in own) if t)
             self.line(text, anchor, equation=any(_math(para) for para in own))
             for item in items:
                 if item.tag == _W + "tbl":

@@ -113,5 +113,7 @@ def test_a_0_3_document_loads_restamped_with_levels_zero():
 def test_reading_versions_are_published():
     # pdf 2: a ruled box with no columns side by side, or holding running text one cell a row, is not a table
     # pdf 3: the text of a page in the order in which it is read, and the values of form fields
-    assert READING_VERSIONS["pdf"] == "3" and READING_VERSIONS["docx"] == "2"
+    # docx, html and md 3: a hyphen of Word that never breaks is read, and a raised number is written as raised
+    assert READING_VERSIONS["pdf"] == "3" and READING_VERSIONS["pptx"] == "2"
+    assert READING_VERSIONS["docx"] == READING_VERSIONS["html"] == READING_VERSIONS["md"] == "3"
     assert set(READING_VERSIONS) == {"pdf", "xlsx", "csv", "docx", "html", "md", "pptx", "json", "xml"}

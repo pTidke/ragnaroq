@@ -2,7 +2,9 @@
 (`lxml`'s `getpath` for the file as parsed); inline elements belong to the nearest block above
 them, and a nested block is a line of its own after it. Scripts, styles, templates, comments and
 the head are not read, except the title, which names the page. Text a visitor never sees is
-read and flagged. Images are figures; none is fetched, and none leaves the file's folder."""
+read and flagged. Images are figures; none is fetched, and none leaves the file's folder.
+A raised number (`sup`) right after a word or a number is written in superscript digits, as on
+the page of a PDF."""
 
 import codecs
 import re
@@ -10,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import footnotes
 from ..anchors import HtmlAnchor
 from ..config import Config
 from ..model import Cell, Figure, Flag, Page, Table
@@ -132,44 +135,49 @@ def collapse(text: str) -> str:
 
 
 def _texts(element, skip, inline):
-    """The text of `element` in order, without the subtrees named in `skip`. A child not in
-    `inline` is set off by spaces. Iterative, so depth is not limited by Python's stack."""
+    """The text of `element` in order, without the subtrees named in `skip`, each part with whether
+    it stands in a `sup`. A child not in `inline` is set off by spaces. Iterative, so depth is not
+    limited by Python's stack."""
     if element.text:
-        yield element.text
+        yield element.text, False
     stack = [iter(element)]
     owners = [element]
+    raised = 0  # how many of the owners are a `sup`
     while stack:
         child = next(stack[-1], None)
         if child is None:
             stack.pop()
             owner = owners.pop()
             if stack:
+                raised -= owner.tag == "sup"
                 if owner.tag not in inline:
-                    yield " "
+                    yield " ", False
                 if owner.tail:
-                    yield owner.tail
+                    yield owner.tail, raised > 0
             continue
         tag = child.tag
         if not isinstance(tag, str) or tag in skip:
             if child.tail:
-                yield child.tail
+                yield child.tail, raised > 0
             continue
         if tag not in inline:
-            yield " "
+            yield " ", False
+        raised += tag == "sup"
         if child.text:
-            yield child.text
+            yield child.text, raised > 0
         stack.append(iter(child))
         owners.append(child)
 
 
 def _math_text(math) -> str:
     """A formula's symbols, the text of its elements joined by spaces."""
-    return collapse("".join(_texts(math, _MATH_SKIP | DROPPED, frozenset())))
+    return collapse("".join(text for text, _ in _texts(math, _MATH_SKIP | DROPPED, frozenset())))
 
 
 def _caption(figure) -> str:
+    """The caption as its own line says it, a raised number included."""
     node = next((child for child in figure if child.tag == "figcaption"), None)
-    return collapse("".join(_texts(node, DROPPED, _INLINE))) if node is not None else ""
+    return collapse(footnotes.written(_texts(node, DROPPED, _INLINE))) if node is not None else ""
 
 
 def _span(value, cap: int) -> int:
@@ -305,26 +313,26 @@ class Reader:
     def scan(self, element, path, depth, hidden, pre):
         """What `element` holds itself, in document order: each run of its own text (inline
         elements read in place) as a ("text", ...) item, then the images in it, with each
-        nested block as a ("block", ...) item between the runs."""
+        nested block as a ("block", ...) item between the runs. What stands in a `sup` is raised."""
         if not len(element):  # nothing nested: the common case, and cheap
             text = element.text or ""
             text = text[:-1] if pre and text.endswith("\n") else text if pre else collapse(text)
             return [("text", text, False, False)] if text.strip() else []
-        parts: list[str] = []
+        parts: list[tuple[str, bool]] = []  # a text, and whether it is raised
         items: list[tuple] = []
         pending: list[tuple] = []  # images in the run, which follow its line
         state = {"covert": False, "equation": False}
 
-        def add(text, hid):
+        def add(text, hid, raised=False):
             if text:
-                parts.append(text)
+                parts.append((text, raised))
                 if hid and not hidden and text.strip():
                     state["covert"] = True  # hidden words inside a visible element
 
         def flush():
             if not parts and not pending:
                 return
-            text = "".join(parts)
+            text = footnotes.written(parts)
             if not pre:
                 text = collapse(text)
             elif text.endswith("\n"):
@@ -336,8 +344,9 @@ class Reader:
             pending.clear()
             state["covert"] = state["equation"] = False
 
-        def level(el, el_path, hid):
-            return [iter(el), el, el_path, Counter(c.tag for c in el) if len(el) > 1 else None, {}, hid]
+        def level(el, el_path, hid, raised=False):
+            counts = Counter(c.tag for c in el) if len(el) > 1 else None
+            return [iter(el), el, el_path, counts, {}, hid, raised]
 
         add(element.text, hidden)
         stack = [level(element, path, hidden)]
@@ -347,22 +356,22 @@ class Reader:
             if child is None:
                 stack.pop()
                 if stack:
-                    add(top[1].tail, stack[-1][5])
+                    add(top[1].tail, *stack[-1][5:])
                 continue
             tag = child.tag
             if not isinstance(tag, str):  # a comment or instruction that survived parsing
-                add(child.tail, top[5])
+                add(child.tail, *top[5:])
                 continue
             seen = top[4]
             seen[tag] = number = seen.get(tag, 0) + 1
             child_path = f"{top[2]}/{tag}" + (f"[{number}]" if top[3] is not None and top[3][tag] > 1 else "")
             if tag in DROPPED or tag in _ANNOTATIONS:
-                add(child.tail, top[5])
+                add(child.tail, *top[5:])
                 continue
             child_depth = depth + len(stack)
             if child_depth > self.config.max_depth:
                 self.too_deep = True
-                add(child.tail, top[5])
+                add(child.tail, *top[5:])
                 continue
             child_hidden = top[5] or is_hidden(child)
             if tag == "iframe" and child.get("srcdoc") is not None:
@@ -377,13 +386,14 @@ class Reader:
                     add(f" {text} ", child_hidden)
                     state["equation"] = True
             elif tag in _INLINE:
-                add(child.text, child_hidden)
-                stack.append(level(child, child_path, child_hidden))
+                raised = top[6] or tag == "sup"
+                add(child.text, child_hidden, raised)
+                stack.append(level(child, child_path, child_hidden, raised))
                 continue
             else:
                 flush()
                 items.append(("block", child, child_path, child_depth, child_hidden))
-            add(child.tail, top[5])
+            add(child.tail, *top[5:])
         flush()
         return items
 
@@ -644,7 +654,7 @@ def read(data: bytes, name: str, config: Config, base: Path | None = None) -> Re
     head = root.find("head")
     title = head.find("title") if head is not None else None
     if title is not None:
-        page.name = collapse("".join(_texts(title, frozenset(), _INLINE))) or page.name
+        page.name = collapse("".join(text for text, _ in _texts(title, frozenset(), _INLINE))) or page.name
     reader = Reader(page, config, base)
     reader.run([root, *root.itersiblings()])
     for flag in _limit_flags(parser):

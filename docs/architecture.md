@@ -252,6 +252,8 @@ bytes and name
  C3 read in the worker [isolation.FileReader ─▶ readers/<format>_reader.read]
       under --file-timeout (120 s) and --page-memory-mb
       every line is the file's own text, with its anchor
+      Word, HTML, Markdown: a raised number right after a word or a number is
+      written in superscript digits, as in Graph B [footnotes.written]
       over --max-cells lines or cells: read up to the limit and flagged, never refused
    ▼
  C4 finish [readers/_build.finish, figures.py]
@@ -608,7 +610,7 @@ A version constant is raised by the change that it describes, in the same commit
 | --- | --- | --- | --- |
 | `__version__`, and `version` of `pyproject.toml` | `__init__.py` | `0.7.0` | Names the release. It is stamped in `document.json` and in the manifest, and is in no key |
 | `SCHEMA_VERSION` | `model.py` | `0.7.0` | The format of `document.json`. A stored older document still loads, and is restamped |
-| `READING_VERSIONS` | `readers/__init__.py` | pdf `3`; docx, html, md, pptx, json, xml `2`; xlsx, csv `1` | Every file of that format is read again, once |
+| `READING_VERSIONS` | `readers/__init__.py` | pdf, docx, html, md `3`; pptx, json, xml `2`; xlsx, csv `1` | Every file of that format is read again, once |
 | `RULE_VERSIONS` | `config.py` | `text layer`, `image`, `third reader`, `exact`: all `0.7` | Every file whose key holds that kind is read and judged again: `text layer` is in the key of PDFs, `exact` of every other format, `image` of every format with pictures when an engine runs, `third reader` of PDFs with the third reader |
 | `Policy.version` | `config.py` | `0.7` | The stamp of the trust rules in `document.json` (`engine.policy_version`). Raise it together with `RULE_VERSIONS` |
 | `CHUNKING_VERSION` | `semantic/rules.py` | `4` | Every file is cut again from its stored `document.json` |

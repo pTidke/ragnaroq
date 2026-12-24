@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import footnotes
 from ..anchors import MdAnchor
 from ..config import Config
 from ..model import Cell, Figure, Flag, Table
@@ -207,20 +208,21 @@ class _Reader:
     def inline(self, token, lines, role="body", table_id=None, level=0) -> str:
         """The block's text from its inline children, and its images and hidden words; makes
         the line, then the figures. Returns the text."""
-        out: list[str] = []
+        out: list[tuple[str, bool]] = []  # a text, and whether it stands in a `<sup>` of this block
         images: list[tuple] = []
         hidden = self.tags.hidden
         raw = False
         children = token.children or []
         unclosed: set[str] = set()
         spaced = True  # the text so far ends in a space, or is empty
+        raised = 0  # how many `<sup>` are open
 
         def add(piece):
             nonlocal spaced
             if spaced:
                 piece = piece.lstrip(" ")
             if piece:
-                out.append(piece)
+                out.append((piece, raised > 0))
                 spaced = piece.endswith(" ")
 
         index = 0
@@ -231,6 +233,8 @@ class _Reader:
             if kind == "html_inline":
                 start = _NAME.match(child.content)
                 name = start.group(2).lower() if start and not start.group(1) else ""
+                if start and start.group(2).lower() == "sup":
+                    raised = max(0, raised + (-1 if start.group(1) else 1))
                 if name in _CODE:
                     raw = True  # code inside the tag is not text, if the tag is closed in this block
                     if name not in unclosed:
@@ -260,7 +264,7 @@ class _Reader:
                 hidden = hidden or (self.tags.hidden and bool(child.content.strip()))
             elif kind in ("softbreak", "hardbreak"):
                 add(" ")
-        text = "".join(out).strip()
+        text = footnotes.written(out).strip()
         self.line(text, lines, role, table_id, flags=[_RAW_HTML] if raw else (), hidden=hidden, level=level)
         for src, alt, hid in images:
             self.figure(src, alt, lines, hid)

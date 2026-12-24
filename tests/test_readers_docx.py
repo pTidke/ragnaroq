@@ -14,6 +14,7 @@ from ragnaroq import evaluate, readers  # noqa: E402
 from ragnaroq.anchors import DocxAnchor, cite  # noqa: E402
 from ragnaroq.config import Config  # noqa: E402
 from ragnaroq.readers import ReaderRefused, read_bytes  # noqa: E402
+from ragnaroq.semantic import find  # noqa: E402
 
 DEMO = Path(__file__).parent.parent / "references" / "demo"
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -35,6 +36,11 @@ STYLES = (
     '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>'
     '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>'
     '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/></w:style>'
+    '<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/>'
+    '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Mark"><w:name w:val="Mark"/>'
+    '<w:basedOn w:val="FootnoteReference"/><w:rPr><w:b/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Loop"><w:name w:val="Loop"/><w:basedOn w:val="Loop"/></w:style>'
     "</w:styles>"
 )
 
@@ -677,3 +683,74 @@ def test_a_picture_in_a_text_box_inside_a_shape_is_one_figure():
     body = p("Stamped") + _drawing("http://schemas.microsoft.com/office/word/2010/wordprocessingShape", shape)
     found = read_docx(docx_bytes(body, media=True)).document.pages[0].figures
     assert [f.description for f in found] == ["Seal"]
+
+
+# --- what a run holds besides its text ---------------------------------------------------------------
+
+
+def run(text, properties=""):
+    return f'<w:r>{properties}<w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
+RAISED = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
+
+
+def test_a_hyphen_that_never_breaks_is_read_as_one():
+    body = (
+        "<w:p><w:r><w:t>FY 2024</w:t><w:noBreakHyphen/><w:t>25 rate</w:t></w:r></w:p>"
+        # an optional hyphen shows only where a line breaks at it
+        "<w:p><w:r><w:t>co</w:t><w:softHyphen/><w:t>operate</w:t></w:r></w:p>"
+    )
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["FY 2024-25 rate", "cooperate"]
+    # the plain hyphen, so that what finds a period in a text finds this one
+    assert [found.value for found in find.periods("FY 2024-25 rate")] == ["2024-04-01/2025-03-31"]
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+
+
+def test_a_tab_to_a_fixed_place_parts_the_words_as_a_tab_does():
+    tab = '<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/>'
+    body = f"<w:p><w:r><w:t>Total 2024</w:t>{tab}<w:t>5,000</w:t></w:r></w:p>"
+    assert [text for _, text in anchors(read_docx(docx_bytes(body)))] == ["Total 2024 5,000"]
+
+
+def test_a_raised_number_is_not_run_into_the_number_before_it():
+    paragraph = (
+        run("Pays 5,000") + run("1", RAISED) + run(" rupees on 100 m") + run("2", RAISED)
+        + run(" in the 21") + run("st", RAISED) + run(" year, or 10") + run("6", RAISED) + run(" paise.")
+    )  # fmt: skip
+    cell = tc("<w:p>" + run("80") + run("3", RAISED) + "</w:p>")
+    note = (
+        '<w:footnote w:id="1"><w:p>'
+        + run("See 2024")
+        + run("1,", RAISED)
+        + run("2", RAISED)
+        + "</w:p></w:footnote>"
+    )
+    result = read_docx(docx_bytes(f"<w:p>{paragraph}</w:p>" + tbl(tr(cell)), footnotes=note))
+    assert lines(result) == [
+        ("\u00b61", "Pays 5,000\u00b9 rupees on 100 m\u00b2 in the 21st year, or 10\u2076 paise."),
+        ("table 1, row 1, column 1", "80\u00b3"),
+        ("footnote 1", "See 2024\u00b9,\u00b2"),
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "80\u00b3"
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
+def test_a_character_style_can_say_that_a_number_is_raised():
+    def styled(text, style, more=""):
+        return run(text, f'<w:rPr><w:rStyle w:val="{style}"/>{more}</w:rPr>')
+
+    body = (
+        "<w:p>" + run("Income") + styled("3", "FootnoteReference") + run(" and tax") + styled("4", "Mark") + "</w:p>"
+        # the run's own setting goes before its style, and a style that is based on itself says nothing
+        "<w:p>" + run("Form 16") + styled("1", "Mark", '<w:vertAlign w:val="baseline"/>') + "</w:p>"
+        "<w:p>" + run("Form 26") + styled("2", "Loop") + run("3", '<w:rPr><w:vertAlign w:val="subscript"/></w:rPr>')
+        + "</w:p>"
+    )  # fmt: skip
+    assert [text for _, text in anchors(read_docx(docx_bytes(body)))] == [
+        "Income\u00b3 and tax\u2074",
+        "Form 161",
+        "Form 2623",
+    ]

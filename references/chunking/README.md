@@ -63,7 +63,7 @@ The gate passes: 0.4's MRR is 0.760 against 0.3's 0.701, and its top 3 is 53 aga
 
 Real public documents with hand-written questions, used to judge the chunking strategies of release 0.4 with `ragnaroq evaluate FOLDER --chunking QUESTIONS`. The questions in `public.questions.jsonl` were committed before any of the new chunking strategies were written, so the chunker could not be fitted to them. The release gate scores this set once.
 
-Each question names a document (`path`, relative to `public/`), and its `answer` is a phrase or sentence copied verbatim from the text of that document as `ragnaroq convert` reads it (PDF text layer, no OCR), occurring exactly once in it. A test checks this. There are 64 questions: 23 for the sectioned publication, 23 for the numbered revenue procedure and 18 for the FAQ pages.
+Each question names a document (`path`, relative to `public/`), and its `answer` is a phrase or sentence copied verbatim from the text of that document as `ragnaroq convert` reads it (PDF text layer, no OCR), occurring exactly once in it. A test checks this. One answer changed by one character on 24 December 2026: it ends at a footnote mark of `p501.html`, which is read as a superscript digit since then (`Mexico.¹`, where it was `Mexico.1`). There are 64 questions: 23 for the sectioned publication, 23 for the numbered revenue procedure and 18 for the FAQ pages.
 
 ## Documents
 

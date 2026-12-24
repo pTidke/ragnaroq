@@ -181,3 +181,48 @@ def test_a_search_finds_a_number_with_a_mark():
     text = "changed in 2024⁴ by the council³, for $5⁹⁹ (see 7¹,³ and h²)"
     words = "changed in 2024 4 by the council for 5 99 see 7 1 3 and h"
     assert tokens(text) == words.split()
+
+
+@pytest.mark.parametrize(
+    "parts, expected",
+    [
+        ([("pays 5,000", False), ("1", True), (" rupees", False)], "pays 5,000¹ rupees"),
+        ([("10", False), ("6", True)], "10⁶"),
+        ([("100 m", False), ("2", True)], "100 m²"),
+        ([("costs $5", False), ("99", True)], "costs $5⁹⁹"),
+        ([("income.", False), ("1", True), (",", True), ("3", True)], "income.¹,³"),  # parts in a row are one
+        ([("see", False), ("2–4", True), (" and", False)], "see²–⁴ and"),
+        ([("see", False), ("1, 2 ", True), ("and", False)], "see¹, ² and"),
+        ([("10", False), ("-6", True)], "10-⁶"),
+        ([("x", False), ("2.5", True)], "x².⁵"),
+        # what is raised and no number stays as the file has it
+        ([("the 21", False), ("st", True)], "the 21st"),
+        ([("x", False), ("2n", True)], "x2n"),
+        ([("x", False), ("2", True), ("n", True)], "x2n"),
+        ([("2024", False), ("*", True)], "2024*"),
+        ([("note", False), ("[1]", True)], "note[1]"),
+        ([("$12", False), (".99", True)], "$12.99"),  # the cents go on the number before them
+        ([("12", False), (",50", True), (" €", False)], "12,50 €"),
+        ([("Total:", False), ("$5.99", True)], "Total:$5.99"),
+        # the upper half of a fraction, and a number that follows a blank or nothing
+        ([("1", True), ("/", False), ("2", False)], "1/2"),
+        ([("is ", False), ("1", True), ("⁄", False), ("2", False)], "is 1⁄2"),
+        ([("x", False), ("1", True), ("⁄", False), ("2", False)], "x1⁄2"),
+        ([("1", True), (" Rates of 2024.", False)], "1 Rates of 2024."),
+        ([("see note ", False), ("1", True)], "see note 1"),
+        ([("see note", False), (" 1", True)], "see note 1"),
+        ([("nothing is raised", False), ("", True)], "nothing is raised"),
+        ([], ""),
+    ],
+)
+def test_a_number_that_its_file_says_is_raised_is_written_as_raised(parts, expected):
+    assert footnotes.written(parts) == expected
+
+
+def test_what_a_file_says_is_raised_means_what_a_raised_digit_of_a_page_means():
+    text = footnotes.written(
+        [("a fee of $5", False), ("99", True), (" due on 31 March 2024", False), ("4", True)]
+    )
+    assert text == "a fee of $5⁹⁹ due on 31 March 2024⁴"
+    assert [(m.text, m.value["amount"]) for m in find.amounts(text)] == [("$5⁹⁹", 5.99)]
+    assert [m.value for m in find.dates(text)] == ["2024-03-31"] and check_dates(text) == []

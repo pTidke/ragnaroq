@@ -17,7 +17,7 @@ PDF ─▶ preflight ─▶ text layer + geometry ─▶ OCR (scan, or cross-che
 
 The core uses no language model and makes no network call. Model stages, such as the names stage of 0.4.1 and the embeddings of 0.6.0, are optional and local by default.
 
-Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV files carry their own text, so their lines need no OCR: each line is the file's own text, anchored to its place in the file, and accepted unless a rule flags it ([Formats and anchors](output.md#formats-and-anchors)). Only the pictures inside them are read by OCR ([Images](output.md#images)).
+Word, Excel, PowerPoint, HTML, Markdown, JSON, XML and CSV files carry their own text, so their lines need no OCR: each line is the file's own text, anchored to its place in the file, and accepted unless a rule flags it ([Formats and anchors](output.md#formats-and-anchors)). Only the pictures inside them are read by OCR ([Images](output.md#images)). Where a Word, HTML or Markdown file says that a number is raised, right after a word or a number, it is written in superscript digits as on the page of a PDF ([raised digits](#the-order-of-the-text-on-a-page)): `5,000¹` and `10⁶`, not `5,0001` and `106`. What else is raised stays as the file has it ([the limits](limits.md#other-files)).
 
 ### The order of the text on a page
 
