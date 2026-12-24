@@ -241,6 +241,18 @@ def test_of_several_radio_buttons_the_chosen_one_is_ticked(shown):
     assert typed(*fields) == ["☐", "☑", "☐"]
 
 
+@pytest.mark.parametrize("named", ["/AS", "/V"])
+def test_the_state_of_a_box_can_have_a_name_that_is_not_utf_8(named):
+    looks = {"/AP": {"/N": {"/STATE": {}, "/Off": {}}}}
+    fields = [
+        {"/FT": "/Btn", "/F": 4, "/Rect": [200, y, 212, y + 12], named: state, **looks}
+        for y, state in ((750, "/STATE"), (700, "/Off"))
+    ]
+    pdf = cases.with_fields(cases.labels(LABEL), fields)
+    for name in (b"Waehl", b"W\xc3\xa4hl", b"W\xe4hle"):
+        assert [line.text for line in values(read(pdf.replace(b"/STATE", b"/" + name)))] == ["☑", "☐"], name
+
+
 def test_a_choice_is_read_as_it_is_shown():
     """The value that is stored is often a code."""
     options = [["GB", "United Kingdom"], ["IN", "India"], ["PL", "Poland"]]
@@ -378,6 +390,63 @@ def test_an_xfa_form_is_flagged():
     assert [(flag.rule, flag.severity) for flag in document.flags] == [("form.xfa", "review")]
 
 
+# ---- a look that says something else
+
+
+SHOWN = "form.shown-otherwise"
+
+
+def looks_like(value, drawn, **more) -> dict:
+    return cases.text_field(value, AP={"/N": cases.look(drawn)}, **more)
+
+
+@pytest.mark.parametrize(
+    ("stored", "drawn"), [("0.055", "5.50%"), ("1234.5", "$1,234.50"), ("Grey Heron", "Blue Tern")]
+)
+def test_a_value_that_is_shown_as_another_text_is_flagged(stored, drawn):
+    document = read(cases.with_fields(cases.labels(LABEL), [looks_like(stored, drawn)]))
+    for _ in range(2):  # and also when the stored document is judged again
+        (line,) = values(document)
+        assert (line.text, line.status, [flag.rule for flag in line.flags]) == (stored, "flagged", [SHOWN])
+        assert f'"{drawn}"' in line.flags[0].message and policy.needs_review(document)
+        document = Document.model_validate_json(document.model_dump_json())
+        policy.decide(document, TRUST.policy)
+
+
+@pytest.mark.parametrize(
+    ("stored", "drawn"),
+    [
+        ("Grey Heron", "Grey  Heron"),
+        ("1234.50", "$1,234.50"),
+        ("Grey\rHeron", "Grey Heron"),
+        ("11.4", ""),
+        ("11.4", "--"),
+    ],
+)
+def test_a_look_that_says_the_same_or_nothing_is_not_flagged(stored, drawn):
+    document = read(cases.with_fields(cases.labels(LABEL), [looks_like(stored, drawn)]))
+    assert {line.status for line in values(document)} == {"accepted"}
+
+
+def test_a_look_that_cannot_be_read_is_not_flagged():
+    unknown = cases.look(
+        "Blue Tern", font={"/Type": "/Font", "/Subtype": "/Type0", "/Encoding": "/Identity-H"}
+    )
+    fields = [
+        cases.text_field("Grey Heron", AP={"/N": unknown}),
+        cases.text_field("11.4", y=700, AP={"/N": {}}),
+        cases.text_field("yes", y=650, AP="/None"),
+    ]
+    document = read(cases.with_fields(cases.labels(LABEL), fields))
+    assert [line.status for line in values(document)] == ["accepted"] * 3
+
+
+def test_a_look_that_the_viewer_draws_again_says_nothing():
+    fields = [looks_like("0.055", "5.50%")]
+    document = read(cases.with_fields(cases.labels(LABEL), fields, drawn_again=True))
+    assert [line.status for line in values(document)] == ["accepted"]
+
+
 # ---- places
 
 
@@ -413,11 +482,13 @@ def test_fields_side_by_side_are_read_from_left_to_right():
 
 
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
-@pytest.mark.parametrize("margin", [0, 60], ids=["whole", "cropped"])
-def test_a_value_has_its_box_where_the_page_shows_it(rotation, margin):
+@pytest.mark.parametrize(
+    "margins", [(0, 0, 0, 0), (60, 60, 60, 60), (20, 90, 50, 140)], ids=["whole", "cropped", "unevenly"]
+)
+def test_a_value_has_its_box_where_the_page_shows_it(rotation, margins):
     import pypdfium2
 
-    pdf = cases.typed_page(rotation, margin)
+    pdf = cases.typed_page(rotation, margins)
     page = read(pdf).pages[0]
     (line,) = page.lines
     drawing = pypdfium2.PdfDocument(pdf)
@@ -565,6 +636,84 @@ def test_the_parts_of_a_line_lose_nothing_of_it():
     assert [line.id for line in document.lines()] == [f"p1-l{n}" for n in range(1, 7)]
 
 
+@pytest.mark.parametrize("up", [-6, -3, 0, 2, 3])
+@pytest.mark.parametrize("size", [8, 10, 12])
+def test_a_box_that_stands_higher_or_lower_than_its_words_is_beside_them(up, size):
+    def box(x: float, y: float, state: str) -> dict:
+        return tick(x, y, state) | {"/Rect": [x, y, x + size, y + size]}
+
+    rows = [(700, "Insured?"), (670, "Smoker?")]
+    words = [word for y, text in rows for word in ((72, y, text), (130, y, "Yes"), (190, y, "No"))]
+    fields = [box(x, y + up, state) for y, _ in rows for x, state in ((152, "/Yes"), (208, "/Off"))]
+    document = read(cases.with_fields(cases.words_at((72, 760, LABEL), *words), fields))
+    rows = [[f"{text} Yes", "☑", "No", "☐"] for _, text in rows]
+    assert body(document) == [LABEL, *rows[0], *rows[1]]
+
+
+def test_a_value_in_a_row_that_reaches_into_the_next_line_stays_with_its_own():
+    lines = [at("Last name", 90, 100, 60), at("If more", 40, 117, 30), at("than four", 40, 127, 30)]
+    assert woven(lines, [value("Heron", 90, 111, height=10.2)])[:2] == ["Last name", "Heron"]
+
+
+NAMES = (72, 700, "First name"), (222, 700, "Middle name"), (372, 700, "Last name")
+
+
+def under(*texts: str, y: float = 680) -> list[dict]:
+    return [cases.text_field(text, x, y, 140, 16) for x, text in zip((72, 222, 372), texts, strict=True)]
+
+
+@pytest.mark.parametrize(
+    ("typed_in", "lines"),
+    [
+        (("Anna", "Maria", "Schmidt"), "First name|Anna|Middle name|Maria|Last name|Schmidt"),
+        (("Anna", "", "Schmidt"), "First name|Anna|Middle name Last name|Schmidt"),
+        (("", "Maria", ""), "First name Middle name|Maria|Last name"),
+        (("", "", "Schmidt"), "First name Middle name Last name|Schmidt"),
+    ],
+)
+def test_a_value_under_a_row_of_labels_follows_its_own(typed_in, lines):
+    page = cases.words_at((72, 740, LABEL), *NAMES, (72, 640, "Please send it back in time."))
+    document = read(cases.with_fields(page, under(*typed_in)))
+    assert body(document) == [LABEL, *lines.split("|"), "Please send it back in time."]
+    parts = [line for line in document.lines() if "name" in line.text]
+    assert all(line.anchor.box[0] == round(line.box.x0, 2) for line in parts)
+
+
+def test_values_that_have_not_one_label_each_follow_the_line():
+    running = (72, 700, "The keeper of the harbour writes the names of all the owners here")
+    two_rows = [*under("Anna", "", "Schmidt"), *under("Ben", "", "Porter", y=660)]
+    wide = [cases.text_field("Anna Schmidt", 72, 680, 400, 16)]
+    far = under("Anna", "", "Schmidt", y=600)
+    for words, fields in (
+        ([running], under("Anna", "", "Schmidt")),
+        (NAMES, two_rows),
+        (NAMES, wide),
+        (NAMES, far),
+    ):
+        read_lines = body(read(cases.with_fields(cases.words_at(*words), fields)))
+        assert read_lines[0] == " ".join(text for _, _, text in words)
+    # The box is beside its own label, in the next line.
+    choice = tick(76, 684, "/Yes"), tick(226, 684, "/Off")
+    page = cases.words_at(*NAMES, (90, 684, "Single"), (240, 684, "Married"))
+    assert body(read(cases.with_fields(page, choice)))[-4:] == ["☑", "Single", "☐", "Married"]
+
+
+def test_labels_that_are_lines_of_their_own_have_their_values_too():
+    """As OCR reads them, and when a page is put together again."""
+    lines = [at("First name", 72, 100, 50), at("Middle name", 222, 101, 60), at("Last name", 372, 100, 50)]
+    fields = [value("Anna", 72, 113), value("Schmidt", 372, 113)]
+    assert woven(lines, fields) == ["First name", "Anna", "Middle name", "Last name", "Schmidt"]
+
+
+def test_a_reading_of_a_row_of_labels_is_divided_as_the_row_is():
+    engine = Camera(("First name Middle name Last name", scale(72, 132, 420, 144)))
+    document = read(cases.with_fields(cases.words_at(*NAMES), under("Anna", "", "Schmidt")), engine)
+    assert row_of(document) == [
+        ("First name", "First name", "accepted"),
+        ("Middle name Last name", "Middle name Last name", "accepted"),
+    ]
+
+
 def test_a_hint_that_is_printed_in_a_field_stands_before_its_value():
     words = [
         (56, 760, "Date of the survey"),
@@ -653,10 +802,10 @@ def test_a_value_beside_its_own_scanned_label_stays_there():
 
 
 def test_lines_of_two_columns_are_not_parts_of_one():
-    """A value that stands below the first says nothing of the line at its height in the next column."""
+    """A value that stands far below the first says nothing of the line at its height in the next column."""
     from ragnaroq import forms
 
-    below = [at("Name", 56, 100, 40), value("Heron", 56, 112), at("Address", 310, 100, 60)]
+    below = [at("Name", 56, 100, 40), value("Heron", 56, 142), at("Address", 310, 100, 60)]
     beside = [at("Name", 56, 100, 40), value("Heron", 110, 98), at("Address", 310, 100, 60)]
     assert forms.parts(below) == [] and [[p.text for p in row] for row in forms.parts(beside)] == [
         ["Name", "Address"]
@@ -1060,22 +1209,56 @@ def test_the_page_is_drawn_without_the_values_that_were_read():
     assert [ink(image, line.box) for line in document.lines()] == [True, False] * 3
 
 
-def test_a_field_that_was_not_read_is_drawn_as_before():
-    from reportlab.pdfgen import canvas
-
-    out = io.BytesIO()
-    page = canvas.Canvas(out, invariant=1)
-    page.drawString(56, 760, "Name of the vessel")
-    page.acroForm.textfield(name="vessel", value="Grey Heron", x=200, y=752, width=200, height=20)
+def with_password(page) -> None:
     page.acroForm.textfield(
         name="secret", value="hunter2", x=200, y=700, width=200, height=20, fieldFlags="password"
     )
-    page.save()
-    camera = Camera()
-    read(out.getvalue(), camera)
-    top = page._pagesize[1]
-    assert not ink(camera.images[0], Box(x0=200, top=top - 772, x1=400, bottom=top - 752))
-    assert ink(camera.images[0], Box(x0=200, top=top - 720, x1=400, bottom=top - 700))
+
+
+def test_a_field_that_was_not_read_is_drawn_as_before_but_no_password():
+    """The file can hold a look for a password that shows it in clear text."""
+    from reportlab.pdfgen import canvas
+
+    for secret_alone in (True, False):
+        out = io.BytesIO()
+        page = canvas.Canvas(out, invariant=1)
+        page.drawString(56, 760, "Name of the vessel")
+        if not secret_alone:
+            page.acroForm.textfield(name="vessel", value="Grey Heron", x=200, y=752, width=200, height=20)
+        with_password(page)
+        page.save()
+        look = cases.look("Signed by A. Porter")
+        signed = {
+            "/FT": "/Sig",
+            "/T": "signed",
+            "/V": {},
+            "/F": 4,
+            "/Rect": [200, 600, 400, 620],
+            "/AP": {"/N": look},
+        }
+        camera, top = Camera(), page._pagesize[1]
+        document = read(cases.with_fields(out.getvalue(), [signed]), camera)
+        (image,) = camera.images
+        assert not ink(image, Box(x0=200, top=top - 772, x1=400, bottom=top - 752))
+        assert not ink(image, Box(x0=198, top=top - 722, x1=402, bottom=top - 698))
+        assert ink(image, Box(x0=200, top=top - 620, x1=400, bottom=top - 600))
+        assert "1 password, 1 signature" in flags(document)["pdf.form-fields"]
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract is not installed")
+def test_a_password_on_a_scan_is_not_read():
+    from reportlab.lib.pagesizes import A4
+
+    from ragnaroq.ocr.tesseract import TesseractCli
+
+    scan = cases.scan_image(("Name of the vessel", "Length in metres", "Secret word"), font_size=20)
+
+    def draw(page):
+        page.drawImage(cases._reader(scan), 0, 0, *A4)
+        with_password(page)
+
+    document = read(cases._made(draw), TesseractCli())
+    assert "Secret word" in body(document) and "hunter" not in document.model_dump_json()
 
 
 def test_the_printed_outline_of_a_box_is_left_out_for_ocr():

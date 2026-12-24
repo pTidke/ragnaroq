@@ -3,6 +3,7 @@
 import io
 import json
 import random
+import re
 import string
 from pathlib import Path
 
@@ -143,6 +144,39 @@ def test_codes_and_numbers_are_not_words():
         ["".join(made.choices(string.ascii_uppercase + string.digits, k=16)) for _ in range(60)]
     )
     assert not implausible(["Total " + ". " * 60 + "12", "=" * 90, "_" * 90, "a" * 90] * 20)
+
+
+def test_codes_among_words_are_not_taken_for_a_wrong_map():
+    made = random.Random(5)
+    codes = ["".join(made.choices("BCDFGHJKLMNPQRSTVWXZ", k=4)) for _ in range(60)]
+    items = "Hose clamp", "Brass elbow", "Rubber seal"
+    joined = [f"{code}{'-/.'[n % 3]}{4100 + n} {items[n % 3]} {n} mm {n}.95" for n, code in enumerate(codes)]
+    alone = [f"{code} {items[n % 3]} {n} mm {n}.95" for n, code in enumerate(codes)]
+    assert not implausible(joined) and not implausible(alone)
+    # In a text all in capitals, a word is a word.
+    assert implausible(
+        [line.translate(MAPS["the next letter"]) for line in TEXTS["English"].upper().splitlines()]
+    )
+
+
+def test_a_table_of_figures_is_not_taken_for_marks():
+    made = random.Random(5)
+
+    def figures(shapes: tuple[str, ...]) -> list[str]:
+        rows = ([made.choice(shapes).format(made.random() * 9) for _ in range(12)] for _ in range(25))
+        return ["Monthly return of the fund", *(f"{1995 + n} {' '.join(row)}" for n, row in enumerate(rows))]
+
+    assert not implausible(figures(("{:.1f}%", "({:.1f})%", "({:.1f}%)")))
+    assert not implausible(figures(("${:.2f}", "$({:.2f})", "($ {:.2f})")))
+    assert not implausible(figures(("{:.2f}***", "{:.2f}**", "({:.2f})")))
+
+
+@pytest.mark.parametrize("one", ["?", "•", "□", "a", "*", "\ufffd"])
+def test_a_map_that_makes_one_character_of_all_letters_is_seen(one):
+    text = TEXTS["English"].splitlines()
+    assert implausible([re.sub(r"[^\W\d_]", one, line) for line in text])
+    # A rule, a row of stars or a hidden number does not make a page of it.
+    assert not implausible([*text, one * 60, one * 8, f"{one * 4} {one * 4} {one * 4} 4410"])
 
 
 def test_program_text_and_data_are_not_taken_for_a_wrong_map():

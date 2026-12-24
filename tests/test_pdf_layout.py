@@ -6,14 +6,17 @@ strict mode then reports that as a failure, and the marker is removed. So no fix
 marker outlives its fix.
 """
 
+import io
 import re
 import shutil
 from dataclasses import replace
 
 import pdf_cases as cases
+import pdfplumber
+import pypdfium2
 import pytest
 
-from ragnaroq import Config, convert, structure
+from ragnaroq import Config, convert, native, structure
 from ragnaroq.config import Policy
 from ragnaroq.export.chunks import to_chunks
 from ragnaroq.ocr.tesseract import TesseractCli
@@ -342,3 +345,60 @@ def test_a_line_off_the_page_has_a_box_of_no_size_on_its_edge(x, y):
 @pytest.mark.parametrize("name", ["two_columns", "wrong_character_map", "stamped_scan", "filled_form"])
 def test_a_case_is_the_same_file_every_time(name):
     assert getattr(cases, name)() == getattr(cases, name)()
+
+
+# ---- the part of the sheet that is shown
+
+
+@pytest.mark.parametrize("inherited", [False, True], ids=["own", "inherited"])
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_all_that_a_cropped_page_shows_is_read_where_it_is_shown(rotation, inherited):
+    """The crop differs on all four sides, so it is another one when it is not turned with the page."""
+    shown = {"northern harbour": (60, 800), "east": (500, 770), "11.4": (110, 607), "3.2": (210, 607)}
+    hidden = {"south": (60, 60), "far": (570, 700), "west": (5, 700), "top": (300, 834)}
+    words = [(x, y, text) for text, (x, y) in {**shown, **hidden}.items()]
+    grid = [(100, y, 300, y) for y in (580, 600, 620)] + [(x, 580, x, 620) for x in (100, 200, 300)]
+    page = cases.with_fields(cases.words_at(*words, rules=grid), [cases.text_field("Grey Heron", 300, 400)])
+    pdf = cases.cropped(page, (40, 100, 560, 830), rotation, inherited=inherited)
+    said = read(pdf).pages[0]
+    assert {char for line in said.lines for char in line.text} == set(
+        "northern harbour east 11.4 3.2 Grey Heron"
+    )
+    assert [flag.message[:17] for flag in said.flags] == ["15 characters lie"]
+
+    drawing = pypdfium2.PdfDocument(pdf)[0]
+    assert (said.width, said.height) == pytest.approx(drawing.get_size(), abs=0.01)
+    seen = drawing.render(scale=2).to_pil().convert("L")
+    with pdfplumber.open(io.BytesIO(pdf)) as opened:
+        drawn = native.render(native.visible(opened.pages[0])[0], 144, 10**8).convert("L")
+    assert drawn.size == seen.size
+    (table,) = said.tables
+    for box in [*(line.box for line in said.lines if line.source == "native"), table.box]:
+        place = [round(2 * v) for v in (box.x0, box.top, box.x1, box.bottom)]
+        assert seen.crop(place).getextrema()[0] < 128 and drawn.crop(place).getextrema()[0] < 128
+    (field,) = [line.box for line in said.lines if line.source == "pdf-form"]
+    turned = {
+        0: (260, 410, 460, 430),
+        90: (300, 260, 320, 460),
+        180: (60, 300, 260, 320),
+        270: (410, 60, 430, 260),
+    }
+    assert (field.x0, field.top, field.x1, field.bottom) == pytest.approx(turned[rotation], abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("sheet", "crop", "size", "x0"),
+    [
+        ((0, 0, 595, 842), (-50, 400, 900, 2000), (595, 442), 56),  # cut to the sheet
+        ((0, 0, 595, 842), (595, 842, 0, 400), (595, 442), 56),  # any two corners
+        ((595, 842, 0, 0), (0, 400, 595, 842), (595, 442), 56),
+        ((-10, -20, 595, 842), (20, 400, 595, 842), (575, 442), 36),
+        ((0, 0, 595, 842), (0, 0, 0, 0), (595, 842), 56),
+    ],
+    ids=["larger", "turned-round", "sheet-turned-round", "sheet-not-from-zero", "no-size"],
+)
+def test_the_part_that_is_shown_lies_on_the_sheet(sheet, crop, size, x0):
+    line = "The register of the harbour office"
+    page = read(cases.cropped(cases.labels(line), crop, sheet=sheet)).pages[0]
+    assert [found.text for found in page.lines] == [line] and (page.width, page.height) == size
+    assert page.lines[0].box.x0 == pytest.approx(x0, abs=1)

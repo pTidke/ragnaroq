@@ -1,9 +1,10 @@
 """Does the text of a page read like words?
 
 A PDF can hold a wrong character map: the page shows the right letters, and its text layer says others. An OCR
-reading brings that to light. Without one, only the text itself can, and a wrong map leaves one of three traces:
-letters that no language puts together, marks where letters should stand, or hardly a letter without an accent. How
-the limits were measured is in docs/superpowers/specs/2026-12-23-pdf-text-in-order-design.md, under L7.
+reading brings that to light. Without one, only the text itself can, and a wrong map leaves one of four traces:
+letters that no language puts together, marks where letters should stand, one character for all letters, or hardly a
+letter without an accent. How the limits were measured is in
+docs/superpowers/specs/2026-12-23-pdf-text-in-order-design.md, under L7.
 """
 
 import re
@@ -21,24 +22,34 @@ COMMON = frozenset(
     ra re ri ro rs rt ru sa se si sk so sp st su ta te th ti to tr tu ul um un uo ur us ut va ve vi vo wa za ze
     zi""".split()
 )
-TOKEN = re.compile(r"[^\W_]+")
+TOKEN = re.compile(r"[^\W_]+(?:[-/.][^\W_]+)*")  # what "-", "/" or "." joins is one: "KX-4410", "well-known"
 LETTERS = re.compile(r"[^\W\d_]+")
 LATIN = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]")
 ACCENTED = re.compile(r"[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]")
 # Marks that seldom stand beside a letter, and control codes.
 _ODD = r"!\"#$%&*+;<=>?@\[\\\]^_`{|}~\x00-\x08\x0e-\x1f\x7f-\x9f"
-# Two characters side by side, neither a space nor a digit, with such a mark among them.
-MARKED = re.compile(rf"(?=[{_ODD}][^\s\d]|[^\s\d{_ODD}][{_ODD}])")
+# Two characters side by side, neither a space, a digit nor a bracket, with such a mark among them. Beside a bracket
+# it can belong to a number: "(2.5)%", "$(120)".
+MARKED = re.compile(rf"(?=[{_ODD}][^\s\d()]|[^\s\d(){_ODD}][{_ODD}])")
 REPEATED = re.compile(r"(\S)\1+")  # a rule across the page, or the dots before a page number
+# A word of at least two characters. What leaders, rules and numbers are made of is none, nor what stands at one.
+_APART = r"\s.,;:()_=-"
+WORD = re.compile(rf"(?<![^{_APART}])[^\d{_APART}]{{2,}}(?![^{_APART}])")
+ENOUGH_WORDS = 20
 ENOUGH = 60  # pairs or letters: some twenty different words. A page with less is not judged.
 
 
 def _words(text: str) -> Iterator[str]:
     """The words that can be judged by their letters. One of fewer than four may be a code, and so may any with a
-    digit in it. But a code stands on a page once, while a word that a wrong map writes with digits comes back."""
+    digit in it, and one in capitals on a page that has more small letters. But a code with digits stands on a page
+    once, while a word that a wrong map writes with digits comes back."""
+    small = sum(map(str.islower, text)) > sum(map(str.isupper, text))
     for token, times in Counter(TOKEN.findall(text)).items():
-        if len(token) > 3 if token.isalpha() else times > 1:
-            yield from LETTERS.findall(token.lower())
+        if any(map(str.isdigit, token)):
+            if times > 1:
+                yield from LETTERS.findall(token.lower())
+        elif not (small and token.isupper()):
+            yield from (word for word in LETTERS.findall(token.lower()) if len(word) > 3)
 
 
 def _pairs(text: str) -> Iterator[str]:
@@ -56,7 +67,11 @@ def _over(part: int, whole: int, limit: float) -> bool:
 
 def implausible(texts: Iterable[str]) -> bool:
     """Whether these lines of a page are not text that a page would show, so that its character map is likely wrong."""
-    text = REPEATED.sub(r"\1", "\n".join(texts))
+    text = "\n".join(texts)
+    words = WORD.findall(text)
+    if len(words) >= ENOUGH_WORDS and sum(len(set(word)) == 1 for word in words) > 0.5 * len(words):
+        return True  # one mark or one letter for every letter
+    text = REPEATED.sub(r"\1", text)
     pairs = list(_pairs(text))
     marked = sum(1 for _ in MARKED.finditer(text))
     return (

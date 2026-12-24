@@ -370,9 +370,35 @@ def _object(value, writer, made: dict):
     return value if value is not None else generic.NullObject()
 
 
-def with_fields(pdf: bytes, fields: Sequence[dict], *, tree: Sequence[dict] = (), xfa: bool = False) -> bytes:
+def look(text: str, font: dict | None = None):
+    """What a file draws for a field: `text`, in a font of its own."""
+    from pypdf import generic
+
+    font = font or {"/Type": "/Font", "/Subtype": "/Type1", "/BaseFont": "/Helvetica"}
+    stream = generic.DecodedStreamObject()
+    stream.set_data(f"/Tx BMC BT /F1 10 Tf 2 5 Td ({text}) Tj ET EMC".encode("latin-1"))
+    names = generic.DictionaryObject({generic.NameObject(k): generic.NameObject(v) for k, v in font.items()})
+    fonts = generic.DictionaryObject({generic.NameObject("/F1"): names})
+    entries = {
+        "/Type": generic.NameObject("/XObject"),
+        "/Subtype": generic.NameObject("/Form"),
+        "/BBox": generic.ArrayObject([generic.NumberObject(v) for v in (0, 0, 200, 20)]),
+        "/Resources": generic.DictionaryObject({generic.NameObject("/Font"): fonts}),
+    }
+    stream.update({generic.NameObject(key): value for key, value in entries.items()})
+    return stream
+
+
+def with_fields(
+    pdf: bytes,
+    fields: Sequence[dict],
+    *,
+    tree: Sequence[dict] = (),
+    xfa: bool = False,
+    drawn_again: bool = False,
+) -> bytes:
     """`pdf` with `fields` on its first page, each a widget's dictionary as it stands in the file. `tree` holds the
-    fields of the form that stand on no page."""
+    fields of the form that stand on no page. `drawn_again` asks the viewer to draw the fields itself."""
     from pypdf import PdfReader, PdfWriter, generic
 
     writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf)))
@@ -382,6 +408,8 @@ def with_fields(pdf: bytes, fields: Sequence[dict], *, tree: Sequence[dict] = ()
     page[generic.NameObject("/Annots")] = generic.ArrayObject([*page.get("/Annots", []), *widgets])
     form = {"/Fields": [], "/XFA": "<xdp/>"} if xfa else {"/Fields": []}
     writer.root_object[generic.NameObject("/AcroForm")] = _object(form, writer, made)
+    if drawn_again:
+        writer.root_object["/AcroForm"][generic.NameObject("/NeedAppearances")] = generic.BooleanObject(True)
     named = writer.root_object["/AcroForm"]["/Fields"]
     named.extend([*widgets, *(_object(field, writer, made) for field in tree)])
     out = io.BytesIO()
@@ -449,14 +477,34 @@ def scanned_form(marked: bool = False) -> bytes:
     return _made(draw)
 
 
-def typed_page(rotation: int = 0, margin: float = 0) -> bytes:
-    """A page with nothing on it but one value, typed into a field. The page can be turned, and cropped by `margin`
-    on every side."""
+def cropped(
+    pdf: bytes, crop: Sequence[float], rotation: int = 0, *, sheet=None, inherited: bool = False
+) -> bytes:
+    """`pdf` with a first page that shows only `crop`, turned by `rotation`. `sheet` is another MediaBox. The boxes
+    can stand in the file at what the page belongs to."""
+    from pypdf import PdfReader, PdfWriter, generic
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf)))
+    page = writer.pages[0]
+    page[generic.NameObject("/Rotate")] = generic.NumberObject(rotation)
+    boxes = {"/CropBox": crop, "/MediaBox": sheet or list(page["/MediaBox"])}
+    for name, box in boxes.items():
+        page.pop(name, None)
+        holder = page["/Parent"].get_object() if inherited else page
+        holder[generic.NameObject(name)] = generic.ArrayObject([generic.FloatObject(v) for v in box])
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def typed_page(rotation: int = 0, margins: tuple[float, float, float, float] = (0, 0, 0, 0)) -> bytes:
+    """A page with nothing on it but one value, typed into a field. The page can be turned, and cropped by
+    `margins`: at the left, below, at the right and above, before it is turned."""
     width, height = A4 if rotation % 180 == 0 else A4[::-1]  # reportlab turns the paper of such a page
 
     def draw(page):
         page.setPageRotation(rotation)
-        page.setCropBox((margin, margin, width - margin, height - margin))
+        page.setCropBox((margins[0], margins[1], width - margins[2], height - margins[3]))
         page.acroForm.textfield(
             name="vessel", value="Grey Heron", x=180, y=400, width=120, height=24, borderWidth=0
         )
