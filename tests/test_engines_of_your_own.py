@@ -34,7 +34,7 @@ class Counting:
         self.calls += 1
         number = self.store.execute("select ?", (self.calls,)).fetchone()[0]
         time.sleep(random.choice((0.001, 0.05)))
-        return [OcrLine(f"Page {number} of the register.", (10, 10, 200, 40), 90.0)]
+        return [OcrLine(f"Entry {number} of the register.", (10, 10, 200, 40), 90.0)]
 
 
 def test_an_engine_that_says_nothing_of_threads_is_called_as_before(tmp_path):
@@ -51,7 +51,7 @@ def test_an_engine_that_says_nothing_of_threads_is_called_as_before(tmp_path):
         if entry.format == "pdf"
     ]
     assert ["".join(expected(12)[at : at + 3]) for at in range(0, 12, 3)] == [
-        "".join(line for line in text.splitlines() if line.startswith("Page")) for text in read
+        "".join(line for line in text.splitlines() if line.startswith("Entry")) for text in read
     ]
 
 

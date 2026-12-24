@@ -30,12 +30,12 @@ NOTHING |= {"chunks_added": [], "chunks_changed": [], "chunks_removed": [], "res
 
 
 def register(pages: int) -> bytes:
-    """`bars` with a text layer: page n says "Page n of the register." and shows n black bars."""
+    """`bars` with a text layer: page n says "Entry n of the register." and shows n black bars."""
     out = io.BytesIO()
     page = canvas.Canvas(out, pagesize=(300, 400), invariant=1)
     for number in range(1, pages + 1):
         page.setFont("Helvetica", 8)
-        page.drawString(5, 388, f"Page {number} of the register.")
+        page.drawString(5, 388, f"Entry {number} of the register.")
         for bar in range(number):
             page.rect(20, 370 - 12 * bar, 260, 5, stroke=0, fill=1)
         page.showPage()
@@ -387,7 +387,7 @@ def test_what_a_reading_has_less_of(where, edit, lost):
         whole = json.loads(convert(bars(2), engines=[Late()]).model_dump_json())
         for page in whole["pages"]:
             readings = page["lines"][0]["readings"]
-            readings += [{"source": "ocr:other", "text": "Page"}, {"source": "vlm:third", "text": "Page 1"}]
+            readings += [{"source": "ocr:other", "text": "Entry"}, {"source": "vlm:third", "text": "Entry 1"}]
     else:
         text = b"<p>Look:</p><img alt='A map' src='map.png'><img alt='A berth' src='berth.png'>"
         whole = json.loads(read_bytes(text, "look.html", Config()).document.model_dump_json())
@@ -583,8 +583,8 @@ class Stubborn(Late):
 
     def read(self, image, languages):
         (line,) = super().read(image, languages)
-        wrong = line.text.startswith(f"Page {self.wrong} ")
-        return [replace(line, text="Page 77 of the registry.") if wrong else line]
+        wrong = line.text.startswith(f"Entry {self.wrong} ")
+        return [replace(line, text="Entry 77 of the registry.") if wrong else line]
 
 
 @pytest.mark.parametrize("fresh", [False, True])

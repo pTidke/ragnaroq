@@ -60,7 +60,7 @@ def bars(pages: int) -> bytes:
 
 
 class Bars:
-    """An engine that reads page n of `bars` as "Page n of the register." `before` runs first, with n."""
+    """An engine that reads page n of `bars` as "Entry n of the register." `before` runs first, with n."""
 
     name = "bars"
 
@@ -80,7 +80,7 @@ class Bars:
             column = [grey.getpixel((grey.width // 2, y)) < 128 for y in range(grey.height)]
             number = sum(now and not before for before, now in zip([False, *column], column, strict=False))
             self.before(number)
-            return [OcrLine(f"Page {number} of the register.", (10, 10, grey.width - 10, 40), 90.0)]
+            return [OcrLine(f"Entry {number} of the register.", (10, 10, grey.width - 10, 40), 90.0)]
         finally:
             with self._lock:
                 self.inside -= 1
@@ -109,7 +109,7 @@ def texts(document) -> list[str]:
 
 
 def expected(pages: int) -> list[str]:
-    return [f"Page {number} of the register." for number in range(1, pages + 1)]
+    return [f"Entry {number} of the register." for number in range(1, pages + 1)]
 
 
 def ours() -> list[threading.Thread]:
@@ -582,7 +582,7 @@ class Model(Bars):
     def read(self, image, languages):
         (line,) = super().read(image, languages)
         number = int(line.text.split()[1])
-        return [replace(line, text=line.text.replace("Page", "Rage 7")) if number in self.wrong else line]
+        return [replace(line, text=line.text.replace("Entry", "Retry 7")) if number in self.wrong else line]
 
 
 class LineModel:
@@ -602,7 +602,7 @@ class LineModel:
     def read_line(self, image, max_new_tokens, seconds):
         self.calls += 1
         self.models.call()
-        return "Page 2 of the register."
+        return "Entry 2 of the register."
 
     def describe(self, image, seconds):
         self.calls += 1
@@ -792,14 +792,14 @@ def test_the_third_reader_reads_one_document_at_a_time():
             self.most = max(self.most, self.inside)
             time.sleep(0.05)
             self.inside -= 1
-            return "Page 1 of the register."
+            return "Entry 1 of the register."
 
     class Other(Bars):
         name = "other"
 
         def read(self, image, languages):  # disagrees with the first engine, so the third reader is asked
             (line,) = super().read(image, languages)
-            return [replace(line, text=line.text.replace("Page", "Rage 7"))]
+            return [replace(line, text=line.text.replace("Entry", "Retry 7"))]
 
     third, slots = Third(), Slots(4)
     engines, made = [Bars(parallel=True), Other(parallel=True)], []
