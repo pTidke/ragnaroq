@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import pytest
@@ -159,6 +160,41 @@ def test_a_lone_bar_in_text_read_from_an_image_is_flagged(text, flagged):
 )
 def test_a_letter_read_for_a_digit_in_a_day_is_flagged(text, flagged):
     assert ("date.confusable-day" in [flag.rule for flag in run(text, ocr=True)]) is flagged
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("on 45 May 1700", "45 May 1700"),
+        ("on 45, May, 1700", "45, May, 1700"),
+        ("on 45 \t,\n May \t,\n 1700", "45 \t,\n May \t,\n 1700"),  # white space on both sides of a comma
+        ("on 45th ,  day of  May.1700", "45th ,  day of  May.1700"),
+        ("on 45 May,1700", "45 May,1700"),  # before the year there may be none
+        ("on 45 ,May 1700", None),  # before the month there must be some, after the comma if there is one
+        ("on 45 ,, May 1700", None),  # one comma, not two
+        ("on 45 May ,, 1700", "45 May"),
+        ("the lst May", "lst May"),
+        ("the lst \t,\n May", "lst \t,\n May"),
+        ("the lst,  day of  May", "lst,  day of  May"),
+        ("the lst ,May", None),
+        ("the lst ,, May", None),
+    ],
+)
+def test_the_white_space_and_commas_a_date_may_have(text, shown):
+    # the day is wrong in each, so that a flag quotes what was taken for a date
+    wrong_day = {"date.day-out-of-range", "date.confusable-day"}
+    quoted = [flag.message.split('"')[1] for flag in run(text) if flag.rule in wrong_day]
+    assert quoted == ([shown] if shown else [])
+
+
+@pytest.mark.parametrize("comma", ["", ","])
+@pytest.mark.parametrize(("start", "spaces"), [("Item 1", 10_000), ("Item lst", 10_000), ("1 May", 40_000)])
+def test_a_line_with_a_long_run_of_spaces_is_checked_in_a_fraction_of_a_second(start, spaces, comma):
+    line = start + comma + " " * spaces + "x"
+    started = time.perf_counter()
+    assert run(line) == []
+    # 8 to 11 seconds before, where no comma comes first: the time grew with the square of the run
+    assert time.perf_counter() - started < 1
 
 
 def test_a_bar_in_a_text_layer_is_text():
