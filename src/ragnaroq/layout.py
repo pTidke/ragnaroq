@@ -619,7 +619,8 @@ def _grids(pieces: list[Piece]) -> list[tuple[list[list[Piece]], Grid]]:
         end, across, spent = _run(rows, spans, start, ruled)
         work += spent
         after = [n for n in range(start + 1, end) if n not in across]
-        if 2 * sum(_covers(spans[start], spans[n]) for n in after) >= end - start:
+        joined = sum(_joins(spans[start], spans[n], _type(rows[start])) for n in after)
+        if after and 2 * joined >= len(after):
             start += 1  # a caption, or a heading over several columns: it does not say where they are
             continue
         table = _grid(rows, spans, range(start, end), across)
@@ -748,9 +749,9 @@ def _merged(spans: list[Span], gap: float) -> list[Span]:
     return merged
 
 
-def _covers(row: list[Span], other: list[Span]) -> bool:
-    """Whether a cell of `row` stands over several cells of `other`."""
-    return any(sum(a < x1 and b > x0 for a, b in other) > 1 for x0, x1 in row)
+def _joins(row: list[Span], other: list[Span], gap: float) -> bool:
+    """Whether a cell of `row` would make one column of several cells of `other`."""
+    return any(sum(a - gap < x1 and x0 < b + gap for a, b in other) > 1 for x0, x1 in row)
 
 
 def _grid(

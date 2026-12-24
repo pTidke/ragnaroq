@@ -659,6 +659,8 @@ def test_a_heading_over_two_columns_does_not_make_them_one():
     heads = put(50, 72, "Port") + put(170, 72, "Ships of the two kinds") + put(330, 72, "Tons")
     more = put(50, 86, "Name") + put(170, 86, "that came in to them") + put(330, 86, "in all")
     assert cells(heads + more + table(SHIPS)) == [SHIPS]
+    between = put(50, 86, "Port") + put(190, 86, "Two years now") + put(330, 86, "2023")
+    assert cells(between + table(SHIPS)) == [SHIPS]  # close to the one and over the other
 
 
 def test_the_sign_of_a_currency_is_no_column():
