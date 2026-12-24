@@ -11,10 +11,12 @@ MONTHS = (
     "january|february|march|april|may|june|july|august|september|october|november|december"
     "|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec"
 )
-# A run of digits, whatever is glued to it, then a month name.
+# A run of digits, whatever is glued to it, then a month name. The white space around an optional comma is
+# written so that a run of it can be matched in one way only. `\s*,?\s+` finds the same, but tries every split
+# of the run between its two parts, which takes the square of the run's length.
 DATE = re.compile(
-    rf"(?<![\w/.-])(?P<day>\d{{1,4}})(?P<suffix>[^\s,\d]{{0,4}})\s*,?\s+(?:day\s+of\s+)?"
-    rf"(?P<month>{MONTHS})\b\.?(?:\s*,?\s*(?P<year>\d{{2,5}})\b)?",
+    rf"(?<![\w/.-])(?P<day>\d{{1,4}})(?P<suffix>[^\s,\d]{{0,4}})(?:\s*,)?\s+(?:day\s+of\s+)?"
+    rf"(?P<month>{MONTHS})\b\.?(?:\s*(?:,\s*)?(?P<year>\d{{2,5}})\b)?",
     re.IGNORECASE,
 )
 SUFFIXES = {"st", "nd", "rd", "th"}
@@ -23,7 +25,7 @@ SUFFIXES = {"st", "nd", "rd", "th"}
 # make the same confusion, so their agreement does not catch it either.
 CONFUSED = "SOoIlBZGQD"
 CONFUSABLE_DAY = re.compile(
-    rf"(?<![\w/.-])(?=[0-9]?[{CONFUSED}])(?P<day>[0-9{CONFUSED}]{{1,2}})(?:st|nd|rd|th)\s*,?\s+"
+    rf"(?<![\w/.-])(?=[0-9]?[{CONFUSED}])(?P<day>[0-9{CONFUSED}]{{1,2}})(?:st|nd|rd|th)(?:\s*,)?\s+"
     rf"(?:day\s+of\s+)?(?i:{MONTHS})\b"
 )
 

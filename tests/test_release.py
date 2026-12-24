@@ -1705,9 +1705,10 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_6_2_and_keeps_the_entries_before_it():
+def test_the_changelog_opens_with_the_next_release_and_keeps_the_entries_before_it():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:7] == [
+    assert headings[:8] == [
+        "Next release",
         f"{VERSION} — 23 December 2026",
         f"{FIXES} — 10 December 2026",
         f"{POST} — 8 December 2026",

@@ -1,5 +1,11 @@
 # Changelog
 
+## Next release
+
+### Fixed
+
+- **Files with a long run of spaces.** The date rules tried every way to split a run of white space after a short number (`Item 1`), a misread day (`lst`) or a month, which takes the square of the run's length: 10,000 spaces took 8 seconds, and some 40,000 made the file fail at the default `--file-timeout` of 120 seconds. The time is now in proportion to the length of the line. The rules find the same dates, so no verdict changes, and no file that was read is read again. A file that failed this way is read by the next run, or, if two runs have already tried it, by one with a longer `--file-timeout` or `--fresh`.
+
 ## 0.6.2 — 23 December 2026
 
 The speed release: the same output, read several times faster. `ragnaroq index` and `ragnaroq convert` read up to four pages or files at once, and a keyword search reads an index on disk instead of every chunk. A page with a text layer no longer fails for being too large to draw, and a page or an OCR that ran out of time is tried again by the next run. A run now ends with a summary of what it did; `--dry-run` says what a run would do, and `ragnaroq status` how the last one left a folder. No format, chunking rule or trust rule changed: with the same options, OCR engines and libraries, the first run of 0.6.2 on a 0.6.1 index reads again only the files with a page, or the OCR of a page or an image, that failed before, and lists nothing else in `changes.json`.
