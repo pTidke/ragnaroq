@@ -393,15 +393,16 @@ def test_a_turn_says_how_long_it_waited():
 
 
 def test_a_pool_starts_a_thread_only_when_none_is_idle_and_waits_for_all():
-    pool, gate = jobs.Pool(3, "ragnaroq-test"), threading.Event()
+    pool, gate, begun = jobs.Pool(3, "ragnaroq-test"), threading.Event(), threading.Barrier(4)
     for number in range(5):
         assert pool.submit(lambda n: n * 2, number).result(5) == number * 2
         time.sleep(0.02)
     assert len(ours()) == 1
     with pytest.raises(ZeroDivisionError):
         pool.submit(lambda: 1 / 0).result(5)
-    held = [pool.submit(gate.wait, 5) for _ in range(6)]
+    held = [pool.submit(lambda: (begun.wait(5), gate.wait(5))) for _ in range(6)]
     assert len(ours()) == 3
+    begun.wait(5)  # on a busy machine a thread that was started takes a while to take its work
     threading.Timer(0.2, gate.set).start()
     pool.shutdown(cancel_futures=True)
     assert [one.cancelled() for one in held] == [False] * 3 + [True] * 3
@@ -547,9 +548,10 @@ def test_an_engine_that_is_not_parallel_is_never_called_twice_at_once():
 
 class Models:
     """What the models of a run share here: how many of them are being called, by which threads, and what other
-    OCR runs meanwhile (`program`)."""
+    OCR runs meanwhile (`program`). The first call takes `first` seconds."""
 
-    def __init__(self):
+    def __init__(self, first: float = 0.05):
+        self.first = first
         self._lock, self.inside, self.most, self.beside = threading.Lock(), 0, 0, []
         self.callers, self.living = [], 0
         self.program = Bars(lambda number: (self.beside.append(self.inside), time.sleep(0.05)), parallel=True)
@@ -560,7 +562,8 @@ class Models:
             self.most = max(self.most, self.inside)
             self.callers.append(threading.current_thread())
             self.living = max(self.living, len({thread for thread in self.callers if lives(thread)}))
-        time.sleep(0.05)
+            seconds = self.first if len(self.callers) == 1 else 0.05
+        time.sleep(seconds)
         with self._lock:
             self.beside.append(self.program.inside)
             self.inside -= 1
@@ -623,7 +626,7 @@ def test_a_model_is_called_by_one_thread_which_then_ends():
 def test_no_other_ocr_runs_beside_a_model():
     """Beside one Tesseract, EasyOCR takes more than twice as long. The time limits of the third reader and of
     the describer go by the clock, so they would do less in it."""
-    models = Models()
+    models = Models(first=1)  # so the models of the next pages are waiting too, on a busy machine as well
     document = convert(bars(8), config=FOUR, engines=[models.program, Model(models)])
     assert texts(document) == expected(8) and models.beside == [0] * 16
     assert models.program.most > 1  # while no model reads, the programs of several pages still do
