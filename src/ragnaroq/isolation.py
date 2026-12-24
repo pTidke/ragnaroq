@@ -69,6 +69,14 @@ NOT_STARTED, KILLED = "reader.not-started", "reader.killed"
 NO_ROOM = "a limit on processes, open files or memory was reached"
 _NO_ROOM = frozenset({errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE})
 _NO_MEMORY = ("allocate memory", "Insufficient memory")  # as torch and OpenCV say it, in errors of their own
+# How the errors end that Python raises in place of a MemoryError: it found no memory for that one either, or none to
+# load a library (newer Linux systems do not say why), or the system said so.
+_FULL = (
+    "without exception set",
+    "without setting an exception",
+    "failed to map segment from shared object",
+    "Cannot allocate memory",
+)
 # The modules whose errors can quote a damaged PDF.
 _QUOTES_PDFS = frozenset({"pypdf", "pdfplumber", "pdfminer", "builtins"})
 
@@ -96,10 +104,12 @@ def no_room(error: BaseException) -> bool:
 
 def unless_short(error: BaseException | None) -> None:
     """Raise what stopped a PDF library when that is no fault of the file: the system had no room left, and the next
-    run tries again. The libraries can wrap a MemoryError in errors of their own. What these say does not count, and
-    neither does what most of Python's own say, such as a ValueError: they can quote the file. No library raises an
-    ImportError or a plain RuntimeError for what is in a file."""
+    run tries again. When it was memory, that is always a MemoryError. The libraries can wrap one in errors of their
+    own. What these say does not count, and neither does what most of Python's own say, such as a ValueError: they can
+    quote the file. No library raises an ImportError or a plain RuntimeError for what is in a file."""
     while error is not None:
+        if isinstance(error, (SystemError, ImportError, OSError)) and _words(error).endswith(_FULL):
+            raise MemoryError from error
         known = isinstance(error, (MemoryError, OSError, ImportError)) or type(error) is RuntimeError
         quotes = not known and type(error).__module__.partition(".")[0] in _QUOTES_PDFS
         if not quotes and no_room(error):
@@ -208,8 +218,26 @@ def _drawn(page: Page, raw, dpi: int, config: Config):
 
 def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
     """Read page `number` of an open pdfplumber document: its text layer, and its image
-    when it is scanned or will be cross-checked by OCR."""
-    raw, hidden = native.visible(pdf.pages[number - 1])
+    when it is scanned or will be cross-checked by OCR. Raises a MemoryError as it is, also when
+    pdfplumber wraps it, and BudgetExceeded for another shortage."""
+    whole = pdf.pages[number - 1]
+    try:
+        return _read_page(whole, number, config, crosscheck)
+    except Exception as error:
+        try:
+            unless_short(error)
+        except MemoryError:  # whose memory it was, the caller knows
+            raise
+        except Exception as short:
+            why = f"The page could not be read: {NO_ROOM} ({say(short)})."
+            raise BudgetExceeded(NOT_STARTED, why) from error
+        raise
+    finally:
+        whole.close()  # or pdfplumber keeps all it found there, and a long PDF fills the memory
+
+
+def _read_page(whole, number: int, config: Config, crosscheck: bool) -> PageRead:
+    raw, hidden = native.visible(whole)
     if len(raw.chars) > config.max_page_chars:
         raise BudgetExceeded(
             "budget.page-glyphs",
@@ -309,6 +337,8 @@ def _answer(requests, replies) -> None:
         gc.collect()  # what was read can still fill the memory: a PDF and its pages hold each other
         _send(replies, reply)
         return
+    much = f"Reading the page needed more than {config.page_memory_mb:,} MB; it was stopped."
+    full = ("budget", ("budget.page-memory", much))
     with pdf:
         _send(replies, reply)
         while (request := _receive(requests)) is not None:
@@ -318,16 +348,15 @@ def _answer(requests, replies) -> None:
             except BudgetExceeded as error:
                 reply = ("budget", (error.rule, error.message))
             except MemoryError:
-                reply = (
-                    "budget",
-                    (
-                        "budget.page-memory",
-                        f"Reading the page needed more than {config.page_memory_mb:,} MB; it was stopped.",
-                    ),
-                )
+                reply = full
             except Exception as error:
                 reply = ("error", say(error, " while reading"))
-            _send(replies, reply)
+            if reply is full:
+                gc.collect()  # what the page left behind can still fill the memory
+            try:
+                _send(replies, reply)
+            except MemoryError:  # the answer takes room as well, most of it for the page that was drawn
+                _send(replies, full)
 
 
 def _read_file(data: bytes, name: str, config: Config, base) -> tuple:
@@ -663,6 +692,8 @@ class PageReader(_Worker):
         if kind == "ok":
             return payload
         if kind == "budget":
+            if payload[0] == "budget.page-memory":
+                self._stop()  # its memory may stay full, and the next page would find none either
             raise BudgetExceeded(*payload)
         raise RuntimeError(payload)
 
