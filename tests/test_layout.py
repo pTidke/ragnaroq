@@ -1,6 +1,7 @@
 """Which parts of a page are read one after the other (`layout.regions`), and which places hold a table that has
 no ruled lines (`layout.grids`). The pages are lists of characters, as pdfplumber gives them."""
 
+import random
 import time
 
 import pytest
@@ -936,6 +937,31 @@ def test_rows_below_two_addresses_stay_rows():
     assert parts(page) == [sold, ship, [a + b for a, b in zip(LABELS, VALUES, strict=True)]]
 
 
+def test_rows_are_cut_off_blocks_only_where_blocks_are_left():
+    """Rows with a bullet each make the band one of two lists, and below them only the right side goes on."""
+    one, other = ["• Ropes", "Paint", "Fenders"], ["• Anchors", "Lamps", "Buoys"]
+    page = [c for y in (100, 160) for x, some in ((50, one), (300, other)) for c in column(x, y, some)]
+    note = ["Nothing here is for hire", "on a Sunday"]
+    assert parts(page + column(300, 220, note)) == [one * 2, other * 2 + note]
+
+
+def test_a_list_in_groups_that_goes_on_beside_stays_whole():
+    left = ["Anchor", "Berth", "Boat", "Cable 4", "Crane", "Dock"]
+    right = ["Harbour", "Island", "Jetty", "Keel", "Lamp", "Mast"]
+    page = []
+    for x, some in ((50, left), (300, right)):
+        page += column(x, 100, some[:3]) + column(x, 160, some[3:])
+    assert parts(page) == [left, right]
+
+
+@pytest.mark.parametrize("last", [("Date:", "Date: 5 May"), ("Date: 4 May", "Date:"), ("Date:", "Date:")])
+def test_a_place_to_sign_that_is_not_filled_in_is_no_label_of_the_other(last):
+    left = ["HARBOUR BOARD", "Name: Kim Heron", "Title: Clerk"]
+    right = ["GREY HERON LTD", "Name: Alex Marsh", "Title: Owner"]
+    page = column(50, 100, left) + column(300, 100, right) + put(50, 160, last[0]) + put(300, 160, last[1])
+    assert parts(page) == [[*left, last[0]], [*right, last[1]]]
+
+
 def test_the_same_day_on_both_sides_of_a_statement_is_no_label():
     page = []
     for n, (day, what, sum_) in enumerate(
@@ -994,14 +1020,30 @@ def test_a_table_of_two_kinds_of_things_and_numbers_is_one_table(head):
 
 def test_a_column_that_goes_on_beside_loses_no_lines_at_its_foot():
     """Its last two lines, under a heading, are read before the right side that goes on from them, though a page
-    number stands close below."""
-    left = [*LEFT, "Lower fees"]
-    foot = ["a boat pays a lower fee when its owner", "asks for it before it is due, and pays"]
-    right = ["in the week after that.", *RIGHT[:4]]
-    page = column(50, 100, LEFT) + put(50, 100 + 12 * len(LEFT) + 10, left[-1], 12)
-    page += column(50, 100 + 12 * len(LEFT) + 24, foot) + column(300, 100, right)
-    page += put(270, 100 + 12 * len(LEFT) + 60, "7")
-    assert [line for part in parts(page) for line in part] == [*left, *foot, *right, "7"]
+    number stands close below. The heading alone would go with what stands below."""
+    text = [
+        "the harbour master keeps a list",
+        "of every vessel that enters it,",
+        "with the name of its owner and",
+        "the berth it was given. Fees are",
+        "due on the last day of a month",
+    ]
+    foot = ["A vessel that is under repair", "pays a lower fee when its owner"]
+    right = [
+        "asks for it before it is due.",
+        "The council decides within ten",
+        "days, and writes to the owner.",
+        "It may ask what the repair will",
+        "cost, and who does the work.",
+    ]
+    page = column(50, 100, text * 2) + [
+        dict(char, fontname="Arial-Bold") for char in put(50, 232, "Repairs of boats")
+    ]
+    page += column(50, 244, foot) + column(230, 100, right) + put(200, 280, "Page 4")
+    assert [line for part in parts(page) for line in part] == [
+        *[*text * 2, "Repairs of boats"],
+        *[*foot, *right, "Page 4"],
+    ]
 
 
 def test_names_in_the_middle_of_their_cells_stay_with_them():
@@ -1015,19 +1057,42 @@ def test_names_in_the_middle_of_their_cells_stay_with_them():
 def test_small_labels_level_with_the_top_of_larger_values():
     page = []
     for n, (label, value) in enumerate(zip(LABELS, VALUES, strict=True)):
-        page += put(50, 109 + 20 * n, label, 8) + put(200, 113 + 20 * n, value, 12)
+        page += put(50, 108.8 + 20 * n, label, 8) + put(200, 113.2 + 20 * n, value, 12)
     assert len(parts(page)) == 1
 
 
 def test_large_pages_of_headings_take_no_square_of_their_size():
-    n = 1000
+    n = 1400
     bold = [
         dict(char, fontname="Arial-Bold")
-        for k in range(n)
+        for k in range(n - 10)
         for char in put(50, 118 + 12 * n + 18 * k, "Boats and ropes")
     ]
     page = column(50, 100, ["a list of boats"] * n) + column(300, 100, ["a list of boats"] * n) + bold
-    page += put(50, 118 + 12 * n + 18 * n, "all of it " * 12)
+    page += put(50, 118 + 12 * n + 18 * (n - 10), "all of it " * 12)
     begun = time.perf_counter()
     layout.regions(page)
     assert time.perf_counter() - begun < 5
+
+
+@pytest.mark.parametrize("seed", range(1, 4))
+def test_no_page_loses_or_doubles_a_character(seed):
+    """Whatever stands side by side: each character is in one region, and no arrangement stops the reading."""
+    pick = random.Random(seed)
+    starts = ["Name:", "Date: 4 May", "By:", "Vessel", "Fee", "Ship to:", "• Ropes", "1. Fees", "8.90", "04 May", "WORK"]
+
+    def text() -> str:
+        words = " ".join(pick.choices(LEFT[0].split(), k=pick.randint(1, 8)))
+        return pick.choice([*starts, words, words, words + "."])
+
+    for _ in range(500):
+        page, y = [], 80.0
+        across = pick.sample([50, 110, 170, 200, 300, 390], pick.randint(1, 4))
+        for _ in range(pick.randint(1, 5)):
+            for x in across:
+                lines = [text() for _ in range(pick.randint(0, 5))]
+                size, step = pick.choice([8, 10, 10, 22]), pick.choice([12, 12, 14, 18])
+                page += column(x, y + pick.choice([0, 0, 0, 0.4, 0.6, 3]), lines, step, size)
+            y += pick.choice([60, 72, 90])
+        found = [id(char) for region in layout.regions(page) for char in region.chars]
+        assert sorted(found) == sorted(map(id, page))

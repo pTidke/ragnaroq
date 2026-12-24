@@ -646,7 +646,11 @@ def _without_rows(
 ) -> tuple[list[Piece], list[Piece], list[Piece], list[Piece]]:
     """What stands above two blocks, the blocks and what stands below them, without the rows of labels and values
     that the same white runs through: the terms of a contract over the places to sign, or the number and the date of
-    an invoice under its two addresses. They go with what stands above or below, and are looked at again."""
+    an invoice under its two addresses. They go with what stands above or below, and are looked at again. A list or a
+    table that goes on from the left side to the right one has no such rows."""
+    whole = _Side(left), _Side(right)
+    if _goes_on_beside(*whole) or _are_alike(*whole):
+        return above, left, right, below
     on_left = set(map(id, left))
     groups = _Side(left + right).groups()
     first, last = 0, len(groups)
@@ -654,13 +658,13 @@ def _without_rows(
         first += 1
     while last > first and _are_named_values(groups[last - 1], on_left):
         last -= 1
-    if first == last or last - first == len(groups):
-        return above, left, right, below
     over, under = (
         {id(piece) for group in some for line in group for piece in line}
         for some in (groups[:first], groups[last:])
     )
     sides = [[p for p in side if id(p) not in over | under] for side in (left, right)]
+    if not all(sides):
+        return above, left, right, below
     return (
         above + [p for p in left + right if id(p) in over],
         *sides,
@@ -670,15 +674,16 @@ def _without_rows(
 
 def _are_named_values(group: Lines, on_left: set[int]) -> bool:
     """Whether a group of lines on both sides of a gutter are rows of labels and their values: each label ends in a
-    colon and no value does, or there are at least three of them without a digit. An address has one."""
+    colon and no value has a label of its own, or there are at least three of them without a digit. An address has
+    one."""
     rows = [
         ([p for p in line if id(p) in on_left], [p for p in line if id(p) not in on_left]) for line in group
     ]
     if not all(label and value for label, value in rows):
         return False
-    labels, values = ([_text(side) for side in sides] for sides in zip(*rows, strict=True))
+    labels = [_text(label) for label, _ in rows]
     if all(label.endswith(":") for label in labels):
-        return not any(value.endswith(":") for value in values)
+        return not any(_label(value).endswith(":") for _, value in rows)
     sides = [_Side([p for row in rows for p in row[n]]) for n in (0, 1)]
     return (
         len(rows) >= ROW_COUNT
