@@ -617,8 +617,8 @@ def _grids(pieces: list[Piece]) -> list[tuple[list[list[Piece]], Grid]]:
             start += 1
             continue
         end, across, spent = _run(rows, spans, start, ruled)
-        work += spent
         after = [n for n in range(start + 1, end) if n not in across]
+        work += spent + len(after) * len(spans[start])
         joined = sum(_joins(spans[start], spans[n], _type(rows[start])) for n in after)
         if after and 2 * joined >= len(after):
             start += 1  # a caption, or a heading over several columns: it does not say where they are
