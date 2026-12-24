@@ -624,6 +624,8 @@ def _grids(pieces: list[Piece]) -> list[tuple[list[list[Piece]], Grid]]:
             start += 1  # a caption, or a heading over several columns: it does not say where they are
             continue
         table = _grid(rows, spans, range(start, end), across)
+        if table is None and across:  # what follows the first such row is no part of it
+            table = _grid(rows, spans, range(start, min(across)), set())
         # The lines of columns that stand beside each other at several heights are no rows.
         if table and len(uneven.intersection(table[0])) > (1 - GRID_SHARE) * len(table[0]):
             table = None

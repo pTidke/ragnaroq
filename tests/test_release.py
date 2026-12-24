@@ -265,7 +265,7 @@ def test_the_changelog_of_0_7_0_says_what_it_added_changed_and_fixed():
     # the two dates of the entry, as the check judges them now
     for date, rules_now in (("31⁴ May 2020", []), ("2 May 2520⁴", ["date.year-implausible"])):
         assert f"`{date}`" in fixed and [flag.rule for flag in check_dates(date)] == rules_now
-    assert serve_bm25.tokens("in 2024⁴") == ["in", "2024"]
+    assert serve_bm25.tokens("in 2024⁴") == ["in", "2024", "4"]
 
 
 def test_the_changelog_of_0_6_2_says_what_it_added_changed_and_fixed():

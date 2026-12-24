@@ -692,6 +692,18 @@ def test_a_row_with_a_long_label_does_not_end_a_table():
     assert cells(table(apart)) == [rows[:3], [rows[0], *rows[5:]]]
 
 
+def test_a_line_and_a_footer_below_a_table_do_not_undo_it():
+    """The footer stands in the columns of the table, but too few rows are left that fill them."""
+    below = [
+        ["", "", "", "24"],
+        ["", "", "", "25"],
+        ["", "", "", "26"],
+        ["They were counted by the clerk each day."],
+    ]
+    page = table([*SHIPS, *below, ["Quay", "A-3", "", "2024"]])
+    assert cells(page) == [[*SHIPS]]
+
+
 def test_small_type_that_hangs_below_its_line_is_part_of_the_row():
     rows = [["Gas", "2021", "2022"], ["CO", "410", "395"], ["Soot", "3", "4"], ["PM", "12", "11"]]
     page = table(rows) + put(60, 100 + 14 + 3, "2", 6) + put(60, 100 + 42 + 3, "10", 6)
