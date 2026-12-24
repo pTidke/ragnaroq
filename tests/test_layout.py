@@ -659,6 +659,8 @@ def test_a_heading_over_two_columns_does_not_make_them_one():
     heads = put(50, 72, "Port") + put(170, 72, "Ships of the two kinds") + put(330, 72, "Tons")
     more = put(50, 86, "Name") + put(170, 86, "that came in to them") + put(330, 86, "in all")
     assert cells(heads + more + table(SHIPS)) == [SHIPS]
+    between = put(50, 86, "Port") + put(190, 86, "Two years now") + put(330, 86, "2023")
+    assert cells(between + table(SHIPS)) == [SHIPS]  # close to the one and over the other
 
 
 def test_the_sign_of_a_currency_is_no_column():
@@ -688,6 +690,18 @@ def test_a_row_with_a_long_label_does_not_end_a_table():
     assert cells(table(rows[:4])) == [rows[:3]]
     apart = [*rows[:3], *[[f"{total} {n}"] for n in range(3)], rows[0], *rows[5:]]
     assert cells(table(apart)) == [rows[:3], [rows[0], *rows[5:]]]
+
+
+def test_a_line_and_a_footer_below_a_table_do_not_undo_it():
+    """The footer stands in the columns of the table, but too few rows are left that fill them."""
+    below = [
+        ["", "", "", "24"],
+        ["", "", "", "25"],
+        ["", "", "", "26"],
+        ["They were counted by the clerk each day."],
+    ]
+    page = table([*SHIPS, *below, ["Quay", "A-3", "", "2024"]])
+    assert cells(page) == [[*SHIPS]]
 
 
 def test_small_type_that_hangs_below_its_line_is_part_of_the_row():
