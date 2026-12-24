@@ -481,8 +481,10 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     chosen = reference.page_numbers(args.pages) if args.pages else None
                     pdf_path, truth_path = reference.make(pdf, profile, args.out, pages=chosen)
-                except (ValueError, OSError) as error:
-                    print(json.dumps({"error": str(error), "pdf": pdf, "profile": profile}), file=sys.stderr)
+                except (ValueError, OSError, MemoryError) as error:
+                    full = isinstance(error, MemoryError)
+                    why = "Reading the file ran out of memory." if full else str(error)
+                    print(json.dumps({"error": why, "pdf": pdf, "profile": profile}), file=sys.stderr)
                     return 1
                 made.append({"pdf": str(pdf_path), "truth": str(truth_path)})
         _print(json.dumps({"references": made}))
