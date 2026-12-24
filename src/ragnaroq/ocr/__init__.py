@@ -87,9 +87,9 @@ def available(
 
 def data_of(engine: OcrEngine, languages: Sequence[str]) -> dict[str, str]:
     """What `engine.data` answers, with "unknown" for what it cannot tell, or nothing for an engine that has no
-    such method. An error is only raised when the system has no room to ask: the answer would be another one at
-    another moment, and so every file would be read again, and once more after that."""
-    from ..isolation import no_room
+    such method. An error is only raised when it cannot be asked now: the answer would be another one at another
+    moment, and so every file would be read again, and once more after that."""
+    from ..isolation import not_now
 
     ask = getattr(engine, "data", None)
     if not callable(ask):
@@ -100,7 +100,7 @@ def data_of(engine: OcrEngine, languages: Sequence[str]) -> dict[str, str]:
         if all(isinstance(name, str) and isinstance(value, str) for name, value in answer.items()):
             said = answer
     except Exception as error:
-        if no_room(error):
+        if not_now(error):
             raise
     return {_writable(name): _writable(value) or "unknown" for name, value in said.items()}
 

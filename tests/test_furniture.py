@@ -65,9 +65,12 @@ def left_out(document: Document) -> list[tuple[int, str, str]]:
 # ---- headers and footers
 
 
-def test_a_line_on_three_pages_in_a_row_is_a_header():
-    pages = [[*([(40, "Part 2: Berths")] if 4 <= n <= 6 else []), *text(n)] for n in range(1, 11)]
-    assert left_out(read(made(*pages))) == [(n, "Part 2: Berths", "header") for n in (4, 5, 6)]
+@pytest.mark.parametrize("heading, found", [([], (5, 6)), ([(120, "Part 2: Berths")], (4, 5, 6))])
+def test_a_line_on_three_pages_in_a_row_is_a_header(heading, found):
+    """It names a part of the document, so it stays once, unless a heading of the text does."""
+    pages = [[*([(40, "Part 2: Berths")] if 4 <= n <= 6 else []), *text(n, 140)] for n in range(1, 11)]
+    pages[3][1:1] = heading
+    assert left_out(read(made(*pages))) == [(n, "Part 2: Berths", "header") for n in found]
 
 
 def test_two_pages_of_a_longer_document_are_not_enough():
@@ -75,8 +78,9 @@ def test_two_pages_of_a_longer_document_are_not_enough():
     assert left_out(read(made(*pages))) == []
 
 
-@pytest.mark.parametrize("count, on, found", [(2, (1, 2), 2), (3, (1, 2), 2), (4, (2, 3), 2), (5, (1, 2), 0)])
+@pytest.mark.parametrize("count, on, found", [(2, (1, 2), 2), (3, (1, 2), 1), (4, (2, 3), 1), (5, (1, 2), 0)])
 def test_in_a_short_document_half_of_the_pages_are_enough(count, on, found):
+    """One that is not on the first and the last page stays once."""
     pages = [[*text(n), *([(810, "Harbour Rules")] if n in on else [])] for n in range(1, count + 1)]
     assert [why for _, _, why in left_out(read(made(*pages)))] == ["footer"] * found
 
@@ -96,17 +100,51 @@ def test_a_line_that_repeats_at_changing_heights_is_text():
     assert left_out(read(made(*pages))) == []
 
 
-def test_a_header_that_names_the_chapter_is_found_beside_one_that_does_not():
-    """A book: its title on the left pages, on the right ones the chapter's, which only two pages have."""
+@pytest.mark.parametrize(
+    "heading, found", [("{}", 12), ("Chapter 3: {}", 12), ("II. {}", 12), ("{} and more", 9)]
+)
+def test_a_header_that_names_the_chapter_is_found_beside_one_that_does_not(heading, found):
+    """A book: its title on the left pages, on the right ones the chapter's, which only two pages have. The text has
+    the chapter's name as well, over its first page. Where it has not, the header stays on that page."""
     chapters = {1: "On berths", 3: "On berths", 5: "On fees", 7: "On fees", 9: "On repairs", 11: "On repairs"}
-    pages = [[(40, chapters.get(n, "The Harbour Rules")), *text(n)] for n in range(1, 13)]
-    assert len(left_out(read(made(*pages)))) == 12
+    pages = [[(40, chapters.get(n, "The Harbour Rules")), *text(n, 140)] for n in range(1, 13)]
+    for n in (1, 5, 9):
+        pages[n - 1][1:1] = [(120, heading.format(chapters[n]))]
+    assert len(left_out(read(made(*pages)))) == found
 
 
-def test_a_header_of_which_only_the_end_changes_is_found():
-    names = ("Berths", "Fees", "Repairs", "Notices", "Tides", "Lights")
-    pages = [[(40, f"Rules of the harbour: {name}"), *text(n)] for n, name in enumerate(names, 1)]
+CHAPTERS = ("Berths", "Fees", "Repairs", "Notices", "Tides", "Lights")
+
+
+@pytest.mark.parametrize("header", ["Rules of the harbour: {}", "{}: rules of the harbour"])
+def test_a_header_of_which_only_an_end_changes_is_found(header):
+    pages = [
+        [(40, header.format(name)), (120, f"{n}. {name}"), *text(n, 140)]
+        for n, name in enumerate(CHAPTERS, 1)
+    ]
     assert len(left_out(read(made(*pages)))) == 6
+
+
+def test_a_header_with_a_name_that_no_heading_has_stays_where_the_name_comes_first():
+    names = [name for name in CHAPTERS[:4] for _ in range(3)]
+    pages = [[(40, f"Rules of the harbour: {name}"), *text(n)] for n, name in enumerate(names, 1)]
+    document = read(made(*pages))
+    assert [page for page, _, _ in left_out(document)] == [2, 3, 5, 6, 8, 9, 11, 12]
+    assert [line.text for line in document.lines() if line.role == "heading"] == []
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [
+        [f"Name of the owner: {name(n)} {name(n + 20)}" for n in range(3)],
+        ["Price list for the north harbour", "Price list for the lights harbour"],
+        ["Minutes of the council, on berths", "Minutes of the council, on fees"],
+    ],
+)
+def test_titles_that_begin_alike_are_text(titles):
+    """What differs is what the page is about, and no heading of the text says it."""
+    pages = [[(60, title, 12), *text(n)] for n, title in enumerate(titles, 1)]
+    assert left_out(read(made(*pages))) == []
 
 
 def test_what_differs_in_the_same_sentence_of_every_page_is_text():
@@ -144,9 +182,75 @@ def test_a_large_line_on_every_page_is_a_header_after_the_first():
     assert left_out(read(made(*pages))) == [(n, "HARBOUR COUNCIL", "header") for n in range(2, 7)]
 
 
-@pytest.mark.parametrize("name", ["Schedule {}", "Question {}", "ARTICLE {}.", "Table {} (continued)"])
-def test_numbered_headings_at_the_top_of_their_pages_are_text(name):
-    pages = [[(60, name.format(n)), *text(n)] for n in range(1, 7)]
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Schedule {}",
+        "Question {}",
+        "ARTICLE {}.",
+        "Table {} (continued)",
+        "Fees of zone {}",
+        "FEES OF THE BERTHS IN ZONE {}",
+        "{}. The fees",
+        "Harbour log for {} June 2026",
+        "Harbour log, 2026-06-0{}",
+        "Harbour log of the year 202{}",
+        "Lot {} of 6",
+        "Please pay within {} days",
+    ],
+)
+@pytest.mark.parametrize("count", [2, 6])
+def test_numbered_titles_at_the_top_of_their_pages_are_text(name, count):
+    """The number goes up with the pages, but nothing shows that it is theirs."""
+    pages = [[(60, name.format(n), 12), *text(n)] for n in range(1, count + 1)]
+    assert left_out(read(made(*pages))) == []
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Harbour rules | {}",
+        "{} | Harbour rules",
+        "Harbour rules – {}",
+        "Harbour rules, page {} of 6",
+        "- {} - Harbour rules",
+    ],
+)
+def test_a_header_that_shows_the_number_of_the_page_is_left_out(header):
+    pages = [[(40, header.format(n)), *text(n)] for n in range(1, 7)]
+    assert len(left_out(read(made(*pages)))) == 6
+
+
+@pytest.mark.parametrize("left", [True, False])
+def test_a_number_that_wide_space_sets_apart_is_that_of_the_page(left):
+    """The number stands at the outer edge of the page and the words at the other: one line, when it is read."""
+
+    def draw(page):
+        for n in range(1, 7):
+            page.setFont("Helvetica", 9)
+            page.drawString(56 if left else 520, 800, str(n + 11))
+            page.drawString(400 if left else 56, 800, "Rules of the harbour")
+            for top, words in text(n):
+                page.drawString(56, 842 - top, words)
+            page.showPage()
+
+    document = read(cases._made(draw, A4))
+    assert document.pages[0].lines[0].text in ("12 Rules of the harbour", "Rules of the harbour 12")
+    assert len(left_out(document)) == 6
+
+
+def test_amounts_over_and_under_the_text_are_text():
+    """An account over several pages, and bills of a page each: the same amount stands in another line."""
+    sums = (950, 725, 310, 45, 12)
+    pages = [
+        [(60, f"Balance brought forward {a}"), *text(n), (790, f"Balance carried forward {b}")]
+        for n, (a, b) in enumerate(zip(sums, sums[1:], strict=False), 1)
+    ]
+    assert left_out(read(made(*pages))) == []
+    pages = [
+        [*text(n), (300, f"Berth, three nights: {due}"), (790, f"Amount due: {due} EUR")]
+        for n, due in enumerate(("1,250.00", "980.50", "412.00"), 1)
+    ]
     assert left_out(read(made(*pages))) == []
 
 
@@ -224,6 +328,70 @@ def test_a_header_whose_words_stand_nowhere_else_stays_once():
     ]
 
 
+@pytest.mark.parametrize(
+    "foot", ["Jkt 262005 PO 00000 Frm {:05} Fmt 8010 Sfmt 8010", "HARBOUR-{:06}", "HL{:07}"]
+)
+def test_a_footer_whose_number_a_machine_counts_goes(foot):
+    """What a printer prints at the foot of a page, or a stamp that counts them. It stays once, for its words."""
+    pages = [[*text(n), (810, foot.format(82 + n))] for n in range(5)]
+    assert [page for page, _, _ in left_out(read(made(*pages)))] == [1, 2, 3, 4]
+
+
+def test_the_number_of_a_paper_at_the_top_of_its_page_stays():
+    """Five invoices, one after the other, each on one page."""
+    pages = [[(40, f"Invoice INV-{122 + n:06}"), *text(n, 120)] for n in range(5)]
+    assert left_out(read(made(*pages))) == []
+
+
+def test_a_line_that_stays_once_cuts_no_sentence():
+    """The first page has no header, and its text goes on over the next two. The header stays where a page begins
+    with a new sentence, and the footer where one ends with a whole one."""
+    ends = (
+        "the owner of each",
+        "vessel pays at the quay and",
+        "no boat may lie there.",
+        "It is so.",
+        "It is.",
+    )
+    starts = ("Rules", "vessel pays", "that is all of it.", "The clerk is there.", "The end.")
+    pages = [
+        [
+            *([(40, "Cleaning, SOP-12")] if n else []),
+            (100, start),
+            *text(n, 120),
+            (180, end),
+            (810, "Kept by the port office"),
+        ]
+        for n, (start, end) in enumerate(zip(starts, ends, strict=True))
+    ]
+    pages[3][-2] = (180, "The owner of a vessel and")
+    pages[4][1] = (100, "its master sign.")
+    found = left_out(read(made(*pages)))
+    assert [page for page, _, why in found if why == "header"] == [2, 3, 5]
+    assert [page for page, _, why in found if why == "footer"] == [1, 2, 3, 4]
+
+
+def test_two_price_lists_are_two_tables():
+    """Each has the same columns under the same first row, on a page of its own. The titles tell them apart."""
+    from reportlab.platypus import Table
+
+    def draw(page):
+        for place, fee in (("north", "20"), ("lights", "35")):
+            page.drawString(56, 780, f"Price list for the {place} harbour")
+            table = Table(
+                [["Service", "Fee"], ["Berth", fee]],
+                colWidths=120,
+                style=[("GRID", (0, 0), (-1, -1), 1, "black")],
+            )
+            table.wrapOn(page, 400, 400)
+            table.drawOn(page, 56, 700)
+            page.showPage()
+
+    document = read(cases._made(draw, A4))
+    assert left_out(document) == []
+    assert [table.continues for page in document.pages for table in page.tables] == [None, None]
+
+
 def test_a_header_that_stays_once_is_no_heading():
     """It says nothing of the text below it, and would name every chunk of the document."""
     pages = [[(40, "EXHIBIT 10-B", 12), *text(n)] for n in range(1, 4)]
@@ -284,12 +452,18 @@ def test_a_number_that_does_not_go_up_with_the_pages_is_text(numbers):
     assert left_out(document) == []
 
 
-@pytest.mark.parametrize("last", ["2026", "1250", "c", "12"])
+@pytest.mark.parametrize("last", ["2026", "1250", "c", "12", "(250)", "-5", "4/5", "1/2", "- 3 -"])
 def test_a_number_at_the_end_of_a_single_page_is_text(last):
     assert left_out(read(made([*text(1), (800, last)]))) == []
 
 
-@pytest.mark.parametrize("last", ["1", "Page 1", "Page 1 of 1", "- 3 -"])
+@pytest.mark.parametrize("numbers", [("1", "2", "3"), ("I", "II", "III"), ("2023", "2024", "2025")])
+def test_a_number_set_larger_than_the_text_is_a_heading(numbers):
+    pages = [[(70, number, 24), *text(n)] for n, number in enumerate(numbers, 1)]
+    assert left_out(read(made(*pages))) == []
+
+
+@pytest.mark.parametrize("last", ["1", "Page 1", "Page 1 of 1", "- 1 -", "1/1", "Page 3"])
 def test_the_page_number_of_a_single_page_is_left_out(last):
     assert left_out(read(made([*text(1), (800, last)]))) == [(1, last, "page-number")]
 
@@ -363,16 +537,45 @@ def scanned(*pages) -> Document:
     )
 
 
+RIGHT = "The Harbour Rules 2026"
+
+
 def test_a_header_that_ocr_misread_is_found():
     headers = (
-        "The Harbour Rules 2026",
+        RIGHT,
         "The Harbonr Rules 2026",
-        "The Harbour Rules 2026",
-        "The Harbour Ru1es 2026",
+        RIGHT,
+        "The Harbour Rnles 2026",
+        "The Harbour Rules, 2026",
+        RIGHT,
     )
     document = scanned(*[[(30 + 2 * n, header), *text(n)] for n, header in enumerate(headers, 1)])
     mark(document, Config())
     assert [words for _, words, _ in left_out(document)] == list(headers)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        ("Exhibit A", "Exhibit B", "Exhibit C"),
+        ("Annex I", "Annex II"),
+        ("Owner: Anna Meier", "Owner: Anne Maier", "Owner: Anna Mayer"),
+        ("Fee of berth B: 40 EUR", "Fee of berth C: 60 EUR"),
+        ("The Harbour Rules 2024", "The Harbour Rules 2025", "The Harbour Rules 2024"),
+    ],
+)
+def test_names_that_differ_in_a_letter_are_not_a_misreading(headers):
+    document = scanned(*[[(30, header), *text(n)] for n, header in enumerate(headers, 1)])
+    mark(document, Config())
+    assert left_out(document) == []
+
+
+def test_only_a_line_between_two_that_were_read_right_is_a_misreading():
+    """At either end nothing says that it is not another name."""
+    headers = ("The Harbonr Rules 2026", RIGHT, RIGHT, RIGHT, "The Harbour Rulos 2026")
+    document = scanned(*[[(30, header), *text(n)] for n, header in enumerate(headers, 1)])
+    mark(document, Config())
+    assert [page for page, _, _ in left_out(document)] == [3, 4]
 
 
 def test_a_misread_header_with_a_text_layer_is_not_forgiven():

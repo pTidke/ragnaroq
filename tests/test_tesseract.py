@@ -209,17 +209,19 @@ def test_data_that_cannot_be_found_is_no_failure(code, tmp_path, monkeypatch):
     assert TesseractCli(program).data(("eng", "a\0b")) == {"eng": "", "a\0b": ""}
 
 
-def test_a_tesseract_that_does_not_answer_is_no_failure(tmp_path, monkeypatch):
+@pytest.mark.parametrize("asked", ["version", "data"])
+def test_a_tesseract_that_does_not_answer_in_time_is_an_error(asked, tmp_path, monkeypatch):
+    """The computer is too busy now. Taken for unknown, it would be another reading key: every file would be read
+    again, twice."""
     engine = with_data(tmp_path, eng=b"fast")
 
     def late(command, **given):
         raise subprocess.TimeoutExpired(command, given["timeout"])
 
     monkeypatch.setattr(subprocess, "run", late)
-    monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
-    assert engine.data(("eng",)) == {"eng": ""}
     monkeypatch.setenv("TESSDATA_PREFIX", str(tmp_path / "my data"))
-    assert engine.data(("eng",)) == {"eng": sha(b"fast")}
+    with pytest.raises(TimeoutError, match="^Tesseract did not answer within 20 seconds"):
+        engine.version() if asked == "version" else engine.data(("eng",))
 
 
 @pytest.mark.parametrize("what", ["the program", "the file"])

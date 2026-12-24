@@ -225,7 +225,11 @@ def read_page(page, number: int, config: Config) -> Page:
         x0, top, x1, bottom = x0 - origin_x, top - origin_y, x1 - origin_x, bottom - origin_y
         if x0 < -1 or top < -1 or x1 > width + 1 or bottom > height + 1:
             overflow = True
-        return Box(x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom))
+        (x0, x1), (top, bottom) = (
+            (min(max(0.0, low), most), min(max(0.0, high), most))
+            for low, high, most in ((x0, x1, width), (top, bottom, height))
+        )
+        return Box(x0=x0, top=top, x1=x1, bottom=bottom)
 
     ruled = [(found, matrix) for found in page.find_tables() if is_table(matrix := found.extract())]
     found_lines, grids = text_of(page, [found.bbox for found, _ in ruled])

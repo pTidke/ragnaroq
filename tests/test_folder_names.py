@@ -293,6 +293,28 @@ def test_fresh_reads_again_but_keeps_the_names_cache(root, monkeypatch):
     assert texts(metadata_of(root, "contract.md").parties) == ["Acme Ltd", "Beta Corp"]
 
 
+def test_a_run_that_was_stopped_keeps_what_the_model_said(root, monkeypatch):
+    """It read the files with another setting, and wrote no manifest: the one before it does not say under which key
+    the answers are now."""
+    namer = FakeNamer(EVERY)
+    run(root, namer=namer)
+    named, calls = [metadata_of(root, path) for path in FILES], len(namer.calls)
+    real = folder._write_file
+
+    def stopping(held, name, write_to):
+        if name == "manifest.json":
+            raise _Stopped
+        real(held, name, write_to)
+
+    with monkeypatch.context() as here:
+        here.setattr(folder, "_write_file", stopping)
+        with pytest.raises(_Stopped):
+            run(root, Config(max_bytes=10**6), namer=namer)
+    run(root, namer=namer)
+    assert len(namer.calls) == calls
+    assert [metadata_of(root, path) for path in FILES] == named
+
+
 def test_a_changed_file_is_named_again_and_the_others_are_not(root):
     namer = FakeNamer(EVERY)
     run(root, namer=namer)

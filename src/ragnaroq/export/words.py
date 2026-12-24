@@ -23,6 +23,11 @@ HYPHENS = "-\u2010\u2011" + SOFT
 KEPT = frozenset(
     "self well non half cross high low long short full third one two three four five six seven eight nine ten".split()
 )
+# A word of so few letters is not divided at the end of a line, in none of 7,461 cases there: "AB-CD" is a code.
+SHORT = 5
+# A word that joins a part of a word to a later one, as in "medium- and long-term". So does a single letter: "pre- y
+# posguerra". The French "et" is not here, as it ends words too: "budg-et".
+JOINING = frozenset("and or nor to und oder bis".split())
 # With no word to go by, a document divides words when this many of its lines, and this share, end in a hyphen.
 # In the CFR 25 lines of 100 do, in a public law 9, and in the Federal Register, which divides no words, 1.
 FEW, SHARE = 3, 0.04
@@ -31,6 +36,7 @@ FEW, SHARE = 3, 0.04
 MANY, SURE = 10, 0.25
 REACH = 100  # the characters around a line's end that are looked at: a word is not longer
 
+_ADDRESS = re.compile(r"@|://|www\.|\w\.\w+/")
 _ONE_KIND = str.maketrans({**dict.fromkeys(HYPHENS, "-"), "’": "'"})
 _WORD = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*")
 _FIRST = re.compile(r"([^\W_]+(?:[-'][^\W_]+)*)-$")
@@ -62,6 +68,11 @@ def _one_case(before: str, after: str) -> bool:
     return (one.islower() and other.islower()) or (one.isupper() and other.isupper())
 
 
+def _is_in_an_address(before: str, after: str) -> bool:
+    """Whether the hyphen stands in a web or a mail address."""
+    return bool(_ADDRESS.search(before[-REACH:].split()[-1]) or "@" in after[:REACH].split()[0])
+
+
 class Words:
     """How a document writes its words. Nothing is counted before a line ends in a hyphen."""
 
@@ -80,9 +91,11 @@ class Words:
         same = _one_case(one, other)
         if same and (own := self._own(*halves)) is not None:
             return own
-        if self._otherwise == " " or (same and halves[0] not in KEPT):
-            return self._otherwise
-        return "-"
+        if self._otherwise == " " or halves[1] in JOINING or (len(halves[1]) == 1 and other[0].islower()):
+            return " "
+        if not same or halves[0] in KEPT or len("".join(halves)) <= SHORT or _is_in_an_address(one, other):
+            return "-"
+        return self._otherwise
 
     def _own(self, first: str, second: str) -> str | None:
         """What the words of the document say of two halves; None when it writes the word nowhere, or both ways."""

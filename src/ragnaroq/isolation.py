@@ -91,6 +91,12 @@ def no_room(error: BaseException) -> bool:
     return said == "can't start new thread" or any(words in said for words in _NO_MEMORY)
 
 
+def not_now(error: BaseException) -> bool:
+    """Whether an error says nothing of the thing that was asked, but only of the moment: the system had no room, or
+    was so busy that the answer came too late."""
+    return no_room(error) or isinstance(error, TimeoutError)
+
+
 def _send(stream, message) -> None:
     _send_body(stream, pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL))
 

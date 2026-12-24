@@ -242,14 +242,21 @@ def test_the_documents_of_a_run_name_the_data_that_their_keys_hold(config, tmp_p
 # ---- no room
 
 
-def test_a_run_that_has_no_room_to_ask_reads_nothing(tmp_path):
+@pytest.mark.parametrize("asked", ["data", "version"])
+@pytest.mark.parametrize(
+    "error",
+    [OSError(errno.EMFILE, "Too many open files"), TimeoutError("Tesseract did not answer in time")],
+    ids=["no open file", "too busy"],
+)
+def test_a_run_that_cannot_ask_now_reads_nothing(error, asked, tmp_path, monkeypatch):
     """Taken for unknown, every file would be read again, and once more by the next run."""
     root = a_mixed_folder(tmp_path / "root")
-    index(root, ONE, [VersedBars(lambda languages: {"eng": "1"})])
+    engine = VersedBars(lambda languages: {"eng": "1"})
+    index(root, ONE, [engine])
     before = state(root)
-    engine = VersedBars(raising(OSError(errno.EMFILE, "Too many open files")))
+    monkeypatch.setattr(engine, "ask" if asked == "data" else "version", lambda *_: raising(error)(()))
     for run in (index, lambda *given: folder.plan(given[0], given[1], engines=given[2])):
-        with pytest.raises(OSError, match="Too many open files"):
+        with pytest.raises(type(error), match=str(error.args[-1])):
             run(root, ONE, [engine])
     assert state(root) == before
 

@@ -12,7 +12,7 @@ from collections.abc import Sequence
 
 from PIL import ImageChops
 
-from ..isolation import first_to_go, how_it_stopped, no_room, was_killed
+from ..isolation import first_to_go, how_it_stopped, not_now, was_killed
 from ..jobs import ended_with_the_run
 from . import EngineKilled, EngineTimeout, EngineUnavailable, OcrLine
 
@@ -78,9 +78,12 @@ def _sha256(path: str) -> str:
                 _hashes[state] = hashlib.file_digest(file, "sha256").hexdigest()
             return _hashes[state]
     except (OSError, ValueError) as error:  # ValueError: a name that no file can have
-        if no_room(error):
+        if not_now(error):
             raise
         return ""
+
+
+ANSWER = 20  # seconds that it may take to say its version, or which data it has
 
 
 class TesseractCli:
@@ -94,10 +97,19 @@ class TesseractCli:
     def version(self) -> str:
         if not shutil.which(self.binary):
             raise EngineUnavailable("The tesseract program is not installed.")
-        output = subprocess.run(
-            [self.binary, "--version"], capture_output=True, text=True, timeout=20, check=False
-        )
-        return (output.stdout or output.stderr).splitlines()[0].replace("tesseract", "").strip()
+        output = self._ask("--version")
+        said = (output.stdout or output.stderr).decode(errors="replace")
+        return said.splitlines()[0].replace("tesseract", "").strip()
+
+    def _ask(self, what: str) -> subprocess.CompletedProcess:
+        """What the program says of itself. When it is late the computer is too busy, and that is an error: another
+        answer than the one it gives at another moment would be another reading key."""
+        try:
+            return subprocess.run([self.binary, what], capture_output=True, timeout=ANSWER, check=False)
+        except subprocess.TimeoutExpired:
+            raise TimeoutError(
+                f"Tesseract did not answer within {ANSWER} seconds. Try again when the computer is less busy."
+            ) from None
 
     def data(self, languages: Sequence[str]) -> dict[str, str]:
         """The SHA-256 of the file each language is read with, "" for one that cannot be found. The version does
@@ -112,11 +124,11 @@ class TesseractCli:
         """The folder the program reads its data from, or "" when nothing says so. It names it when it lists its
         languages, with TESSDATA_PREFIX taken into account as when it reads. Tesseract 4 does not name it: it
         is the one in TESSDATA_PREFIX, or else one that the program was built with."""
-        ask, listed = [self.binary, "--list-langs"], b""
+        listed = b""
         try:
-            listed = subprocess.run(ask, capture_output=True, timeout=20, check=False).stdout
-        except (OSError, subprocess.SubprocessError) as error:
-            if no_room(error):
+            listed = self._ask("--list-langs").stdout
+        except OSError as error:
+            if not_now(error):
                 raise
         named = _FOLDER.search(listed)
         return os.fsdecode(named[1]) if named else os.environ.get("TESSDATA_PREFIX", "")

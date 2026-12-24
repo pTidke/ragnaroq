@@ -67,6 +67,7 @@ from .isolation import (
     Writer,
     WriterFailed,
     no_room,
+    not_now,
     say,
 )
 from .jobs import FILES_A_JOB, Line, Slots, free_files
@@ -429,28 +430,37 @@ def _rewrite_at(held: _State, file_id: str, name: str, data: bytes) -> None:
         os.close(folder)
 
 
-def _kept_answer(held: _State, file_id: str) -> bytes | None:
-    """The `names.json` of a file's last output, if there is a plain one: what the model said of the file, which
-    a file that is read again or cut again keeps."""
+def _kept(held: _State, file_id: str, name: str, limit: int) -> bytes | None:
+    """The file `name` of a file's last output, if there is a plain one with at most `limit` bytes."""
     folder = _existing_dir(file_id, held.files)
     if folder is None:
         return None
     try:
-        data = _read_at("names.json", folder, NAMES_LIMIT + 1)
+        data = _read_at(name, folder, limit + 1)
     except OSError as error:
         _unless_full(error)
         return None
     finally:
         os.close(folder)
-    return data if len(data) <= NAMES_LIMIT else None
+    return data if len(data) <= limit else None
 
 
-def _under_its_key(answer: bytes, entry: FileEntry, was: str) -> bytes:
-    """A file's `names.json` (`answer`), moved to the reading key that the file has now when it was kept under
-    `was`, the one it had in the last run. The model reads a document's text, not its file: the answer counts as
-    long as it would be asked the same, which `run_stage` tells from the text."""
+def _kept_answer(held: _State, file_id: str) -> bytes | None:
+    """The `names.json` of a file's last output: what the model said of the file, which a file that is read again
+    or cut again keeps."""
+    return _kept(held, file_id, "names.json", NAMES_LIMIT)
+
+
+def _under_its_key(answer: bytes, entry: FileEntry, beside: bytes | None) -> bytes:
+    """A file's `names.json` (`answer`), moved to the reading key that the file has now when it was kept under the
+    one of the output it is part of, whose `entry.json` is `beside`. The model reads a document's text, not its
+    file: the answer counts as long as it would be asked the same, which `run_stage` tells from the text."""
     cached = Cached.from_json(answer)
-    if cached is None or not was:
+    if cached is None or beside is None:
+        return answer
+    try:
+        was = FileEntry.model_validate_json(beside).settings
+    except ValueError:
         return answer
     reader = cached.model.split(" ", 1)  # its name and its version, as `run_stage` puts them together
     if cached.key != names_key(entry.sha256, was, reader):
@@ -749,7 +759,7 @@ def _identity(thing) -> list[str]:
     try:
         return [thing.name, thing.version()]
     except Exception as error:  # an engine that cannot say what it is changes nothing but is not trusted
-        if no_room(error):
+        if not_now(error):
             raise  # it could at another moment: every file would be read again, and once more after that
         return [getattr(thing, "name", "?"), "unknown"]
 
@@ -2426,7 +2436,8 @@ def _run(
                     altered.add(entry.file_id)
             answer = _kept_answer(held, entry.file_id)
             if answer is not None:
-                (out / "names.json").write_bytes(_under_its_key(answer, entry, was.settings if was else ""))
+                beside = _kept(held, entry.file_id, "entry.json", 1 << 26)
+                (out / "names.json").write_bytes(_under_its_key(answer, entry, beside))
             _install(held, out, entry)
             private.drop(out)
             return settled(entry, required=required)

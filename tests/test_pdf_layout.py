@@ -84,11 +84,11 @@ def test_a_sidebar_is_not_woven_into_the_body():
     [
         ("same", []),  # the title of the first page has its words
         ("odd_even", ["Issued by the Harbour Council"]),
-        ("chapter_titles", [f"Harbour Rules 2026: {name}" for name in ("Berths", "Repairs", "Notices")]),
+        ("chapter_titles", [f"Harbour Rules 2026: {name}" for name in cases.CHAPTERS]),
     ],
 )
 def test_running_headers_and_page_numbers_are_left_out_of_the_chunks(kind, stay):
-    """All but the first one that says what no other line does."""
+    """All but the first one that says what no other line does. No heading says the names of the chapters."""
     document = read(cases.running_headers(kind))
     text = " ".join(chunk_texts(document))
     assert not re.search(r"Page \d of 4", text)
@@ -311,6 +311,29 @@ def test_a_table_over_two_pages_is_one_table(repeat_header):
     chunks = to_chunks(read(cases.table_over_two_pages(repeat_header)), TRUST)
     summaries = [chunk["text"] for chunk in chunks if chunk["metadata"]["kind"] == "summary"]
     assert len(summaries) == 1 and "40 rows; columns Vessel, Length, Fee; " in summaries[0]
+
+
+# ---- what stands off the page
+
+
+@pytest.mark.parametrize("x, y", [(640, 400), (-90, 400), (56, 900), (56, -40)])
+def test_a_line_off_the_page_has_a_box_of_no_size_on_its_edge(x, y):
+    """A printer's note beside the page. The other lines are read as if it were not there."""
+
+    def draw(page):
+        for k, line in enumerate(cases.LEFT):
+            page.drawString(56, 700 - 14 * k, line)
+        page.drawString(x, y, "Proof 3")
+
+    document = read(cases._made(draw))
+    (page,) = document.pages
+    assert set(cases.LEFT) <= set(body(document))
+    assert "geometry.out-of-bounds" in {flag.rule for flag in page.flags}
+    for line in page.lines:
+        assert (
+            0 <= line.box.x0 <= line.box.x1 <= page.width
+            and 0 <= line.box.top <= line.box.bottom <= page.height
+        )
 
 
 # ---- the generators

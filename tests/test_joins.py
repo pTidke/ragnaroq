@@ -285,6 +285,48 @@ def test_a_hyphen_before_a_number_or_a_capital_stays_and_the_space_goes(lines, w
     assert first(lines, DIVIDES) == wanted
 
 
+@pytest.mark.parametrize("pages", [[], [DIVIDES]])
+@pytest.mark.parametrize(
+    "lines, wanted",
+    [
+        (["Each medium-", "and long-term berth."], "Each medium- and long-term berth."),
+        (["In mid-", "or late June."], "In mid- or late June."),
+        (["A 10-", "to 12-foot boat."], "A 10- to 12-foot boat."),
+        (["Die Ein-", "und Ausfahrt."], "Die Ein- und Ausfahrt."),
+        (["La época pre-", "y posguerra."], "La época pre- y posguerra."),
+    ],
+)
+def test_a_hyphen_that_stands_for_a_part_of_a_later_word_keeps_its_space(lines, wanted, pages):
+    assert first(lines, *pages) == wanted
+
+
+def test_a_word_that_ends_like_one_that_joins_is_put_together():
+    """The document writes it elsewhere."""
+    assert first(["Each pho-", "to is kept."], ["The photo is old."], DIVIDES) == "Each photo is kept."
+    assert first(["Each isl-", "and is free."], ["The island is small."], DIVIDES) == "Each island is free."
+
+
+@pytest.mark.parametrize(
+    "lines, wanted",
+    [
+        (
+            ["See www.harbour.example/annual-", "report for it."],
+            "See www.harbour.example/annual-report for it.",
+        ),
+        (["Write to north-", "quay@harbour.example today."], "Write to north-quay@harbour.example today."),
+        (["Fill in form AB-", "CD at the desk."], "Fill in form AB-CD at the desk."),
+        (["The council's INFOR-", "MATION office"], "The council's INFORMATION office"),
+    ],
+)
+def test_an_address_and_a_code_keep_their_hyphen(lines, wanted):
+    assert first(lines, DIVIDES) == wanted
+
+
+def test_an_address_is_divided_like_a_word_that_the_document_writes():
+    lines = ["See www.harbour.example/coun-", "cil_register for it."]
+    assert first(lines, DIVIDES) == "See www.harbour.example/council_register for it."
+
+
 @pytest.mark.parametrize(
     "lines",
     [
