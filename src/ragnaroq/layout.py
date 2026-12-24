@@ -662,7 +662,8 @@ def _without_rows(
         {id(piece) for group in some for line in group for piece in line}
         for some in (groups[:first], groups[last:])
     )
-    sides = [[p for p in side if id(p) not in over | under] for side in (left, right)]
+    moved = over | under
+    sides = [[p for p in side if id(p) not in moved] for side in (left, right)]
     if not all(sides):
         return above, left, right, below
     return (

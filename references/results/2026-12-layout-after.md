@@ -20,7 +20,7 @@ Nobody who wrote a rule has seen a page of either set. Nobody has looked at whic
 | At least 95% of the lines called headings right | 94.1% (111 of 118) | 81.4% (158 of 194) | missed |
 | No table seen on a page that has none | 0 | 0 | met |
 
-**Mended after the second gate.** A review of the new rules, on pages drawn for it, found 15 faults in them. Rows of labels and values were torn apart above two places to sign, "Risk Management and Internal Control" under a larger heading was taken for its authors, and one arrangement of headings in the margin lost the page. 0.7.0 has them mended (commit 5f50689), each with a test. The set was not scored again, because a held-out set judges once: the numbers here are those of the rules before that. On the tuning set and on the 27 open pages every score stayed the same, and of the 794 pages of 80 open PDFs one is read otherwise.
+**Mended after the second gate.** A review of the new rules, on pages drawn for it, found 15 faults in them. Rows of labels and values were torn apart above two places to sign, "Risk Management and Internal Control" under a larger heading was taken for its authors, and one arrangement of headings in the margin lost the page. 0.7.0 has them mended (commits 5f50689 and 7ba936a), each with a test. The set was not scored again, because a held-out set judges once: the numbers here are those of the rules before that. On the tuning set and on the 27 open pages every score stayed the same, and of the 794 pages of 80 open PDFs one is read otherwise.
 
 The two sets hold different pages, so the two columns do not compare the rules. The second set was therefore scored with the rules of the first gate too, and with 0.6.2.
 

@@ -81,7 +81,7 @@ The words in a picture beside a paragraph, such as TIP, are read before it: at m
 - *No rows*: fewer than half of the lines of the shorter side stand level with one of the other, neither by a small constant step of the feet or the tops (a value set a little lower than its label) nor because the cells of a row are centred on each other.
 - One side begins in much larger type, and the lines under that are no rows with those of the other. *(review)*
 
-Rows of labels and values at the head or the foot of such blocks, with more white between than usual, are no part of them: the terms of a contract over two places to sign, or the number and the date of an invoice under its addresses. They are lines whose labels end in a colon and whose values do not, or at least 3 whose labels have at most 5 words and no digit, with no twins, list or table among them. *(review)*
+Rows of labels and values at the head or the foot of such blocks, with more white between than usual, are no part of them: the terms of a contract over two places to sign, or the number and the date of an invoice under its addresses. They are lines whose labels end in a colon and whose values have no label of their own, or at least 3 whose labels have at most 5 words and no digit, with no twins, list or table among them. A list or a table that goes on from the left side to the right has no such rows. *(review)*
 
 Two level blocks with nothing of this are read across **(call)**. The first draft divided them below 80% level lines, and took the values of real contracts from their labels.
 
