@@ -500,7 +500,8 @@ class Misreads(Bars):
 
     def read(self, image, languages):
         return [
-            replace(line, text=line.text.replace("Entry", "Retry 7")) for line in super().read(image, languages)
+            replace(line, text=line.text.replace("Entry", "Retry 7"))
+            for line in super().read(image, languages)
         ]
 
 
@@ -796,6 +797,8 @@ def test_an_object_that_pypdf_had_no_memory_to_look_up_is_not_taken_for_damage(e
         with pytest.raises(MemoryError):
             convert(data, engines=[])
     assert convert(data, engines=[]).flags == []
+
+
 IN_THIS_PROCESS = replace(ONE, isolate_pages=False)
 # What pdfplumber raises itself comes out as it is, and what pdfminer raises in an error of pdfplumber's.
 OPENING = {"pdfplumber": "pdfplumber.open", "pdfminer": "pdfminer.pdfdocument.PDFDocument.get_page_labels"}

@@ -24,7 +24,8 @@ LARGER = 1.15  # type at least so many times as large as the text's is larger
 SMALLER = 0.9  # capitals in type smaller than this part of the text's are no heading
 SAME_SIZE = 0.5  # type sizes at most this far apart are one size
 SMALL_SHARE = 0.1  # at most this part of the letters of a page is set smaller than its text
-FAR_SMALLER = 0.6  # who wrote an article is set in type at most this part of its title's, or in a look of its own
+# Who wrote an article is set in type at most this part of its title's, or in a look of its own.
+FAR_SMALLER = 0.6
 CHARACTERS = 120  # a line of a heading has at most so many
 WORDS = 30  # and the whole heading so many
 SHORT = 12  # one that only its slant or its number shows, or that ends like a sentence, has at most so many
@@ -671,7 +672,11 @@ def _names(text: str) -> list[list[str]]:
         [word for word in name.split() if word.casefold() not in _JOINS_NAMES]
         for name in re.split(r"[,;]|\s(?:and|&)\s", _RAISED.sub("", text).strip())
     ]
-    return names if all(2 <= len(name) <= 3 and all(word[0].isupper() for word in name) for name in names) else []
+    return (
+        names
+        if all(2 <= len(name) <= 3 and all(word[0].isupper() for word in name) for name in names)
+        else []
+    )
 
 
 def _is_running(text: str) -> bool:

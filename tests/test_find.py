@@ -257,7 +257,9 @@ def test_amounts_with_scale_words_and_suffixes(text, amount, currency):
     assert [m.value for m in amounts(text)] == [{"amount": amount, "currency": currency}]
 
 
-@pytest.mark.parametrize("text", ["€ 1.000,50", "Rs. 5-10 lakh", "Rs. 2.5-10 lakh", "A$5", "C$5", "€ 1.000.000"])
+@pytest.mark.parametrize(
+    "text", ["€ 1.000,50", "Rs. 5-10 lakh", "Rs. 2.5-10 lakh", "A$5", "C$5", "€ 1.000.000"]
+)
 def test_a_form_that_cannot_be_valued_gets_no_value(text):
     assert amounts(text) == []
 

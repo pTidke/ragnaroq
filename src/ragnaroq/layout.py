@@ -47,7 +47,8 @@ LEVEL = 1.0  # two lines whose feet are at most this far apart stand at one heig
 STEP = 0.5  # the feet of labels and their values differ by the same amount, give or take this much
 STEP_SIZE = 0.35  # which is at most this part of the type size
 TWINS = 2  # two blocks have at least so many lines that begin with the same number or label
-LABEL_WORDS, PHONE_DIGITS = 5, 6  # a label has at most so many words, a telephone number at least so many digits
+# A label has at most so many words, a telephone number at least so many digits.
+LABEL_WORDS, PHONE_DIGITS = 5, 6
 LIST_LINES = 5  # a list set in columns has at least so many entries in each
 MARGIN_LINES = 3  # the text beside a heading in the margin has at least so many lines, taken over all of them
 HEAD_LINES = 3  # a heading at the foot of a column, with the lines under it, has at most so many
@@ -59,7 +60,8 @@ ROWS_LEVEL, ROWS_UNITS = 0.8, 0.9
 ROW_COUNT = 3  # cells of several lines side by side are rows when there are at least so many
 APART = 0.3  # white wider than the usual between two lines by this part of the type size divides them
 MEASURES = 20  # how many widths of lines are looked at, the most common first
-INDENT, WIDEST = 3.0, 4.0  # a justified line is set in, and its white is wide, by at most this many type sizes
+# A justified line is set in, and its white is wide, by at most this many type sizes.
+INDENT, WIDEST = 3.0, 4.0
 MARK_LINES, MARK_WORDS = 2, 2  # the words in a picture beside a paragraph are no more than this
 MARK_GAP = 4.0  # and the white between them and the paragraph is at least so wide
 RULE = 36.0  # a drawn line shorter than this divides nothing
@@ -247,7 +249,8 @@ class _Side:
         self.tables = sum(piece.table for piece in found)
         # A line counts as long as its longest piece: the cells of a table side by side are no long line.
         self.longest = [max(line, key=lambda p: p.words) for line in self.lines]
-        self.usual: tuple[float, bool] | None = None  # its type size, and whether most of its lines are not bold
+        # Its type size, and whether most of its lines are not bold.
+        self.usual: tuple[float, bool] | None = None
 
     @property
     def height(self) -> int:
@@ -823,9 +826,9 @@ def _are_blocks(left: _Side, right: _Side, width: float, gutter: bool) -> bool:
     size = min(left.size(), right.size())
     for side, other in ((left, right), (right, left)):
         rest = side.lines[1:]
-        if _is_other_size(side.lines[0][0].size, other.size()) and _level(rest, other.lines) < ROWS_LEVEL * max(
-            2, len(rest)
-        ):
+        if _is_other_size(side.lines[0][0].size, other.size()) and _level(
+            rest, other.lines
+        ) < ROWS_LEVEL * max(2, len(rest)):
             return True  # the name at the head of a letter, with the address beside it
     for steps in (_steps(left, right, "bottom"), _steps(left, right, "top")):
         usual = statistics.median(steps)
@@ -898,7 +901,9 @@ def _are_twins(left: _Side, right: _Side) -> bool:
         label, text, foot = _label(line), _text(line[:1]), line[0].bottom
         if not label or label not in feet or abs(_nearest(feet[label], foot)) > LEVEL:
             continue
-        is_twice = label[0].isdigit() and " " in text and abs(_nearest(same.get(text, [math.inf]), foot)) <= LEVEL
+        is_twice = (
+            label[0].isdigit() and " " in text and abs(_nearest(same.get(text, [math.inf]), foot)) <= LEVEL
+        )
         count += not is_twice
     return count >= TWINS
 
@@ -925,7 +930,9 @@ def _label(line: list[Piece]) -> str:
     digits = sum(char.isdigit() for char in text)
     if digits >= PHONE_DIGITS and digits * 2 > len(text) and not any(char.isalpha() for char in text):
         return "0"
-    is_mark = words[0] in _BULLETS or any(char.isdigit() for char in words[0]) and not _DAY.fullmatch(words[0])
+    is_mark = (
+        words[0] in _BULLETS or any(char.isdigit() for char in words[0]) and not _DAY.fullmatch(words[0])
+    )
     return words[0] if is_mark and (len(words) > 1 or len(line) > 1) else ""
 
 
@@ -1009,7 +1016,9 @@ def _is_sorted(entries: list[str]) -> bool:
     """Whether a list is in the order of the alphabet, and does not only repeat a few words."""
     letters = [entry[0] for entry in entries]
     rising = sum(a <= b for a, b in zip(entries, entries[1:], strict=False))
-    return letters == sorted(letters) and rising >= ROWS_UNITS * (len(entries) - 1) and letters[0] < letters[-1]
+    return (
+        letters == sorted(letters) and rising >= ROWS_UNITS * (len(entries) - 1) and letters[0] < letters[-1]
+    )
 
 
 def _is_aside(small: _Side, large: _Side, is_text: bool, gutter: bool) -> bool:

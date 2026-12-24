@@ -728,7 +728,10 @@ def test_blocks_whose_lines_do_not_stand_level_are_read_one_after_the_other():
 
 
 def test_values_that_stand_a_little_lower_than_their_labels_are_read_with_them():
-    labels, values = ["Vessel", "Owner", "Length", "Built"], ["Grey Heron", "A. Marsh", "Eleven metres", "In 1998"]
+    labels, values = (
+        ["Vessel", "Owner", "Length", "Built"],
+        ["Grey Heron", "A. Marsh", "Eleven metres", "In 1998"],
+    )
     page = column(50, 100, labels, step=20) + column(200, 102, values, step=20)
     assert len(layout.regions(page)) == 1
 
@@ -736,7 +739,9 @@ def test_values_that_stand_a_little_lower_than_their_labels_are_read_with_them()
 def test_a_label_in_the_middle_of_its_cell_is_read_with_it():
     page = []
     for n, name in enumerate(["Berths", "Repairs", "Notices"]):
-        page += put(50, 106 + 40 * n, name) + column(200, 100 + 40 * n, ["Ask at the office", "of the harbour"])
+        page += put(50, 106 + 40 * n, name) + column(
+            200, 100 + 40 * n, ["Ask at the office", "of the harbour"]
+        )
     assert len(layout.regions(page)) == 1
 
 
@@ -796,7 +801,9 @@ def test_a_heading_at_the_foot_of_the_left_column_goes_with_what_stands_below():
 
 def test_a_greeting_under_two_addresses_is_read_after_both():
     text = "We thank you for your order, which we will send on the first day of May."
-    page = column(50, 100, SOLD) + column(300, 100, SHIP) + put(50, 200, "Dear Ms Marsh,") + put(50, 220, text)
+    page = (
+        column(50, 100, SOLD) + column(300, 100, SHIP) + put(50, 200, "Dear Ms Marsh,") + put(50, 220, text)
+    )
     assert parts(page) == [SOLD, SHIP, ["Dear Ms Marsh,", text]]
 
 
@@ -845,8 +852,14 @@ def test_the_numbers_of_the_items_on_the_right_stay_with_them():
 
 HEADED = [
     ("PROFILE", ["Harbour master with nine years at sea", "and four on the quay of Port Amsel."]),
-    ("WORK", ["Harbour of Port Amsel, since 2019", "Runs the berths and the list of fees", "for ninety vessels."]),
-    ("SCHOOLS", ["Nautical College, Norrvale", "Certificate of a coastal master", "First aid at sea", "Radio"]),
+    (
+        "WORK",
+        ["Harbour of Port Amsel, since 2019", "Runs the berths and the list of fees", "for ninety vessels."],
+    ),
+    (
+        "SCHOOLS",
+        ["Nautical College, Norrvale", "Certificate of a coastal master", "First aid at sea", "Radio"],
+    ),
 ]
 
 
@@ -882,7 +895,14 @@ def test_what_is_no_heading_in_the_margin(names):
 
 def test_labels_in_capitals_stay_with_their_values():
     values = ["Grey Heron", "A. Marsh", "Eleven metres"]
-    assert len(layout.regions(headed([(n, [v]) for n, v in zip(("VESSEL", "OWNER", "LENGTH"), values, strict=True)]))) == 1
+    assert (
+        len(
+            layout.regions(
+                headed([(n, [v]) for n, v in zip(("VESSEL", "OWNER", "LENGTH"), values, strict=True)])
+            )
+        )
+        == 1
+    )
 
 
 def test_the_words_of_a_justified_line_are_one_piece():
@@ -986,7 +1006,11 @@ def test_headings_in_two_margins_a_hair_apart():
     lines = ["Nine years at sea, four on the quay"] * 3
 
     def headed(y, x, *names):
-        return [c for n, name in enumerate(names) for c in put(50, y + 44 * n, name) + column(x, y + 44 * n, lines)]
+        return [
+            c
+            for n, name in enumerate(names)
+            for c in put(50, y + 44 * n, name) + column(x, y + 44 * n, lines)
+        ]
 
     kim = ["Referee:", "Captain Kim Heron, Norrvale", "01632 960 418"]
     alex = ["Referee:", "Captain Alex Marsh", "01632 960 419"]
@@ -1079,7 +1103,19 @@ def test_large_pages_of_headings_take_no_square_of_their_size():
 def test_no_page_loses_or_doubles_a_character(seed):
     """Whatever stands side by side: each character is in one region, and no arrangement stops the reading."""
     pick = random.Random(seed)
-    starts = ["Name:", "Date: 4 May", "By:", "Vessel", "Fee", "Ship to:", "• Ropes", "1. Fees", "8.90", "04 May", "WORK"]
+    starts = [
+        "Name:",
+        "Date: 4 May",
+        "By:",
+        "Vessel",
+        "Fee",
+        "Ship to:",
+        "• Ropes",
+        "1. Fees",
+        "8.90",
+        "04 May",
+        "WORK",
+    ]
 
     def text() -> str:
         words = " ".join(pick.choices(LEFT[0].split(), k=pick.randint(1, 8)))

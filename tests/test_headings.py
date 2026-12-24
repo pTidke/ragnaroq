@@ -1245,7 +1245,11 @@ def test_a_line_in_italics_that_closes_a_paragraph_is_no_heading():
 
 
 ANSWERS = [
-    ["Sign in to your account and choose details", "or ring our customer service centre between", "nine and five."],
+    [
+        "Sign in to your account and choose details",
+        "or ring our customer service centre between",
+        "nine and five.",
+    ],
     ["Yes, you can."],
 ]
 
