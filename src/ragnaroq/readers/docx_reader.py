@@ -1,10 +1,14 @@
 """Word (.docx). One body page. Every body paragraph takes the next number, empty ones and
 paragraphs holding only a picture included, so a number never moves when text is added elsewhere.
-Tracked changes are read as accepted, comments, headers and footers are left out, and each is flagged."""
+Tracked changes are read as accepted, comments, headers and footers are left out, and each is flagged.
+A raised number right after a word or a number is written in superscript digits, as on the page of a PDF.
+A symbol (`w:sym`) is read where its code is a character of Unicode, and else written as U+FFFD and flagged."""
 
 import io
 import re
+import unicodedata
 
+from .. import footnotes
 from ..anchors import DocxAnchor, cite
 from ..config import Config
 from ..model import Cell, Figure, Flag, Table
@@ -19,7 +23,38 @@ _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
 _V = "{urn:schemas-microsoft-com:vml}"
 _O = "{urn:schemas-microsoft-com:office:office}"
-_RUN_PARTS = (_W + "t", _W + "tab", _W + "br", _W + "cr")
+# What a run holds besides its text, and how each is read: a tab and a break part the words as a blank does, and
+# a hyphen that never breaks is a hyphen. It is written as the plain one, which every finder of dates, periods
+# and codes knows. An optional hyphen (`w:softHyphen`) shows only where a line breaks at it, and is left out.
+_READ_AS = {
+    _W + "tab": " ",
+    _W + "ptab": " ",
+    _W + "br": " ",
+    _W + "cr": " ",
+    _W + "noBreakHyphen": "-",
+}
+_RUN_PARTS = (_W + "t", _W + "sym", *_READ_AS)
+_UNREAD = "\ufffd"  # where a symbol stands that is no character of Unicode
+# Fonts whose codes are their own and not Unicode's, by their names in small letters. A file's table of fonts
+# names more of them. A name too many here costs a flag, and a name too few an accepted wrong character.
+_OWN_CODES = frozenset(
+    {
+        "symbol",
+        "wingdings",
+        "wingdings 2",
+        "wingdings 3",
+        "webdings",
+        "mt extra",
+        "marlett",
+        "monotype sorts",
+        "zapfdingbats",
+        "zapf dingbats",
+        "bookshelf symbol 7",
+        "ms outlook",
+        "ms reference specialty",
+    }
+)
+_SYMBOLS_NAMED = 5  # in a flag
 # Text under these is not the paragraph's own: deleted or moved away, a text box, or a fallback copy.
 _NOT_OWN = (_W + "del", _W + "moveFrom", _W + "txbxContent", _MC + "Fallback")
 _CHANGES = (_W + "ins", _W + "del", _W + "moveFrom", _W + "moveTo")
@@ -84,18 +119,115 @@ def _math(paragraph):
     ]
 
 
-def _text(paragraph) -> str:
+def _says_raised(properties) -> bool | None:
+    """What the properties of a run or of a style say: superscript, not, or nothing (None)."""
+    setting = properties.find(_W + "vertAlign") if properties is not None else None
+    return None if setting is None else setting.get(_W + "val") == "superscript"
+
+
+def _raised_styles(document) -> frozenset[str]:
+    """The styles that raise their text, by themselves or by the style that they are based on. Each style is
+    looked at once, and a chain that comes back to itself says nothing."""
+    styles = {style.get(_W + "styleId"): style for style in document.styles.element.findall(_W + "style")}
+    known: dict[str | None, bool] = {}
+    for name in styles:
+        chain, style = [], name
+        while style in styles and style not in known:
+            known[style] = False  # until it is found out
+            chain.append(style)
+            says = _says_raised(styles[style].find(_W + "rPr"))
+            if says is not None:
+                known[style] = says
+                break
+            based = styles[style].find(_W + "basedOn")
+            style = based.get(_W + "val") if based is not None else None
+        for link in chain:
+            known[link] = known.get(style, False)
+    return frozenset(name for name, is_raised in known.items() if is_raised)
+
+
+def _is_raised(run, styles: frozenset[str]) -> bool:
+    """Whether the file says that the run is superscript: by itself, else by its character style."""
+    properties = run.find(_W + "rPr")
+    says = _says_raised(properties)
+    if says is None and properties is not None:
+        style = properties.find(_W + "rStyle")
+        says = style is not None and style.get(_W + "val") in styles
+    return bool(says)
+
+
+def _own_codes(document) -> frozenset[str]:
+    """The fonts whose codes are their own: the well-known ones, and those that the file's table of fonts says
+    have the character set of symbols (`w:charset` 02). A table that cannot be read names none."""
+    from lxml import etree
+
+    names = set(_OWN_CODES)
+    for rel in document.part.rels.values():
+        if rel.reltype.endswith("/fontTable") and not rel.is_external:
+            try:
+                fonts = etree.fromstring(rel.target_part.blob).iter(_W + "font")
+            except etree.XMLSyntaxError:
+                continue
+            for font in fonts:
+                charset = font.find(_W + "charset")
+                if charset is not None and (charset.get(_W + "val") or "").strip().lstrip("0") == "2":
+                    names.add((font.get(_W + "name") or "").lower())
+    return frozenset(names)
+
+
+def _symbol(node, fonts: frozenset[str] = _OWN_CODES) -> str:
+    """What a `w:sym` is read as: the character of its code where that code is Unicode's, else U+FFFD. It is
+    not Unicode's in one of `fonts`, whose codes are their own, nor where Unicode has no character and never
+    will: a control, half of a pair, private use (where Word keeps the codes of such a font, as F0B4 for the
+    B4 of Symbol) and the codes that Unicode sets aside. A table from each such font to Unicode would be needed
+    to read more, and none is here."""
+    try:
+        code = int(node.get(_W + "char") or "", 16)
+        char = chr(code)
+    except (ValueError, OverflowError):  # no number, or one beyond Unicode
+        return _UNREAD
+    set_aside = code & 0xFFFE == 0xFFFE or 0xFDD0 <= code <= 0xFDEF
+    if (
+        set_aside
+        or unicodedata.category(char) in ("Cc", "Cs", "Co")
+        or (node.get(_W + "font") or "").lower() in fonts
+    ):
+        return _UNREAD
+    return char
+
+
+def _unread(paragraphs, fonts: frozenset[str]) -> list[str]:
+    """The symbols of the paragraphs' own text that are read as U+FFFD, each as its font and its code."""
+    return [
+        " ".join(
+            "".join(char for char in node.get(_W + name) or "" if char.isprintable())[:limit]
+            for name, limit in (("font", 40), ("char", 8))
+        ).strip()
+        for paragraph in paragraphs
+        for node in paragraph.iter(_W + "sym")
+        if node.getparent().tag == _W + "r"
+        and not _inside(node, paragraph, _NOT_OWN)
+        and _symbol(node, fonts) == _UNREAD
+    ]
+
+
+def _text(paragraph, raised: frozenset[str] = frozenset(), fonts: frozenset[str] = _OWN_CODES) -> str:
     """The paragraph's own text, as if each tracked change were accepted: `w:delText` is not
     `w:t`, and moved-away text and text boxes are not read here. An equation's symbols are
-    read in place, each followed by a space."""
+    read in place, each followed by a space. `raised` are the styles that raise their text, and
+    `fonts` those whose codes are their own."""
     parts = []
     for node in paragraph.iter(*_RUN_PARTS, _M + "t"):
+        run = node.getparent()
         if node.tag == _M + "t":
-            if node.getparent().tag == _M + "r" and not _inside(node, paragraph, _NOT_OWN):
-                parts.append((node.text or "").strip() + " ")
-        elif node.getparent().tag == _W + "r" and not _inside(node, paragraph, _NOT_OWN):
-            parts.append((node.text or "") if node.tag == _W + "t" else " ")
-    return "".join(parts).strip()
+            if run.tag == _M + "r" and not _inside(node, paragraph, _NOT_OWN):
+                parts.append(((node.text or "").strip() + " ", False))
+        elif run.tag == _W + "r" and not _inside(node, paragraph, _NOT_OWN):
+            text = (
+                _symbol(node, fonts) if node.tag == _W + "sym" else _READ_AS.get(node.tag) or node.text or ""
+            )
+            parts.append((text, _is_raised(run, raised)))
+    return footnotes.written(parts).strip()
 
 
 def _boxes(paragraph):
@@ -152,6 +284,8 @@ class _Reader:
         self.config = config
         self.page = page
         self.names = _style_names(document)
+        self.raised = _raised_styles(document)
+        self.fonts = _own_codes(document)
         self.images: dict[str, bytes] = {}
         self.limited = False
         self.part = document.part  # whose relationships name the pictures being read
@@ -261,9 +395,28 @@ class _Reader:
             figure.flags.append(Flag(rule="image.linked-not-fetched", severity="review", message=message))
         self.page.figures.append(figure)
 
-    def line(self, text, anchor, role="body", table_id=None, equation=False, level=0):
+    def text(self, paragraph) -> str:
+        return _text(paragraph, self.raised, self.fonts)
+
+    def line(self, text, anchor, role="body", table_id=None, equation=False, level=0, held=()):
+        """A line of `text`; `held` are the paragraphs that it is the text of."""
         if text and not self.full():
             line = _build.add_line(self.page, text, "docx", anchor, role=role, table_id=table_id, level=level)
+            symbols = _unread(held, self.fonts) if _UNREAD in text else []
+            if symbols:
+                names = list(dict.fromkeys(symbols))
+                more = f" and {len(names) - _SYMBOLS_NAMED} more" if len(names) > _SYMBOLS_NAMED else ""
+                line.flags.append(
+                    Flag(
+                        rule="docx.symbol",
+                        severity="review",
+                        message=(
+                            f"{len(symbols)} symbol(s) of a font with codes of its own, or with a code that is "
+                            f"no character ({', '.join(names[:_SYMBOLS_NAMED])}{more}), are each written as "
+                            f"{_UNREAD}; compare with the file."
+                        ),
+                    )
+                )
             if equation:
                 line.flags.append(
                     Flag(
@@ -280,7 +433,10 @@ class _Reader:
         """The paragraph's pictures and text, then each text box's paragraphs as lines of their own."""
         self.pictures(element, anchor, caption)
         if own_line:
-            self.line(_text(element), anchor, role, table_id, equation=bool(_math(element)), level=level)
+            text = self.text(element)
+            self.line(
+                text, anchor, role, table_id, equation=bool(_math(element)), level=level, held=[element]
+            )
         for box in _boxes(element):
             self.blocks(_blocks(box), anchor, "table" if table_id else "body", table_id)
 
@@ -309,12 +465,12 @@ class _Reader:
                     continue
                 items = list(_blocks(cell))
                 own = [item for item in items if item.tag == _W + "p"]
-                text = "\n".join(t for t in (_text(para) for para in own) if t)
+                text = "\n".join(t for t in map(self.text, own) if t)
                 anchor = DocxAnchor(table=number, cell=(r, start))
                 first = len(self.page.lines)
                 if text:
                     equation = any(_math(para) for para in own)
-                    self.line(text, anchor, "table", table_id, equation=equation)
+                    self.line(text, anchor, "table", table_id, equation=equation, held=own)
                 for item in items:
                     if item.tag == _W + "tbl":
                         self.blocks([item], anchor, "table", table_id)
@@ -341,7 +497,7 @@ class _Reader:
             following = items[index + 1] if index + 1 < len(items) else None
             if following is not None and following.tag == _W + "p":
                 if self.style_of(following).lower().startswith("caption"):
-                    caption = _text(following) or None
+                    caption = self.text(following) or None
             style = self.style_of(item)
             role = "heading" if _is_heading(style) else "body"
             level = _heading_level(style) if role == "heading" else 0
@@ -381,8 +537,8 @@ class _Reader:
             anchor = DocxAnchor(note=f"{kind} {number}")
             items = list(_blocks(notes[note_id]))
             own = [item for item in items if item.tag == _W + "p"]
-            text = " ".join(t for t in (_text(para) for para in own) if t)
-            self.line(text, anchor, equation=any(_math(para) for para in own))
+            text = " ".join(t for t in map(self.text, own) if t)
+            self.line(text, anchor, equation=any(_math(para) for para in own), held=own)
             for item in items:
                 if item.tag == _W + "tbl":
                     self.blocks([item], anchor)

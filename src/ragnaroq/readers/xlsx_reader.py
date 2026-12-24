@@ -1,6 +1,7 @@
 """Excel (.xlsx). One page per visible sheet and one line per non-empty, visible cell, whose
 text is the value as Excel shows it ("5%", "₹1,50,000"). The stored value, the formula and
-the number format are kept in `line.value`. A merged range is one line anchored to the range."""
+the number format are kept in `line.value`. A merged range is one line anchored to the range.
+A raised number right after a word or a number, in a text with runs, is written in superscript digits."""
 
 import contextlib
 import io
@@ -12,6 +13,7 @@ from datetime import date, datetime, time
 from defusedxml import DefusedXmlException
 from defusedxml import ElementTree as SafeET
 
+from .. import footnotes
 from ..anchors import XlsxAnchor
 from ..config import Config
 from ..model import Cell, CellValue, Figure, Flag, Page, Table
@@ -24,6 +26,22 @@ def _stored(value):
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
+
+
+def _string(value, plain) -> str:
+    """The text of a cell that holds one. `plain` is the same cell of the workbook that is loaded without the
+    formatting of its texts: its value is the text as it was always read, and every letter of it stays. `value`
+    is the text with its runs, which say what in it is raised: they are heeded only when they hold the same
+    letters, because openpyxl reads some texts otherwise as runs (it leaves out the runs beside a `t`)."""
+    text = getattr(plain, "value", None)
+    if not isinstance(text, str):  # never so: the two workbooks are one file
+        text = str(value)
+    if isinstance(value, str):
+        return text
+    parts = [
+        (str(run), getattr(getattr(run, "font", None), "vertAlign", None) == "superscript") for run in value
+    ]
+    return footnotes.written(parts) if "".join(piece for piece, _ in parts) == text else text
 
 
 def _formula(cell) -> str | None:
@@ -153,11 +171,14 @@ def _read_sheet(sheet, values, number: int, page: Page, config: Config, images: 
             )
             break
         cell = sheet._cells[(row, column)]
-        if row in skip_rows or column in hidden_columns or cell.value is None or cell.value == "":
+        if row in skip_rows or column in hidden_columns:
+            continue
+        value = _string(cell.value, values._cells.get((row, column))) if cell.data_type == "s" else cell.value
+        if value is None or value == "":
             continue
         coordinate = cell.coordinate
         formula = _formula(cell)
-        stored = values[coordinate].value if formula is not None else cell.value
+        stored = values[coordinate].value if formula is not None else value
         flags = []
         if stored is None:
             text = ""
@@ -273,7 +294,8 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         raise ReaderUnavailable("The xlsx reader needs openpyxl: pip install 'ragnaroq[formats]'") from error
     try:
         with _raw_pictures():
-            formulas = openpyxl.load_workbook(io.BytesIO(data), data_only=False)
+            # with the runs of its texts, which say what is raised; `cached` has each text without them
+            formulas = openpyxl.load_workbook(io.BytesIO(data), data_only=False, rich_text=True)
             cached = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     except Exception as error:  # openpyxl raises many kinds for a broken file
         raise ReaderRefused("xlsx.invalid", f"{name} could not be opened as a workbook: {error}") from error

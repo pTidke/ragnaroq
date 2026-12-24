@@ -1454,3 +1454,60 @@ def test_r25_big5_maps_only_the_euro_and_never_redecodes_with_another_table():
     assert texts(roman) == ["\u2170\u2171 \u4e36 \u20ac"] and roman.document.flags == []
     wrong = big5_page("\u7a05\u7387 \u20ac100 \u2460".encode())  # UTF-8 bytes under a Big5 label
     assert "\ufffd" in texts(wrong)[0] and rules(wrong.document.flags) == ["encoding.mismatch"]
+
+
+# --- raised numbers ----------------------------------------------------------------------------------
+
+
+def test_a_raised_number_in_html_is_not_run_into_the_number_before_it():
+    result = body(
+        "<p>Pays 5,000<sup>1</sup> rupees, or 10<sup>6</sup> paise, on 100 m<sup>2</sup>.</p>"
+        '<p>Income<sup><a href="#n2">2</a></sup> of the 21<sup>st</sup> year<sup>3</sup><sup>,</sup><sup>4</sup>.</p>'
+        "<p>Half is <sup>1</sup>&frasl;<sub>2</sub> of H<sub>2</sub>O.</p>"
+        "<pre>net 80<sup>5</sup>\n</pre>"
+        "<table><tr><td>$5<sup>99</sup></td></tr></table>"
+        "<p><sup>1</sup> Rates of 2024.</p>"
+    )
+    assert texts(result) == [
+        "Pays 5,000¹ rupees, or 10⁶ paise, on 100 m².",
+        "Income² of the 21st year³,⁴.",
+        "Half is 1⁄2 of H2O.",
+        "net 80⁵",
+        "$5⁹⁹",
+        "1 Rates of 2024.",
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "$5⁹⁹"
+    assert {line.status for line in result.document.lines()} == {"accepted"} and page_flags(result) == []
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
+def test_a_block_inside_raised_text_ends_what_is_raised_before_it():
+    result = body("<div>Tax 80<sup>1<p>A note of 2024</p>2</sup> paid</div>")
+    assert texts(result) == ["Tax 80¹", "A note of 2024", "2 paid"]
+
+
+def test_a_raised_number_in_markdown_is_not_run_into_the_number_before_it():
+    result = read_md(
+        "Pays 5,000<sup>1</sup> rupees in the 21<sup>st</sup> year, or 10<sup>6</sup> paise.\n\n"
+        "| Net |\n| --- |\n| 80<sup>2</sup> |\n\n"
+        "<p>Income<sup>3</sup> of 2024.</p>\n\n"
+        "Never closed: 40<sup>4\n\nThe next block of 2024 is as it was.\n"
+    )
+    assert texts(result) == [
+        "Pays 5,000¹ rupees in the 21st year, or 10⁶ paise.",
+        "Net",
+        "80²",
+        "Income³ of 2024.",
+        "Never closed: 40⁴",
+        "The next block of 2024 is as it was.",
+    ]
+    assert lines_flags(result) == [[], [], [], ["md.raw-html"], [], []]
+
+
+def test_the_caption_of_a_figure_says_a_raised_number_as_its_line_does():
+    result = body(
+        '<figure><img src="x.png" alt="A"><figcaption>Net 80<sup>1</sup> a year</figcaption></figure>'
+    )
+    (figure,) = figures(result)
+    assert (figure.description, figure.description_source) == ("Net 80¹ a year", "caption")
+    assert "Net 80¹ a year" in texts(result)

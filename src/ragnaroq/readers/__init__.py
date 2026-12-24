@@ -70,15 +70,17 @@ READER_VERSIONS: dict[str, str] = _versions()
 
 # What each reader writes, as a number raised when a release changes it (0.4: heading levels; pdf 2: a
 # ruled box with no text side by side in columns, or with running text one cell a row, is not a table;
-# pdf 3: 0.7.0's order of lines, headings, tables, headers and footers, footnote marks and form values).
+# pdf 3: 0.7.0's order of lines, headings, tables, headers and footers, footnote marks and form values;
+# docx, html and md 3: a raised number is written in superscript digits, and Word's hyphen that never breaks,
+# its tab to a fixed place and its symbols are read; pptx 3 and xlsx 2: a raised number, in the same way).
 READING_VERSIONS: dict[str, str] = {
     "pdf": "3",
-    "xlsx": "1",
+    "xlsx": "2",
     "csv": "1",
-    "docx": "2",
-    "html": "2",
-    "md": "2",
-    "pptx": "2",
+    "docx": "3",
+    "html": "3",
+    "md": "3",
+    "pptx": "3",
     "json": "2",
     "xml": "2",
 }

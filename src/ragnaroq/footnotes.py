@@ -2,10 +2,13 @@
 
 On a page such a digit is an ordinary digit in small type that stands higher than its line. Read as it is, it
 becomes a part of what stands before it: "20244". The PDF reader writes it as a superscript digit instead, and
-whatever looks for numbers reads past it. A search has it as a word of its own after a number."""
+whatever looks for numbers reads past it. A search has it as a word of its own after a number.
+
+A Word, HTML or Markdown file says which of its text is raised, and `written` writes a raised number in the same
+way."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 DIGITS = "0123456789"
 SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹"
@@ -22,6 +25,9 @@ _LOWERED = str.maketrans(SUPERSCRIPT, DIGITS)
 SMALL = 0.75
 HIGH = 0.2
 _FRACTION = "/⁄∕"
+# What a file says is raised is a number when it is digits, with a sign before them or not, or several such with
+# a comma, a point or a dash between them: "1", "1, 2", "2–4", "-6", "2.5".
+_NUMBER = re.compile(r"[+−–-]?[0-9]+(?:[.,–-] ?[0-9]+)*")
 
 
 def blanked(text: str) -> str:
@@ -83,3 +89,38 @@ def marked(text: str, chars: Sequence[dict]) -> tuple[str, list[dict]]:
             base = char
     close(" ")
     return "".join(letters), found
+
+
+def written(parts: Iterable[tuple[str, bool]]) -> str:
+    """The text of `parts`, each a text and whether its file says that it is raised, as `<sup>` does in HTML and a
+    superscript run in Word. Raised parts that follow each other are one.
+
+    As on the page of a PDF, a raised number right after a word or a number is written in superscript digits:
+    "5,000¹" and "10⁶", not "5,0001" and "106". Whatever else is raised stays as the file has it: letters, such as
+    "st" and the power "2n"; what goes on the number before it, such as the cents of "$12.99"; the upper half
+    of a fraction; and a number after a blank, which runs into nothing."""
+    pieces, spans, length = [], [], 0
+    for piece, is_raised in parts:
+        if not piece:
+            continue
+        if is_raised:
+            if spans and spans[-1][1] == length:
+                spans[-1][1] += len(piece)
+            else:
+                spans.append([length, length + len(piece)])
+        pieces.append(piece)
+        length += len(piece)
+    text = "".join(pieces)
+    if not spans:
+        return text  # nearly every text
+    letters = list(text)
+    for start, end in spans:
+        end = start + len(text[start:end].rstrip())
+        if (
+            start
+            and not text[start - 1].isspace()
+            and _NUMBER.fullmatch(text, start, end)
+            and not text.startswith(tuple(_FRACTION), end)
+        ):
+            letters[start:end] = text[start:end].translate(RAISED)
+    return "".join(letters)

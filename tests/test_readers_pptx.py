@@ -653,3 +653,47 @@ def test_m4_a_table_inside_a_group_inside_a_group_is_read():
     result = read_pptx(save(deck))
     assert lines(result)[1:] == [(PptxAnchor(slide=1, shape="Deep", cell=(1, 1)), "buried")]
     assert len(result.document.pages[0].tables) == 1
+
+
+# --- raised numbers ----------------------------------------------------------------------------------
+
+
+def run(text, baseline=None):
+    properties = f'<a:rPr lang="en-US" baseline="{baseline}"/>' if baseline is not None else ""
+    return f"<a:r>{properties}<a:t>{text}</a:t></a:r>"
+
+
+def test_a_raised_number_on_a_slide_is_not_run_into_the_number_before_it():
+    deck = new_deck("Rates")
+    slide = deck.slides[0]
+    first = (
+        "<a:p>" + run("Pays 5,000") + run("1", 30000) + run(" rupees on 100 m") + run("2", "30%")
+        + run(" in the 21") + run("st", 30000) + run(" year, or 10") + run("6", 30000) + run(" paise.") + "</a:p>"
+    )  # fmt: skip
+    # lowered text, text on the line and a setting that is no number are as they were
+    second = (
+        "<a:p>" + run("H") + run("2", -25000) + run("O is 18") + run("3", 0) + run(" and 40") + run("4", "high")
+        + "</a:p>"
+    )  # fmt: skip
+    cell = cell_xml("<a:p>" + run("80") + run("3", 30000) + "</a:p>")
+    add(slide, sp("Body", first, second), table("Grid", [[cell]]))
+    notes = slide.notes_slide.notes_text_frame
+    notes.text = "See 2024"
+    notes.paragraphs[0]._p.append(parse_xml(f'<a:r {NS}><a:rPr baseline="30000"/><a:t>1, 2</a:t></a:r>'))
+    result = read_pptx(save(deck))
+    assert texts(result)[1:] == [
+        "Pays 5,000\u00b9 rupees on 100 m\u00b2 in the 21st year, or 10\u2076 paise.",
+        "H2O is 183 and 404",
+        "80\u00b3",
+        "See 2024\u00b9, \u00b2",
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "80\u00b3"
+    assert {line.status for line in result.document.lines()} == {"accepted"} and page_flags(result) == set()
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
+def test_a_field_on_a_slide_can_be_raised_as_a_run_can():
+    deck = new_deck("Rates")
+    field = '<a:fld id="{0}" type="slidenum"><a:rPr baseline="30000"/><a:t>7</a:t></a:fld>'
+    add(deck.slides[0], sp("Body", "<a:p>" + run("Note") + field + run(" of 2024") + "</a:p>"))
+    assert texts(read_pptx(save(deck)))[1:] == ["Note\u2077 of 2024"]

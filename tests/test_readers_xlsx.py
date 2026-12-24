@@ -368,3 +368,123 @@ def test_a_sheet_figure_comes_after_the_sheet_lines():
     (figure,) = page.figures
     assert figure.order == len(page.lines) == 3
     assert [unit.kind for unit in units(document)] == ["table", "image"]
+
+
+# --- raised numbers ----------------------------------------------------------------------------------
+
+SHEET_NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+PACKAGE = {
+    "[Content_Types].xml": (
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType='
+        '"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType='
+        '"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/sharedStrings.xml" ContentType='
+        '"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>'
+    ),
+    "_rels/.rels": (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Target="xl/workbook.xml" Type='
+        '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/></Relationships>'
+    ),
+    "xl/workbook.xml": (
+        f"<workbook {SHEET_NS} "
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Rates" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    ),
+    "xl/_rels/workbook.xml.rels": (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Target="worksheets/sheet1.xml" Type='
+        '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"/>'
+        '<Relationship Id="rId2" Target="sharedStrings.xml" Type='
+        '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings"/></Relationships>'
+    ),
+}
+UP = '<rPr><vertAlign val="superscript"/><sz val="11"/></rPr>'
+
+
+def part(text, properties=""):
+    return f'<r>{properties}<t xml:space="preserve">{text}</t></r>'
+
+
+def strings_workbook(*strings, inline=False) -> bytes:
+    """A workbook whose cells A1, A2, … hold `strings`, each the inner XML of a string: a `<t>` or runs."""
+    if inline:
+        cells = [f'<c r="A{n}" t="inlineStr"><is>{inner}</is></c>' for n, inner in enumerate(strings, 1)]
+    else:
+        cells = [f'<c r="A{n}" t="s"><v>{n - 1}</v></c>' for n in range(1, len(strings) + 1)]
+    rows = "".join(f'<row r="{n}">{cell}</row>' for n, cell in enumerate(cells, 1))
+    table = "".join(f"<si>{inner}</si>" for inner in strings)
+    entries = PACKAGE | {
+        "xl/worksheets/sheet1.xml": f"<worksheet {SHEET_NS}><sheetData>{rows}</sheetData></worksheet>",
+        "xl/sharedStrings.xml": f"<sst {SHEET_NS}>{'' if inline else table}</sst>",
+    }
+    return zipped({name: text.encode() for name, text in entries.items()})
+
+
+RICH = (
+    part("Pays 5,000") + part("1", UP) + part(" rupees on 100 m") + part("2", UP) + part(" in the 21")
+    + part("st", UP) + part(" year, or 10") + part("6", UP) + part(" paise."),
+    part("80") + part("3", UP),
+    part("H") + part("2", '<rPr><vertAlign val="subscript"/></rPr>') + part("O of ") + part("2024", "<rPr><b/></rPr>"),
+    "<t>Net 80</t>",
+)  # fmt: skip
+READ = [
+    "Pays 5,000\u00b9 rupees on 100 m\u00b2 in the 21st year, or 10\u2076 paise.",
+    "80\u00b3",
+    "H2O of 2024",
+    "Net 80",
+]
+
+
+@pytest.mark.parametrize("inline", [False, True], ids=["shared", "inline"])
+def test_a_raised_number_in_a_cell_is_not_run_into_the_number_before_it(inline):
+    result = read_xlsx(strings_workbook(*RICH, inline=inline))
+    lines = list(result.document.lines())
+    assert [line.text for line in lines] == READ
+    # the stored value of a text is the text, and it says the same
+    assert [line.value.stored for line in lines] == READ
+    assert [cell.text for cell in result.document.pages[0].tables[0].cells] == READ
+    assert {line.status for line in lines} == {"accepted"}
+    assert all(line.raw == line.text and not line.flags for line in lines)
+    assert result.document.pages[0].flags == []
+
+
+@pytest.mark.parametrize("inline", [False, True], ids=["shared", "inline"])
+def test_the_text_of_a_cell_is_what_it_was_wherever_its_runs_are_read_otherwise(inline):
+    """A string may hold a `t` and runs, and a run may be empty: no letter of them is lost for being read as runs."""
+    result = read_xlsx(
+        strings_workbook(
+            "<t>Net </t>" + part("80") + part("3", UP),
+            part("Net 80") + "<r><rPr><b/></rPr><t></t></r>" + part("2", UP) + "<r><rPr><i/></rPr></r>",
+            part("Net 80") + part("4", UP) + '<rPh sb="0" eb="1"><t>net</t></rPh>',
+            inline=inline,
+        )
+    )
+    assert [line.text for line in result.document.lines()] == ["Net 803", "Net 80\u00b2", "Net 80\u2074"]
+
+
+def test_a_raised_number_in_a_cell_keeps_its_place_beside_a_formula_and_a_format():
+    def build(wb):
+        ws = wb.active
+        ws["A1"], ws["B1"], ws["C1"] = "MARK", 5000, "=B1*2"
+        ws["A2"] = "MARK"
+        ws["A2"].number_format = '"Item: "@'
+
+    # wherever the saved workbook keeps its strings, the plain one becomes runs
+    plain, runs, out = b"<t>MARK</t>", (part("Net 80") + part("5", UP)).encode(), io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(workbook_bytes(build))) as source, zipfile.ZipFile(out, "w") as target:
+        assert any(plain in source.read(item.filename) for item in source.infolist())
+        for item in source.infolist():
+            target.writestr(item, source.read(item.filename).replace(plain, runs))
+    result = read_xlsx(out.getvalue())
+    assert line_at(result, "A1").text == "Net 80\u2075"
+    assert (line_at(result, "A2").text, line_at(result, "A2").value.stored) == (
+        "Item: Net 80\u2075",
+        "Net 80\u2075",
+    )
+    assert (line_at(result, "B1").text, line_at(result, "B1").value.stored) == ("5000", 5000)
+    assert line_at(result, "C1").value.formula == "=B1*2"

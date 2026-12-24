@@ -14,6 +14,7 @@ from ragnaroq import evaluate, readers  # noqa: E402
 from ragnaroq.anchors import DocxAnchor, cite  # noqa: E402
 from ragnaroq.config import Config  # noqa: E402
 from ragnaroq.readers import ReaderRefused, read_bytes  # noqa: E402
+from ragnaroq.semantic import find  # noqa: E402
 
 DEMO = Path(__file__).parent.parent / "references" / "demo"
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -35,6 +36,11 @@ STYLES = (
     '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>'
     '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>'
     '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/></w:style>'
+    '<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/>'
+    '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Mark"><w:name w:val="Mark"/>'
+    '<w:basedOn w:val="FootnoteReference"/><w:rPr><w:b/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Loop"><w:name w:val="Loop"/><w:basedOn w:val="Loop"/></w:style>'
     "</w:styles>"
 )
 
@@ -61,6 +67,7 @@ def docx_bytes(
     comments: bool = False,
     media: bool = False,
     link: bool = False,
+    fonts: str | None = None,
 ):
     rels = [f'<Relationship Id="rId1" Type="{REL}/styles" Target="styles.xml"/>']
     parts = {
@@ -110,6 +117,9 @@ def docx_bytes(
             f'<w:comments {NS}><w:comment w:id="0" w:author="A"><w:p><w:r><w:t>Note</w:t></w:r></w:p>'
             "</w:comment></w:comments>"
         )
+    if fonts is not None:
+        rels.append(f'<Relationship Id="rId6" Type="{REL}/fontTable" Target="fontTable.xml"/>')
+        parts["word/fontTable.xml"] = f"<w:fonts {NS}>{fonts}</w:fonts>"
     if media:
         rels.append(f'<Relationship Id="rId9" Type="{REL}/image" Target="media/image1.png"/>')
     if link:
@@ -677,3 +687,198 @@ def test_a_picture_in_a_text_box_inside_a_shape_is_one_figure():
     body = p("Stamped") + _drawing("http://schemas.microsoft.com/office/word/2010/wordprocessingShape", shape)
     found = read_docx(docx_bytes(body, media=True)).document.pages[0].figures
     assert [f.description for f in found] == ["Seal"]
+
+
+# --- what a run holds besides its text ---------------------------------------------------------------
+
+
+def run(text, properties=""):
+    return f'<w:r>{properties}<w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
+RAISED = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
+
+
+def test_a_hyphen_that_never_breaks_is_read_as_one():
+    body = (
+        "<w:p><w:r><w:t>FY 2024</w:t><w:noBreakHyphen/><w:t>25 rate</w:t></w:r></w:p>"
+        # an optional hyphen shows only where a line breaks at it
+        "<w:p><w:r><w:t>co</w:t><w:softHyphen/><w:t>operate</w:t></w:r></w:p>"
+    )
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["FY 2024-25 rate", "cooperate"]
+    # the plain hyphen, so that what finds a period in a text finds this one
+    assert [found.value for found in find.periods("FY 2024-25 rate")] == ["2024-04-01/2025-03-31"]
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+
+
+def test_a_tab_to_a_fixed_place_parts_the_words_as_a_tab_does():
+    tab = '<w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/>'
+    body = f"<w:p><w:r><w:t>Total 2024</w:t>{tab}<w:t>5,000</w:t></w:r></w:p>"
+    assert [text for _, text in anchors(read_docx(docx_bytes(body)))] == ["Total 2024 5,000"]
+
+
+def test_a_raised_number_is_not_run_into_the_number_before_it():
+    paragraph = (
+        run("Pays 5,000") + run("1", RAISED) + run(" rupees on 100 m") + run("2", RAISED)
+        + run(" in the 21") + run("st", RAISED) + run(" year, or 10") + run("6", RAISED) + run(" paise.")
+    )  # fmt: skip
+    cell = tc("<w:p>" + run("80") + run("3", RAISED) + "</w:p>")
+    note = (
+        '<w:footnote w:id="1"><w:p>'
+        + run("See 2024")
+        + run("1,", RAISED)
+        + run("2", RAISED)
+        + "</w:p></w:footnote>"
+    )
+    result = read_docx(docx_bytes(f"<w:p>{paragraph}</w:p>" + tbl(tr(cell)), footnotes=note))
+    assert lines(result) == [
+        ("\u00b61", "Pays 5,000\u00b9 rupees on 100 m\u00b2 in the 21st year, or 10\u2076 paise."),
+        ("table 1, row 1, column 1", "80\u00b3"),
+        ("footnote 1", "See 2024\u00b9,\u00b2"),
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "80\u00b3"
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
+def test_a_character_style_can_say_that_a_number_is_raised():
+    def styled(text, style, more=""):
+        return run(text, f'<w:rPr><w:rStyle w:val="{style}"/>{more}</w:rPr>')
+
+    body = (
+        "<w:p>" + run("Income") + styled("3", "FootnoteReference") + run(" and tax") + styled("4", "Mark") + "</w:p>"
+        # the run's own setting goes before its style, and a style that is based on itself says nothing
+        "<w:p>" + run("Form 16") + styled("1", "Mark", '<w:vertAlign w:val="baseline"/>') + "</w:p>"
+        "<w:p>" + run("Form 26") + styled("2", "Loop") + run("3", '<w:rPr><w:vertAlign w:val="subscript"/></w:rPr>')
+        + "</w:p>"
+    )  # fmt: skip
+    assert [text for _, text in anchors(read_docx(docx_bytes(body)))] == [
+        "Income\u00b3 and tax\u2074",
+        "Form 161",
+        "Form 2623",
+    ]
+
+
+# --- symbols -----------------------------------------------------------------------------------------
+
+
+def sym(font, char, properties=""):
+    return f'<w:r>{properties}<w:sym w:font="{font}" w:char="{char}"/></w:r>'
+
+
+def line_rules(result):
+    return [[flag.rule for flag in line.flags] for line in result.document.lines()]
+
+
+def test_a_symbol_of_a_symbol_font_is_marked_where_it_stands_and_flagged():
+    body = (
+        "<w:p>" + run("5 ") + sym("Symbol", "F0B4") + run(" 6 boxes") + "</w:p>"
+        "<w:p>" + run("No symbol in 2024") + "</w:p>"
+    )
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["5 \ufffd 6 boxes", "No symbol in 2024"]
+    # the reader says which symbol it is, and the rule for a character that is none sees the mark too
+    assert line_rules(result) == [["docx.symbol", "encoding.unmapped"], []]
+    first, second = result.document.lines()
+    assert "Symbol F0B4" in first.flags[0].message and first.flags[0].severity == "review"
+    assert (first.status, second.status) == ("flagged", "accepted")
+    assert first.raw == first.text
+
+
+def test_a_symbol_whose_code_is_a_character_of_unicode_is_read_as_it():
+    body = (
+        "<w:p>" + run("5 ") + sym("Cambria Math", "2264") + run(" 6 and 7 ") + sym("Times New Roman", "00d7")
+        + run(" 8") + sym("Arial", "00B2", RAISED) + "</w:p>"
+    )  # fmt: skip
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["5 \u2264 6 and 7 \u00d7 8\u00b2"]
+    assert line_rules(result) == [[]]
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+
+
+def test_no_code_is_a_character_in_a_font_that_has_codes_of_its_own():
+    fonts = (
+        '<w:font w:name="Sorts"><w:charset w:val="02"/></w:font>'
+        '<w:font w:name="Arial"><w:charset w:val="00"/></w:font><w:font/>'
+    )
+    body = (
+        "<w:p>" + run("7 ") + sym("Symbol", "00B4") + run(" 8") + "</w:p>"  # a well-known name
+        "<w:p>" + run("Done ") + sym("sorts", "0034") + "</w:p>"  # the file's table of fonts says so
+        "<w:p>" + run("Done ") + sym("Arial", "0034") + "</w:p>"
+        "<w:p>" + run("Done ") + sym("WINGDINGS 2", "2713") + "</w:p>"
+    )
+    result = read_docx(docx_bytes(body, fonts=fonts))
+    assert [text for _, text in anchors(result)] == ["7 \ufffd 8", "Done \ufffd", "Done 4", "Done \ufffd"]
+    assert [rules[:1] for rules in line_rules(result)] == [
+        ["docx.symbol"],
+        ["docx.symbol"],
+        [],
+        ["docx.symbol"],
+    ]
+    # without a table of fonts, a font is known by its name alone
+    assert [text for _, text in anchors(read_docx(docx_bytes(body)))][1] == "Done 4"
+
+
+@pytest.mark.parametrize(
+    "char",
+    [
+        "E000",
+        "F8FF",
+        "F0041",
+        "D800",
+        "0007",
+        "009F",
+        "FFFE",
+        "1FFFF",
+        "FDD0",
+        "110000",
+        "F" * 20,
+        "-41",
+        "x",
+        "",
+        None,
+    ],
+)
+def test_a_code_that_is_no_character_of_unicode_is_marked(char):
+    symbol = sym("Arial", char) if char is not None else '<w:r><w:sym w:font="Arial"/></w:r>'
+    result = read_docx(docx_bytes("<w:p>" + run("Tick ") + symbol + run(" here") + "</w:p>"))
+    assert [text for _, text in anchors(result)] == ["Tick \ufffd here"]
+    assert line_rules(result) == [["docx.symbol", "encoding.unmapped"]]
+
+
+def test_a_code_that_has_no_character_yet_is_read_as_it_is_given():
+    """Which codes have a character grows with Unicode, and so with Python: the reading may not."""
+    body = "<w:p>" + run("Tick ") + sym("Arial", "0378") + sym("Arial", "E01F0") + run(" here") + "</w:p>"
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["Tick \u0378\U000e01f0 here"]
+    assert line_rules(result) == [[]]
+
+
+def test_a_symbol_is_flagged_on_the_line_that_holds_it_wherever_that_is():
+    wingdings = sym("Wingdings", "F0FC")
+    cell = tc("<w:p>" + run("Paid") + "</w:p><w:p>" + wingdings + "</w:p>")
+    note = (
+        '<w:footnote w:id="1"><w:p>' + run("See ") + wingdings + sym("Symbol", "F0B4") + "</w:p></w:footnote>"
+    )
+    deleted = '<w:del w:id="1" w:author="A">' + wingdings + "</w:del>"
+    body = tbl(tr(cell, tc(p("2024")))) + "<w:p>" + run("Struck out") + deleted + "</w:p>"
+    result = read_docx(docx_bytes(body, footnotes=note))
+    assert lines(result) == [
+        ("table 1, row 1, column 1", "Paid\n\ufffd"),
+        ("table 1, row 1, column 2", "2024"),
+        ("\u00b61", "Struck out"),
+        ("footnote 1", "See \ufffd\ufffd"),
+    ]
+    assert [rules[:1] for rules in line_rules(result)] == [["docx.symbol"], [], [], ["docx.symbol"]]
+    message = list(result.document.lines())[3].flags[0].message
+    assert "Wingdings F0FC" in message and "Symbol F0B4" in message
+    assert result.document.pages[0].tables[0].cells[0].text == "Paid\n\ufffd"
+
+
+def test_many_symbols_of_one_line_are_one_flag_of_a_fixed_length():
+    body = "<w:p>" + "".join(sym("Wingdings " + "x" * 300, f"F0{n:02X}") for n in range(40, 240)) + "</w:p>"
+    (line,) = read_docx(docx_bytes(body)).document.lines()
+    assert line.text == "\ufffd" * 200
+    assert [flag.rule for flag in line.flags] == ["docx.symbol", "encoding.unmapped"]
+    assert len(line.flags[0].message) < 500 and "200" in line.flags[0].message
