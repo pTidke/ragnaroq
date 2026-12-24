@@ -242,6 +242,7 @@ def test_a_page_that_broke_a_limit_is_tried_once_more(tmp_path, monkeypatch):
     assert reads.paths == ["note.md", "scan.pdf", "scan.pdf"]
     for rule, retry in {
         "budget.open-time": "page",
+        "budget.open-memory": "page",
         "budget.page-memory": "page",
         "budget.page-glyphs": "",  # these are the page's own: it would break the limit again
         "page.crashed": "",
@@ -531,6 +532,7 @@ def test_the_report_names_the_file_and_its_pages(tmp_path, monkeypatch):
         ("budget.page-time", "ran out of time (--page-timeout is 60 seconds)", "a longer --page-timeout"),
         ("budget.open-time", "ran out of time (--page-timeout is 60 seconds)", "a longer --page-timeout"),
         ("budget.page-memory", "ran out of memory (--page-memory-mb is 2048)", "a larger --page-memory-mb"),
+        ("budget.open-memory", "ran out of memory (--page-memory-mb is 2048)", "a larger --page-memory-mb"),
     ],
 )
 def test_each_limit_has_its_own_advice(rule, said, help_, tmp_path, monkeypatch):
