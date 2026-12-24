@@ -255,7 +255,7 @@ def test_the_changelog_of_0_7_0_says_what_it_added_changed_and_fixed():
     said = {"title", "author", "subject", "created", "modified", "language", "producer"}
     assert set(Properties.model_fields) == said
     assert "title, author, subject, dates, language and producer, in `source.properties`" in added
-    assert f"with a set of {25 + 26} pages in `references/layout/`" in added
+    assert f"with a set of {25 + 26 + 26} pages in `references/layout/`" in added
     for phrase in (
         "are left out** of the chunks, `document.md` and the metadata",
         "`2024⁴` instead of `20244`",

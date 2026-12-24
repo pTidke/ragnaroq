@@ -191,7 +191,7 @@ def test_the_guide_gives_the_scores_of_the_reports():
     )
     guide = (root / "docs/evaluating.md").read_text(encoding="utf8")
     rows = (
-        "Second held-out set, 0.7.0",
+        "Second held-out set, the rules of the second gate",
         "Second held-out set, the rules of the first gate",
         "Second held-out set, 0.6.2",
         "First held-out set, the rules of the first gate",
@@ -201,6 +201,16 @@ def test_the_guide_gives_the_scores_of_the_reports():
     )
     for name, scores in zip(rows, [*after, *before], strict=True):
         assert f"| {name} | {scores}\n" in guide
+    # The changelog has the scores of the second gate beside those of 0.6.2, as shares.
+    changes = (root / "CHANGELOG.md").read_text(encoding="utf8")
+    new, old = ([cell.split(" (")[0] for cell in scores.split(" | ")] for scores in (after[0], after[2]))
+    for name, goal, n in (
+        ("Pairs of neighbouring lines in order", "98%", 0),
+        ("Headings found", "95%", 1),
+        ("Lines called headings that are headings", "95%", 2),
+        ("Tables seen on pages that have none", "0", 3),
+    ):
+        assert f"| {name} | {goal} | {old[n]} | {new[n]} |\n" in changes
 
 
 # --- how a real page is checked against its publisher's text ------------------------------------------------

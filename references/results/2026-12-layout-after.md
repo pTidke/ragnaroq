@@ -1,6 +1,6 @@
 # How 0.7.0 puts the lines of a page in order
 
-Commits: 24c178b7af7b324eeef7c59819890ee67090cf27 (the code of ragnaroq 0.7.0) and 03e4fa523ce2c7dd411ef4c42b2463b0854fce30 (the first gate)
+Commits: 03e4fa523ce2c7dd411ef4c42b2463b0854fce30 (the first gate) and 24c178b7af7b324eeef7c59819890ee67090cf27 (the second gate)
 Machine: 4 CPUs (Intel Xeon @ 2.10GHz), 15 GiB RAM, no GPU, Linux 6.18.44 x86_64, Python 3.12.3, pdfplumber 0.11.11
 Date: 2026-12-24 (UTC)
 
@@ -9,22 +9,24 @@ Date: 2026-12-24 (UTC)
 The release had two gates, each with a held-out set of its own that was scored once, after the rules were frozen:
 
 1. **The first gate** scored the rules that were made on the tuning set. They missed the goals.
-2. **The second gate** scored the rules of 0.7.0. More rules had been made by then, on 27 other open pages that are not in the repository.
+2. **The second gate** scored the rules of 0.7.0, but for what was mended after it. More rules had been made by then, on 27 other open pages that are not in the repository.
 
 Nobody who wrote a rule has seen a page of either set. Nobody has looked at which pages broke either: the report of a run quotes them, and a set that has been looked at is no longer held out.
 
-| Goal of the release | First gate | Second gate, 0.7.0 | |
+| Goal of the release | First gate | Second gate | |
 | --- | --- | --- | --- |
 | At least 98% of the pairs of neighbouring lines in order | 83.2% (1424 of 1712) | 95.3% (1911 of 2006) | missed |
 | At least 95% of the headings found | 80.4% (111 of 138) | 82.7% (158 of 191) | missed |
 | At least 95% of the lines called headings right | 94.1% (111 of 118) | 81.4% (158 of 194) | missed |
 | No table seen on a page that has none | 0 | 0 | met |
 
+**Mended after the second gate.** A review of the new rules, on pages drawn for it, found 15 faults in them. Rows of labels and values were torn apart above two places to sign, "Risk Management and Internal Control" under a larger heading was taken for its authors, and one arrangement of headings in the margin lost the page. 0.7.0 has them mended (commit 5f50689), each with a test. The set was not scored again, because a held-out set judges once: the numbers here are those of the rules before that. On the tuning set and on the 27 open pages every score stayed the same, and of the 794 pages of 80 open PDFs one is read otherwise.
+
 The two sets hold different pages, so the two columns do not compare the rules. The second set was therefore scored with the rules of the first gate too, and with 0.6.2.
 
 ## The second held-out set
 
-0.7.0:
+The rules of the second gate:
 
 | Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
 | --- | --- | --- | --- | --- | --- | --- | --- |

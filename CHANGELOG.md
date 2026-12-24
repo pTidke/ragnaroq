@@ -2,11 +2,11 @@
 
 ## 0.7.0 — 24 December 2026
 
-The text of a PDF comes out in the order in which a person reads it, without what only the layout added. Columns and sidebars are read one after the other. Running headers, footers and page numbers, hyphens at the ends of lines and the marks of footnotes no longer stand in the middle of a chunk's text. Tables are found without ruled lines and over several pages, headings by how they look and where they stand, and what was typed into a form is read. The first run of 0.7.0 on a folder of any older release reads every file again, once, and most chunks of PDFs change (`docs/upgrading.md`).
+The text of a PDF comes out in the order in which a person reads it, without what only the layout added. Columns, sidebars and blocks that stand side by side are read one after the other. Running headers, footers and page numbers, hyphens at the ends of lines and the marks of footnotes no longer stand in the middle of a chunk's text. Tables are found without ruled lines and over several pages, headings by how they look and where they stand, and what was typed into a form is read. The first run of 0.7.0 on a folder of any older release reads every file again, once, and most chunks of PDFs change (`docs/upgrading.md`).
 
 ### Added
 
-- **Columns and sidebars.** A page is divided at its blank upright bands where running text stands on both sides, and each part is read by itself: 0.6.2 read straight across, and accepted the mixed lines. A note in the margin or a sidebar is a text of its own. A contents list, a label and its value, the number of an item, and a table of two columns such as a fault and its remedy are still read across. Where Tesseract finds the parts of a line in blocks side by side, the line is flagged `layout.merged-columns`.
+- **Columns and sidebars.** A page is divided at its blank upright bands where running text stands on both sides, and each part is read by itself: 0.6.2 read straight across, and accepted the mixed lines. A note in the margin or a sidebar is a text of its own, and a heading in the margin is read before its text. Blocks of short lines, such as addresses, places to sign, lists and price tables, are read one after the other when something shows that their lines are no rows. A contents list, a label and its value, the number of an item, and a table of two columns such as a fault and its remedy are still read across. Where Tesseract finds the parts of a line in blocks side by side, the line is flagged `layout.merged-columns`.
 - **Tables without ruled lines,** from three rows and three columns on, found by the white space between their columns. They say so (`borderless` in `document.json`, the rule `table.borderless`) and are flagged like every PDF table.
 - **Tables over several pages** are one table in the chunks, with one header row and one summary, when the next part repeats the header or the end of the page cut the rows. `document.json` keeps the parts, and `continues` names the first.
 - **Values typed into PDF forms.** The value of each field is a line of its own (`source` `pdf-form`) after its label, and in a table in its cell; a box to tick is `☑` or `☐`, beside its answer. Signatures, passwords and hidden fields are not read. `pdf.form-fields` now counts, on each page, only the values that were not read, and new rules mark what a person should look at: `form.xfa`, `form.inside-line`, `form.empty-on-scan`, and `form.shown-otherwise` where the page shows another text than the field holds.
@@ -14,14 +14,14 @@ The text of a PDF comes out in the order in which a person reads it, without wha
 - **A wrong text layer that nothing checked.** With no OCR engine, or with `--trust-native`, a page whose letters make no words, as from a font with a wrong character map, is flagged `native.text-implausible`. It goes by which letters stand side by side in the words of 34 languages, by marks inside words, by accents, and by words that are one character repeated, so it needs no dictionary.
 - **What a PDF says about itself:** title, author, subject, dates, language and producer, in `source.properties` of `document.json`. Nothing uses them yet.
 - **Which data Tesseract read with.** `engine.components` holds the hash of each language file, and so does the reading key: other data, such as `tessdata_best`, reads the files again.
-- **`ragnaroq evaluate --layout SET`** scores the order of the lines, the headings, false tables and left-out headers against labelled pages, with a set of 51 pages in `references/layout/`, half of it held out ([docs/evaluating.md](docs/evaluating.md#evaluating-the-layout)).
+- **`ragnaroq evaluate --layout SET`** scores the order of the lines, the headings, false tables and left-out headers against labelled pages, with a set of 77 pages in `references/layout/`, 52 of them held out ([docs/evaluating.md](docs/evaluating.md#evaluating-the-layout)).
 
 ### Changed
 
 - **Running headers, footers and page numbers of PDFs are left out** of the chunks, `document.md` and the metadata. They stay in `document.json`, with the reason in `excluded`, and the document says how many there are (`pdf.headers-footers`). A line of the text that is left out is worse than a header that stays, so what might be the first row of a table, a title or a sentence is kept, and so is a line that says something new. What only a header or a footer says stays once.
 - **A word divided at the end of a line is whole** in the chunks and in `document.md`, with the rule `chunk.joined-word` where its hyphen went. How the document writes the word elsewhere decides about the hyphen.
 - **A paragraph that goes on over the end of a page is one paragraph,** and its chunk cites both pages.
-- **Headings.** 0.6.2 took larger or bold type for a heading. Now a line must also stand like one: lines that go on from each other are one heading; a sentence in bold, a label, a quotation in large type, a date, a signature and the entries of a contents list are none; and capitals, italic type or a number in front make a heading when the line stands alone. The names of sections, the title and the choice of a chunking strategy follow from it. `Line.bold` now means that every word is bold, and `Line.italic` is new.
+- **Headings.** 0.6.2 took larger or bold type for a heading. Now a line must also stand like one: lines that go on from each other are one heading; a sentence in bold, a label, a quotation in large type, a date, a signature, the line that names the author and the entries of a contents list are none; and capitals, italic type or a number in front make a heading when the line stands alone. The names of sections, the title and the choice of a chunking strategy follow from it. `Line.bold` now means that every word is bold, and `Line.italic` is new.
 - **Footnote marks.** A small raised digit after a word or a number is written as a superscript digit, `2024⁴` instead of `20244`. The page says how many it has (`text.superscript`), and dates, references, the two-reader comparison and a keyword search take it for no part of the number. Two raised digits after a price below 1,000 are its cents: `$5⁹⁹` is 5.99, and was 599.
 - **A scan with a little real text,** such as a stamp or an e-filing header, was read by that text alone. When OCR finds much more, the page is now read as a scan, and says so (`native.partial-text-layer`).
 - **Every file is read again once.** The versions of the PDF reading (3), of the chunking rules (4) and of all four trust rules (0.7) rise. The check of dates changed for text of every format, so files that are not PDFs are read again too, without OCR but for their pictures.
@@ -35,6 +35,22 @@ The text of a PDF comes out in the order in which a person reads it, without wha
 - **Dates with a footnote mark.** `31⁴ May 2020` was flagged as a date with a wrong ending (`date.ordinal-suffix`), and `2 May 2520⁴` was not flagged at all.
 - **A search for `2024`** did not find `2024⁴`, in any format, because the mark was a part of the word.
 - **A page that is both turned and cropped,** with uneven margins, was cut at the wrong edges: text that it shows was left out.
+
+### Measured
+
+On 26 labelled pages that nobody who wrote a rule had seen, read from the text layer and scored once (`references/results/2026-12-layout-after.md`):
+
+| | Goal | 0.6.2 | 0.7.0 |
+| --- | --- | --- | --- |
+| Pairs of neighbouring lines in order | 98% | 22.5% | 95.3% |
+| Headings found | 95% | 41.9% | 82.7% |
+| Lines called headings that are headings | 95% | 51.0% | 81.4% |
+| Tables seen on pages that have none | 0 | 0 | 0 |
+
+- **Three goals are missed,** that of the order by a little, those of the headings by much. It was the second try: on another 26 pages the first rules had put 83.2% in order, so more were made. A review of these found 15 faults. They are mended, and the pages were not scored again.
+- **Real documents.** Of the 794 pages of 80 public PDFs, nearly all of them contracts, 721 have the lines that 0.6.2 read. 52 differ only in how footnote marks are written, and 21 hold the same letters in other lines or in another order, nearly all of them at places to sign and at addresses. 1,102 lines are left out of the text: 528 page numbers, 415 footers and 159 headers.
+- **Verdicts.** On the two public sets of scans, the IRS forms and the code table, every line that is still scored has the verdict it had, and no accepted line is wrong on a number, date or negation. 26 page numbers, headers and footers are no longer scored.
+- **An upgrade.** On a folder of 120 files, an upgrade of 0.6.2's index gives the index that a new run gives, the same to the byte but for `changes.json`, and the run after it lists nothing. `--jobs 1` gives what `--jobs 4` gives.
 
 ## 0.6.2 — 23 December 2026
 
