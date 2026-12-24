@@ -15,6 +15,7 @@ The rules check that the words of a line are right, not that the lines are in th
 - **Forms.** What was typed into the fields of a form is read, and what was not is counted by the flag `pdf.form-fields` ([the rules](how-it-works.md#how-it-decides)). A signature is not checked. Of a form of the XFA kind only the fields on its pages are read, not its XML (`form.xfa`). A field without a printed label is given without its name. A label that is printed under its field, and one of several labels in a row above several rows of fields, are not matched to their values: these follow the line before them.
 - **Pictures and charts** are not read or described. The words along the axes of a drawn chart are read as lines of text.
 - **Very large pages.** A page is drawn for OCR with at most 16 million pixels. One that would have under 100 dots per inch then (from about 40 by 40 inches) is not drawn, and is flagged `render.too-large`: a scan is blocked, and a text layer is not cross-checked.
+- **A page that runs out of memory** while its text is put in lines is flagged `page.failed`, not `budget.page-memory`, and the next run does not try it again. A larger `--page-memory-mb` reads every PDF again, and such a page with it.
 
 ## Tables in a PDF
 
@@ -60,6 +61,8 @@ These are listed as skipped, with the reason `unsupported`:
 - **Source code**, such as `.py` and `.js`, and **archives**, such as `.zip`.
 
 Word, Excel and PowerPoint files with macros and templates (`.docm`, `.xlsm`, `.pptm`, `.dotx`, `.xltx`, `.potx`, `.ppsx`) are skipped too.
+
+A PDF with a page whose `/CropBox` names an object that does not exist is refused whole (`The PDF could not be opened`), though other programs show it. On a PDF that cannot be opened, `ragnaroq reference make` ends in a traceback.
 
 ## A folder's files
 
