@@ -143,6 +143,9 @@ def damaged(part: bytes, by: bytes) -> bytes:
     return SOUND.replace(part, by)
 
 
+OF_NO_VERSION = b"/Encrypt << /Filter /Standard /V /Cannot#20allocate#20memory >>"
+
+
 def test_without_its_damage_the_same_pdf_is_read():
     assert [page.kind for page in convert(SOUND, engines=[]).pages] == ["blank"]
 
@@ -156,6 +159,9 @@ def test_without_its_damage_the_same_pdf_is_read():
         pytest.param(damaged(b"/Catalog", b"/Catalog /Names 5"), id="names"),
         # pypdf quotes it, and an error with these words can also say that the system had no memory
         pytest.param(damaged(b"<< /Type /Pages", b"Cannot allocate memory"), id="words"),
+        # so do errors of other kinds: a ValueError, and a NotImplementedError
+        pytest.param(damaged(b"startxref\n0", b"startxref\nCannot allocate memory"), id="words for a number"),
+        pytest.param(damaged(b"/Root 1 0 R", b"/Root 1 0 R " + OF_NO_VERSION), id="words for a version"),
     ],
 )
 def test_a_damaged_pdf_could_not_be_parsed_whatever_pypdf_raises(data):

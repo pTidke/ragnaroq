@@ -18,7 +18,17 @@ from .config import Config
 from .crosscheck import text_inside, to_points
 from .export.chunks import to_chunks, to_jsonl
 from .export.markdown import to_markdown
-from .isolation import KILLED, NO_ROOM, NOT_STARTED, BudgetExceeded, PageRead, PageReader, no_room, say
+from .isolation import (
+    KILLED,
+    NO_ROOM,
+    NOT_STARTED,
+    BudgetExceeded,
+    PageRead,
+    PageReader,
+    no_room,
+    say,
+    unless_short,
+)
 from .jobs import Pages, Slots
 from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Reading, Source
@@ -42,7 +52,6 @@ _NOT_ITS_FAULT = frozenset({"budget.open-time", "budget.open-memory", NOT_STARTE
 
 def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple[float, float]]]:
     from pypdf import PdfReader
-    from pypdf.errors import PyPdfError
 
     if len(data) > config.max_bytes:
         raise ConversionError("The file is larger than the byte budget.")
@@ -68,12 +77,8 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
     except ConversionError:
         raise
     except Exception as error:  # on a damaged file pypdf raises more than its own errors
-        raised = error
-        while isinstance(error, PyPdfError):  # it can wrap a MemoryError, and its own words can quote the file
-            error = error.__cause__
-        if error is not None and no_room(error):  # no fault of the file: the next run tries it again
-            raise error
-        raise ConversionError("The PDF could not be parsed.") from raised
+        unless_short(error)
+        raise ConversionError("The PDF could not be parsed.") from error
     flags = []
     if active:
         flags.append(
