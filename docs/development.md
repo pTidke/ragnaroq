@@ -47,7 +47,9 @@ src/ragnaroq/
   chunkeval/      evaluate --chunking, BM25, 0.3's chunker as the baseline
   keyword.py      the keyword index: made by ragnaroq index, read by search
   jobs.py         files and pages read at the same time    status.py   what ragnaroq status says
+  properties.py   what a PDF says about itself: title, author, dates and more
   nameeval/       evaluate --names: the issuer and parties on the chunks against hand-written labels
+  layouteval.py   evaluate --layout: the order of the lines and the headings against labelled pages
   serve/          search, filters, embeddings, the vector index and the MCP server
   cli.py
 schemas/                       document.schema.json and metadata.schema.json, generated; a test keeps them in sync
@@ -58,4 +60,4 @@ references/                    reference sets, results and the demo folder
 
 ## Extending
 
-Adding a format means one module in `readers/` with a `read(data, name, config)` function, and its name in `FORMATS` and `detect`. Adding an OCR engine means one class with `name`, `version()` and `read(image, languages)`. Adding a rule means one function from text to flags, listed in `validators/__init__.py`.
+Adding a format means one module in `readers/` with a `read(data, name, config)` function, and its name in `FORMATS` and `detect`. Adding an OCR engine means one class with `name`, `version()` and `read(image, languages)`, and with `data(languages)` where its version does not tell what data it reads with (`ocr/__init__.py`). Adding a rule means one function from text to flags, listed in `validators/__init__.py`.

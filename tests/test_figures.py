@@ -12,7 +12,7 @@ from PIL import Image
 from ragnaroq import figures, pipeline, policy
 from ragnaroq.anchors import PdfAnchor, PptxAnchor, XlsxAnchor
 from ragnaroq.config import Config
-from ragnaroq.model import Figure
+from ragnaroq.model import Document, Figure
 from ragnaroq.readers import ReadResult, _build, read_bytes
 
 CONFIG = Config()
@@ -451,7 +451,8 @@ def test_a_scanned_pdf_converts_exactly_as_it_did_before_ocr_lines_was_shared(sc
     two = FakeEngine("two", [("Circular No. 7 of 2026", box_a), ("The due date is 31st July 2025.", box_b)])
     document = pipeline.convert(scanned_pdf, engines=[one, two]).model_dump(mode="json")
     golden = json.loads((Path(__file__).parent / "golden" / "scanned-two-engines.json").read_text())
-    assert {k: document[k] for k in golden} == golden
+    # the fields that are new since then have their defaults
+    assert Document.model_validate({**document, **golden}).model_dump(mode="json") == document
 
 
 # --- fix round 1 (R26) -----------------------------------------------------------------------------------

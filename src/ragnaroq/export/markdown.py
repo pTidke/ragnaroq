@@ -4,8 +4,10 @@ so they survive in the text without being mistaken for content."""
 import re
 
 from ..anchors import cite
+from ..forms import SOURCE as FORM
 from ..model import Document, Figure, Page
-from . import table_markdown, units
+from . import Unit, table_markdown, units
+from .words import Words, joined
 
 _REMOTE = re.compile(r"^(?:https?:|//)", re.IGNORECASE)
 _SAFE_PATH = re.compile(r"images/[a-z0-9][a-z0-9-]*\.[a-z0-9]+")
@@ -58,32 +60,45 @@ def _figure(figure: Figure) -> str:
     return f"[image: {description}]{link}{label} {place}"
 
 
-def _text(unit) -> str:
+def _text(unit: Unit, words: Words) -> str:
     if unit.figure:
         return _figure(unit.figure)
     if unit.table:
         return table_markdown(unit.table, escape)
-    return " ".join(escape(line.text.strip()) for line in unit.lines if line.text.strip())
+    return "".join(
+        before + escape(line.text[start:end]) for line, start, end, before in joined(unit.lines, words)
+    )
 
 
 def to_markdown(document: Document, include: tuple[str, ...] = ("accepted", "flagged")) -> str:
     out: list[str] = []
     page = 0
     parts = {p.number: p for p in document.pages}
+    words = Words(document)
     for unit in units(document):
         if unit.page != page:
             page = unit.page
             out.append(marker(parts[page]))
-        if unit.status not in include:
-            out.append(f"<!-- omitted ({unit.status}): {', '.join(unit.rules)} -->")
-            continue
-        text = _text(unit)
-        if not text:
-            continue
-        out.append(f"## {text}" if unit.kind == "heading" else text)
-        if unit.status != "accepted":
-            out.append(f"<!-- {unit.status}: {', '.join(unit.rules)} -->")
-    missing = [p.number for p in document.pages if p.kind in {"failed", "scanned"} and not p.lines]
+        out += _shown(unit, include, words)
+        for number in sorted({line.page for line in unit.lines} & parts.keys()):
+            if number > page:  # the unit goes on over a page: what follows it is on the last page it reaches
+                page = number
+                out.append(marker(parts[page]))
+    unread = (p for p in document.pages if p.kind in {"failed", "scanned"})
+    missing = [p.number for p in unread if all(line.source == FORM for line in p.lines)]
     if missing:
         out.append(f"<!-- no text for pages: {', '.join(map(str, missing))} -->")
     return "\n\n".join(out) + "\n"
+
+
+def _shown(unit: Unit, include: tuple[str, ...], words: Words) -> list[str]:
+    """What the Markdown shows of a unit: its text and, when a person must look at it, why."""
+    if unit.status not in include:
+        return [f"<!-- omitted ({unit.status}): {', '.join(unit.rules)} -->"]
+    text = _text(unit, words)
+    if not text:
+        return []
+    shown = [f"## {text}" if unit.kind == "heading" else text]
+    if unit.status != "accepted":
+        shown.append(f"<!-- {unit.status}: {', '.join(unit.rules)} -->")
+    return shown

@@ -21,7 +21,7 @@ from ..semantic.paragraphs import Para
 from ..semantic.rules import REFERENCE_OVERRUN
 from ..semantic.shape import Shape
 from .sentences import Cut, pack, sentences
-from .tables import figure_embedding, labelled, table_groups
+from .tables import figure_embedding, labelled, page_groups, table_groups
 
 LONG_SENTENCE = "chunk.long-sentence"
 BETWEEN_PARAGRAPHS = "\n\n"
@@ -574,16 +574,16 @@ def table_pieces(
 ) -> list[Piece]:
     """A table as 0.3 cut it: a table of a file that is not a PDF in groups of rows under its header
     row (each group in `max_chars`, the plan's unless given), each decided alone (`include`); a PDF
-    table whole, its lines not being matched to its cells; a table the reader gave no grid for, as its
-    lines' text. The text of a group is its Markdown grid; the text to embed labels each cell with its
-    column's header and the table's caption ("Rates › Price: 12")."""
+    table whole, its lines not being matched to its cells, or, over several pages and longer than that, by
+    page; a table the reader gave no grid for, as its lines' text. The text of a group is its Markdown grid;
+    the text to embed labels each cell with its column's header and the table's caption ("Rates › Price: 12")."""
     if para.table is None:
         return [text_piece(context, [(para, 0, len(para.text))], parent, kind="table")] if para.spans else []
     unit = context.table_unit(para)
     if unit is None or not unit.text:
         return []
-    pdf = context.document.source.format == "pdf"
-    groups = [unit] if pdf else table_groups(unit, max_chars or context.max_chars)
+    cut = page_groups if context.document.source.format == "pdf" else table_groups
+    groups = cut(unit, max_chars or context.max_chars)
     caption = context.caption(para)
     made = []
     for group in groups:

@@ -5,16 +5,19 @@ confidence. These rules flag the shape of the error. They never rewrite the date
 
 import re
 
+from ..footnotes import blanked
 from ..model import Flag
 
 MONTHS = (
     "january|february|march|april|may|june|july|august|september|october|november|december"
     "|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec"
 )
-# A run of digits, whatever is glued to it, then a month name.
+# A run of digits, whatever is glued to it, then a month name. The white space around an optional comma is
+# written so that a run of it can be matched in one way only. `\s*,?\s+` finds the same, but tries every split
+# of the run between its two parts, which takes the square of the run's length.
 DATE = re.compile(
-    rf"(?<![\w/.-])(?P<day>\d{{1,4}})(?P<suffix>[^\s,\d]{{0,4}})\s*,?\s+(?:day\s+of\s+)?"
-    rf"(?P<month>{MONTHS})\b\.?(?:\s*,?\s*(?P<year>\d{{2,5}})\b)?",
+    rf"(?<![\w/.-])(?P<day>\d{{1,4}})(?P<suffix>[^\s,\d]{{0,4}})(?:\s*,)?\s+(?:day\s+of\s+)?"
+    rf"(?P<month>{MONTHS})\b\.?(?:\s*(?:,\s*)?(?P<year>\d{{2,5}})\b)?",
     re.IGNORECASE,
 )
 SUFFIXES = {"st", "nd", "rd", "th"}
@@ -23,7 +26,7 @@ SUFFIXES = {"st", "nd", "rd", "th"}
 # make the same confusion, so their agreement does not catch it either.
 CONFUSED = "SOoIlBZGQD"
 CONFUSABLE_DAY = re.compile(
-    rf"(?<![\w/.-])(?=[0-9]?[{CONFUSED}])(?P<day>[0-9{CONFUSED}]{{1,2}})(?:st|nd|rd|th)\s*,?\s+"
+    rf"(?<![\w/.-])(?=[0-9]?[{CONFUSED}])(?P<day>[0-9{CONFUSED}]{{1,2}})(?:st|nd|rd|th)(?:\s*,)?\s+"
     rf"(?:day\s+of\s+)?(?i:{MONTHS})\b"
 )
 
@@ -35,9 +38,10 @@ def expected_suffix(day: int) -> str:
 
 
 def check_dates(text: str) -> list[Flag]:
-    flags = []
-    for match in DATE.finditer(text):
-        shown = match.group(0)
+    """A footnote mark is no part of a date: "21 March 2024⁴"."""
+    flags, plain = [], blanked(text)
+    for match in DATE.finditer(plain):
+        shown = text[match.start() : match.end()]
         day, suffix, year = match.group("day"), match.group("suffix").lower(), match.group("year")
         if len(day) > 2 or not 1 <= int(day) <= 31:
             flags.append(
@@ -73,7 +77,7 @@ def check_dates(text: str) -> list[Flag]:
                     message=f'"{shown}": the year is outside 1900 to 2100.',
                 )
             )
-    for match in CONFUSABLE_DAY.finditer(text):
+    for match in CONFUSABLE_DAY.finditer(plain):
         flags.append(
             Flag(
                 rule="date.confusable-day",

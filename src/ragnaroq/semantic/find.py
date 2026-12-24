@@ -2,14 +2,18 @@
 
 Each finder is a pure function: it returns `Match(text, value, start, end)` sorted by
 `start`, with no overlaps. Every pattern is linear: no nested quantifiers, and each one is
-anchored by a lookbehind so a long run of digits or dots is scanned once.
+anchored by a lookbehind so a long run of digits or dots is scanned once. A footnote mark is read as
+a space: "2024⁴" holds the year 2024.
 """
 
+import functools
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
+from ..footnotes import blanked, raised_at
 from ..validators.dates import MONTHS
 
 
@@ -32,6 +36,19 @@ def _keep(found: list[Match]) -> list[Match]:
 
 def _match(m: re.Match, value: str | dict) -> Match:
     return Match(m.group(0), value, m.start(), m.end())
+
+
+def _past_marks(finder: Callable[[str], list[Match]]) -> Callable[[str], list[Match]]:
+    """The finder, reading each footnote mark as a space. What it finds is quoted as the text has it."""
+
+    @functools.wraps(finder)
+    def find(text: str) -> list[Match]:
+        plain = blanked(text)
+        if plain == text:
+            return finder(text)
+        return [replace(m, text=text[m.start : m.end]) for m in finder(plain)]
+
+    return find
 
 
 # --- dates ---------------------------------------------------------------------------------
@@ -68,6 +85,7 @@ def _iso(year: int, month: int, day: int) -> str:
         return ""
 
 
+@_past_marks
 def dates(text: str) -> list[Match]:
     found = []
     for m in _DAY_MONTH_YEAR.finditer(text):
@@ -113,6 +131,7 @@ def _next_year(m: re.Match) -> int | None:
     return start if int(second) == (start + 1) % 100 else None
 
 
+@_past_marks
 def periods(text: str) -> list[Match]:
     found = []
     for m in _FISCAL.finditer(text):
@@ -190,6 +209,7 @@ _AMOUNT = re.compile(
 )
 _PERCENT = re.compile(rf"{_NUMBER}\s*(?:%|(?i:per\s*cent\b|percent\b))")
 _SCALE_PART = re.compile(rf"(?i:{_SCALE_WORD}|cr\.?|mn|bn|[km])")
+CENTS, SMALL_PRICE = 2, 3  # so many raised digits after a price of at most so many are its cents
 # More digits than this are not read as a value: the number would not read back from JSON.
 _MAX_DIGITS = 30
 # "1.000,50" and "1.000.000" group with the dot: read as a decimal they would be wrong.
@@ -213,27 +233,39 @@ def _readable(m: re.Match) -> bool:
 
 
 def amounts(text: str) -> list[Match]:
-    found = []
-    for m in _AMOUNT.finditer(text):
+    """Raised digits are read as a space here too, but for two: "$5⁹⁹" is 5.99, and "$10⁶" is no amount of 10. After
+    a large amount, as in "Rs. 1,250¹²", they are the mark of a footnote."""
+    found, plain = [], blanked(text)
+    for m in _AMOUNT.finditer(plain):
         currency = m["pre"] or m["post"]
         if currency is None or not _readable(m):
             continue
         number = m["num"] + (m["frac"] or "")
-        after = text[m.start("num") + len(number) :]
-        if m["frac"] and len(m["frac"]) == 4 and _DOT_GROUPED.match(after):
+        # What follows the figure is matched in place: to copy the rest of the text for each amount takes time
+        # that grows with the square of its length.
+        place = m.start("num") + len(number)
+        raised, end = raised_at(text, place), m.end()
+        if raised and number == "10":
             continue
-        if _RANGE.match(after):
+        if len(raised) == CENTS and len(number) <= SMALL_PRICE and not m["frac"] and not m["scale"]:
+            number, end = f"{number}.{raised}", max(end, place + CENTS)
+        if m["frac"] and len(m["frac"]) == 4 and _DOT_GROUPED.match(plain, place):
+            continue
+        if _RANGE.match(plain, place):
             continue
         value = _decimal(number)
         for part in _SCALE_PART.findall(m["scale"] or ""):
             value *= _SCALES[part.lower()]
         code = _CURRENCIES[currency.lower()]
-        found.append(_match(m, {"amount": _plain(value), "currency": code}))
-    for m in _PERCENT.finditer(text):
+        found.append(
+            Match(text[m.start() : end], {"amount": _plain(value), "currency": code}, m.start(), end)
+        )
+    for m in _PERCENT.finditer(plain):
         if not _readable(m):
             continue
         number = m["num"] + (m["frac"] or "")
-        found.append(_match(m, {"percent": _plain(_decimal(number))}))
+        value = {"percent": _plain(_decimal(number))}
+        found.append(Match(text[m.start() : m.end()], value, m.start(), m.end()))
     return _keep(found)
 
 
@@ -311,6 +343,7 @@ def _acts(text: str) -> list[Match]:
     return found
 
 
+@_past_marks
 def references(text: str) -> list[Match]:
     found = []
     for m in _UNIT_REF.finditer(text):
@@ -334,5 +367,6 @@ _FILE = re.compile(
 )
 
 
+@_past_marks
 def file_mentions(text: str) -> list[Match]:
     return _keep([_match(m, "") for m in _FILE.finditer(text)])

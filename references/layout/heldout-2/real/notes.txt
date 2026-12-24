@@ -1,0 +1,79 @@
+CLOSED. These notes, the scripts and labels.jsonl show what the pages hold. Nobody who works on the reading rules
+may open this folder, and no report on it may quote them.
+
+What this is
+  11 real pages in 8 PDFs, from eight kinds of publication of the United States government (public domain).
+  Made on 2026-12-24. The PDFs have names that say nothing, because a report prints the names.
+
+  PDF     page  printed  from                                                        lines  words that agree
+  real-1  1     12       Government Accountability Office, report GAO-07-1036           44     322
+          2     14                                                                      28     224
+  real-2  1     30       United States Code, edition of 2023, title 17                 143   1,041
+  real-3  1     13       Public Papers of the Presidents, 2012, book 1                  84     594
+  real-4  1     352      House Rules and Manual, 117th Congress                         51     418
+  real-5  1     D966     Congressional Record, Daily Digest, 14 September 2022          91     560
+          2     D967                                                                   102     624
+  real-6  1     15949    Federal Register, volume 89: a proclamation                    59     553
+  real-7  1     686      Internal Revenue Bulletin 2024-10                              68     345
+          2     687                                                                     76     449
+  real-8  1     3        House Report 118-405                                           61     561
+  All 5,691 words agree, furniture aside. The addresses, and the SHA-256 of every source PDF, are in label_pages.py.
+
+How each page was made
+  1. The page was drawn with a ruler in points (grid.py), and frames were set on it by eye in reading order.
+  2. Its lines are the characters of the PDF inside the frames, joined as publisher.py of the open half does it.
+     One thing is different (`printed` in label_pages.py): publisher.py took the raised mark that begins a
+     footnote for a line of its own on both pages of real-1. Found by eye and corrected.
+  3. The lines of the body, in the order of the frames, are one run of the publisher's own text, word for word,
+     with the same spaces, or nothing is written. So the order of the body was confirmed by the publisher on all
+     11 pages. No page was set by eye alone.
+  4. Each page was drawn with its boxes and numbers (look.py) and looked at. After the last change all 11 were drawn
+     and looked at once more.
+  5. verify.py checks the result with another program (PDFium): each character stands in exactly one box, each box
+     holds the letters and digits of its label, and the middle of a line is in its own box only. Labels that were
+     spoilt on purpose (a line left out, given twice, split or misspelt, boxes exchanged or moved) are all reported.
+  6. teeth.py tries 88 wrong frames (two frames swapped, one missing, one cut in half): 87 are refused. The one that
+     is not is a title that fits into the half that was left, so that nothing was wrong with it.
+
+Where the headings come from
+  Tags of the publisher's:
+    real-2  h3 (the section) and h4 (the notes) of the web page. The level is the number of the tag.
+    real-3  item-head. The date under a title (item-date) is set with it: null.
+    real-4  crossHeading. The notes cut into the text are called s-heading by the publisher, but they are notes in
+            a margin by the rules: role note, heading null.
+    real-6  HD is the heading. TITLE3, PRES, PROC and the title of the section of the issue: null, as in the open half.
+    real-7  h1 and h2. The titles of the tables: null.
+  The publisher's text has no tags, but gives headings a place of their own, which was compared with the page:
+    real-1  a paragraph of its own that ends with a colon
+    real-5  a line of its own: the three titles of the first page, "Committee Meetings" and the lines in capitals
+    real-8  a centred line in capitals
+  By eye, always null, never true: on real-5 the date over the title, the line in bold italics under "Chamber Action",
+  labels in bold or italics that fill their line, the labels that only a page number follows, and "Appointments:";
+  on real-8 "(3) Notice.-", which has its line to itself.
+
+Decisions about the order, by the rules of the README
+  real-1  A heading in the left margin stands beside its text: read before it, to its end.
+  real-4  A note that is cut into a paragraph: the lines above it, the note, the lines beside it, the lines below it,
+          as the open half does with a word in a picture.
+  real-6  The two labels at the left, then the text at the right. The publisher has the same order.
+  real-7  What stands higher first: on 686 the three columns, then the tables; on 687 the tables, then the columns.
+
+What the publishers' texts cannot confirm
+  - The place of tables and notes among the text, and the order of the rows of a table: by eye. The letters of the
+    tables were compared as a heap, those of the notes word for word.
+  - real-7, page 686: the line in small italics under the first heading stands elsewhere on the web page, in the
+    summary of the issue. Its words agree, its place was set by eye.
+  - The furniture: running heads, page numbers, and the marks of the Government Publishing Office along the foot and
+    up the left margin, which are white and so not seen.
+
+Pages that were framed or drawn and not taken, because what is printed and what the PDF says differ, so that no label
+could be right for everybody: Congressional Record of 5 March 2024, page D197 (accents are characters of their own),
+and page 351 of the House Manual (its blanks to be filled in are the letter l in the PDF).
+
+No reader of the project and no scorer was run on these pages, and nothing under its src, tests or docs was read or
+run. publisher.py takes one function from the project (`letters`); label_pages.py gives it another in its place.
+
+To repeat it, from this folder, with a new folder CACHE outside it for the downloads:
+  .venv/bin/python -I -B label_pages.py CACHE     cuts the pages and writes labels.jsonl
+  .venv/bin/python -I -B verify.py                checks labels.jsonl against the PDFs
+  .venv/bin/python -I -B teeth.py CACHE           tries the wrong frames

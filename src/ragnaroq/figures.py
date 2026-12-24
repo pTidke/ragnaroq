@@ -409,7 +409,7 @@ def describe(
     config: Config,
     deadline: float | None = None,
     describer=None,
-) -> None:
+) -> int:
     """Give each figure with no description from its file the text OCR reads in it, then
     decide the document again. A distinct image is read once, however many figures show it;
     each figure gets its own copy of the lines, until `max_figure_ocr_lines` is used up: past
@@ -417,7 +417,7 @@ def describe(
     (a `time.monotonic()` value) is not read, and says so.
 
     With a `describer` (off by default), each image is also given a model-written sentence, kept
-    as a label beside the description; see `_label`."""
+    as a label beside the description; see `_label`. Returns how many images OCR was given."""
     index = _index(result, config)
     reads: dict[str, _Read] = {}
     used = sum(len(figure.ocr_lines) for figure in _figures(result))
@@ -465,6 +465,7 @@ def describe(
     if describer is not None:
         _label(result, index, reads, engines, config, describer, deadline)
     policy.decide(result.document, config.policy)
+    return len(reads)
 
 
 def _base(figure: Figure) -> str:

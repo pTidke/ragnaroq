@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .anchors import Anchor, PdfAnchor
 
-SCHEMA_VERSION = "0.4.2"
+SCHEMA_VERSION = "0.7.0"
 
 Status = Literal["accepted", "flagged", "blocked"]
 
@@ -40,6 +40,10 @@ class Reading(Model):
     source: str
     text: str
     confidence: float | None = None
+    columns: int = Field(
+        default=1,
+        description="In how many blocks, side by side with a wide gap, this reader found the line's text.",
+    )
 
 
 class Resolution(Model):
@@ -76,10 +80,14 @@ class Line(Model):
             "whose text it then holds."
         ),
     )
-    source: str = Field(description='"native" or "ocr:<engine>".')
+    source: str = Field(description='"native", "ocr:<engine>" or "pdf-form", a value typed into a form.')
     readings: list[Reading] = Field(default_factory=list)
     font_size: float | None = None
-    bold: bool = False
+    bold: bool = Field(
+        default=False,
+        description="Whether all of the line is set in bold type; a bold label at the start of a text is not.",
+    )
+    italic: bool = Field(default=False, description="Whether all of the line is set in italic type.")
     scripts: list[str] = Field(default_factory=list)
     role: Literal["heading", "body", "table"] = "body"
     level: int = Field(
@@ -118,6 +126,12 @@ class Table(Model):
     rows: int
     columns: int
     cells: list[Cell]
+    borderless: bool = Field(
+        default=False, description="Whether the table was found by its spacing, not by ruled lines."
+    )
+    continues: str | None = Field(
+        default=None, description="In a PDF, the id of the table on an earlier page that this one continues."
+    )
     status: Status = "flagged"
     flags: list[Flag] = Field(default_factory=list)
 
@@ -156,12 +170,34 @@ class Page(Model):
     metrics: dict[str, float] = Field(default_factory=dict)
 
 
+class Properties(Model):
+    """What a file says about itself, as it says it: claims, often left by a template or by the program that
+    made the file, and not facts. Each is one line of at most 1,000 characters."""
+
+    title: str | None = None
+    author: str | None = Field(default=None, description='Several are joined by "; ".')
+    subject: str | None = None
+    created: str | None = Field(
+        default=None, description="ISO 8601, with only the parts, and the time zone, that the file gives."
+    )
+    modified: str | None = Field(default=None, description="As `created`.")
+    language: str | None = Field(default=None, description='A tag such as "en-US"; joined as `author`.')
+    producer: str | None = Field(default=None, description="The program that wrote the file.")
+
+
 class Source(Model):
     sha256: str
     bytes: int
     filename: str
     pages: int
     format: str = "pdf"
+    properties: Properties | None = Field(
+        default=None,
+        description=(
+            "What the file claims about itself, not facts; nothing else is made from it. None when it says "
+            "nothing, and for a format whose properties are not read."
+        ),
+    )
 
 
 class Engine(Model):
@@ -173,10 +209,10 @@ class Engine(Model):
 
 
 class Document(Model):
-    schema_version: Literal["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.4.1", "0.4.2"] = Field(
+    schema_version: Literal["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.4.1", "0.4.2", "0.7.0"] = Field(
         default=SCHEMA_VERSION,
         description=(
-            'The contract version. A stored "0.1.0" to "0.4.1" document loads, and is restamped "0.4.2".'
+            'The contract version. A stored "0.1.0" to "0.4.2" document loads, and is restamped "0.7.0".'
         ),
     )
     source: Source
@@ -190,7 +226,7 @@ class Document(Model):
     @field_validator("schema_version")
     @classmethod
     def _restamp(cls, value: str) -> str:
-        # 0.2.0 to 0.4.0 only added fields with defaults (and Line fills its PDF anchor); 0.4.1 and 0.4.2 added none.
+        # Every version only added fields with defaults (and Line fills its PDF anchor); 0.4.1 and 0.4.2 added none.
         return SCHEMA_VERSION
 
     def lines(self):

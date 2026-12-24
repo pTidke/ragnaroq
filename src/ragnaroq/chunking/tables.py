@@ -98,6 +98,43 @@ def table_groups(unit: Unit, limit: int) -> list[Unit]:
     return made
 
 
+def page_groups(unit: Unit, limit: int) -> list[Unit]:
+    """A table of a PDF whose Markdown is longer than `limit`, as the rows of each page it stands on, each under the
+    header row. The header's lines belong to the first group and are context to the others; a page that holds
+    nothing but the header goes with the one beside it. A table on one page is whole, its lines not being matched
+    to its cells."""
+    table = unit.table
+    if table is None or len({line.page for line in unit.lines}) < 2 or len(unit.text) <= limit:
+        return [unit]
+    header = [cell for cell in table.cells if cell.row == 0]
+    below = min((cell.box.bottom for cell in header if cell.box), default=0.0)
+    lines: dict[int, list[Line]] = {}
+    for line in unit.lines:
+        lines.setdefault(line.page, []).append(line)
+    first = lines.get(unit.page, [])
+    heads = [line for line in first if line.box and (line.box.top + line.box.bottom) / 2 < below]
+    rows: dict[int, dict[int, list[Cell]]] = {page: {} for page in lines}
+    page = unit.page
+    for cell in table.cells:
+        if cell.anchor:  # one that another cell spans has none, and stands beside it
+            page = cell.anchor.page
+        if cell.row:
+            rows.setdefault(page, {}).setdefault(cell.row, []).append(cell)
+    groups: list[tuple[int, list[Line], list[list[Cell]]]] = []
+    for page, held in rows.items():
+        if groups and not (held and groups[-1][2]):
+            groups[-1][1].extend(lines.get(page, []))
+            groups[-1][2].extend(held.values())
+        else:
+            groups.append((page, list(lines.get(page, [])), list(held.values())))
+    made = []
+    for page, own, held in groups:
+        moved = [cell.model_copy(update={"row": i}) for i, row in enumerate(held, 1) for cell in row]
+        grid = table.model_copy(update={"page": page, "rows": len(held) + 1, "cells": [*header, *moved]})
+        made.append(Unit(unit.kind, page, own, grid, context=heads if made else []))
+    return made
+
+
 def _model_label(figure) -> str:
     return f"(model) {figure.model_description.strip()}" if figure.model_description else ""
 

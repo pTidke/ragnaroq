@@ -6,6 +6,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
+import pdf_cases as cases
 import pytest
 from conftest import BAD_DATE, BODY, FakeEngine, echo_engine
 from PIL import Image, ImageDraw, ImageFont
@@ -335,7 +336,7 @@ def test_a_resolution_records_which_readings_agreed(native_pdf):
         rule="crosscheck.third-reader", agreed=["ocr:two", "vlm:x"], text_from="ocr:two"
     )
     again = Document.model_validate_json(document.model_dump_json())
-    assert again.schema_version == "0.4.2"
+    assert again.schema_version == "0.7.0"
     assert next(again.lines()).resolution.text_from == "ocr:two"
 
 
@@ -346,8 +347,8 @@ def test_a_0_1_0_document_still_loads(native_pdf):
         for line in page["lines"]:
             del line["resolution"]  # 0.1.0 had no such field
     loaded = Document.model_validate(stored)
-    assert loaded.schema_version == "0.4.2"
-    assert json.loads(loaded.model_dump_json())["schema_version"] == "0.4.2"
+    assert loaded.schema_version == "0.7.0"
+    assert json.loads(loaded.model_dump_json())["schema_version"] == "0.7.0"
 
 
 def test_a_0_2_0_document_loads_with_pdf_anchors(native_pdf):
@@ -359,7 +360,7 @@ def test_a_0_2_0_document_loads_with_pdf_anchors(native_pdf):
         for line in page["lines"]:
             del line["anchor"]
     loaded = Document.model_validate(stored)
-    assert loaded.schema_version == "0.4.2"
+    assert loaded.schema_version == "0.7.0"
     lines = list(loaded.lines())
     assert lines
     for line in lines:
@@ -492,6 +493,21 @@ def test_the_help_of_a_command_names_no_option_that_it_does_not_take(command, mo
     taken = re.findall(r"--[a-z-]+", " ".join(re.findall(r"^  (-.*?)(?:  |$)", options, re.M)))
     options = options.replace("(ragnaroq index FOLDER --embed)", "")  # of another command, as that says
     assert set(re.findall(r"--[a-z]+[a-z-]*", options)) <= set(taken)
+
+
+def test_headers_and_footers_can_be_kept_in_the_chunks(tmp_path):
+    """Whatever is left out of the chunks stays in document.json, and one option keeps it in both."""
+    (tmp_path / "rules.pdf").write_bytes(cases.running_headers())
+    texts = {}
+    for name, options in (("left out", []), ("kept", ["--keep-furniture"])):
+        assert run_convert(tmp_path / "rules.pdf", tmp_path / name, *options) in (0, 2)
+        chunks = (tmp_path / name / "chunks.jsonl").read_text(encoding="utf8")
+        document = json.loads((tmp_path / name / "document.json").read_text(encoding="utf8"))
+        texts[name] = {line["text"] for page in document["pages"] for line in page["lines"]}
+        left = [line for page in document["pages"] for line in page["lines"] if line["excluded"]]
+        assert bool(left) is (name == "left out")
+        assert ("Harbour Rules 2026" in chunks) is (name == "kept")
+    assert texts["left out"] == texts["kept"]
 
 
 def test_the_same_file_twice_gives_byte_identical_outputs(tmp_path):

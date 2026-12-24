@@ -15,12 +15,13 @@ turns the strategy's pieces into chunks.
 import json
 import re
 import uuid
+from bisect import bisect_left, bisect_right
 
 from ..anchors import PdfAnchor, cite
 from ..chunking.pieces import Piece, StrategyContext
 from ..chunking.strategies import pieces, strategy_of
 from ..config import Config
-from ..model import SCHEMA_VERSION, Document, Line
+from ..model import Document, Line
 from ..semantic import find
 from ..semantic.describe import describe
 from ..semantic.model import Chunking, DocumentMetadata
@@ -28,7 +29,10 @@ from ..semantic.paragraphs import Para, locate, paragraphs
 from ..semantic.rules import CHUNK_LIST_LIMIT, choose
 from ..semantic.shape import shape
 from .citing import anchor_json, chunk_anchors, citation
+from .words import HYPHENS
+from .words import RULE as JOINED_WORD
 
+CHUNK_VERSION = "0.4.2"  # of the form of a chunk, which changes less often than that of document.json
 NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/pTidke/ragnaroq")
 
 METADATA_KEYS = (
@@ -123,9 +127,18 @@ def _lines_of(piece: Piece, position: dict[int, int]) -> list[tuple[Line, int, i
 
 
 def _partial(line: Line, start: int, end: int) -> bool:
-    """True when the range leaves out some of the line's words."""
-    text = line.text
-    return start > len(text) - len(text.lstrip()) or end < len(text.rstrip())
+    """True when the range leaves out some of the line's words; the hyphen of a divided word is not one."""
+    text = line.text.rstrip()
+    return start > len(text) - len(text.lstrip()) or (end < len(text) and text[end:] not in HYPHENS)
+
+
+def _put_together(piece: Piece) -> bool:
+    """Whether the piece holds a word that a line's end divides, without its hyphen."""
+    return any(
+        para.text[para.joins[k] - 1] not in HYPHENS
+        for para, start, end in piece.parts
+        for k in range(bisect_right(para.joins, start), bisect_left(para.joins, end))
+    )
 
 
 def _found(finder, text: str) -> list[str]:
@@ -172,6 +185,8 @@ def _chunk(
     flags = [flag for line in [*lines, *context] for flag in line.flags]
     rules = {flag.rule for flag in flags} | {rule for unit in piece.units for rule in unit.rules}
     rules |= set(piece.rules)
+    if _put_together(piece):
+        rules.add(JOINED_WORD)
     anchors_json, cut = _limited(anchors)
     if cut:
         rules.add(TRUNCATED)
@@ -191,7 +206,7 @@ def _chunk(
     dates = _found(find.dates, text)
     heading = piece.heading_path[-1] if piece.heading_path else ""
     metadata = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": CHUNK_VERSION,
         "file_id": file_id,
         "path": path,
         "file_type": document.source.format,
@@ -288,7 +303,7 @@ def relabel_jsonl(text: str, issuer: list[str], parties: list[str]) -> tuple[str
     """`text` (chunks as JSON Lines) with every chunk's `issuer` and `parties` set to the given names
     (each through `_listed`), and the ids of the chunks whose bytes changed: a list differs, or a key
     was missing. Nothing else in a chunk changes. A chunk that lacks a key (one written by 0.4.0) gets
-    the key order of METADATA_KEYS with the missing keys filled and is stamped with SCHEMA_VERSION.
+    the key order of METADATA_KEYS with the missing keys filled and is stamped with CHUNK_VERSION.
     Every line stays, in order, and is written as `to_jsonl` writes it. A line that is not a chunk
     object raises ValueError naming its number."""
     lists = {"issuer": _listed(list(issuer)), "parties": _listed(list(parties))}
@@ -315,7 +330,7 @@ def relabel_jsonl(text: str, issuer: list[str], parties: list[str]) -> tuple[str
             if missing:
                 raise ValueError(f"line {number}: the chunk lacks the metadata keys {missing}")
             meta = {key: lists[key] if key in NAME_KEYS else meta[key] for key in METADATA_KEYS}
-            meta["schema_version"] = SCHEMA_VERSION
+            meta["schema_version"] = CHUNK_VERSION
             chunk["metadata"] = meta
             changed.append(chunk["id"])
         elif any(meta[key] != lists[key] for key in NAME_KEYS):

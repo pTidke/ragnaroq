@@ -5,7 +5,7 @@ the machine stalls, or crash the process outright. So the text layer of each pag
 read, and the page drawn for OCR, in a worker process that has a memory cap, and the
 caller gives each page a time limit. A page that breaks a limit, or kills the worker,
 fails alone with the reason; the worker is started again for the next page, and the
-rest of the document comes out as usual.
+rest of the document comes out as usual. When the caller is gone, the worker ends too.
 
 OCR itself runs in the calling process: the page image it reads is already bounded by
 `Config.max_render_pixels`, and Tesseract runs as a separate program with its own
@@ -13,6 +13,7 @@ time limit.
 """
 
 import errno
+import gc
 import io
 import json
 import math
@@ -20,14 +21,16 @@ import os
 import pickle
 import queue
 import re
+import select
 import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +71,16 @@ NOT_STARTED, KILLED = "reader.not-started", "reader.killed"
 NO_ROOM = "a limit on processes, open files or memory was reached"
 _NO_ROOM = frozenset({errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE})
 _NO_MEMORY = ("allocate memory", "Insufficient memory")  # as torch and OpenCV say it, in errors of their own
+# How the errors end that Python raises in place of a MemoryError: it found no memory for that one either, or none to
+# load a library (newer Linux systems do not say why), or the system said so.
+_FULL = (
+    "without exception set",
+    "without setting an exception",
+    "failed to map segment from shared object",
+    "Cannot allocate memory",
+)
+# The modules whose errors can quote a damaged PDF.
+_QUOTES_PDFS = frozenset({"pypdf", "pdfplumber", "pdfminer", "builtins"})
 
 
 def _words(error: BaseException) -> str:
@@ -89,6 +102,28 @@ def no_room(error: BaseException) -> bool:
         return True
     said = _words(error)
     return said == "can't start new thread" or any(words in said for words in _NO_MEMORY)
+
+
+def not_now(error: BaseException) -> bool:
+    """Whether an error says nothing of the thing that was asked, but only of the moment: the system had no room, or
+    was so busy that the answer came too late."""
+    return no_room(error) or isinstance(error, TimeoutError)
+
+
+def unless_short(error: BaseException | None) -> None:
+    """Raise what stopped a PDF library when that is no fault of the file: the system had no room left, and the next
+    run tries again. When it was memory, that is always a MemoryError. The libraries can wrap one in errors of their
+    own. What these say does not count, and neither does what most of Python's own say, such as a ValueError: they can
+    quote the file. No library raises an ImportError or a plain RuntimeError for what is in a file."""
+    while error is not None:
+        if isinstance(error, (SystemError, ImportError, OSError)) and _words(error).endswith(_FULL):
+            raise MemoryError from error
+        known = isinstance(error, (MemoryError, OSError, ImportError)) or type(error) is RuntimeError
+        quotes = not known and type(error).__module__.partition(".")[0] in _QUOTES_PDFS
+        if not quotes and no_room(error):
+            raise error
+        wraps = type(error).__name__ == "PdfminerException"  # pdfplumber's, which does not name its cause
+        error = error.__context__ if wraps else error.__cause__
 
 
 def _send(stream, message) -> None:
@@ -191,8 +226,26 @@ def _drawn(page: Page, raw, dpi: int, config: Config):
 
 def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
     """Read page `number` of an open pdfplumber document: its text layer, and its image
-    when it is scanned or will be cross-checked by OCR."""
-    raw, hidden = native.visible(pdf.pages[number - 1])
+    when it is scanned or will be cross-checked by OCR. Raises a MemoryError as it is, also when
+    pdfplumber wraps it, and BudgetExceeded for another shortage."""
+    whole = pdf.pages[number - 1]
+    try:
+        return _read_page(whole, number, config, crosscheck)
+    except Exception as error:
+        try:
+            unless_short(error)
+        except MemoryError:  # whose memory it was, the caller knows
+            raise
+        except Exception as short:
+            why = f"The page could not be read: {NO_ROOM} ({say(short)})."
+            raise BudgetExceeded(NOT_STARTED, why) from error
+        raise
+    finally:
+        whole.close()  # or pdfplumber keeps all it found there, and a long PDF fills the memory
+
+
+def _read_page(whole, number: int, config: Config, crosscheck: bool) -> PageRead:
+    raw, hidden = native.visible(whole)
     if len(raw.chars) > config.max_page_chars:
         raise BudgetExceeded(
             "budget.page-glyphs",
@@ -203,7 +256,7 @@ def read_one(pdf, number: int, config: Config, crosscheck: bool) -> PageRead:
     image = None
     if page.kind == "scanned" or (page.kind == "native" and crosscheck):
         dpi = config.dpi
-        if page.kind == "scanned":
+        if page.kind == "scanned" or native.may_be_stamped(page):
             found = native.source_dpi(raw)
             if found is not None:
                 page.metrics["source_dpi"] = round(found, 1)
@@ -223,6 +276,24 @@ def _limit_memory(megabytes: int) -> None:
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     except (ImportError, ValueError, OSError):  # not on every platform
         pass
+
+
+_SPARE = 60  # seconds that a worker may compute beyond its time limit
+
+
+@contextmanager
+def _limited(seconds: float) -> Iterator[None]:
+    """For one page or file: have the system end this worker once it has computed for this long, and `_SPARE` more.
+    The run, which goes by the clock, stops it before that. This is for a worker whose run is gone while a single
+    long step, such as a regular expression, keeps Python's lock: `_end_with_the_run` cannot act before the step is
+    done. Only computing counts, so a worker that was paused with its run comes to no harm."""
+    with suppress(Exception):  # Windows has no such timer
+        signal.setitimer(signal.ITIMER_PROF, seconds + _SPARE)
+    try:
+        yield
+    finally:
+        with suppress(Exception):
+            signal.setitimer(signal.ITIMER_PROF, 0)
 
 
 def first_to_go(process: int | str = "self") -> None:
@@ -254,41 +325,99 @@ def _serve(answer=None) -> None:
     os.dup2(nothing, 0)
     os.close(nothing)
     os.dup2(2, 1)
+    _watch_the_run(replies)
     try:
         (answer or _answer)(requests, replies)
     except (EOFError, BrokenPipeError):  # the caller has gone
         pass
 
 
-def _answer(requests, replies) -> None:
-    data, config = _receive(requests)
-    _limit_memory(config.page_memory_mb)
+def _watch_the_run(replies) -> None:
+    """Have this worker end by itself as soon as its run is gone, also in the middle of a page. It is the run that
+    keeps the time limits, and a worker in an endless loop looks at neither pipe.
+
+    A thread waits for that. (Linux can end a process with the one that started it, PR_SET_PDEATHSIG, but goes by the
+    thread that did, and a run starts workers from threads that end before it.) The memory limit counts address
+    space, and a thread takes 72 MB of it unasked: this one leaves them to the reading, with a small stack and no
+    heap of its own. On Windows, and where this fails, as when the system has no thread left to give, the worker
+    reads without."""
+    if not hasattr(select, "poll"):  # Windows
+        return
+    with suppress(Exception):  # only glibc gives a thread a heap
+        import ctypes
+
+        ctypes.CDLL(None).mallopt(-8, 1)  # M_ARENA_MAX, as `_one_heap` in cli.py
+    with suppress(Exception):
+        usual = threading.stack_size(256 * 1024)
+        try:
+            Helper(_end_with_the_run, replies).start()
+        finally:
+            threading.stack_size(usual)
+
+
+def _end_with_the_run(replies) -> None:
+    """A thread of the worker: wait until nobody is left who could read the answers, and end the process. That the
+    requests have ended is no reason to: those that came are still answered."""
+    watch = select.poll()
+    watch.register(replies, select.POLLHUP)  # macOS has to be asked; Linux says POLLERR, asked or not
+    if any(said & (select.POLLHUP | select.POLLERR) for _, said in watch.poll()):
+        os._exit(0)
+
+
+def _open(data: bytes) -> tuple:
+    """A PDF, opened by pdfplumber, and how many pages it has. pdfplumber looks at the pages only when they are
+    asked for, so a damaged file can fail there too. Raises BudgetExceeded for one, and a shortage as it is."""
     try:
         import pdfplumber
 
         pdf = pdfplumber.open(io.BytesIO(data))
+        return pdf, len(pdf.pages)
     except Exception as error:
-        _send(replies, ("error", say(error)))
+        unless_short(error)
+        raise BudgetExceeded("pdf.open-failed", f"The PDF could not be opened ({say(error)}).") from error
+
+
+def _answer(requests, replies) -> None:
+    data, config = _receive(requests)
+    _limit_memory(config.page_memory_mb)
+    pdf = None
+    much = f"Opening the PDF needed more than {config.page_memory_mb:,} MB; it was stopped."
+    full = ("budget", ("budget.open-memory", much))  # made while there is memory for it
+    try:
+        with _limited(config.page_timeout_seconds):
+            pdf, pages = _open(data)
+        reply = ("ready", pages)
+    except BudgetExceeded as error:
+        reply = ("budget", (error.rule, error.message))
+    except MemoryError:
+        reply = full
+    except Exception as error:
+        reply = ("budget", (NOT_STARTED, f"The PDF could not be opened: {NO_ROOM} ({say(error)})."))
+    if pdf is None:
+        gc.collect()  # what was read can still fill the memory: a PDF and its pages hold each other
+        _send(replies, reply)
         return
+    much = f"Reading the page needed more than {config.page_memory_mb:,} MB; it was stopped."
+    full = ("budget", ("budget.page-memory", much))
     with pdf:
-        _send(replies, ("ready", len(pdf.pages)))
+        _send(replies, reply)
         while (request := _receive(requests)) is not None:
             number, crosscheck = request
             try:
-                reply = ("ok", read_one(pdf, number, config, crosscheck))
+                with _limited(config.page_timeout_seconds):
+                    reply = ("ok", read_one(pdf, number, config, crosscheck))
             except BudgetExceeded as error:
                 reply = ("budget", (error.rule, error.message))
             except MemoryError:
-                reply = (
-                    "budget",
-                    (
-                        "budget.page-memory",
-                        f"Reading the page needed more than {config.page_memory_mb:,} MB; it was stopped.",
-                    ),
-                )
+                reply = full
             except Exception as error:
                 reply = ("error", say(error, " while reading"))
-            _send(replies, reply)
+            if reply is full:
+                gc.collect()  # what the page left behind can still fill the memory
+            try:
+                _send(replies, reply)
+            except MemoryError:  # the answer takes room as well, most of it for the page that was drawn
+                _send(replies, full)
 
 
 def _read_file(data: bytes, name: str, config: Config, base) -> tuple:
@@ -327,7 +456,8 @@ def _answer_files(requests, replies) -> None:
         if request is None:
             break
         data, name, base = request
-        reply = _read_file(data, name, config, base)
+        with _limited(config.file_timeout_seconds):
+            reply = _read_file(data, name, config, base)
         del data, request
         try:
             _send_result(replies, reply[1]) if reply[0] == "ok" else _send(replies, reply)
@@ -528,6 +658,10 @@ class _Worker:
             code = process.wait(5)
         except subprocess.TimeoutExpired:
             code = None
+        # `_limited` ended it before this process did, which was held up: it ran out of time all the same.
+        if hasattr(signal, "SIGPROF") and code == -signal.SIGPROF:
+            self._stop()
+            raise BudgetExceeded(*late)
         self._relay.wait(time.monotonic() + 2)  # its last words, if it wrote any
         message = f"{self._who} {how_it_stopped(code, self._fault)} {when}."
         if self._last:
@@ -570,10 +704,7 @@ class PageReader(_Worker):
         self.page_count: int | None = None
         self._pdf = self._process = None
         if not config.isolate_pages:
-            import pdfplumber
-
-            self._pdf = pdfplumber.open(io.BytesIO(data))
-            self.page_count = len(self._pdf.pages)
+            self._pdf, self.page_count = _open(data)
         else:
             # Started now, so a PDF that cannot be opened within the limits fails as
             # a whole, before any page is attempted.
@@ -593,7 +724,7 @@ class PageReader(_Worker):
         )
         if kind != "ready":
             self._stop()
-            raise BudgetExceeded("pdf.open-failed", f"The PDF could not be opened ({payload}).")
+            raise BudgetExceeded(*payload)
         self.page_count = payload
 
     def read(self, number: int, crosscheck: bool) -> PageRead:
@@ -627,6 +758,8 @@ class PageReader(_Worker):
         if kind == "ok":
             return payload
         if kind == "budget":
+            if payload[0] == "budget.page-memory":
+                self._stop()  # its memory may stay full, and the next page would find none either
             raise BudgetExceeded(*payload)
         raise RuntimeError(payload)
 

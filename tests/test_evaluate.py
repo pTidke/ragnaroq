@@ -3,6 +3,7 @@ outcome is set up on purpose."""
 
 import io
 import json
+import re
 import time
 
 import pdfplumber
@@ -179,6 +180,77 @@ def test_a_file_with_no_known_answer_is_refused_plainly(scanned_pdf, tmp_path):
     fake.write_text("<html>Access Denied</html>")
     with pytest.raises(ValueError, match="is not a PDF"):
         reference.make(fake, "clean", tmp_path)
+
+
+SIZE = b"/MediaBox [ 0 0 300 200 ]"
+
+
+def two_pages(second_size: bytes) -> bytes:
+    """A PDF of two pages with a line of text on each, whose second page has this for its size."""
+    out = io.BytesIO()
+    page = canvas.Canvas(out, pagesize=(300, 200))
+    for text in LINES[:2]:
+        page.drawString(20, 100, text)
+        page.showPage()
+    page.save()
+    first, second, rest = out.getvalue().split(SIZE)
+    return first + SIZE + second + second_size + rest
+
+
+NO_SIZE = b"/MediaBox [ 0 0 0 0 ]"
+PAGE_2 = r"Page 2 of damaged\.pdf could not be read \(.+\)\."
+
+
+@pytest.mark.parametrize(
+    "size, why",
+    [
+        pytest.param(SIZE + b" /CropBox [0]", r"damaged\.pdf could not be parsed as a PDF\.", id="its pages"),
+        pytest.param(NO_SIZE, PAGE_2, id="reading one"),
+        pytest.param(SIZE + b" /CropBox [400 0 500 90]", PAGE_2, id="drawing one"),
+    ],
+)
+def test_a_damaged_pdf_has_no_reference_and_the_command_says_so_in_one_line(size, why, tmp_path, capsys):
+    path = tmp_path / "damaged.pdf"
+    path.write_bytes(two_pages(size))
+    with pytest.raises(ValueError, match=f"^{why}$"):
+        reference.make(path, "clean", tmp_path)
+    assert main(["reference", "make", str(path), "--out", str(tmp_path), "--profile", "clean"]) == 1
+    said = json.loads(capsys.readouterr().err)
+    assert re.fullmatch(why, said.pop("error")) and said == {"pdf": str(path), "profile": "clean"}
+
+
+def test_a_damaged_page_can_be_left_out_of_a_reference(tmp_path):
+    path = tmp_path / "damaged.pdf"
+    path.write_bytes(two_pages(NO_SIZE))
+    _, truth = reference.make(path, "clean", tmp_path, pages={1})
+    assert [page.source_page for page in reference.load(truth).pages] == [1]
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        pytest.param("pdfminer.pdfdocument.PDFDocument.get_page_labels", id="opening it"),
+        pytest.param("pdfminer.pdfinterp.PDFPageInterpreter.process_page", id="reading a page"),
+    ],
+)
+@pytest.mark.parametrize(
+    "error",
+    [MemoryError(), ImportError("_rust.abi3.so: failed to map segment from shared object")],
+    ids=["any", "to load a library"],
+)
+def test_a_pdf_for_which_no_memory_is_left_is_not_called_damaged(
+    error, function, three_lines, tmp_path, monkeypatch, capsys
+):
+    """pdfplumber wraps what pdfminer raises, this too."""
+
+    def full(*args):
+        raise error
+
+    monkeypatch.setattr(function, full)
+    with pytest.raises(MemoryError):
+        reference.make(three_lines, "clean", tmp_path)
+    assert main(["reference", "make", str(three_lines), "--out", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().err)["error"] == "Reading the file ran out of memory."
 
 
 def test_wrong_lines_that_both_readers_agree_on_are_caught_as_false_accepts(clean_reference):
@@ -377,6 +449,50 @@ def test_evaluate_caches_by_the_floor(clean_reference, tmp_path):
     assert Config(min_render_dpi=90).reading_sha256() == Config().reading_sha256()
 
 
+def test_evaluate_caches_by_what_is_left_out(clean_reference, tmp_path):
+    """Which lines are left out of the chunks is stored with a reading. The default leaves the key as it was."""
+    folder, _, truth_path = clean_reference
+    engines = _readers(reference.load(truth_path), LINES, LINES)
+    names = set()
+    for config in (None, Config(drop_furniture=False), Config()):
+        evaluate.run(folder, engines=engines, cache=tmp_path / "cache", config=config)
+        names |= {path.name for path in (tmp_path / "cache").glob("*.json")}
+    assert len(names) == 2
+    assert Config(drop_furniture=False).reading_sha256() == Config().reading_sha256()
+
+
+def test_a_header_left_out_is_not_scored_and_its_words_are_not_missed(clean_reference):
+    _, pdf, truth_path = clean_reference
+    truth = reference.load(truth_path)
+    engines = _readers(truth, ["Circular No. 1 of 2026", *LINES[1:]], [None, *LINES[1:]])
+    document = convert(pdf, engines=engines)
+    kept = evaluate.score(document, truth).tally
+    document.pages[0].lines[0].excluded = "furniture:header"
+    left = evaluate.score(document, truth).tally
+    assert (kept.lines, kept.char_errors, kept.missed_words) == (3, 1, 0)
+    assert (left.lines, left.char_errors, left.missed_words) == (2, 0, 0)
+    assert left.truth_words == kept.truth_words - len(LINES[0].split())
+
+
+@pytest.mark.parametrize("extra", [[], ["--chunking", "questions.jsonl"]])
+def test_evaluate_can_keep_the_headers(extra, tmp_path, monkeypatch):
+    seen = []
+
+    def run(folder, *, config, **kwargs):
+        seen.append(config.drop_furniture)
+        raise OSError("stop here")
+
+    def chunking(args, config):
+        seen.append(config.drop_furniture)
+        return 1
+
+    monkeypatch.setattr(evaluate, "run", run)
+    monkeypatch.setattr("ragnaroq.cli._chunking", chunking)
+    options = ["evaluate", str(tmp_path), "--out", str(tmp_path / "out"), *extra]
+    assert (main(options), main([*options, "--keep-furniture"])) == (1, 1)
+    assert seen == [True, False]
+
+
 def test_dash_styles_do_not_count_as_a_different_number():
     assert evaluate.critical("Complete Steps 2–4") == evaluate.critical("Complete Steps 2-4")
     assert evaluate.critical("Steps 2–4") != evaluate.critical("Steps 2–5")
@@ -466,16 +582,16 @@ def test_a_cache_from_another_reading_format_is_read_again(clean_reference, tmp_
     assert len(list((tmp_path / "cache").glob("*.json"))) == 2
 
 
-def test_a_stored_0_2_reading_keeps_its_key_after_the_schema_changed(clean_reference, tmp_path, monkeypatch):
+def test_a_stored_reading_keeps_its_key_when_only_the_schema_changes(clean_reference, tmp_path, monkeypatch):
     """The key holds the reading format, not the schema version: 0.2 readings still hit in 0.3."""
     import hashlib
 
     folder, pdf, truth_path = clean_reference
     engines = _readers(reference.load(truth_path), LINES, LINES)
-    assert evaluate.READING_FORMAT == "0.2.0"
+    assert evaluate.READING_FORMAT == "0.7.0"  # the release that last changed how a PDF is read
     evaluate.run(folder, engines=engines, cache=tmp_path / "cache")
     readers = "+".join(f"{e.name}={e.version()}" for e in engines)
-    parts = [pdf.read_bytes(), Config().reading_sha256().encode(), readers.encode(), b"0.2.0"]
+    parts = [pdf.read_bytes(), Config().reading_sha256().encode(), readers.encode(), b"0.7.0"]
     key = hashlib.sha256(b"|".join(parts)).hexdigest()[:24]
     assert [p.name for p in (tmp_path / "cache").glob("*.json")] == [f"{pdf.stem}.{key}.json"]
     monkeypatch.setattr("ragnaroq.model.SCHEMA_VERSION", "9.9.9")

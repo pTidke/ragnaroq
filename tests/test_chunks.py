@@ -10,6 +10,7 @@ from conftest import BAD_DATE, BODY
 from ragnaroq import Config, Policy, convert
 from ragnaroq.anchors import DocxAnchor, MdAnchor, PdfAnchor, XlsxAnchor
 from ragnaroq.export.chunks import (
+    CHUNK_VERSION,
     LIST_KEYS,
     METADATA_KEYS,
     NAMESPACE,
@@ -19,7 +20,7 @@ from ragnaroq.export.chunks import (
     to_chunks,
     to_jsonl,
 )
-from ragnaroq.model import SCHEMA_VERSION, Cell, Document, Engine, Figure, Line, Page, Source, Table
+from ragnaroq.model import Cell, Document, Engine, Figure, Line, Page, Source, Table
 from ragnaroq.policy import decide
 from ragnaroq.readers import read_bytes
 from ragnaroq.semantic.describe import describe
@@ -784,7 +785,7 @@ def test_relabel_fills_a_0_4_0_chunk_in_key_order():
     assert changed == [c["id"] for c in chunks]
     rows = [json.loads(line) for line in lines_of(text)]
     assert all(list(r["metadata"]) == list(METADATA_KEYS) for r in rows)
-    assert all(r["metadata"]["schema_version"] == SCHEMA_VERSION for r in rows)
+    assert all(r["metadata"]["schema_version"] == CHUNK_VERSION for r in rows)
     assert all(r["metadata"]["issuer"] == [""] and r["metadata"]["parties"] == [""] for r in rows)
     assert text == to_jsonl(chunks)  # a 0.4.0 chunk with empty lists is exactly a current chunk
     assert relabel_jsonl(text, [], [])[1] == []

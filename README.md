@@ -6,6 +6,7 @@
 
 - **Every chunk says where it came from:** a **cite** such as `guide.docx, ¶18–¶24` or `native.pdf, p. 1`, and for a PDF the box on the page.
 - **Every line is checked, not trusted.** A PDF's text layer can be wrong, and an OCR engine's confidence is high on exactly the errors that matter (`31st` read as `31*`, `01st` read as `015`). So a PDF line is `accepted` only when an independent OCR reading agrees with it on every number and negation; otherwise it is `flagged` or `blocked`, and you choose what to use. That verdict is the chunk's **status**.
+- **PDF text in the order a person reads it:** one column after the other, without the running headers and page numbers, and with paragraphs and tables whole where they go on over a page.
 - **Ready for your vector database:** `chunks.jsonl` loads into Qdrant, Chroma, Pinecone or pgvector, and each run lists what to upsert and delete.
 - **Or use it as it is:** keyword, vector and hybrid search from the shell or from Python, and a read-only server for AI assistants over MCP (the Model Context Protocol, which Claude Code, Claude Desktop and other assistants use to call tools).
 - **Local:** the core uses no language model and makes no network call; the optional models run on your machine, offline, once their files are fetched.
@@ -57,7 +58,7 @@ review   generated/consultancy-rao.pdf
 48 files in 8.7 s: 48 read.
 25 need review: ragnaroq status ./my-docs says why.
 192 pages read were not cross-checked: no second reader read them.
-{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-docs/.ragnaroq"}
+{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 899, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-docs/.ragnaroq"}
 ```
 
 `ok` means everything in the file passed the trust rules. `review` means something in it wants a person's look: here, PDFs read with no OCR engine installed to confirm their text ([what to do](#troubleshooting)). When any file needs review the command exits with code `2`. That is normal: the chunks are written and usable (in a script, treat `2` as success with warnings; [Exit codes](#understanding-the-output) tells it apart from a mistyped command).
@@ -142,7 +143,7 @@ Every line gets one of three verdicts, by fixed rules, never by an engine's conf
 
 | Status | What it means | What to do |
 | --- | --- | --- |
-| `accepted` | It passed every rule. Text from Word, Excel and the other exact formats is the file's own text; a PDF line was confirmed by an independent OCR reading | Use it |
+| `accepted` | It passed every rule. Text from Word, Excel and the other exact formats is the file's own text; a PDF line was confirmed by an independent OCR reading, or typed into a form | Use it |
 | `flagged` | Kept, but a rule wants a person to look; `rules` names it. Without an OCR engine every text-layer PDF line gets `crosscheck.not-run` (nothing to check it against); `crosscheck.disagreement` means an OCR reading differed | Use it with care, review it, or leave it out with `--filter status=accepted` |
 | `blocked` | Not usable as it stands, such as a scanned page with no OCR engine to read it | Blocked lines are in no text chunk; a table or image judged blocked keeps its chunk, which search leaves out unless you give `--filter status=all`. Fix the cause (often: [install Tesseract](#install)) and index again |
 
@@ -427,7 +428,7 @@ Every command also exits `2` when its command line is wrong (an unknown option, 
 
 ## Status and limits
 
-Version 0.6.2: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are one chunk each, not cut into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
+Version 0.7.0: indexing, chunking, metadata, keyword, vector and hybrid search and the local MCP server all work. Still to come: the review screen where a person settles flagged lines, serving from another machine, images in PDFs, charts, and the older `.doc`, `.xls` and `.ppt` files. PDF tables are cut at their pages only, not into rows. [docs/status.md](https://github.com/pTidke/ragnaroq/blob/main/docs/status.md) gives the state of every part, and [docs/limits.md](https://github.com/pTidke/ragnaroq/blob/main/docs/limits.md) every known limit.
 
 ## The name
 

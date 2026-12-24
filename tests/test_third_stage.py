@@ -110,8 +110,9 @@ def test_a_spent_budget_draws_no_more_pages(scanned_pdf, tmp_path, monkeypatch):
     third.read_disputed(document, data, Config(third_reader=ThirdReaderSettings(budget_seconds=0.0)), reader)
     assert drawn == [] and reader.crops == []
     assert all(page.flags == [] for page in document.pages)
-    (flag,) = document.flags
-    assert flag.rule == "third-reader.budget" and "2 disputed lines" in flag.message
+    # both pages begin with the same line, which is a running header
+    assert [flag.rule for flag in document.flags] == ["pdf.headers-footers", "third-reader.budget"]
+    assert "2 disputed lines" in document.flags[1].message
 
 
 def test_a_pdf_that_cannot_be_opened_again_flags_every_page_it_would_have_read(

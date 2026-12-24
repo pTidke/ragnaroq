@@ -4,7 +4,10 @@ from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from ..model import Cell, Document, Figure, Line, Table
+from ..anchors import PdfAnchor
+from ..headings import runs_on
+from ..model import Cell, Document, Figure, Line, Page, Table
+from ..structure import header_row, same_script
 
 
 @dataclass
@@ -110,38 +113,133 @@ def _due(figures: deque[Figure], position: int) -> list[Figure]:
 
 def units(document: Document) -> Iterator[Unit]:
     """Headings, paragraphs, tables and figures in page order. Excluded lines are skipped.
-    A figure comes just before the line at its `order`, or after the last line."""
-    for page in document.pages:
-        tables = {table.id: table for table in page.tables}
-        members: dict[str, list[Line]] = {}  # each table's lines, found once per page
-        for line in page.lines:
-            if line.table_id:
-                members.setdefault(line.table_id, []).append(line)
-        figures = deque(sorted(page.figures, key=lambda figure: figure.order))  # stable: ties keep order
-        seen: set[str] = set()
-        current: list[Line] = []
+    A figure comes just before the line at its `order`, or after the last line. In a PDF, a paragraph
+    or a table that goes on over a page is one unit, with the page of its first line."""
+    if document.source.format == "pdf":  # a slide and a sheet are pages too, and nothing runs over them
+        yield from _over_pages(document.pages)
+    else:
+        for page in document.pages:
+            yield from _of_page(page)
 
-        for position, line in enumerate(page.lines):
-            for figure in _due(figures, position):
-                if current:
-                    yield Unit(current[0].role, page.number, current)
-                    current = []
-                yield Unit("image", page.number, [], figure=figure)
-            if line.excluded:
-                continue
-            if line.table_id:
-                if current:
-                    yield Unit(current[0].role, page.number, current)
-                    current = []
-                if line.table_id not in seen:
-                    seen.add(line.table_id)
-                    yield Unit("table", page.number, members[line.table_id], tables.get(line.table_id))
-                continue
-            if current and line.paragraph != current[0].paragraph:
+
+def _of_page(page: Page) -> Iterator[Unit]:
+    tables = {table.id: table for table in page.tables}
+    members: dict[str, list[Line]] = {}  # each table's lines, found once per page
+    for line in page.lines:
+        if line.table_id:
+            members.setdefault(line.table_id, []).append(line)
+    figures = deque(sorted(page.figures, key=lambda figure: figure.order))  # stable: ties keep order
+    seen: set[str] = set()
+    current: list[Line] = []
+
+    for position, line in enumerate(page.lines):
+        for figure in _due(figures, position):
+            if current:
                 yield Unit(current[0].role, page.number, current)
                 current = []
-            current.append(line)
-        if current:
-            yield Unit(current[0].role, page.number, current)
-        for figure in figures:
             yield Unit("image", page.number, [], figure=figure)
+        if line.excluded:
+            continue
+        if line.table_id:
+            if current:
+                yield Unit(current[0].role, page.number, current)
+                current = []
+            if line.table_id not in seen:
+                seen.add(line.table_id)
+                yield Unit("table", page.number, members[line.table_id], tables.get(line.table_id))
+            continue
+        if current and line.paragraph != current[0].paragraph:
+            yield Unit(current[0].role, page.number, current)
+            current = []
+        current.append(line)
+    if current:
+        yield Unit(current[0].role, page.number, current)
+    for figure in figures:
+        yield Unit("image", page.number, [], figure=figure)
+
+
+SAME_TYPE = 0.1  # a note at the foot of a page is set smaller than the text by more than this share
+
+
+def _over_pages(pages: list[Page]) -> Iterator[Unit]:
+    """The units of a PDF, the first text of a page joined to the last text before it where that goes on, and a
+    table to the one that it goes on."""
+    found: list[list[Unit]] = []  # each unit, as the parts of it that the pages hold
+    last: list[Unit] | None = None  # the last of them with text
+    tables: dict[str, list[Unit]] = {}  # and those that are tables, by the id of each part
+    for page in pages:
+        if not page.lines and page.kind != "blank":
+            last = None  # nobody knows what the page says
+        first = True
+        for unit in _of_page(page):
+            if unit.figure:
+                found.append([unit])
+                continue
+            begun = tables.get(unit.table.continues) if unit.table else None
+            if begun and _blocked(begun[-1]) == _blocked(unit):
+                last = begun
+                last.append(unit)
+            elif first and last and _goes_on(last[-1], unit):
+                last.append(unit)
+            else:
+                last = [unit]
+                found.append(last)
+            if unit.table:
+                tables[unit.table.id] = last
+            first = False
+    yield from map(_one, found)
+
+
+def _goes_on(before: Unit, after: Unit) -> bool:
+    """Whether the last text of a page goes on in the first text of the next one."""
+    if before.kind != "body" or after.kind != "body" or _blocked(before) != _blocked(after):
+        return False  # one blocked half would take the other out of the chunks
+    last = next((line for line in reversed(before.lines) if line.text.strip()), None)
+    first = next((line for line in after.lines if line.text.strip()), None)
+    if last is None or first is None or not runs_on(last.text, first.text):
+        return False
+    sizes = last.font_size or 0.0, first.font_size or 0.0
+    if all(sizes) and max(sizes) - min(sizes) > SAME_TYPE * max(sizes):
+        return False
+    return same_script(last, first)
+
+
+def _blocked(unit: Unit) -> bool:
+    return any(line.status == "blocked" for line in unit.lines)
+
+
+def _one(parts: list[Unit]) -> Unit:
+    """The parts of a paragraph or of a table as one unit."""
+    if len(parts) == 1:
+        return parts[0]
+    lines = [line for part in parts for line in part.lines]
+    return Unit(parts[0].kind, parts[0].page, lines, _one_table([part.table for part in parts if part.table]))
+
+
+def _one_table(parts: list[Table]) -> Table | None:
+    """The rows of every part under the header row of the first; a part that repeats it does not show it again.
+    Each cell names the page it stands on in its anchor."""
+    if not parts:
+        return None
+    header = header_row(parts[0])
+    cells: list[Cell] = []
+    rows = 0
+    for part in parts:
+        repeated = int(part is not parts[0] and header_row(part) == header)
+        for cell in part.cells:
+            if cell.row >= repeated:
+                moved = {"row": rows + cell.row - repeated}
+                if cell.box:
+                    box = (cell.box.x0, cell.box.top, cell.box.x1, cell.box.bottom)
+                    moved["anchor"] = PdfAnchor(page=part.page, box=box)
+                cells.append(cell.model_copy(update=moved))
+        rows += part.rows - repeated
+    states = {part.status for part in parts}
+    whole = {
+        "rows": rows,
+        "cells": cells,
+        "continues": None,
+        "status": "blocked" if "blocked" in states else "flagged" if "flagged" in states else "accepted",
+        "flags": [flag for part in parts for flag in part.flags],
+    }
+    return parts[0].model_copy(update=whole)

@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.7.0 — 24 December 2026
+
+The text of a PDF now comes out nearly always in the order in which a person reads it, and without what only the layout added. Columns, sidebars and blocks that stand side by side are read one after the other. Running headers, footers and page numbers, hyphens at the ends of lines and the marks of footnotes no longer stand in the middle of a chunk's text. Tables are found without ruled lines and over several pages, headings by how they look and where they stand, and what was typed into a form is read. The first run of 0.7.0 on a folder of any older release reads every file again, once, and most chunks of PDFs change (`docs/upgrading.md`).
+
+### Added
+
+- **Columns and sidebars.** A page is divided at its blank upright bands where running text stands on both sides, and each part is read by itself: 0.6.2 read straight across, and accepted the mixed lines. A note in the margin or a sidebar is a text of its own, and a heading in the margin is read before its text. Blocks of short lines, such as addresses, places to sign, lists and price tables, are read one after the other when something shows that their lines are no rows. A contents list, a label and its value, the number of an item, and a table of two columns such as a fault and its remedy are still read across. Where Tesseract finds the parts of a line in blocks side by side, the line is flagged `layout.merged-columns`.
+- **Tables without ruled lines,** from three rows and three columns on, found by the white space between their columns. They say so (`borderless` in `document.json`, the rule `table.borderless`) and are flagged like every PDF table.
+- **Tables over several pages** are one table in the chunks, with one header row and one summary, when the next part repeats the header or the end of the page cut the rows. `document.json` keeps the parts, and `continues` names the first.
+- **Values typed into PDF forms.** The value of each field is a line of its own (`source` `pdf-form`) after its label, and in a table in its cell; a box to tick is `☑` or `☐`, beside its answer. Signatures, passwords and hidden fields are not read. `pdf.form-fields` now counts, on each page, only the values that were not read, and new rules mark what a person should look at: `form.xfa`, `form.inside-line`, `form.empty-on-scan`, and `form.shown-otherwise` where the page shows another text than the field holds.
+- **`--keep-furniture`** for `index`, `convert` and `evaluate` (`Config.drop_furniture`) keeps running headers, footers and page numbers in the text.
+- **A wrong text layer that nothing checked.** With no OCR engine, or with `--trust-native`, a page whose letters make no words, as from a font with a wrong character map, is flagged `native.text-implausible`. It goes by which letters stand side by side in the words of 34 languages, by marks inside words, by accents, and by words that are one character repeated, so it needs no dictionary.
+- **What a PDF says about itself:** title, author, subject, dates, language and producer, in `source.properties` of `document.json`. Nothing uses them yet.
+- **Which data Tesseract read with.** `engine.components` holds the hash of each language file, and so does the reading key: other data, such as `tessdata_best`, reads the files again.
+- **`ragnaroq evaluate --layout SET`** scores the order of the lines, the headings, false tables and left-out headers against labelled pages, with a set of 77 pages in `references/layout/`, 52 of them held out ([docs/evaluating.md](docs/evaluating.md#evaluating-the-layout)).
+
+### Changed
+
+- **Running headers, footers and page numbers of PDFs are left out** of the chunks, `document.md` and the metadata. They stay in `document.json`, with the reason in `excluded`, and the document says how many there are (`pdf.headers-footers`). A line of the text that is left out is worse than a header that stays, so what might be the first row of a table, a title or a sentence is kept, and so is a line that says something new. What only a header or a footer says stays once.
+- **A word divided at the end of a line is whole** in the chunks and in `document.md`, with the rule `chunk.joined-word` where its hyphen went. How the document writes the word elsewhere decides about the hyphen.
+- **A paragraph that goes on over the end of a page is one paragraph,** and its chunk cites both pages.
+- **Headings.** 0.6.2 took larger or bold type for a heading. Now a line must also stand like one: lines that go on from each other are one heading; a sentence in bold, a label, a quotation in large type, a date, a signature, the line that names the author and the entries of a contents list are none; and capitals, italic type or a number in front make a heading when the line stands alone. The names of sections, the title and the choice of a chunking strategy follow from it. `Line.bold` now means that every word is bold, and `Line.italic` is new.
+- **Footnote marks.** A small raised digit after a word or a number is written as a superscript digit, `2024⁴` instead of `20244`. The page says how many it has (`text.superscript`), and dates, references, the two-reader comparison and a keyword search take it for no part of the number. Two raised digits after a price below 1,000 are its cents: `$5⁹⁹` is 5.99, and was 599.
+- **A scan with a little real text,** such as a stamp or an e-filing header, was read by that text alone. When OCR finds much more, the page is now read as a scan, and says so (`native.partial-text-layer`).
+- **Every file is read again once.** The versions of the PDF reading (3), of the chunking rules (4) and of all four trust rules (0.7) rise. The check of dates changed for text of every format, so files that are not PDFs are read again too, without OCR but for their pictures.
+- **The stamps.** `document.json` is versioned `0.7.0`; an older one still loads. The chunks, the metadata and the manifest keep their form and their stamp, `0.4.2`.
+- **The names model is asked less.** When a file is read again, because of a new release or another option, its answer is kept, and the model is asked only if it would now read other text.
+- **An interrupted run goes on where it stopped,** also when it is the first after an upgrade or with another option. 0.6.2 read again every file whose key had changed.
+- **`ragnaroq evaluate`** no longer uses the readings that an older release stored, and does not score a line that is left out as a header.
+
+### Fixed
+
+- **The last pages of a long PDF could be lost.** What was found on a page stayed in memory until the whole PDF was read, some 10 MB for a page full of text. After some 190 such pages the process that reads them had filled its `--page-memory-mb` (2,048 MB by default), and every page after that failed, in the next run too: as `page.failed`, which says that the page is broken, or as `budget.page-memory`. The memory of a page is now given back once it is read, and a PDF of 260 pages that lost its last 74 is read whole.
+- **Dates with a footnote mark.** `31⁴ May 2020` was flagged as a date with a wrong ending (`date.ordinal-suffix`), and `2 May 2520⁴` was not flagged at all.
+- **A search for `2024`** did not find `2024⁴`, in any format, because the mark was a part of the word.
+- **A page that is both turned and cropped,** with uneven margins, was cut at the wrong edges: text that it shows was left out.
+- **A run that was killed** (by hand, or by the system when memory ran out) could leave a worker process running for good. A damaged PDF, such as one with an object that refers to itself, can put a worker in an endless loop, and only the run's time limit ended it. A worker now ends with its run, also in the middle of a page. In a single long step, such as a search through a very long line, it may go on computing for up to a minute past its time limit. On Windows nothing changes.
+- **Files with a long run of spaces.** The date rules tried every way to split a run of white space after a short number (`Item 1`), a misread day (`lst`) or a month, which takes the square of the run's length: 10,000 spaces took 8 seconds, and some 40,000 made the file fail at the default `--file-timeout` of 120 seconds. The time is now in proportion to the length of the line, and the rules find the same dates.
+- **A long paragraph full of amounts.** To find the amounts of money in a text, the rest of the text was copied for each of them, which takes the square of its length: a paragraph of 1.6 million characters with 60,000 amounts took 8 seconds, and now takes less than one. The amounts found are the same.
+- **A damaged PDF that ended in a traceback.** On a damaged file pypdf can raise more than its own errors, for example when the `/Encrypt` entry names an object that only refers to itself. `ragnaroq convert` then ended in a traceback, `convert()` raised an `AttributeError`, and `index` said `AttributeError while reading the file.` Such a PDF now fails as any other that cannot be parsed: `convert()` raises a `ConversionError`, the command says `The PDF could not be parsed.` in one line, and an index lists the file as failed with that message. A PDF that is damaged only in its form is read, and flagged (`pdf.form-fields`).
+- **A PDF that ran out of memory while pypdf opened it** was called damaged, and was not tried again, where pypdf wraps the `MemoryError` in an error of its own, as its newer versions do. It now fails by the rule `reader.killed`, as other files that run out of memory do, and the next run reads it once more.
+- **A damaged PDF that pypdf reads and pdfplumber cannot open** ended in a traceback too, for example one whose crop box has a single number. By default it was the traceback of the process that reads the pages, and a line that said only how that process had ended; with `--no-isolation` it was the command's own, and `convert()` raised pdfplumber's error. Both modes now say in one line what is wrong with the file, as in `The PDF could not be opened (IndexError: list index out of range).`: `convert()` raises it as a `ConversionError`, and an index lists the file as failed with that message.
+- **A PDF that ran out of memory while pdfplumber opened it** was called damaged as well, also when it had reached `--page-memory-mb`, and was not tried again. It now fails by a rule of its own, `budget.open-memory`, or by `reader.not-started` where the system had no process or open file left; with `--no-isolation` it fails by `reader.killed`, as other files that run out of memory do. The next run reads it again.
+- **A page that ran out of memory while it was read or drawn** was often called broken (`page.failed`), because the libraries say so in errors of their own, or it ended the process that read it (`page.crashed`). It was then not tried again, and the page after it could fail as well, as the memory stayed full. Such a page is now flagged `budget.page-memory`, or `reader.not-started` where the system had no process or open file left; with `--no-isolation` it is flagged `reader.killed`. The next run tries it again, and a new process reads the pages after it.
+- **`ragnaroq reference make` on a damaged PDF** ended in a traceback. It now says in one line that the file could not be parsed, or which page could not be read and why. `--pages` makes a reference without that page.
+- **A PDF whose `/Names` is `null`,** or names an object that does not exist, was refused whole, though other programs open it. The PDF standard takes such an entry for one that is not there (ISO 32000-1, 7.3.9 and 7.3.10), and so does RAGnaroq now. Nor does it flag a document any more for an `/OpenAction`, `/AA` or `/JavaScript` (`pdf.active-content`), or an `/EmbeddedFiles` (`pdf.embedded-files`), that is `null` or names no object. A `/Names` of a wrong type, such as a number, is damage, and that PDF is still refused.
+
+### Measured
+
+On 26 labelled pages that nobody who wrote a rule had seen, read from the text layer and scored once (`references/results/2026-12-layout-after.md`):
+
+| | Goal | 0.6.2 | 0.7.0 |
+| --- | --- | --- | --- |
+| Pairs of neighbouring lines in order | 98% | 22.5% | 95.3% |
+| Headings found | 95% | 41.9% | 82.7% |
+| Lines called headings that are headings | 95% | 51.0% | 81.4% |
+| Tables seen on pages that have none | 0 | 0 | 0 |
+
+- **Three goals are missed,** that of the order by a little, those of the headings by much. It was the second try: on another 26 pages the first rules had put 83.2% in order, so more were made. A review of these found 15 faults. They are mended, and the pages were not scored again.
+- **Real documents.** Of the 794 pages of 80 public PDFs, nearly all of them contracts, 721 have the lines that 0.6.2 read. 52 differ only in how footnote marks are written, and 21 hold the same letters in other lines or in another order, nearly all of them at places to sign and at addresses. 1,102 lines are left out of the text: 528 page numbers, 415 footers and 159 headers.
+- **Verdicts.** On the two public sets of scans, the IRS forms and the code table, every line that is still scored has the verdict it had, and no accepted line is wrong on a number, date or negation. 26 page numbers, headers and footers are no longer scored.
+- **Names.** On the 48 documents of the tuning set, `--semantic` gives 7 of 23 issuers and 29 of 45 parties, none wrong. 0.6.2 gave 7 and 30: the model now reads two contracts without their footers and with one place to sign after the other, and answers a little otherwise.
+- **Time.** `convert` takes as long as 0.6.2's: 57 to 60 s for a PDF of 60 pages with a text layer (0.6.2: 62 to 63 s), and 18 to 24 s for a scan of 20 pages (17 to 20 s).
+- **An upgrade.** On a folder of 120 files, an upgrade of 0.6.2's index gives the index that a new run gives, to the byte but for `changes.json` and the time (`created_at`) in each `document.json`, and the run after it lists nothing. `--jobs 1` gives what `--jobs 4` gives.
+
+Search finds as much by keyword as in 0.6.2, and a little less by vector. These are the answers among the first 1, 3 and 10 chunks, of the 77 questions in the tuning half of the paraphrase set (`references/retrieval/`), which are worded unlike their answers:
+
+| | 0.6.2 | 0.7.0 | 0.7.0 with `--keep-furniture` |
+| --- | --- | --- | --- |
+| Keyword | 29, 36, 44 | 29, 37, 44 | 29, 37, 44 |
+| Vector | 37, 51, 63 | 33, 52, 61 | 32, 53, 62 |
+| Hybrid | 32, 44, 60 | 31, 44, 58 | 32, 45, 59 |
+
+By vector 16 answers rose and 18 fell. Five lost the first place, four of them in contracts whose footer names a company: 0.6.2 had the footer in the chunk, or took it for the title of the contract. The 61 questions about generated documents find what they found.
+
 ## 0.6.2 — 23 December 2026
 
 The speed release: the same output, read several times faster. `ragnaroq index` and `ragnaroq convert` read up to four pages or files at once, and a keyword search reads an index on disk instead of every chunk. A page with a text layer no longer fails for being too large to draw, and a page or an OCR that ran out of time is tried again by the next run. A run now ends with a summary of what it did; `--dry-run` says what a run would do, and `ragnaroq status` how the last one left a folder. No format, chunking rule or trust rule changed: with the same options, OCR engines and libraries, the first run of 0.6.2 on a 0.6.1 index reads again only the files with a page, or the OCR of a page or an image, that failed before, and lists nothing else in `changes.json`.

@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field
 # release that changes a rule reads again only the files the rule judges. It raises the kinds the rule belongs
 # to, and `Policy.version`: a check in validators.DEFAULT belongs to every kind, one in validators.READING to
 # "image".
-RULE_VERSIONS = {"text layer": "0.6", "image": "0.6", "third reader": "0.6", "exact": "0.6"}
+RULE_VERSIONS = {"text layer": "0.7", "image": "0.7", "third reader": "0.7", "exact": "0.7"}
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,10 @@ class Policy:
     # 0.4: a lone "|" in text read from an image is flagged (validators/marks.py)
     # 0.5: a day holding a letter read for a digit is flagged ("Sth January", validators/dates.py)
     # 0.6: text read straight from a file (exact) is accepted by rule; figures are decided
-    version: str = "0.6"
+    # 0.7: a footnote mark is no part of a number or a date (crosscheck.py, validators/dates.py); what is typed
+    # into a form is accepted by rule; a line over two columns, a text layer that does not read like words and a
+    # table with no ruled lines are flagged
+    version: str = "0.7"
     # Two readings of a line agree when their similarity is at least this and
     # every critical token (numbers, dates, section references, negations) matches.
     min_similarity: float = 0.90
@@ -105,6 +108,9 @@ class Config:
     # Lines made only of these scripts stay in document.json as evidence but are left
     # out of Markdown and chunks, and never need review. Example: ("Deva",).
     exclude_scripts: tuple[str, ...] = ()
+    # The running headers, footers and page numbers of a PDF (see furniture.py) stay in document.json
+    # and are left out of Markdown and chunks. Off, they are text like any other.
+    drop_furniture: bool = True
     chunk_chars: int = 1200
     # How many OCR engines cross-check a page that has a text layer. One independent
     # reading is enough to confirm text the PDF already carries; the further engines
@@ -173,9 +179,10 @@ class Config:
 
     def _reading(self, also_ignored: frozenset[str] | set[str] = frozenset()) -> str:
         # The safety limits decide whether a page is read, not how: left out too. And so does the lowest
-        # resolution, which is placed in the key of a PDF in a folder, and in that of `evaluate`'s cache.
+        # resolution, which is placed in the key of a PDF in a folder, and in that of `evaluate`'s cache. So is
+        # whether headers and footers are left out.
         ignored = {"policy", "third_reader", "isolate_pages", "page_timeout_seconds", "page_memory_mb"}
-        ignored |= {"min_render_dpi"}
+        ignored |= {"min_render_dpi", "drop_furniture"}
         ignored |= {"file_timeout_seconds", "ocr_timeout_seconds"}
         # The limits for JSON, CSV, XML and zip-based files do not change how a PDF is read.
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}

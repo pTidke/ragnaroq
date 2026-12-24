@@ -1,0 +1,504 @@
+%PDF-1.3
+%“Œ‹ž ReportLab Generated PDF document (opensource)
+1 0 obj
+<<
+/F1 2 0 R /F2 3 0 R
+>>
+endobj
+2 0 obj
+<<
+/BaseFont /Helvetica /Encoding /WinAnsiEncoding /Name /F1 /Subtype /Type1 /Type /Font
+>>
+endobj
+3 0 obj
+<<
+/BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding /Name /F2 /Subtype /Type1 /Type /Font
+>>
+endobj
+4 0 obj
+<<
+/Contents 8 0 R /MediaBox [ 0 0 612 792 ] /Parent 7 0 R /Resources <<
+/Font 1 0 R /ProcSet [ /PDF /Text /ImageB /ImageC /ImageI ]
+>> /Rotate 0 /Trans <<
+
+>> 
+  /Type /Page
+>>
+endobj
+5 0 obj
+<<
+/PageMode /UseNone /Pages 7 0 R /Type /Catalog
+>>
+endobj
+6 0 obj
+<<
+/Author (anonymous) /CreationDate (D:20000101000000+00'00') /Creator (anonymous) /Keywords () /ModDate (D:20000101000000+00'00') /Producer (ReportLab PDF Library - \(opensource\)) 
+  /Subject (unspecified) /Title (untitled) /Trapped /False
+>>
+endobj
+7 0 obj
+<<
+/Count 1 /Kids [ 4 0 R ] /Type /Pages
+>>
+endobj
+8 0 obj
+<<
+/Length 12867
+>>
+stream
+1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
+q
+.15 .15 .18 rg
+n 42 704 528 52 re f*
+Q
+1 g
+BT /F2 22 Tf 26.4 TL ET
+BT 1 0 0 1 54 731 Tm (TS-210) Tj T* ET
+BT /F1 11 Tf 13.2 TL ET
+BT 1 0 0 1 54 714 Tm (Temperature and humidity transmitter for cold stores) Tj T* ET
+0 g
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 42 682.75 Tm (Description) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 668.85 Tm (The TS-210 measures the temperature and the humidity of the) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 657.45 Tm (air in cold stores, ripening rooms and greenhouses. It turns) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 646.05 Tm (both values into standard current signals, which can be led over) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 634.65 Tm (300 metres of ordinary cable. The sensor sits behind a filter of) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 623.25 Tm (sintered steel that keeps out water and dust.) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 607.85 Tm (Each transmitter is checked at three points before it leaves the) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 596.45 Tm (factory. The results are printed on a label inside the cover.) Tj T* ET
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 42 574.95 Tm (Applications) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 561.05 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 52 561.05 Tm (cold stores and freezing tunnels) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 548.65 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 52 548.65 Tm (ripening rooms for fruit) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 536.25 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 52 536.25 Tm (museums and archives) Tj T* ET
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 316 682.75 Tm (Features) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 668.85 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 326 668.85 Tm (from \22640 to +60 \260C and from 0 to 100 % relative humidity) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 656.45 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 326 656.45 Tm (two outputs of 4 to 20 mA, each with its own supply) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 644.05 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 326 644.05 Tm (housing to IP 65, with a cover that cannot be lost) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 631.65 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 326 631.65 Tm (display that can be read from three metres \(type D\)) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 619.25 Tm (\226) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 326 619.25 Tm (new sensor fitted in one minute, without tools) Tj T* ET
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 316 597.75 Tm (Mounting) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 583.85 Tm (Fix the housing to a wall or a post with two screws, with the) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 572.45 Tm (filter pointing down. Keep it at least half a metre away from) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 561.05 Tm (doors, fans and lamps. Do not paint the filter, and do not touch) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 549.65 Tm (the sensor with your fingers when you change it.) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 497 Tm (Table 1. Measuring and electrical data) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 204.063 497 Tm ( \(at 23 \260C and 24 V, unless stated otherwise\)) Tj T* ET
+q
+.8 .8 .8 rg
+n 42 475.8 528 15.2 re f*
+Q
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 479.95 Tm (Parameter) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 479.95 Tm (Conditions) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 340 479.95 Tm (Min.) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 386.493 479.95 Tm (Typical) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 444.9965 479.95 Tm (Max.) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 479.95 Tm (Unit) Tj T* ET
+.5 w
+n 42 491 m 570 491 l S
+.5 w
+n 42 475.8 m 570 475.8 l S
+q
+.9 .9 .9 rg
+n 42 460.6 528 15.2 re f*
+Q
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 464.75 Tm (Temperature) Tj T* ET
+.5 w
+n 42 475.8 m 570 475.8 l S
+.5 w
+n 42 460.6 m 570 460.6 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 449.55 Tm (Range) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 341.494 449.55 Tm (\22640) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 447.368 449.55 Tm (+60) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 449.55 Tm (\260C) Tj T* ET
+.5 w
+n 42 460.6 m 570 460.6 l S
+.5 w
+n 42 445.4 m 570 445.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 434.35 Tm (Accuracy) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 434.35 Tm (0 to 40 \260C) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 393.117 434.35 Tm (\2610.2) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 446.117 434.35 Tm (\2610.4) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 434.35 Tm (\260C) Tj T* ET
+.5 w
+n 42 445.4 m 570 445.4 l S
+.5 w
+n 42 430.2 m 570 430.2 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 419.15 Tm (rest of the range) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 393.117 419.15 Tm (\2610.4) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 446.117 419.15 Tm (\2610.8) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 419.15 Tm (\260C) Tj T* ET
+.5 w
+n 42 430.2 m 570 430.2 l S
+.5 w
+n 42 415 m 570 415 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 403.95 Tm (Response time) Tj T* ET
+BT /F1 5.85 Tf 7.02 TL ET
+BT 1 0 0 1 106.021 406.92 Tm (1) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 403.95 Tm (moving air, 1 m/s) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 396.996 403.95 Tm (90) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 447.494 403.95 Tm (140) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 403.95 Tm (s) Tj T* ET
+.5 w
+n 42 415 m 570 415 l S
+.5 w
+n 42 399.8 m 570 399.8 l S
+q
+.9 .9 .9 rg
+n 42 384.6 528 15.2 re f*
+Q
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 388.75 Tm (Humidity) Tj T* ET
+.5 w
+n 42 399.8 m 570 399.8 l S
+.5 w
+n 42 384.6 m 570 384.6 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 373.55 Tm (Range) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 373.55 Tm (no dew on the sensor) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 346.498 373.55 Tm (0) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 447.494 373.55 Tm (100) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 373.55 Tm (% RH) Tj T* ET
+.5 w
+n 42 384.6 m 570 384.6 l S
+.5 w
+n 42 369.4 m 570 369.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 358.35 Tm (Accuracy) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 358.35 Tm (10 to 90 % RH) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 393.117 358.35 Tm (\2611.5) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 446.117 358.35 Tm (\2612.5) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 358.35 Tm (% RH) Tj T* ET
+.5 w
+n 42 369.4 m 570 369.4 l S
+.5 w
+n 42 354.2 m 570 354.2 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 343.15 Tm (Drift) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 343.15 Tm (clean air) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 395.745 343.15 Tm (0.5) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 452.498 343.15 Tm (1) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 343.15 Tm (% RH a year) Tj T* ET
+.5 w
+n 42 354.2 m 570 354.2 l S
+.5 w
+n 42 339 m 570 339 l S
+q
+.9 .9 .9 rg
+n 42 323.8 528 15.2 re f*
+Q
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 327.95 Tm (Supply and outputs) Tj T* ET
+.5 w
+n 42 339 m 570 339 l S
+.5 w
+n 42 323.8 m 570 323.8 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 312.75 Tm (Supply voltage) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 312.75 Tm (direct current) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 343.996 312.75 Tm (12) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 396.996 312.75 Tm (24) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 449.996 312.75 Tm (30) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 312.75 Tm (V) Tj T* ET
+.5 w
+n 42 323.8 m 570 323.8 l S
+.5 w
+n 42 308.6 m 570 308.6 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 297.55 Tm (Current used) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 297.55 Tm (both outputs at 20 mA) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 396.996 297.55 Tm (42) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 449.996 297.55 Tm (48) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 297.55 Tm (mA) Tj T* ET
+.5 w
+n 42 308.6 m 570 308.6 l S
+.5 w
+n 42 293.4 m 570 293.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 282.35 Tm (Load on each output) Tj T* ET
+BT /F1 5.85 Tf 7.02 TL ET
+BT 1 0 0 1 128.062 285.32 Tm (2) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 282.35 Tm (supply of 24 V) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 346.498 282.35 Tm (0) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 447.494 282.35 Tm (500) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 282.35 Tm (ohm) Tj T* ET
+.5 w
+n 42 293.4 m 570 293.4 l S
+.5 w
+n 42 278.2 m 570 278.2 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 267.15 Tm (Storage) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 174 267.15 Tm (without condensation) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 341.494 267.15 Tm (\22650) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 447.368 267.15 Tm (+70) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 484 267.15 Tm (\260C) Tj T* ET
+.5 w
+n 42 278.2 m 570 278.2 l S
+.5 w
+n 42 263 m 570 263 l S
+.5 w
+n 42 491 m 42 263 l S
+.5 w
+n 170 491 m 170 263 l S
+.5 w
+n 324 491 m 324 263 l S
+.5 w
+n 374 491 m 374 263 l S
+.5 w
+n 430 491 m 430 263 l S
+.5 w
+n 480 491 m 480 263 l S
+.5 w
+n 570 491 m 570 263 l S
+BT /F1 4.875 Tf 5.85 TL ET
+BT 1 0 0 1 42 255.475 Tm (1) Tj T* ET
+BT /F1 7.5 Tf 9 TL ET
+BT 1 0 0 1 44.7105 253 Tm ( Time to reach 63 % of a sudden change, with the steel filter.) Tj T* ET
+BT /F1 4.875 Tf 5.85 TL ET
+BT 1 0 0 1 42 245.975 Tm (2) Tj T* ET
+BT /F1 7.5 Tf 9 TL ET
+BT 1 0 0 1 44.7105 243.5 Tm ( The load includes the resistance of the cable.) Tj T* ET
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 42 221.75 Tm (Connections) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 205.25 Tm (Terminal) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 96 205.25 Tm (Signal) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 226 205.25 Tm (Wire) Tj T* ET
+.5 w
+n 42 216 m 296 216 l S
+.5 w
+n 42 201.4 m 296 201.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 190.65 Tm (1) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 96 190.65 Tm (supply, plus) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 226 190.65 Tm (red) Tj T* ET
+.5 w
+n 42 201.4 m 296 201.4 l S
+.5 w
+n 42 186.8 m 296 186.8 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 176.05 Tm (2) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 96 176.05 Tm (temperature, 4 to 20 mA) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 226 176.05 Tm (white) Tj T* ET
+.5 w
+n 42 186.8 m 296 186.8 l S
+.5 w
+n 42 172.2 m 296 172.2 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 161.45 Tm (3) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 96 161.45 Tm (humidity, 4 to 20 mA) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 226 161.45 Tm (green) Tj T* ET
+.5 w
+n 42 172.2 m 296 172.2 l S
+.5 w
+n 42 157.6 m 296 157.6 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 46 146.85 Tm (4) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 96 146.85 Tm (supply, minus) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 226 146.85 Tm (black) Tj T* ET
+.5 w
+n 42 157.6 m 296 157.6 l S
+.5 w
+n 42 143 m 296 143 l S
+.5 w
+n 42 216 m 42 143 l S
+.5 w
+n 92 216 m 92 143 l S
+.5 w
+n 222 216 m 222 143 l S
+.5 w
+n 296 216 m 296 143 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 129.85 Tm (Tighten the screws of the terminals by hand only, to no more) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 42 118.45 Tm (than 0.4 Nm.) Tj T* ET
+BT /F2 11 Tf 13.2 TL ET
+BT 1 0 0 1 316 221.75 Tm (Ordering) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 320 205.25 Tm (Code) Tj T* ET
+BT /F2 9 Tf 10.8 TL ET
+BT 1 0 0 1 396 205.25 Tm (Type) Tj T* ET
+.5 w
+n 316 216 m 570 216 l S
+.5 w
+n 316 201.4 m 570 201.4 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 320 190.65 Tm (TS-210-A) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 396 190.65 Tm (without display, plastic housing) Tj T* ET
+.5 w
+n 316 201.4 m 570 201.4 l S
+.5 w
+n 316 186.8 m 570 186.8 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 320 176.05 Tm (TS-210-D) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 396 176.05 Tm (with display, plastic housing) Tj T* ET
+.5 w
+n 316 186.8 m 570 186.8 l S
+.5 w
+n 316 172.2 m 570 172.2 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 320 161.45 Tm (TS-210-S) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 396 161.45 Tm (without display, steel housing) Tj T* ET
+.5 w
+n 316 172.2 m 570 172.2 l S
+.5 w
+n 316 157.6 m 570 157.6 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 320 146.85 Tm (FS-21) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 396 146.85 Tm (spare filter, pack of five) Tj T* ET
+.5 w
+n 316 157.6 m 570 157.6 l S
+.5 w
+n 316 143 m 570 143 l S
+.5 w
+n 316 216 m 316 143 l S
+.5 w
+n 392 216 m 392 143 l S
+.5 w
+n 570 216 m 570 143 l S
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 129.85 Tm (Delivered in two weeks. A test report for each unit can be) Tj T* ET
+BT /F1 9 Tf 10.8 TL ET
+BT 1 0 0 1 316 118.45 Tm (ordered with it.) Tj T* ET
+.5 w
+n 42 41 m 570 41 l S
+BT /F1 7.5 Tf 9 TL ET
+BT 1 0 0 1 42 30 Tm (Norvane Instruments) Tj T* ET
+BT /F1 7.5 Tf 9 TL ET
+BT 1 0 0 1 232 30 Tm (TS-210 data sheet, revision C, 02/2026) Tj T* ET
+BT /F1 7.5 Tf 9 TL ET
+BT 1 0 0 1 558 30 Tm (1/4) Tj T* ET
+ 
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000061 00000 n 
+0000000102 00000 n 
+0000000209 00000 n 
+0000000321 00000 n 
+0000000514 00000 n 
+0000000582 00000 n 
+0000000843 00000 n 
+0000000902 00000 n 
+trailer
+<<
+/ID 
+[<1c178198fbdfa51b25995d89d4102043><1c178198fbdfa51b25995d89d4102043>]
+% ReportLab generated PDF document -- digest (opensource)
+
+/Info 6 0 R
+/Root 5 0 R
+/Size 9
+>>
+startxref
+13821
+%%EOF

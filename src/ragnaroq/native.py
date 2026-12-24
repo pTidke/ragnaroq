@@ -1,12 +1,26 @@
 """Read the PDF's own text layer, with a source box for every line and table cell."""
 
 import math
+import re
 import statistics
 import unicodedata
+from functools import lru_cache
 
+from . import footnotes, forms, layout
 from .anchors import pdf_anchor
 from .config import Config
+from .layout import BOLD
 from .model import Box, Cell, Flag, Line, Page, Table
+
+# A scan with a stamp: OCR finds at least so many characters that the text layer does not have, and at least so
+# many times as many as it has. A picture under real text can seem to hold some.
+PARTIAL_CHARACTERS, PARTIAL_TIMES = 200, 3
+# How the name of a font says italic, as `BOLD` does for bold.
+ITALIC = re.compile(r"italic|oblique|[-,](?:bd|blk|hv|md|lt|cn)*(?:it|obl)$", re.IGNORECASE)
+MARK = re.compile(r"(\(?(?:[A-Za-z]|[ivxlcIVXLC]{1,5}|[\d.]{1,10})[.)])\s+\S")
+SMALL_CAPITALS = 0.65  # the small ones are at least this part of the size of the large ones
+NEAR_LINES = 6  # how many lines above and below show how wide a column is
+WORD_SPACE = 0.15  # the white between two words, at least, as a part of the type size
 
 
 def pixels(page, dpi: int) -> float:
@@ -28,10 +42,12 @@ def fitting_dpi(page, dpi: int, max_pixels: int) -> int:
 
 
 def render(page, dpi: int, max_pixels: int):
-    """Page image for OCR and blank detection. `page` is a pdfplumber page."""
+    """Page image for OCR and blank detection, without the values of form fields that are read as lines. `page` is
+    a pdfplumber page."""
     if pixels(page, dpi) > max_pixels:
         raise ValueError("Render exceeds the pixel budget")
-    return page.to_image(resolution=dpi, antialias=True).original.convert("RGB")
+    drawn = forms.drawing(page, dpi) or page.to_image(resolution=dpi, antialias=True).original
+    return drawn.convert("RGB")
 
 
 def source_dpi(page) -> float | None:
@@ -50,17 +66,34 @@ def source_dpi(page) -> float | None:
     return best
 
 
+def is_image_backed(page: Page) -> bool:
+    """Whether the page has a text layer over an image of its own size."""
+    return any(flag.rule == "native.image-backed" for flag in page.flags)
+
+
+def may_be_stamped(page: Page) -> bool:
+    """Whether the page may be a scan whose text layer is only a stamp. The cross-check shows whether it is one
+    (`pipeline._checked`). Its image is then the text that is kept, so it is drawn as large as a scan's."""
+    return is_image_backed(page) and page.metrics["native_characters"] < PARTIAL_CHARACTERS
+
+
 def visible(page):
     """The part of the page a PDF viewer shows: the crop box, not the whole sheet.
 
     Returns the page restricted to that area and the number of characters that lie
     outside it. Line boxes are then measured from the visible area's top-left, which
-    is where every viewer draws the page from.
+    is where every viewer draws the page from. A crop box without a size, or beside the sheet, hides nothing.
     """
-    crop = tuple(float(v) for v in page.cropbox)
-    if crop == tuple(float(v) for v in page.mediabox):
+    corners, crop = page.page_obj.mediabox, page.page_obj.cropbox
+    sheet = *sorted(corners[::2]), *sorted(corners[1::2])
+    page.page_obj.mediabox = sheet = sheet[0], sheet[2], sheet[1], sheet[3]
+    x0, x1 = (min(max(x, sheet[0]), sheet[2]) for x in sorted(crop[::2]))
+    y0, y1 = (min(max(y, sheet[1]), sheet[3]) for y in sorted(crop[1::2]))
+    whole = (x0, y0, x1, y1) == tuple(sheet) or x0 == x1 or y0 == y1
+    page.cropbox = page.mediabox if whole else forms.on_sheet(page, (x0, y0, x1, y1))
+    if whole:
         return page, 0
-    inside = page.crop(crop, relative=False, strict=False)
+    inside = page.crop(page.cropbox, relative=False, strict=False)
     return inside, len(page.chars) - len(inside.chars)
 
 
@@ -100,6 +133,112 @@ def dark_fraction(image) -> float:
     return sum(histogram[:240]) / max(1, sum(histogram))
 
 
+def text_of(page, ruled: list[layout.Box]) -> tuple[list[dict], list[layout.Grid]]:
+    """The page's lines in reading order, and the tables among them that have no ruled lines. The lines are those
+    pdfplumber finds: on the whole page when it is one column, and in each region by itself when it is not.
+    `ruled` are the boxes of its ruled tables."""
+    rules = {
+        (edge["x0"], edge["top"], edge["x1"], edge["bottom"])
+        for edge in page.edges
+        if edge["orientation"] == "h"
+    }
+    regions = layout.regions(page.chars, ruled, sorted(rules))
+    grids = [grid for region in regions for grid in layout.grids(region)]
+    if len(regions) == 1:
+        return page.extract_text_lines(return_chars=True), grids
+    from pdfplumber.utils.text import chars_to_textmap
+
+    return [line for region in regions for line in chars_to_textmap(region.chars).extract_text_lines()], grids
+
+
+def mark_footnotes(lines: list[dict]) -> int:
+    """Write the raised digits of the lines as superscript digits, and say how many there are. Their characters
+    change with them, so a table cell that is put together from the same ones holds them too."""
+    count = 0
+    for line in lines:
+        line["text"], raised = footnotes.marked(line["text"], line["chars"])
+        for char in raised:
+            char["text"] = char["text"].translate(footnotes.RAISED)
+        count += len(raised)
+    return count
+
+
+@lru_cache(maxsize=4096)  # asked for every character of a page, and a page has a few fonts
+def _says(look: re.Pattern, font: str) -> bool:
+    return bool(look.search(font))
+
+
+def _split(chars: list[dict]) -> list[list[dict]]:
+    """The words of a line's characters, which hold no blanks."""
+    words: list[list[dict]] = []
+    for char in chars:
+        if words and char["x0"] - words[-1][-1]["x1"] <= WORD_SPACE * float(char.get("size") or 0):
+            words[-1].append(char)
+        else:
+            words.append([char])
+    return words
+
+
+def is_set_in(look: re.Pattern, chars: list[dict]) -> bool:
+    """Whether every word is set in bold, or in italic: most of its letters are, since one can have a font of its
+    own. Words without letters, such as numbers, count only where there are no others."""
+    words = [[char for char in word if char["text"].isalpha()] for word in _split(chars)]
+    words = [word for word in words if word] or [chars]
+    return bool(chars) and all(
+        2 * sum(_says(look, str(char.get("fontname", ""))) for char in word) > len(word) for word in words
+    )
+
+
+def lines_set_in(look: re.Pattern, found: list[dict]) -> list[bool]:
+    """For each line, whether all of it is set in bold, or in italic. The label at the start of a text is no line
+    of its own, even where it is longer than one and ends within the next."""
+    whole = [is_set_in(look, line["chars"][_mark_length(line["text"]) :]) for line in found]
+    for n in range(len(found) - 2, -1, -1):  # from below, since a label can have several lines
+        if whole[n] and not whole[n + 1] and _goes_on(look, found, n):
+            whole[n] = False
+    return whole
+
+
+def _type_size(chars: list[dict]) -> float | None:
+    """The type size of a line: the usual one of its characters. In small capitals that is the size of the large
+    ones, with which its words start: not the first word alone, whose letter may only be raised."""
+    sizes = [float(c["size"]) for c in chars if c.get("size")]
+    if not sizes:
+        return None
+    usual = statistics.median(sizes)
+    letters = [c for c in chars if c["text"].isalpha() and c.get("size")]
+    if letters and all(c["text"].isupper() for c in letters):
+        largest = max(float(c["size"]) for c in letters)
+        starts = {id(word[0]) for word in _split(chars)}
+        large = [id(c) in starts for c in letters if float(c["size"]) == largest]
+        is_usual = 2 * sum(large) > len(large) and (sum(large) > 1 or len(starts) == 1)
+        if usual < largest <= usual / SMALL_CAPITALS and is_usual:
+            usual = largest
+    return round(usual, 2)
+
+
+def _mark_length(text: str) -> int:
+    """How many characters the mark at the start of an item or a heading has ("C.", "(ii)"), if another word follows:
+    it often has type of its own."""
+    mark = MARK.match(text.lstrip())
+    return len(mark[1]) if mark else 0
+
+
+def _goes_on(look: re.Pattern, found: list[dict], n: int) -> bool:
+    """Whether a label goes on from line `n` in the next one: that starts in the same type, with a word that had no
+    room at the end of this line."""
+    line, after = found[n], found[n + 1]
+    word, last = _split(after["chars"])[0], line["chars"][-1]
+    if (
+        after["top"] <= line["top"]
+        or abs(float(word[0].get("size") or 0) - float(last.get("size") or 0)) > 0.5
+    ):
+        return False
+    near = found[max(0, n - NEAR_LINES) : n + NEAR_LINES + 2]
+    right = max(other["x1"] for other in near if other["x0"] < line["x1"] and line["x0"] < other["x1"])
+    return is_set_in(look, word) and line["x1"] + word[-1]["x1"] - word[0]["x0"] > right
+
+
 def read_page(page, number: int, config: Config) -> Page:
     width, height = float(page.width), float(page.height)
     origin_x, origin_y = page.bbox[0], page.bbox[1]
@@ -111,14 +250,29 @@ def read_page(page, number: int, config: Config) -> Page:
         x0, top, x1, bottom = x0 - origin_x, top - origin_y, x1 - origin_x, bottom - origin_y
         if x0 < -1 or top < -1 or x1 > width + 1 or bottom > height + 1:
             overflow = True
-        return Box(x0=max(0.0, x0), top=max(0.0, top), x1=min(width, x1), bottom=min(height, bottom))
+        (x0, x1), (top, bottom) = (
+            (min(max(0.0, low), most), min(max(0.0, high), most))
+            for low, high, most in ((x0, x1, width), (top, bottom, height))
+        )
+        return Box(x0=x0, top=top, x1=x1, bottom=bottom)
+
+    ruled = [(found, matrix) for found in page.find_tables() if is_table(matrix := found.extract())]
+    found_lines, grids = text_of(page, [found.bbox for found, _ in ruled])
+    raised = mark_footnotes(found_lines)
+    if raised:
+        flags.append(
+            Flag(
+                rule="text.superscript",
+                severity="review",
+                message=f"{raised} raised digit{'s' if raised > 1 else ''} on this page, such as footnote marks. "
+                "They are written as superscript digits, apart from the number or word before them.",
+            )
+        )
+        ruled = [(found, found.extract()) for found, _ in ruled]
 
     tables: list[Table] = []
-    for found in page.find_tables():
-        matrix = found.extract()
-        rows, columns = len(matrix), max((len(row) for row in matrix), default=0)
-        if not rows or not columns or not is_table(matrix):
-            continue
+    for found, matrix in ruled:
+        rows, columns = len(matrix), max(len(row) for row in matrix)
         cells = []
         for r, row in enumerate(found.rows):
             for c in range(columns):
@@ -132,27 +286,50 @@ def read_page(page, number: int, config: Config) -> Page:
                     )
                 )
         tables.append(
-            Table(
-                id=f"p{number}-t{len(tables) + 1}",
-                page=number,
-                box=box(*found.bbox),
-                rows=rows,
-                columns=columns,
-                cells=cells,
-            )
+            Table(id="", page=number, box=box(*found.bbox), rows=rows, columns=columns, cells=cells)
         )
 
+    if grids:
+        from pdfplumber.utils.geometry import objects_to_bbox
+        from pdfplumber.utils.text import extract_text
+    in_grid: dict[int, Table] = {}  # the table without ruled lines that a character stands in
+    for grid in grids:
+        cells = [
+            Cell(
+                row=r,
+                column=c,
+                # A row is one line, and what hangs below it a part of its word: "CO2".
+                text=extract_text(chars, y_tolerance=height) if chars else None,
+                box=box(*objects_to_bbox(chars)) if chars else None,
+            )
+            for r, row in enumerate(grid.rows)
+            for c, chars in enumerate(row)
+        ]
+        bounds = box(*objects_to_bbox([char for row in grid.rows for chars in row for char in chars]))
+        rows, columns = len(grid.rows), len(grid.rows[0])
+        tables.append(
+            Table(id="", page=number, box=bounds, rows=rows, columns=columns, cells=cells, borderless=True)
+        )
+        in_grid.update((id(char), tables[-1]) for row in grid.rows for chars in row for char in chars)
+    if grids:
+        tables.sort(key=lambda table: table.box.top)
+    for place, table in enumerate(tables, start=1):
+        table.id = f"p{number}-t{place}"
+
     lines: list[Line] = []
-    for order, found in enumerate(page.extract_text_lines(return_chars=True)):
+    bold, italic = lines_set_in(BOLD, found_lines), lines_set_in(ITALIC, found_lines)
+    for order, found in enumerate(found_lines):
         chars = found["chars"]
         line_box = box(found["x0"], found["top"], found["x1"], found["bottom"])
         middle_x, middle_y = (line_box.x0 + line_box.x1) / 2, (line_box.top + line_box.bottom) / 2
-        table = next(
-            (t for t in tables if t.box.x0 <= middle_x <= t.box.x1 and t.box.top <= middle_y <= t.box.bottom),
-            None,
-        )
-        sizes = [float(c["size"]) for c in chars if c.get("size")]
-        bold = [("bold" in str(c.get("fontname", "")).lower()) for c in chars]
+        inside = [
+            t for t in tables if t.box.x0 <= middle_x <= t.box.x1 and t.box.top <= middle_y <= t.box.bottom
+        ]
+        table = next((t for t in inside if not t.borderless), None)
+        said = [in_grid.get(id(char)) for char in chars if layout.is_cell(char)]
+        if table is None and all(t is said[0] for t in said):
+            # Only the cells of a table are written: a line that is not all in them stays one of the text.
+            table = said[0] if said else next(iter(inside), None)
         lines.append(
             Line(
                 id=f"p{number}-l{order + 1}",
@@ -163,8 +340,9 @@ def read_page(page, number: int, config: Config) -> Page:
                 raw=found["text"],
                 text=unicodedata.normalize("NFC", found["text"]),
                 source="native",
-                font_size=round(statistics.median(sizes), 2) if sizes else None,
-                bold=bool(bold) and sum(bold) > len(bold) / 2,
+                font_size=_type_size(chars),
+                bold=bold[order],
+                italic=italic[order],
                 role="table" if table else "body",
                 table_id=table.id if table else None,
             )
@@ -208,6 +386,9 @@ def read_page(page, number: int, config: Config) -> Page:
             metrics["dark_fraction"] = round(dark, 6)
             kind = "blank" if dark < config.blank_dark_fraction else "scanned"
         lines, tables = [], []
+    lines = forms.placed(lines, found_lines, page, number, tables, flags)
+    if kind == "blank" and lines:
+        kind = "native"  # nothing is printed on it, but it was filled in
     return Page(
         number=number,
         width=width,

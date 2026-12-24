@@ -14,6 +14,10 @@ An engine that says nothing is called page after page, in their order, in the th
 called `convert` or `index`, so everything is read one after another. What a parent class says
 is about the `read` of that class: one that writes its own says it again. The same holds for a
 third reader (`LineReader`) and an image describer.
+
+An engine may also say what it reads each language with, in a method `data(languages)`: a hash of
+its data by language, or "" where it cannot tell. The documents it read record it, and with other
+data they are read again. Without such a method an engine is known by its version alone.
 """
 
 from collections.abc import Sequence
@@ -38,6 +42,7 @@ class OcrLine:
     text: str
     box: tuple[float, float, float, float]  # x0, top, x1, bottom in image pixels
     confidence: float | None = None  # an engine signal, never a reason to accept
+    block: int | None = None  # the block of text it stands in, by the engine's own count, if it names them
 
 
 @runtime_checkable
@@ -78,6 +83,31 @@ def available(
             continue
         found.append(engine)
     return found
+
+
+def data_of(engine: OcrEngine, languages: Sequence[str]) -> dict[str, str]:
+    """What `engine.data` answers, with "unknown" for what it cannot tell, or nothing for an engine that has no
+    such method. An error is only raised when it cannot be asked now: the answer would be another one at another
+    moment, and so every file would be read again, and once more after that."""
+    from ..isolation import not_now
+
+    ask = getattr(engine, "data", None)
+    if not callable(ask):
+        return {}
+    said = dict.fromkeys(languages, "")
+    try:
+        answer = ask(languages)
+        if all(isinstance(name, str) and isinstance(value, str) for name, value in answer.items()):
+            said = answer
+    except Exception as error:
+        if not_now(error):
+            raise
+    return {_writable(name): _writable(value) or "unknown" for name, value in said.items()}
+
+
+def _writable(text: str) -> str:
+    """`text` with "?" for what no file can hold: a name on the command line may have bytes that are no text."""
+    return text.encode("utf8", "replace").decode("utf8")
 
 
 def disable_xet() -> None:

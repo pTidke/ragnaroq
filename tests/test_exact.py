@@ -183,8 +183,8 @@ def test_a_body_marker_and_a_flagged_figure_comment():
     assert "<!-- flagged: image.no-description -->" in md
 
 
-def test_the_policy_version_is_0_6():
-    assert Policy().version == "0.6"
+def test_the_policy_version_is_0_7():
+    assert Policy().version == "0.7"
 
 
 def test_a_flagged_figure_alone_makes_the_document_need_review():

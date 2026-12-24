@@ -26,12 +26,15 @@ from .crosscheck import (
     shares_words,
     without_marks,
 )
-from .model import Document, Figure, Flag, Line, Reading, Resolution
+from .forms import EMPTY, SHOWN_OTHERWISE
+from .forms import SOURCE as FORM
+from .model import Document, Figure, Flag, Line, Page, Reading, Resolution
+from .plausible import implausible
 
 # Text read straight from a file's content: no second reader exists, and none is needed.
 EXACT_SOURCES = {"docx", "xlsx", "pptx", "html", "md", "json", "xml", "csv"}
 # Rules a reader of a file's content sets on a line itself; deciding again keeps them.
-READER_RULES = tuple(f"{source}." for source in sorted(EXACT_SOURCES))
+READER_RULES = (*(f"{source}." for source in sorted(EXACT_SOURCES)), SHOWN_OTHERWISE)
 VLM = "vlm:"  # sources starting with this are third readings (a local vision model)
 THIRD = "crosscheck.third-reader"
 # Flags the third reader may look past: the disagreement it settles, and a lone "|",
@@ -56,9 +59,16 @@ def _others(line: Line) -> list[Reading]:
     return [r for r in line.readings if r.source != line.source and not r.source.startswith(VLM)]
 
 
-def decide_line(line: Line, policy: Policy, image_backed: bool) -> None:
+def _wrong_map(page: Page) -> bool:
+    """Whether the text layer of a page does not read like words, where a line of it has no other reading."""
+    native = [line for line in page.lines if line.source == "native"]
+    return not all(map(_others, native)) and implausible(line.text for line in native)
+
+
+def decide_line(line: Line, policy: Policy, image_backed: bool, wrong_map: bool = False) -> None:
     exact = line.source in EXACT_SOURCES
-    line.flags.extend(validators.run(line.text, ocr=not exact and line.source != "native"))
+    typed = line.source == FORM  # the file holds what was typed: nothing in it was read from an image
+    line.flags.extend(validators.run(line.text, ocr=not exact and not typed and line.source != "native"))
     others = _others(line)
     if line.role == "table" and not exact:
         _flag(line, "table.member", "Part of a table; table structure is never accepted by rule.")
@@ -79,11 +89,32 @@ def decide_line(line: Line, policy: Policy, image_backed: bool) -> None:
                 )
     elif exact:
         pass
+    elif typed:
+        if line.text == EMPTY and image_backed:
+            _flag(
+                line,
+                "form.empty-on-scan",
+                "The box is empty in the form, but it stands on a scanned page. A mark made by hand is only there.",
+            )
     elif line.source == "native":
         if image_backed or not policy.accept_native_without_crosscheck:
             _flag(line, "crosscheck.not-run", "No independent reading was available to confirm it.")
+        if wrong_map:
+            _flag(
+                line,
+                "native.text-implausible",
+                "The text layer of this page does not read like words: its character map is likely wrong. "
+                "Read the file with an OCR engine to check it.",
+            )
     elif not policy.accept_single_ocr_reading:
         _flag(line, "ocr.single-reading", "Read by one OCR engine only.")
+    split = max(others, key=lambda r: r.columns, default=None)
+    if split and split.columns > 1 and line.role != "table":
+        _flag(
+            line,
+            "layout.merged-columns",
+            f"{split.source} finds this line in {split.columns} columns: it may run from one into the next.",
+        )
     if any(flag.severity == "blocking" for flag in line.flags):
         line.status = "blocked"
     else:
@@ -191,13 +222,15 @@ def _neighbours(ordered: list[Line], i: int) -> list[Line]:
     return found
 
 
-def _decide_lines(lines: list[Line], scanned: bool, image_backed: bool, policy: Policy) -> None:
+def _decide_lines(
+    lines: list[Line], scanned: bool, image_backed: bool, policy: Policy, wrong_map: bool = False
+) -> None:
     ordered = sorted(lines, key=lambda line: line.order)
     for i, line in enumerate(ordered):
         if line.excluded:
             line.status = "accepted"
             continue
-        decide_line(line, policy, image_backed)
+        decide_line(line, policy, image_backed or scanned, wrong_map)
         if scanned and any(r.source.startswith(VLM) for r in line.readings) and settleable(line):
             near = _neighbours(ordered, i)
             _third_reader(line, [unicodedata.normalize("NFC", n.raw) for n in near], policy)
@@ -250,8 +283,17 @@ def decide(document: Document, policy: Policy) -> None:
                     message="Check headers, merged cells, units and footnotes against the page.",
                 )
             )
+            if table.borderless:
+                table.flags.append(
+                    Flag(
+                        rule="table.borderless",
+                        severity="review",
+                        message="The table has no ruled lines: its rows and columns were found by the space "
+                        "between them.",
+                    )
+                )
             table.status = "flagged"
-        _decide_lines(page.lines, page.kind == "scanned", image_backed, policy)
+        _decide_lines(page.lines, page.kind == "scanned", image_backed, policy, _wrong_map(page))
         for table in page.tables:
             if not table.flags:
                 states = {line.status for line in members.get(table.id, [])}
@@ -309,7 +351,8 @@ def needs_review(document: Document) -> bool:
 
 def unchecked_pages(document: Document) -> int:
     """How many pages of a PDF hold text of which no second reader read a line. The text of any other file is
-    exact."""
+    exact, and so are the values typed into a form."""
     if document.source.format != "pdf":
         return 0
-    return sum(bool(page.lines) and not any(map(_others, page.lines)) for page in document.pages)
+    texts = [[line for line in page.lines if line.source != FORM] for page in document.pages]
+    return sum(bool(lines) and not any(map(_others, lines)) for lines in texts)

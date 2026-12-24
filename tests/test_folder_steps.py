@@ -14,7 +14,7 @@ if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
 
 from test_folder import an_interrupt_after_installing, count_reads, entries, file_folder, run
-from test_folder_retry import Late, a_root, as_0_6_1, register
+from test_folder_retry import Late, a_root, register
 
 from ragnaroq import Config, folder, isolation
 from ragnaroq.config import Policy
@@ -253,15 +253,10 @@ def test_what_was_left_unread_is_tried_once_more(root):
     assert steps_of(root, longer, engines=late) == AS_BEFORE | {"register.pdf": ("read", PARTLY)}
 
 
-def test_the_index_of_0_6_1_is_reused(root):
-    as_0_6_1(root, run(root, ONE, engines=[Late()]))
-    assert steps_of(root) == AS_BEFORE
-
-
 def test_a_skipped_entry_does_not_hide_the_file_of_its_path(root):
     """0.6.1 named a folder that it could not open by the last part of its path. For `old/note.md` that is the path,
     and so the id, of the file `note.md`, which was then taken for new and read again."""
-    as_0_6_1(root, run(root, ONE, engines=[Late()]))
+    run(root, ONE, engines=[Late()])
     stored = root / STATE / "manifest.json"
     manifest = json.loads(stored.read_bytes())
     (note,) = (entry for entry in manifest["files"] if entry["path"] == "note.md")

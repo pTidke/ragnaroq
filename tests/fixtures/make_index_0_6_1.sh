@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebuild tests/fixtures/index_0_6_1: a small synthetic folder and the `.ragnaroq` that ragnaroq 0.6.1, taken
 # from its tag, writes for it (engines=[], default Config, a fake names reader), minus the lock, changes.json
-# and the combined chunks.jsonl; and keys.json, the reading keys 0.6.1 makes of several settings.
+# and the combined chunks.jsonl.
 # Usage: tests/fixtures/make_index_0_6_1.sh   (needs the tag v0.6.1 and access to PyPI; python3.12 or newer)
 #
 # Reproducible: every package it installs is pinned, the Office files have fixed dates, the pdf is made with
@@ -91,11 +91,10 @@ page.drawString(72, 650, "The deadline for filing is the last day of March.")
 page.save()
 PY
 
-PYTHONPATH="$work/src" "$work/venv/bin/python" - "$work/source" "$work/keys.json" <<'PY'
+PYTHONPATH="$work/src" "$work/venv/bin/python" - "$work/source" <<'PY'
 import json
 import re
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import ragnaroq
@@ -103,7 +102,7 @@ from ragnaroq import Config, folder, isolation
 from ragnaroq.readers import ReaderUnavailable
 
 assert ragnaroq.__version__ == "0.6.1"
-root, keys = Path(sys.argv[1]), Path(sys.argv[2])
+root = Path(sys.argv[1])
 
 
 class Namer:
@@ -116,14 +115,6 @@ class Namer:
 
     def read(self, places, seconds):
         return json.dumps({"issuer": ["Central Board of Direct Taxes"], "parties": ["Acme Ltd", "Beta Corp"]})
-
-
-class Named:
-    def __init__(self, name, version):
-        self.name, self._version = name, version
-
-    def version(self):
-        return self._version
 
 
 real = isolation.read_file
@@ -147,48 +138,12 @@ for found in (root / ".ragnaroq").glob("files/*/document.json"):
 for found in (root / ".ragnaroq").glob("files/*/names.json"):
     text = found.read_text(encoding="utf8")
     found.write_text(re.sub(r'("seconds": *)[0-9.e-]+', r"\g<1>0.0", text), encoding="utf8")
-
-formats = ("pdf", "docx", "xlsx", "pptx", "html", "md", "json", "xml", "csv")
-cases = [
-    {},
-    {"engines": [["tesseract", "5.3.4"]]},
-    {
-        "config": {
-            "dpi": 300,
-            "languages": ["eng", "hin"],
-            "exclude_scripts": ["Deva"],
-            "max_bytes": 5000000,
-            "max_pages": 20,
-            "chunk_chars": 900,
-            "low_res_render_dpi": 400,
-            "page_timeout_seconds": 30.0,
-            "page_memory_mb": 1024,
-            "file_timeout_seconds": 60.0,
-            "max_cells": 5000,
-            "max_image_bytes": 1000000,
-        },
-        "policy": {"min_similarity": 0.95, "same_letters": True, "third_reader_neighbour_words": 5},
-        "engines": [["tesseract", "5.3.4"], ["easyocr", "1.7.2"]],
-        "third": ["paddle-vl", "1"],
-        "describe": ["smol", "2"],
-    },
-    {"policy": {"accept_native_without_crosscheck": True, "accept_single_ocr_reading": True}},
-]
-for case in cases:
-    given = {k: tuple(v) if isinstance(v, list) else v for k, v in case.get("config", {}).items()}
-    config = replace(Config(), **given, policy=replace(Config().policy, **case.get("policy", {})))
-    third, describe = (Named(*case[k]) if k in case else None for k in ("third", "describe"))
-    settings = folder._settings(config, [Named(*one) for one in case.get("engines", [])], third, describe)
-    case["keys"] = {fmt: folder._hash(settings, fmt) for fmt in formats}
-readers = {fmt: folder._reader_name(fmt) for fmt in formats}
-keys.write_text(json.dumps({"readers": readers, "cases": cases}, indent=1) + "\n", encoding="utf8")
 PY
 
 rm -rf "$target"
 mkdir -p "$target"
 cp -R "$work/source" "$target/source"
 cp -R "$work/source/.ragnaroq" "$target/state"
-cp "$work/keys.json" "$target/keys.json"
 rm -rf "$target/source/.ragnaroq" "$target/state/lock" "$target/state/tmp" "$target/state/changes.json" "$target/state/chunks.jsonl"
 cat > "$target/README.md" <<'TXT'
 # A folder indexed by ragnaroq 0.6.1
@@ -197,9 +152,6 @@ cat > "$target/README.md" <<'TXT'
 `tests/fixtures/make_index_0_6_1.sh`, `engines=[]`, default `Config`, with the fake names reader of the tests),
 minus the lock, `changes.json` and the combined `chunks.jsonl`. `late.xlsx` failed with `reader.unavailable`,
 as it does on a computer without the Excel reader.
-
-`keys.json` holds the reading key 0.6.1 makes for each format under four settings, and the names and versions
-of the readers it made them with, which are part of a key.
 
 The files are synthetic (python-docx, openpyxl and reportlab; no private data). The script pins every package
 it installs and rewrites the fields that 0.6.1 stamps with the clock, so running it twice gives the same bytes.

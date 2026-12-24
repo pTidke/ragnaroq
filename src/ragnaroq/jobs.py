@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
-from .ocr import OcrEngine, OcrLine
+from .ocr import OcrEngine, OcrLine, data_of
 from .threads import LOOK, Helper
 
 MOST = 4  # jobs at once when nobody says how many: what the time limits and the memory are measured with
@@ -364,6 +364,7 @@ class Slots:
         self._allow(jobs)
         self._model: Pool | None = None  # the thread that calls the models of this turn, once there is one
         self._versions: dict[int, tuple[object, str]] = {}  # by id(); the thing itself keeps it valid
+        self._data: dict[int, tuple[object, dict[str, str]]] = {}  # the same
         self._watched: list = []
         self._guard = threading.Lock()
         self._stopping = threading.Event()
@@ -455,6 +456,13 @@ class Slots:
             with self.turn(thing):
                 self._versions[id(thing)] = (thing, thing.version())
         return self._versions[id(thing)][1]
+
+    def data(self, engine: OcrEngine, languages: Sequence[str]) -> dict[str, str]:
+        """What `data_of` says of an engine, asked once a run: the documents name the data that the reading keys
+        hold. It is asked before anything is read, so no thread has a turn yet."""
+        if id(engine) not in self._data:
+            self._data[id(engine)] = (engine, data_of(engine, languages))
+        return self._data[id(engine)][1]
 
     def image(self, look: Callable[[], None] = lambda: None) -> Callable[[], None]:
         """See `Pages.image`. `look` is called now and then until there is a place."""

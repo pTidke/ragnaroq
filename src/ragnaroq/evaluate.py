@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import expected, policy, reference, structure
+from . import expected, furniture, policy, reference, structure
 from .config import Config
 from .crosscheck import LEADERS, TYPOGRAPHY, canonical, compare, critical_tokens
 from .model import Document, Line
@@ -27,9 +27,10 @@ from .reference import Truth, Word
 
 MARGIN = 3.0  # points around a line's box that still count as inside
 # The form of a stored reading, in the cache key. It changes only when a stored reading can no
-# longer be decided again like a fresh one; a new schema that still loads it is not such a change
-# (0.3.0 loads 0.2 readings), so stored PDF readings, hours of OCR, keep their keys.
-READING_FORMAT = "0.2.0"
+# longer be decided again like a fresh one, as in 0.7.0, which reads a PDF in another order. A new
+# schema that still loads it is not such a change (0.3.0 loads 0.2 readings), so stored PDF
+# readings, hours of OCR, keep their keys then.
+READING_FORMAT = "0.7.0"
 THRESHOLDS = (0.80, 0.85, 0.88, 0.90, 0.92, 0.94, 0.96, 0.98, 1.00)
 
 
@@ -221,13 +222,17 @@ def score(
         words = [
             word for word in truth_page.words if canonical(word.text) and not _excluded(word, exclude_scripts)
         ]
-        tally.truth_words += len(words)
         page = pages.get(truth_page.number)
-        lines = [line for line in page.lines if not line.excluded] if page else []
+        lines = [line for line in page.lines if not line.excluded or furniture.marked(line)] if page else []
         owned, missed = _assign(words, lines)
+        # A header or a footer was read, and then left out of the chunks: neither right, wrong nor missed.
+        left = {line.id for line in lines if furniture.marked(line)}
+        tally.truth_words += len(words) - sum(len(owned[line_id]) for line_id in left)
         tally.missed_words += len(missed)
         shunned, _ = _assign(list(truth_page.ignored), lines)
         for line in lines:
+            if line.id in left:
+                continue
             if not owned[line.id] and shunned[line.id]:
                 tally.ignored_lines += 1
                 continue
@@ -317,8 +322,8 @@ def run(
 
     `progress`, if given, is called as progress(done, total, name) after each reference.
     `cache`, if given, is a folder where each reading is kept, keyed by the PDF's
-    bytes, the reading settings, the readers' versions and READING_FORMAT. A stored reading is decided
-    again under the current rules and policy, so a change to the rules, the threshold
+    bytes, the reading settings, the readers' versions and data, and READING_FORMAT. A stored reading is
+    decided again under the current rules and policy, so a change to the rules, the threshold
     or the scoring takes seconds, not a new reading."""
     from . import readers
     from .ocr import available
@@ -341,7 +346,7 @@ def run(
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
-    readers = "+".join(f"{engine.name}={engine.version()}" for engine in engines)
+    readers = "+".join(_reader(engine, config.languages) for engine in engines)
     files: list[FileScore] = []
     total = Tally()
     names: dict[str, str] = {}
@@ -389,6 +394,14 @@ def run(
     )
 
 
+def _reader(engine, languages) -> str:
+    """An OCR engine in the key of a stored reading: its name and version, and what data it says it reads with."""
+    from .ocr import data_of
+
+    data = data_of(engine, languages)
+    return "".join([f"{engine.name}={engine.version()}", *(f",{name}={data[name]}" for name in sorted(data))])
+
+
 def _converted(pdf_path: Path, config: Config, engines, readers: str, cache, convert) -> Document:
     if cache is None:
         return convert(pdf_path, config=config, engines=engines)
@@ -400,6 +413,8 @@ def _converted(pdf_path: Path, config: Config, engines, readers: str, cache, con
     ]
     if config.min_render_dpi != Config.min_render_dpi:  # readings stored before there was one keep their key
         parts.append(f"min_render_dpi={config.min_render_dpi}".encode())
+    if config.drop_furniture != Config.drop_furniture:  # which lines are left out is stored with them
+        parts.append(f"drop_furniture={config.drop_furniture}".encode())
     key = hashlib.sha256(b"|".join(parts)).hexdigest()[:24]
     stored = Path(cache) / f"{pdf_path.stem}.{key}.json"
     if stored.exists():
@@ -439,17 +454,30 @@ def _third_section(t: Tally) -> list[str]:
     ]
 
 
+def _engines(components: dict[str, str]) -> str:
+    """The readers of a report in words, each with the data it read with: a hash by its start, which is enough to
+    tell two apart. `evaluation.json` has all of it."""
+    said = []
+    for name, version in components.items():
+        if any(name.startswith(f"{other}:") for other in components):
+            continue  # the data of that other one
+        data = [
+            f"{key[len(name) + 1 :]} {components[key][:12]}"
+            for key in components
+            if key.startswith(f"{name}:")
+        ]
+        said.append(f"{name.split(':', 1)[-1]} {version}" + (f" ({', '.join(data)})" if data else ""))
+    return ", ".join(said) or "none"
+
+
 def to_markdown(report: Report, examples: int = 20) -> str:
     if not report.files and report.exact is not None:  # a folder of answer keys only
         return "# RAGnaroq evaluation\n\n" + exact_markdown(report.exact)
     t, r = report.total, report.total.rates()
-    engines = (
-        ", ".join(f"{name.split(':', 1)[-1]} {version}" for name, version in report.engines.items()) or "none"
-    )
     out = [
         "# RAGnaroq evaluation",
         "",
-        f"Engines: {engines}. Agreement threshold: {report.min_similarity}. "
+        f"Engines: {_engines(report.engines)}. Agreement threshold: {report.min_similarity}. "
         f"References: {len(report.files)}, {t.truth_words} true words.",
         "",
         "| Measure | Value |",

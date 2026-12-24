@@ -1,12 +1,12 @@
 # Status
 
-Version 0.6.2: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
+Version 0.7.0: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
 
 The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [roadmap.md](roadmap.md) sets out the stages, the principles and the milestones. [chunking.md](chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later. 0.6.0 searches the folder and serves it over MCP on your machine ([serving.md](serving.md)); the review UI, 0.5 on the roadmap, is still to come.
 
 | Area | State |
 | --- | --- |
-| Output contract and JSON schema | Working, versioned `0.4.2`; a 0.1 to 0.4.1 `document.json` still loads |
+| Output contract and JSON schema | Working, versioned `0.7.0`; a 0.1 to 0.6.2 `document.json` still loads. The chunks and the metadata are versioned `0.4.2` |
 | `ragnaroq index`: a folder made ready for retrieval, with incremental runs | Working (0.3), on Linux and macOS only. Several files, and pages of a PDF, are read at once (0.6.2) |
 | What a run did and would do: a summary, `--dry-run`, and `ragnaroq status` for the state of a folder and why its files need review | Working (0.6.2), see [Commands](commands.md#ragnaroq-status) |
 | `metadata.json` for each document and for a folder: title, kind, dates, periods, amounts, references, structure, a catalogue, links between documents and a glossary, every value grounded in its lines | Working (0.4), made by rules. Entities, topics and the document's own type, which need a language model, are not there yet |
@@ -23,9 +23,14 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | A model's one-sentence description of an image | Working, optional, off by default (`--describe-images`, `ragnaroq[describe]`) |
 | Chunks that load into Qdrant, Chroma, Pinecone, pgvector and others, and `changes.json` to keep a database in sync | Working (0.3; filter keys for dates, periods, references and defined terms in 0.4, for the issuer and the parties in 0.4.1); see [vector-databases.md](vector-databases.md) |
 | Text-layer reading with line and table-cell boxes | Working |
+| The text of a PDF page in the order it is read: columns, sidebars and blocks side by side, footnote marks | Working (0.7); on [held-out pages](evaluating.md#the-layout-reference-set), 95% of the neighbouring lines are in order, against 22% in 0.6.2 |
+| Headings of a PDF by how they look and stand | Working (0.7), with more mistakes than the order: on the same pages, 83% are found and 81% of the lines called headings are one |
+| Running headers, footers and page numbers left out of the chunks, divided words joined, paragraphs and tables that run over a page joined | Working (0.7), for PDFs; `--keep-furniture` keeps the headers |
+| Tables without ruled lines | Working (0.7), from three rows and three columns on; not on scans |
+| Values typed into PDF forms | Working (0.7); not the XML of an XFA form |
 | Scanned pages through Tesseract (command-line program) | Working, tested with the real program |
 | Cross-check of the text layer against an OCR reading | Working |
-| Validators: unmapped characters, malformed dates, codes where a letter can pass for a digit | Working |
+| Validators: unmapped characters, malformed dates, codes where a letter can pass for a digit, a text layer that does not read like words | Working |
 | Decision policy: accepted / flagged / blocked, with rule ids | Working; measured on synthetic scans, not yet on real paper |
 | Markdown and chunk exporters | Working |
 | EasyOCR as a second reader on scanned pages | Working, tested with the real models in CI; English only |

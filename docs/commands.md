@@ -9,7 +9,7 @@
 | [`ragnaroq search FOLDER QUERY`](#ragnaroq-search) | Searches an indexed folder |
 | [`ragnaroq serve FOLDER`](#ragnaroq-serve) | Serves an indexed folder to an AI assistant on the same machine, over MCP |
 | [`ragnaroq convert FILE --out DIR`](#ragnaroq-convert) | Reads one file and writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` into `DIR` |
-| [`ragnaroq evaluate FOLDER --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Measures the reading, the chunks or the names against answers written by hand |
+| [`ragnaroq evaluate FOLDER --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Measures the reading, the chunks, the names or the layout of pages against answers known beforehand |
 | [`ragnaroq reference make PDF... --out DIR`](#ragnaroq-evaluate-and-ragnaroq-reference-make) | Turns born-digital PDFs into scans whose text is known, for `evaluate` |
 | [`ragnaroq schema`](#ragnaroq-schema-and-ragnaroq-engines) | Prints the JSON schema of `document.json` (`--metadata`: of `metadata.json`) |
 | [`ragnaroq engines`](#ragnaroq-schema-and-ragnaroq-engines) | Lists the OCR engines that can run on this machine |
@@ -33,7 +33,7 @@ review   generated/consultancy-rao.pdf
 48 files in 8.7 s: 48 read.
 25 need review: ragnaroq status ./my-folder says why.
 192 pages read were not cross-checked: no second reader read them.
-{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 911, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
+{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 899, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
 ```
 
 [output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds. Each file of the folder is in exactly one of the counts of the first line:
@@ -72,7 +72,7 @@ A file is read for one of these reasons:
 | --- | --- |
 | `new` | The last run did not have it, or skipped it |
 | `its content changed` | |
-| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or of the library that reads the format (for CSV and JSON, Python itself), or an engine that is new or gone |
+| `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or its [language data](ocr.md#tesseract), the version of the library that reads the format (for CSV and JSON, Python itself), or an engine that is new or gone |
 | `it failed last time` | And it may not fail again: it ran out of time, the system had no room for its reader, or its library was missing |
 | `something in it was left unread last time` | A page or its OCR ran out of time, or the system had no room for it ([below](#what-was-left-unread)) |
 | `its stored output is missing or damaged` | Something changed or removed files in `.ragnaroq/` |
@@ -80,12 +80,14 @@ A file is read for one of these reasons:
 
 ### Options
 
-The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--keep-furniture`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+
+The running headers, footers and page numbers of a PDF are left out of the chunks, of `document.md` and of the metadata. They stay in `document.json`, where `excluded` says what each is (`furniture:header`, `furniture:footer`, `furniture:page-number`), and its flag `pdf.headers-footers` counts them. `--keep-furniture` keeps them as text like any other. When the option changes, every PDF is read again.
 
 `--jobs N` sets how many files, and pages of a PDF, are read at once. Unless you say otherwise it is one for each processor and each 512 MB of memory, up to 4. The result does not depend on it. Four things do:
 
 - **Memory.** Each file or page being read may use up to `--page-memory-mb` (2,048 MB by default), so four jobs can need four times that. Few files come near it; for a folder of very large ones, lower either. That limit does not count what `ragnaroq` itself holds: the documents being read, and at most one drawn page more than there are jobs. Over A4 scans, four jobs took about 1.3 GB in all, and one job 0.4 GB. The memory that counts for the default is the machine's, or what a container or service may use of it.
-- **Processes.** Four jobs are up to 17 processes with some 60 threads. Where a container or a `ulimit` allows fewer, or memory runs out, the run goes on with fewer jobs, says so, and gives the same result. Whatever `--jobs` says, no more are started than the limits of the process on open files and memory (`ulimit -n`, `-v` and `-d`) have room for, and a run that could open fewer than 20 files stops before it reads anything. A program that calls `folder.index` for many folders at the same time has one such limit for all of them: with more than about eight under the 256 open files that macOS allows, give each `Config(jobs=1)` or raise the limit.
+- **Processes.** Four jobs are up to 17 processes with some 70 threads. Where a container or a `ulimit` allows fewer, or memory runs out, the run goes on with fewer jobs, says so, and gives the same result. Whatever `--jobs` says, no more are started than the limits of the process on open files and memory (`ulimit -n`, `-v` and `-d`) have room for, and a run that could open fewer than 20 files stops before it reads anything. A program that calls `folder.index` for many folders at the same time has one such limit for all of them: with more than about eight under the 256 open files that macOS allows, give each `Config(jobs=1)` or raise the limit.
 - **Models.** EasyOCR, the third reader and the image describer compute on every processor, so they take one page, line or picture at a time, and no other OCR runs beside them. A scan that EasyOCR reads too gains less from more jobs.
 - **Time limits.** They are measured by the clock. On a machine that is busy, or with more jobs than processors, a page takes longer and may reach its limit.
 
@@ -125,7 +127,7 @@ It reads one file, of any format it supports, and writes `document.json`, `docum
 {"summary": {"pages": 1, "pages_failed": 0, "pages_scanned": 0, "lines": 11, "accepted": 0, "flagged": 11, "blocked": 0, "excluded": 0, "tables": 0, "figures": 0, "figures_flagged": 0, "figures_blocked": 0}, "files": {"document": "out/document.json", "markdown": "out/document.md", "chunks": "out/chunks.jsonl", "metadata": "out/metadata.json"}}
 ```
 
-It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, and the model options above but `--embed`), and two of its own:
+It works on Linux, macOS and Windows. It takes the reading options of `index` (`--ocr auto|none`, `--lang`, `--dpi`, `--exclude-script`, `--keep-furniture`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--file-timeout`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, and the model options above but `--embed`), and two of its own:
 
 - `--strategy NAME` cuts the chunks with that strategy instead of the one the rules choose ([chunking.md](chunking.md#overrides-ragnaroqtoml)).
 - `--no-isolation` reads in the same process: quicker to start, with no time or memory limit ([how-it-works.md](how-it-works.md#pdfs-you-did-not-choose)).
@@ -198,10 +200,11 @@ ragnaroq reference make notice.pdf --out refs/     # born-digital PDFs become sc
 ragnaroq evaluate refs/ --out results/            # how often an accepted line is wrong
 ```
 
-`reference make` takes `--profile` (`clean`, `low-res`, `blurred`, `tilted`; repeat for several, all by default) and `--pages` (`"1-3,7"`). `evaluate` scores a folder of references, or of files with `*.expected.jsonl` answer keys, and writes `evaluation.md` and `evaluation.json` into `--out`. Three options make it score something else:
+`reference make` takes `--profile` (`clean`, `low-res`, `blurred`, `tilted`; repeat for several, all by default) and `--pages` (`"1-3,7"`). `evaluate` scores a folder of references, or of files with `*.expected.jsonl` answer keys, and writes `evaluation.md` and `evaluation.json` into `--out`. Four options make it score something else:
 
 - `--chunking QUESTIONS`: where the passage that answers each question ranks among the chunks, 0.4's against 0.3's, and with `--retriever` (repeatable: `bm25`, `vector`, `hybrid`) by each retriever ([measuring.md](measuring.md#measuring-the-chunks)).
 - `--names LABELS`: the issuer and parties on the chunks against hand-written labels ([names.md](names.md#measuring-the-names)).
+- `--layout SET`, in place of the folder: the order of the lines on labelled PDF pages, the headings, false tables and running headers left in the text ([evaluating.md](evaluating.md#evaluating-the-layout)).
 - `--max-critical-false-accepts SHARE`: exit `3` when the share of accepted lines wrong on a number, date or negation is above it, for example `0.001`.
 
 [evaluating.md](evaluating.md) explains every method and option.
@@ -220,7 +223,7 @@ ragnaroq evaluate refs/ --out results/            # how often an accepted line i
 | `status` | It said how the folder is, whatever that is | | The folder is not indexed, or by another version of the format | |
 | `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
 | `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |
-| `evaluate` | Every file with an answer key scored `ok` | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read | `3`: more critical errors let through than `--max-critical-false-accepts` allows |
+| `evaluate` | Every file with an answer key scored `ok`; with `--layout`, the set was scored, whatever the scores are | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read; with `--layout`, a set that cannot be scored | `3`: more critical errors let through than `--max-critical-false-accepts` allows |
 
 One file's failure never stops an `index` run: the other files are read and written, and the run exits `1`.
 

@@ -3,20 +3,27 @@ goes on with those there are, and nothing waits for what never comes."""
 
 import contextlib
 import errno
+import gc
+import io
 import json
 import os
+import pickle
 import resource
 import subprocess
 import sys
 import threading
 import time
 import tracemalloc
+import zlib
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+import pypdf
 import pytest
 from PIL import Image, ImageFile
+from pypdf.errors import PdfReadError
+from reportlab.pdfgen import canvas
 from test_jobs import (
     FOUR,
     ONE,
@@ -32,8 +39,9 @@ from test_jobs import (
     state,
     texts,
 )
+from test_safety import with_entry
 
-from ragnaroq import Config, convert, folder, isolation, jobs, pipeline
+from ragnaroq import Config, ConversionError, convert, folder, isolation, jobs, pipeline
 from ragnaroq.isolation import FileReader, PageReader, Writer
 from ragnaroq.jobs import Slots
 from ragnaroq.ocr import EngineTimeout
@@ -218,9 +226,10 @@ def test_a_page_whose_reader_was_not_started_again_is_tried_once_more(tmp_path, 
     assert (entry.retry, entry.counts["pages_failed"]) == ("", 1)
 
 
-@pytest.mark.parametrize("rule", ["budget.open-time", "reader.killed"])
+@pytest.mark.parametrize("rule", ["budget.open-time", "budget.open-memory", "reader.killed"])
 def test_a_pdf_that_could_not_be_opened_in_time_is_tried_once_more(rule, tmp_path, monkeypatch):
-    """As any other file that ran out of time is; so is one whose reader the system killed."""
+    """As any other file that ran out of time is; so is one that ran out of memory, or whose reader the system
+    killed."""
     root, reads = a_note_and_a_scan(tmp_path / "root"), []
 
     def start(reader):
@@ -398,6 +407,18 @@ IN_LIBRARIES = {
         "allocate 432000000 bytes in function 'OutOfMemoryError'\n"
     ),
 }
+# What Python itself raises in place of a MemoryError: it found no memory for that one either, or none to load a
+# library. Of that, newer Linux systems do not say why.
+IN_OTHER_WORDS = {
+    "ended": SystemError("error return without exception set"),
+    "returned": SystemError("<function f at 0x7f> returned NULL without setting an exception"),
+    "import": ImportError("_rust.abi3.so: failed to map segment from shared object"),
+    "import on an older system": ImportError(
+        "libzstd.so.1: failed to map segment from shared object: Cannot allocate memory"
+    ),
+    "ctypes": OSError("libpdfium.so: failed to map segment from shared object"),
+    "the system": OSError(errno.ENOMEM, "Cannot allocate memory"),
+}
 
 
 @pytest.mark.parametrize("error", [*NO_ROOM.values(), *IN_LIBRARIES.values()], ids=[*NO_ROOM, *IN_LIBRARIES])
@@ -493,7 +514,8 @@ class Misreads(Bars):
 
     def read(self, image, languages):
         return [
-            replace(line, text=line.text.replace("Page", "Rage 7")) for line in super().read(image, languages)
+            replace(line, text=line.text.replace("Entry", "Retry 7"))
+            for line in super().read(image, languages)
         ]
 
 
@@ -735,6 +757,348 @@ def test_a_file_that_this_process_had_no_memory_for_is_tried_once_more(tmp_path,
     assert tries(1) == [("read", "failed", "reader.killed", 1)]
     [entry] = index(root, ONE).manifest.files
     assert (entry.status, entry.error, len(entry.chunk_ids)) == ("ok", "", 1)
+
+
+@pytest.mark.parametrize("error", [*NO_ROOM.values(), *IN_LIBRARIES.values()], ids=[*NO_ROOM, *IN_LIBRARIES])
+def test_a_pdf_that_found_no_room_to_be_opened_is_not_called_damaged(error, monkeypatch):
+    def reader(stream):
+        raise error
+
+    monkeypatch.setattr(pypdf, "PdfReader", reader)
+    with pytest.raises(type(error)) as caught:
+        convert(bars(1), engines=[])
+    assert caught.value is error
+
+
+@pytest.mark.parametrize("error", IN_OTHER_WORDS.values(), ids=IN_OTHER_WORDS)
+def test_a_pdf_for_which_no_memory_was_left_is_not_called_damaged_in_other_words(error, monkeypatch):
+    def reader(stream):
+        raise error
+
+    monkeypatch.setattr(pypdf, "PdfReader", reader)
+    with pytest.raises(MemoryError):
+        convert(bars(1), engines=[])
+
+
+def of_pypdf(cause: Exception) -> PdfReadError:
+    """An error of pypdf's own with another inside it."""
+    error = PdfReadError("Error reading PDF file.")
+    error.__cause__ = cause
+    return error
+
+
+@pytest.mark.parametrize(
+    "error", [of_pypdf(MemoryError()), of_pypdf(of_pypdf(MemoryError()))], ids=["once", "twice"]
+)
+def test_a_pdf_for_which_pypdf_had_no_memory_is_read_by_the_next_run(error, tmp_path, monkeypatch):
+    """pypdf wraps a MemoryError in one error of its own, or in two. 0.6.2 took it for a damaged file."""
+
+    def reader(stream):
+        raise error
+
+    root = a_note_and_a_scan(tmp_path / "root")
+    with monkeypatch.context() as patched:
+        patched.setattr(pypdf, "PdfReader", reader)
+        entry = index(root, ONE).manifest.files[1]
+    assert (entry.status, entry.rule) == ("failed", "reader.killed")
+    assert entry.error == "Reading the file ran out of memory."
+    assert index(root, ONE).failed == 0
+
+
+@pytest.mark.parametrize("error", [MemoryError(), of_pypdf(MemoryError())], ids=["as it is", "wrapped"])
+@pytest.mark.parametrize("entry", ["/OpenAction 9 0 R", "/AcroForm 9 0 R"], ids=["action", "form"])
+def test_an_object_that_pypdf_had_no_memory_to_look_up_is_not_taken_for_damage(entry, error, monkeypatch):
+    data = with_entry(entry)  # it has no object 9, and so no action and no form
+    real = pypdf.PdfReader.get_object
+
+    def look_up(reader, reference):
+        if getattr(reference, "idnum", reference) == 9:
+            raise error
+        return real(reader, reference)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pypdf.PdfReader, "get_object", look_up)
+        with pytest.raises(MemoryError):
+            convert(data, engines=[])
+    assert convert(data, engines=[]).flags == []
+
+
+IN_THIS_PROCESS = replace(ONE, isolate_pages=False)
+# What pdfplumber raises itself comes out as it is, and what pdfminer raises in an error of pdfplumber's.
+OPENING = {"pdfplumber": "pdfplumber.open", "pdfminer": "pdfminer.pdfdocument.PDFDocument.get_page_labels"}
+
+
+def short_of_room(patched, function: str, error: Exception) -> None:
+    """Let a function that opens PDFs find no room, in this process and in the worker."""
+
+    def short(*args, **named):
+        raise error
+
+    patched.setattr(function, short)
+    raises = f"pickle.loads({pickle.dumps(error)!r})"
+    modules = "pickle, pdfplumber, pdfminer, ragnaroq"
+    there = f"import {modules}; {function} = lambda *a: (_ for _ in ()).throw({raises}); "
+    patched.setattr(isolation, "_BOOTSTRAP", SERVE + there + "i._serve()")
+
+
+@pytest.mark.parametrize("function", OPENING.values(), ids=OPENING)
+@pytest.mark.parametrize("error", [*NO_ROOM.values(), *IN_LIBRARIES.values()], ids=[*NO_ROOM, *IN_LIBRARIES])
+def test_a_pdf_for_which_pdfplumber_found_no_room_is_not_called_damaged(error, function, monkeypatch):
+    short_of_room(monkeypatch, function, error)
+    with pytest.raises(type(error)) as caught:
+        convert(bars(1), engines=[], config=IN_THIS_PROCESS)
+    assert caught.value is error
+    with pytest.raises(ConversionError) as raised:
+        convert(bars(1), engines=[], config=ONE)
+    memory = isinstance(error, MemoryError)
+    assert raised.value.rule == ("budget.open-memory" if memory else "reader.not-started")
+    limit = f"a limit on processes, open files or memory was reached ({isolation.say(error)})"
+    assert memory or str(raised.value) == f"The PDF could not be opened: {limit}."
+
+
+@pytest.mark.parametrize(
+    "config, failure",
+    [
+        (ONE, ("budget.open-memory", "Opening the PDF needed more than 2,048 MB; it was stopped.")),
+        (IN_THIS_PROCESS, ("reader.killed", "Reading the file ran out of memory.")),
+    ],
+    ids=["isolated", "in this process"],
+)
+def test_a_pdf_for_which_pdfplumber_had_no_memory_is_read_by_the_next_run(
+    config, failure, tmp_path, monkeypatch
+):
+    root = a_note_and_a_scan(tmp_path / "root")
+    with monkeypatch.context() as patched:
+        short_of_room(patched, OPENING["pdfminer"], MemoryError())
+        entry = index(root, config).manifest.files[1]
+    assert (entry.status, entry.rule, entry.error) == ("failed", *failure)
+    assert index(root, config).failed == 0
+
+
+def test_a_pdf_too_heavy_for_its_reader_takes_no_jobs_from_the_others(tmp_path, monkeypatch):
+    """It reached the memory that a reader may take. It would do so with nothing beside it too."""
+    root, opened, real = a_note_and_a_scan(tmp_path / "root"), [], PageReader._start
+    monkeypatch.setattr(PageReader, "_start", lambda reader: (opened.append(1), real(reader)))
+    short_of_room(monkeypatch, OPENING["pdfminer"], MemoryError())
+    report = index(root, FOUR)
+    assert (report.failed, report.notes, len(opened)) == (1, [], 1)
+
+
+FILLS_ITS_MEMORY = """
+import pdfplumber
+
+def fills(*args):
+    held = [None, None]
+    held[0] = held  # it holds itself, as a PDF and its pages hold each other
+    for size in (10**6, 10**4, *range(512, 0, -16)):  # to the last gap
+        try:
+            while True:
+                held[1] = held[1], bytes(size)
+        except MemoryError:
+            pass
+    raise MemoryError
+
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+def test_a_reader_that_filled_all_its_memory_with_a_pdf_can_still_say_so(monkeypatch, capsys):
+    monkeypatch.setattr(
+        isolation, "_BOOTSTRAP", SERVE + FILLS_ITS_MEMORY + "pdfplumber.open = fills; i._serve()"
+    )
+    with pytest.raises(ConversionError) as raised:
+        convert(bars(1), engines=[], config=replace(ONE, page_memory_mb=256))
+    assert raised.value.rule == "budget.open-memory"
+    assert "Traceback" not in capsys.readouterr().err
+
+
+# ---- a page for which no room is left while it is read
+
+READING = "pdfminer.pdfinterp.PDFPageInterpreter.process_page"  # pdfplumber wraps what it raises
+DRAWING = "ragnaroq.native.render"  # it loads PDFium, for the first page that is drawn
+IN_BOTH_MODES = pytest.mark.parametrize(
+    "config, short",
+    [
+        (ONE, ("budget.page-memory", "Reading the page needed more than 2,048 MB; it was stopped.")),
+        (IN_THIS_PROCESS, ("reader.killed", "No memory was left to read this page.")),
+    ],
+    ids=["isolated", "in this process"],
+)
+
+
+def failures(document) -> list[tuple[int, str, str]]:
+    """The pages that could not be read, with the reasons."""
+    failed = [page for page in document.pages if page.kind == "failed"]
+    return [(page.number, flag.rule, flag.message) for page in failed for flag in page.flags]
+
+
+@IN_BOTH_MODES
+@pytest.mark.parametrize("error", [*NO_ROOM.values(), *IN_LIBRARIES.values()], ids=[*NO_ROOM, *IN_LIBRARIES])
+def test_a_page_for_which_pdfminer_found_no_room_is_no_broken_page(error, config, short, monkeypatch):
+    short_of_room(monkeypatch, READING, error)
+    if not isinstance(error, MemoryError):
+        limit = f"a limit on processes, open files or memory was reached ({isolation.say(error)})"
+        short = ("reader.not-started", f"The page could not be read: {limit}.")
+    assert failures(convert(bars(1), engines=[], config=config)) == [(1, *short)]
+
+
+@IN_BOTH_MODES
+@pytest.mark.parametrize("error", IN_OTHER_WORDS.values(), ids=IN_OTHER_WORDS)
+def test_a_page_for_which_no_memory_was_left_is_no_broken_page_in_other_words(
+    error, config, short, monkeypatch
+):
+    for function in (READING, DRAWING):
+        with monkeypatch.context() as patched:
+            short_of_room(patched, function, error)
+            assert failures(convert(bars(1), engines=[], config=config)) == [(1, *short)]
+    with monkeypatch.context() as patched:
+        short_of_room(patched, OPENING["pdfminer"], error)
+        with pytest.raises(ConversionError if config.isolate_pages else MemoryError) as raised:
+            convert(bars(1), engines=[], config=config)
+    assert getattr(raised.value, "rule", "budget.open-memory") == "budget.open-memory"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        SystemError("unknown opcode"),
+        OSError("libpdfium.so: cannot open shared object file: No such file or directory"),
+        OSError("libpdfium.so: failed to map segment from shared object: Operation not permitted"),
+    ],
+    ids=["a defect", "a library that is missing", "a library that is not allowed"],
+)
+def test_other_errors_of_these_kinds_are_not_taken_for_full_memory(error, monkeypatch):
+    short_of_room(monkeypatch, READING, error)
+    [(_, rule, message)] = failures(convert(bars(1), engines=[], config=IN_THIS_PROCESS))
+    assert rule == "page.failed" and message.endswith(f" while reading: {error}")
+
+
+@IN_BOTH_MODES
+def test_a_page_for_which_pdfminer_had_no_memory_is_read_by_the_next_run(
+    config, short, tmp_path, monkeypatch
+):
+    """0.6.2 took it for a broken page, which stayed unread until the file or a setting changed."""
+    root, whole = a_note_and_a_scan(tmp_path / "root"), a_note_and_a_scan(tmp_path / "whole")
+    index(whole, config)
+    with monkeypatch.context() as patched:
+        short_of_room(patched, READING, MemoryError())
+        entry = index(root, config).manifest.files[1]
+    assert (entry.retry, entry.attempts, entry.counts["pages_failed"]) == ("page", 1, 4)
+    entry = index(root, config).manifest.files[1]
+    assert (entry.retry, entry.counts["pages_failed"]) == ("", 0)
+    document = Path(folder.STATE, "files", entry.file_id, "document.json").as_posix()
+    assert state(root)[document] == state(whole)[document]
+
+
+TWO_PAGES = b"""%%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 200 200] >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /Contents 5 0 R >> endobj
+4 0 obj << /Type /Page /Parent 2 0 R >> endobj
+5 0 obj << /Length %d /Filter /FlateDecode >> stream
+%s
+endstream endobj
+trailer << /Root 1 0 R >>
+startxref
+0
+%%%%EOF
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+def test_a_page_that_takes_too_much_memory_is_not_called_broken_and_costs_no_other():
+    """The first of two is 300 MB of blanks, which take 1.3 MB of the file."""
+    packing = zlib.compressobj(1)
+    blanks = b"".join(packing.compress(b" " * 10**6) for _ in range(300)) + packing.flush()
+    data = TWO_PAGES % (len(blanks), blanks)
+    document = convert(data, engines=[], config=replace(ONE, page_memory_mb=256))
+    why = "Reading the page needed more than 256 MB; it was stopped."
+    assert failures(document) == [(1, "budget.page-memory", why)]
+    assert document.pages[1].kind == "blank"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+def test_a_reader_that_filled_all_its_memory_with_a_page_can_still_say_so(monkeypatch, capsys):
+    one = "real = i.read_one; i.read_one = lambda pdf, n, *a: fills() if n == 1 else real(pdf, n, *a); "
+    monkeypatch.setattr(isolation, "_BOOTSTRAP", SERVE + FILLS_ITS_MEMORY + one + "i._serve()")
+    document = convert(bars(3), engines=[], config=replace(ONE, page_memory_mb=256))
+    why = "Reading the page needed more than 256 MB; it was stopped."
+    assert failures(document) == [(1, "budget.page-memory", why)]
+    assert "Traceback" not in capsys.readouterr().err
+
+
+NO_ROOM_FOR_THE_ANSWER = """
+real, i.pickle.dumps = i.pickle.dumps, lambda message, **named: answers(message, **named)
+
+def answers(message, **named):
+    if message[0] == "ok" and message[1].page.number == 2:
+        raise MemoryError
+    return real(message, **named)
+
+i._serve()
+"""
+
+
+def test_a_page_whose_answer_finds_no_memory_is_not_called_a_crash(monkeypatch, capsys):
+    """It holds the page drawn for OCR, which is written out in full before it is sent."""
+    monkeypatch.setattr(isolation, "_BOOTSTRAP", SERVE + NO_ROOM_FOR_THE_ANSWER)
+    document = convert(bars(3), engines=[Bars(parallel=True)], config=ONE)
+    why = "Reading the page needed more than 2,048 MB; it was stopped."
+    assert failures(document) == [(2, "budget.page-memory", why)]
+    assert "Traceback" not in capsys.readouterr().err
+
+
+STAYS_FULL = """
+real, full = i.read_one, []
+
+def read_one(pdf, number, *others):
+    if number == 2:
+        full.append(number)
+    if full:
+        raise MemoryError
+    return real(pdf, number, *others)
+
+i.read_one = read_one
+i._serve()
+"""
+
+
+def test_a_page_that_filled_its_reader_leaves_a_new_one_to_the_pages_after_it(monkeypatch):
+    """Python need not give back what it was given. The next page failed then as well, whatever was in it."""
+    monkeypatch.setattr(isolation, "_BOOTSTRAP", SERVE + STAYS_FULL)
+    document = convert(bars(4), engines=[Bars(parallel=True)], config=ONE)
+    assert [(number, rule) for number, rule, _ in failures(document)] == [(2, "budget.page-memory")]
+    assert texts(document) == [*expected(4)[:1], *expected(4)[2:]]
+
+
+@pytest.mark.parametrize("crop", [None, (20, 20, 580, 820)], ids=["whole", "cropped"])
+def test_a_page_is_let_go_once_it_is_read(crop):
+    """pdfplumber keeps all it found on a page until the PDF is closed, some 10 MB for a page full of text. The first
+    pages of a long PDF filled the memory of its reader, and all pages after them were lost."""
+    out = io.BytesIO()
+    page = canvas.Canvas(out, pagesize=(595, 842))
+    for number in range(6):
+        for line in range(50):
+            page.drawString(
+                40, 790 - 15 * line, f"{number}.{line} " + "The harbour is open to all ships. " * 3
+            )
+        if crop:
+            page.setCropBox(crop)
+        page.showPage()
+    page.save()
+    pdf, count = isolation._open(out.getvalue())
+    with pdf:
+        tracemalloc.start()
+        try:
+            isolation.read_one(pdf, 1, Config(), False)
+            _, one = tracemalloc.get_traced_memory()
+            for number in range(2, count + 1):
+                isolation.read_one(pdf, number, Config(), False)
+            gc.collect()
+            held, _ = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    assert held < one  # after all of them it holds less than a single one takes
 
 
 @pytest.mark.parametrize(

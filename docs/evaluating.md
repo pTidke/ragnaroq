@@ -34,14 +34,15 @@ A human-verified reference uses the same truth format: a real scan, with its tex
 
 `ragnaroq evaluate` runs the full engine on every reference in a folder, with whichever OCR engines are installed. It then compares every line with the truth. Each true word belongs to the line whose box contains its centre, so a line the engine split or merged differently from the original is still compared with exactly the words it covers.
 
-Two cases need care:
+Three cases need care:
 
 - **Overlapping boxes.** On ruled forms, or where a stray mark stretches a box, a word can fall inside two lines. It then goes to the line that actually read it, and otherwise to the smallest box. A word is never blamed on a neighbour that merely overlaps it.
 - **Sideways text.** Text printed sideways (`Form` running up the margin) is often stored reversed in a PDF's text layer (`mroF`). The truth file keeps such words in an `ignored` list, and lines over nothing but them are not scored.
+- **Headers and footers.** A running header, a footer or a page number that is left out of the chunks is not scored, and its words do not count as missed. `--keep-furniture` scores them too.
 
 The report goes to `evaluation.md` and `evaluation.json`. The JSON lists every accepted line that was wrong, those wrong on a critical token first.
 
-Reading is the slow part, so each reading is kept in `<out>/cache`, keyed by the PDF's bytes, the reading settings, the readers' versions and the reading format (`evaluate.READING_FORMAT`, `0.2.0`). The reading format changes only when a stored reading can no longer be decided again like a fresh one, not with each schema version, so readings stored by 0.2 are still used by 0.3. A stored reading is decided again under the current rules and policy on every run, so changing a rule, the threshold or the scoring takes seconds. It is used as it came out: a page that a time limit, or an older release, left unread stays unread in it. `--fresh` reads everything again, but for that run only. A new `--out` folder keeps the new readings.
+Reading is the slow part, so each reading is kept in `<out>/cache`, keyed by the PDF's bytes, the reading settings, the readers' versions, Tesseract's language data and the reading format (`evaluate.READING_FORMAT`, `0.7.0`). The reading format changes only when a stored reading can no longer be decided again like a fresh one, not with each release. 0.7.0 reads a PDF in another order than the releases before it, so it does not use what they stored. A stored reading is decided again under the current rules and policy on every run, so changing a rule, the threshold or the scoring takes seconds. It is used as it came out: a page that a time limit, or an older release, left unread stays unread in it. `--fresh` reads everything again, but for that run only. A new `--out` folder keeps the new readings.
 
 | Measure | What it means |
 | --- | --- |
@@ -224,6 +225,65 @@ Proposals are apart: on set A, 1 right and 27 wrong for issuer and 17 right and 
 Set A failed the gate: two wrong parties, and 35% of the parties. The wrong values were two people named in a party clause as directors of the companies that are the parties. The model was not the main limit: it gave 17 of the 26 missed parties right, and the party test refused real preambles, so no rule backed them. The causes were fixed without tuning on set A's text, on the tuning set and on half of a development set of 1,202 real documents from outside every reference set, and checked once on its other half. Set B, scored once at those frozen rules, passes: no wrong value, and 57.5% of the parties. Set A, re-backed under the final rules from the model's kept replies, gives parties 22 / 0 / 40 (55%) and issuer 0 / 0 / 26; it is no longer an independent estimate, since its diagnosis shaped the fix. `references/results/2026-11-30-names-tuning.md` is the tuning set at the rules set A was scored at, kept as history; it too was scored before the load was taken out of the clock, so its first document asked includes the one-time load. The CHANGELOG's 0.4.1 entry has the development set's numbers, and its 0.4.2 entry has them under 0.4.2's reading of PDFs and its two guards on role definitions; the held-out sets were not scored again for 0.4.2.
 
 `references/names/README.md` says how the labels were written and how each set was made.
+
+## Evaluating the layout
+
+A PDF says where each piece of text stands on the page, not which line is read after which. `ragnaroq evaluate --layout` measures how well the lines of a page are put in order, which of them are taken for headings, whether tables are seen where there are none, and whether running headers and page numbers stay in the text.
+
+```bash
+ragnaroq evaluate --layout references/layout/tuning --out results/layout
+```
+
+The set takes the place of `FOLDER`, and `--names` and `--chunking` cannot be given with it.
+
+### The labelled pages
+
+A layout set is a folder of short PDFs and a `labels.jsonl` with one line a page. It names the PDF, its SHA-256 and the page, and gives the printed lines in the order a person reads them:
+
+```json
+{"file": "leaflet.pdf", "sha256": "c0ffee", "page": 1, "kind": "generated", "layout": "two columns", "lines": [{"text": "Opening hours", "box": [56, 70, 128, 82], "role": "body", "heading": true, "level": 1}, {"text": "Monday to Friday, 9 to 5", "box": [56, 86, 190, 98], "role": "body", "heading": false}, {"text": "The office is on the first floor.", "box": [310, 70, 480, 82], "role": "body", "heading": false}, {"text": "7", "box": [295, 800, 301, 812], "role": "furniture", "heading": false}]}
+```
+
+A line has its text, its box in points from the top left of the page, and a role: `body`, `table`, `note` or `furniture`, which is a running header or footer, a page number or a printer's mark. `heading` is `null` where a careful editor could say either; such a line counts for nothing. A line of the file with a mistake (not JSON, a missing field, a box that is none, a page labelled twice) is refused, naming the line. So is a PDF that is not the one that was labelled. [The README of the reference set](../references/layout/README.md#the-format) has every field and the rules for the order.
+
+### How the layout is scored
+
+Each PDF is converted once from its text layer, with no OCR. A line that the reader gives is the labelled line whose box holds its centre and whose letters and digits are the same; spaces, punctuation and case are left aside. A line that matches none, such as two columns read as one line or half of a line, belongs nowhere.
+
+| Score | What it counts |
+| --- | --- |
+| Order | Of all pairs of neighbouring labelled lines, the share that the reader gives as neighbours in the same order. A line that belongs nowhere breaks the pair it stands between. Furniture, and a line that the reader left out, are passed over and break none. |
+| Headings found | The share of the labelled headings that the reader calls headings. |
+| Headings right | Of the lines the reader calls headings and the labels say are or are not, the share that are. |
+| False tables | The tables given on pages that have none. |
+| Furniture left out | The share of the furniture that the reader keeps out of the text (`excluded` in `document.json`). |
+| Body lines left out | The other lines it left out by mistake. |
+
+The counts are added up over the pages before a share is taken, so a page with many lines weighs more than one with few.
+
+### What the layout report says
+
+`layout.md` and `layout.json` go to `--out`, and the command prints the totals as JSON. The report gives the scores of all pages together, of the generated and of the real ones, and of each page, and the first five pairs that broke on each page that keeps less than 98% of them. `layout.json` has every pair that broke. The same set and the same version give the same files.
+
+The exit code is `0` when the set was scored, whatever the scores are: the command judges nothing. It is `1`, with nothing scored, when the folder or its labels are missing, the labels have a mistake, or a PDF is missing, changed or cannot be read.
+
+### The layout reference set
+
+`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. Two held-out sets of 26 pages each, `references/layout/heldout/` and `references/layout/heldout-2/`, are closed ([README](../references/layout/README.md#the-closed-sets)).
+
+The first gate of 0.7.0 scored the first held-out set once. The rules missed the goals, more rules were made on other pages, and the second gate scored the second set once. 0.6.2 was scored beside them, and the rules of the first gate also on the second set. A review then found 15 faults in the rules, on pages of its own. 0.7.0 has them mended, and the set was not scored again:
+
+| | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
+| --- | --- | --- | --- | --- | --- | --- |
+| Second held-out set, the rules of the second gate | 95.3% (1911 of 2006) | 82.7% (158 of 191) | 81.4% (158 of 194) | 0 | 7.0% (3 of 43) | 0 |
+| Second held-out set, the rules of the first gate | 90.9% (1823 of 2006) | 80.6% (154 of 191) | 80.6% (154 of 191) | 0 | 7.0% (3 of 43) | 0 |
+| Second held-out set, 0.6.2 | 22.5% (451 of 2006) | 41.9% (80 of 191) | 51.0% (80 of 157) | 0 | 0.0% (0 of 43) | 0 |
+| First held-out set, the rules of the first gate | 83.2% (1424 of 1712) | 80.4% (111 of 138) | 94.1% (111 of 118) | 0 | 18.0% (9 of 50) | 0 |
+| First held-out set, 0.6.2 | 23.5% (402 of 1712) | 43.5% (60 of 138) | 70.6% (60 of 85) | 0 | 0.0% (0 of 50) | 0 |
+| Tuning set, 0.7.0 | 99.5% (1906 of 1916) | 100.0% (149 of 149) | 100.0% (149 of 149) | 0 | 44.0% (22 of 50) | 0 |
+| Tuning set, 0.6.2 | 13.7% (263 of 1916) | 30.9% (46 of 149) | 78.0% (46 of 59) | 0 | 0.0% (0 of 50) | 0 |
+
+The goals were 98% in order, and 95% for the headings found and for the headings right. The rules of 0.7.0 missed all three on the second held-out set, the order by a little and the headings by much, though they do far better than 0.6.2. The tuning set says too much, because the rules were made on it: for a layout of your own, expect the numbers of the second held-out set. The reports: [0.7.0](../references/results/2026-12-layout-after.md), and [0.6.2 on the tuning set](../references/results/2026-12-layout-before.md).
 
 ## Timing tests
 

@@ -6,28 +6,30 @@ What this version does not do, or does not do well. Each part of the docs has it
 
 The rules check that the words of a line are right, not that the lines are in the right order or belong to the text. So the lines below can be `accepted`, unless an entry says otherwise.
 
-- **Columns and sidebars.** A page is read straight across. When the lines of two columns stand level, they come out as one line (`The harbour master keeps a register of Repairs to the quay begin in the spring.`). When they do not, the lines of the two columns alternate. A sidebar is woven into the text in the same way.
-- **Headers, footers and page numbers** are read as part of the text. They can stand in the middle of a chunk, and a paragraph that runs over a page is cut in two.
-- **Words divided at the end of a line** stay divided in the chunks (`infor- mation`), so a keyword search for the whole word does not find them.
-- **Footnote marks** become part of the number or word before them: 2024 with footnote mark 4 is read as `20244`. The OCR cross-check flags such a line. With no OCR engine, `--trust-native` accepts it.
-- **A wrong text layer.** Some PDFs give other letters than they show. The OCR cross-check flags the lines that it reads differently. With no OCR engine nothing notices, and `--trust-native` accepts them.
-- **Headings.** A bold sentence, a bold name or a quotation in larger type can be taken for a heading. A heading in capitals, or a numbered one, is missed when it is set like the text around it. Sections, titles and the choice of a chunking strategy depend on the headings.
-- **Forms.** The labels of a filled-in form are read, the values in its fields are not. The document is flagged `pdf.form-fields`.
+- **Columns.** Columns, sidebars and blocks of short lines are read one after the other ([the order of the text](how-it-works.md#the-order-of-the-text-on-a-page)), but not everywhere. On pages that no rule was made for, one pair of neighbouring lines in twenty was out of order ([the scores](evaluating.md#the-layout-reference-set)). Short lines that stand level with each other are read straight across when nothing shows that they are no rows of a table: two addresses with no label above them, two lists of words in no order, or two columns of short sentences, one to a line. So are fewer than three lines beside each other, and the cells of a table without ruled lines that hold several lines each. The lines of two such columns alternate, or stand in one line. With Tesseract, a line that runs over two columns is flagged `layout.merged-columns`.
+- **Headers, footers and page numbers** are left out of the chunks when they repeat over the pages at the same place ([the rules](how-it-works.md#running-headers-and-footers)). What only they say stays once, but for a year or a short number: of `Circular No. 7 of 2026` on every page, `7` can be in `document.json` only. `--keep-furniture` keeps all these lines. A header stays in the text when it stands on one page only, at another place on each page, or with something new on most pages, such as a total that is carried over. A paragraph that runs over that page is cut in two.
+- **Words divided at the end of a line** are joined in the chunks. Whether the hyphen belongs to the word is a guess where the document does not write the word elsewhere: about one in eighty of those was wrong on the public documents that we counted, such as `reexamine` for `re-examine`. A word divided in a table's cell or in a heading of two lines stays divided.
+- **Footnote marks.** Only raised digits are told from the text. A raised letter or sign (`2024a`, `2024*`) stays a part of the word before it, and so does a raised digit after a space. A mark of two digits after an amount below 1,000 is taken for its cents. On a scan, OCR reads a mark as it likes, often as a plain digit: `20244`.
+- **A wrong text layer.** Some PDFs give other letters than they show. The OCR cross-check flags the lines that it reads differently. With no OCR engine, a page whose letters make no words is flagged `native.text-implausible`. A few wrong letters among right ones, a page with fewer than some twenty different words, wrong digits, and digits in the place of letters are not noticed, and `--trust-native` accepts them.
+- **Headings.** Which lines are headings is judged by how they look and stand ([the rules](how-it-works.md#which-lines-are-headings)), and the rules are wrong more often than those for the order. On pages that they were not made for, one heading in six was missed, on government publications one in three, and nearly one line in five that was called a heading was none ([the scores](evaluating.md#the-layout-reference-set)). The labels of a form, a list of trade marks in capitals, a figure in large type such as `11.4 million` and a line such as `Exhibit 10.1` can be taken for headings. A numbered heading that runs over two lines, in the type of the text, is missed, and so are a line in italics above a list of short lines and a heading that differs from the text by its colour only. Two or three bold words above a short line at the very end of a document are taken for the name of the person who signs it. On a scan the size and the kind of the type are not known, so only capitals and numbers make a heading there. Sections, titles and the choice of a chunking strategy depend on the headings.
+- **Forms.** What was typed into the fields of a form is read, and what was not is counted by the flag `pdf.form-fields` ([the rules](how-it-works.md#how-it-decides)). A signature is not checked. Of a form of the XFA kind only the fields on its pages are read, not its XML (`form.xfa`). A field without a printed label is given without its name. A label that is printed under its field, and one of several labels in a row above several rows of fields, are not matched to their values: these follow the line before them.
 - **Pictures and charts** are not read or described. The words along the axes of a drawn chart are read as lines of text.
 - **Very large pages.** A page is drawn for OCR with at most 16 million pixels. One that would have under 100 dots per inch then (from about 40 by 40 inches) is not drawn, and is flagged `render.too-large`: a scan is blocked, and a text layer is not cross-checked.
 
 ## Tables in a PDF
 
 - **A table always needs a person.** Every line in a PDF table is flagged (`table.member`), however clean it is, so a PDF with a table is always listed as `review`.
-- **Tables without ruled lines** are not found. Their rows are read as lines of text.
-- **A table that runs over two pages** is read as two tables. When the second page does not repeat the header, its first row is taken for one.
+- **Tables without ruled lines** are found by their spacing, when they have at least three rows and three columns. One with two columns is read as lines of text: row by row where the cells are sentences or begin with a capital or a number, else one column after the other. So is one whose cells hold sentences, or stand under each other neither at their edges nor at their middle. Two cells with less than 0.6 of the type size between them are read as one.
+- **Shaded rows.** A table without ruled lines in which every second row is shaded is not found as one table: each shaded row is a table of its own, and the rows between them are lines of text. No row is lost.
+- **A table that runs over pages** is one table in the chunks when its next part has the same columns, begins the page, and repeats the header or was cut by the end of the page. It stays two when a line such as "Table 3 (continued)" stands between, or when the next part has fewer columns; then the first row of the second part is taken for a header. Two tables with the same columns, one down to the end of its page and the other at the top of the next, are taken for one.
 - **Tables on scanned pages** are not found.
-- PDF tables are one chunk each, not cut into rows.
+- PDF tables are one chunk each, not cut into rows. One that runs over pages and is longer than a chunk may be is cut at its pages, each part under the header row.
 - A real PDF table that pdfplumber finds as a single column, and a blank worksheet whose rows hold one instruction sentence each, are read as text, not as tables. A numbered clause set as two cells side by side (the number, then its text) stays a table, and so does prose in a grid in a script written without spaces between words.
 
 ## Scans
 
-- **A scan with one line of real text**, such as a download stamp or an e-filing header, is taken for a page of text. Only that line is read, and it can be accepted. The scanned text is lost, and the file can be listed as `ok`: the only sign is the flag `native.image-backed` on the page in `document.json`.
+- **Columns on a scan.** The lines that OCR finds are put in rows, from left to right. Where it finds the lines of two columns level with each other, they alternate.
+- **A scan with some real text**, such as a download stamp or an e-filing header, is read as a scan when OCR finds much more text than the layer has. With no OCR engine, or with less than 200 characters outside the layer, only the text layer is read, and it can be accepted. The only sign is then the flag `native.image-backed` on the page in `document.json`.
 - **Turned scans.** A sideways or upside-down page gives nonsense. It is flagged, never accepted, but flagged text is searched too. A tilt of a few degrees does no harm; at 7 degrees, words are lost.
 
 ## Other files
@@ -58,6 +60,8 @@ These are listed as skipped, with the reason `unsupported`:
 - **Source code**, such as `.py` and `.js`, and **archives**, such as `.zip`.
 
 Word, Excel and PowerPoint files with macros and templates (`.docm`, `.xlsm`, `.pptm`, `.dotx`, `.xltx`, `.potx`, `.ppsx`) are skipped too.
+
+A PDF with a page whose `/CropBox` names an object that does not exist is refused whole (`The PDF could not be opened`), though other programs show it.
 
 ## A folder's files
 
