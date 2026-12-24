@@ -297,6 +297,78 @@ def test_a_table_without_ruled_lines_is_a_table():
     assert {(line.role, line.table_id, line.status) for line in page.lines} == {("table", "p1-t1", "flagged")}
 
 
+def table_rows(document) -> list[list[list[str]]]:
+    found = []
+    for table in (table for page in document.pages for table in page.tables):
+        rows = [["" for _ in range(table.columns)] for _ in range(table.rows)]
+        for cell in table.cells:
+            rows[cell.row][cell.column] = cell.text or ""
+        found.append(rows)
+    return found
+
+
+GASES = [["Gas", "2021", "2022"], ["CO", "12", "11"], ["Soot", "3", "4"], ["PM", "410", "395"]]
+
+
+def drawn(rows, step=16, before=lambda page: None):
+    def draw(page):
+        before(page)
+        page.setFont("Helvetica", 10)
+        for n, row in enumerate(rows):
+            for x, cell in zip((60, 200, 300, 400), row, strict=False):
+                page.drawString(x, 760 - step * n, cell)
+
+    return draw
+
+
+def test_what_hangs_below_a_line_of_a_table_is_in_its_cell():
+    def small(page):
+        page.setFont("Helvetica", 6.5)
+        page.drawString(74.5, 760 - 16 - 3, "2")
+        page.drawString(75, 760 - 48 - 3, "10")
+
+    document = read(cases._made(drawn(GASES, before=small)))
+    rows = [GASES[0], ["CO2", *GASES[1][1:]], GASES[2], ["PM10", *GASES[3][1:]]]
+    assert table_rows(document) == [rows]
+    assert "| PM10 | 410 | 395 |" in chunk_texts(document)[0]
+
+
+def test_a_line_that_is_in_no_cell_of_a_table_stays_in_the_text():
+    """Such as one set upright beside the numbers: it stands in the box of the table."""
+
+    def upright(page):
+        page.saveState()
+        page.translate(260, 722)
+        page.rotate(90)
+        page.setFont("Helvetica", 7)
+        page.drawString(0, 0, "in tonnes")
+        page.restoreState()
+
+    document = read(cases._made(drawn(GASES, before=upright)))
+    assert table_rows(document) == [GASES]
+    (line,) = [line for line in document.lines() if "tonnes" in line.text or "sennot" in line.text]
+    assert line.role != "table" and line.table_id is None
+    assert any(line.text in text for text in chunk_texts(document))
+
+
+def test_rows_on_grey_fields_are_in_the_chunks():
+    """The fields of a row are a ruled table, which stands between the rows of one without lines."""
+    rows = [
+        ["Port", "2021", "2022", "2023"],
+        *([port, "10", "20", "30"] for port in ("North", "South", "East")),
+    ]
+
+    def fields(page):
+        page.setFillGray(0.9)
+        for n in (1, 3):
+            for x, width in ((55, 140), (195, 100), (295, 100), (395, 100)):
+                page.rect(x, 760 - 14 * n - 4, width, 14, stroke=0, fill=1)
+        page.setFillGray(0)
+
+    text = " ".join(chunk_texts(read(cases._made(drawn(rows, 14, fields)))))
+    assert text.index("Port") < text.index("North") < text.index("South") < text.index("East")
+
+
 def test_a_ruled_table_is_not_said_to_be_without_lines():
     (table,) = read(cases.two_columns_with_table()).pages[0].tables
     assert not table.borderless and {flag.rule for flag in table.flags} == {"table.structure-unverified"}

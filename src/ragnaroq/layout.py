@@ -12,6 +12,7 @@ downwards.
 
 import re
 import statistics
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
@@ -32,14 +33,20 @@ SAME_START = 0.5  # two pieces that start at most this far apart start at one pl
 LEVEL = 1.0  # two lines whose feet are at most this far apart stand at one height
 SMALL_TYPE = 0.85  # a note in the margin is set in type at most this part of the text's
 OTHER_TYPE = 0.6  # and what is set in type this much smaller is never part of the same line
+# Lines side by side are rows when at least this share of them stand level, and this one are units of their own.
+ROWS_LEVEL, ROWS_UNITS = 0.8, 0.9
+ROW_COUNT = 3  # cells of several lines side by side are rows when there are at least so many
+APART = 0.3  # white wider than the usual between two lines by this part of the type size divides them
 MARK_LINES, MARK_WORDS = 2, 2  # the words in a picture beside a paragraph are no more than this
 MARK_GAP = 4.0  # and the white between them and the paragraph is at least so wide
 RULE = 36.0  # a drawn line shorter than this divides nothing
 GRID_ROWS, GRID_COLUMNS = 3, 3  # a table has at least so many
+SPANNING_ROWS = 2  # at most so many rows one after the other have a label that spans columns
 GRID_SHARE = 0.6  # and at least this share of its rows fills the same number of columns
 GRID_ALIGNED = 0.6, 1.5  # this share of a column's cells starts, ends or is centred within so many points
 SAME_ROW = 0.2  # the feet of a row's cells are at most this part of the type size apart
 GRID_STEP = 2.5  # with at most this many times the type size of white between two rows
+ROW_OVERLAP = 0.4  # rows that share more than this part of it are one line, whose parts stand at two heights
 PROSE_WORDS = 12  # a column whose cells hold more words than this is running text
 # How much work a page may be. An ordinary page needs less than a tenth of it. Pages are not chosen by us, and one
 # made to have very many bands is read across, as every page was before.
@@ -163,6 +170,9 @@ def lines(found: Iterable[Piece]) -> list[list[Piece]]:
 # ---- columns
 
 
+Lines = list[list[Piece]]
+
+
 class _Side:
     """The text on one side of a gutter."""
 
@@ -203,6 +213,35 @@ class _Side:
     def has_words(self) -> bool:
         """Whether it is more than numbers: those of the lines, or of the items of a list."""
         return 2 * sum(any(p.letters >= 3 for p in line) for line in self.lines) >= len(self.lines) > 0
+
+    def is_in_capitals(self) -> bool:
+        """Whether it has no small letters, so that a capital says nothing of where a sentence starts."""
+        letters = [c["text"] for line in self.lines for p in line for c in p.chars if c["text"].isalpha()]
+        return 10 * sum(letter.islower() for letter in letters) < len(letters)
+
+    def groups(self) -> list[Lines]:
+        """Its lines, divided where the white between two of them is wider than usual. The usual white is that of the
+        closer half. Where all of it is as wide as between columns, each line stands alone."""
+        size = self.size()
+        whites = [_white(above, below) for above, below in zip(self.lines, self.lines[1:], strict=False)]
+        usual = statistics.median(sorted(whites)[: (len(whites) + 1) // 2]) if whites else 0.0
+        if usual >= GAP * size:
+            usual = 0.0
+        found = [self.lines[:1]]
+        for white, line in zip(whites, self.lines[1:], strict=True):
+            if white > usual + APART * size:
+                found.append([])
+            found[-1].append(line)
+        return found
+
+    def are_units(self, groups: list[Lines]) -> bool:
+        """Whether nearly every group of lines ends a sentence, or something new begins after it."""
+        capitals = self.is_in_capitals()
+        ends = [
+            above[-1][-1].last in CLOSING or not (capitals or _goes_on(above[-1][-1].last, below[0][0].first))
+            for above, below in zip(groups, groups[1:], strict=False)
+        ]
+        return sum(ends) >= ROWS_UNITS * len(ends)
 
 
 def _goes_on(last: str, first: str) -> bool:
@@ -274,7 +313,9 @@ class _Page:
             if whole:
                 waiting.append(whole)
             elif gutter:
-                waiting += [group for group in reversed(_divided(part, gutter)) if group]
+                above, left, right, below = _divided(part, gutter)
+                beside = _by_rows(left, right, _row_tops(_Side(left), _Side(right)))
+                waiting += [group for group in reversed([above, *beside, below]) if group]
             elif any(piece.chars for piece in part):
                 parts.append(part)
         return parts
@@ -348,6 +389,82 @@ def _divided(found: list[Piece], band: Band) -> tuple[list[Piece], ...]:
     return above, left, right, below
 
 
+def _are_rows(left: _Side, right: _Side) -> bool:
+    """Whether the lines of two sides are rows of two cells, such as a fault and its remedy: they stand level, one
+    beside the other, and nearly every line of both is a unit of its own. Those of two columns of running text go on
+    from one to the next."""
+    if not all(
+        _level(a.lines, b.lines) >= ROWS_LEVEL * len(a.lines) for a, b in ((left, right), (right, left))
+    ):
+        return False
+    return _are_cells(left, [[line] for line in left.lines], right, [[line] for line in right.lines])
+
+
+def _are_cells(left: _Side, one: list[Lines], right: _Side, other: list[Lines]) -> bool:
+    """Whether the groups of lines of two sides can be cells beside each other: units, and no lists of which each
+    item has a mark or a number."""
+    if left.tables or right.tables or not (left.are_units(one) and right.are_units(other)):
+        return False
+    return any(
+        sum(not group[0][0].first.isalpha() for group in groups) < ROWS_UNITS * len(groups)
+        for groups in (one, other)
+    )
+
+
+def _level(some: Lines, others: Lines, near: float = LEVEL) -> int:
+    """How many of the lines stand at the height of one of the others."""
+    feet = [line[0].bottom for line in others]
+    return sum(any(abs(line[0].bottom - foot) <= near for foot in feet) for line in some)
+
+
+def _row_tops(left: _Side, right: _Side) -> list[float]:
+    """Where the rows of a table begin whose cells have several lines, on both sides of a gutter: the same white
+    divides both sides into units that stand level. None when the left side is read to its end first."""
+    if not (left.lines and right.lines):
+        return []
+    one, other = left.groups(), right.groups()
+    # Paragraphs of the same length stand level in two columns of text too. After cells of two lengths only the
+    # next row of a table does.
+    if not len(one) == len(other) >= ROW_COUNT or [*map(len, one)] == [*map(len, other)]:
+        return []
+    firsts = [(a[0], b[0]) for a, b in zip(one, other, strict=True)]
+    if any(abs(a[0].bottom - b[0].bottom) > LEVEL for a, b in firsts) or not _are_cells(
+        left, one, right, other
+    ):
+        return []
+    return [min(p.top for p in a + b) for a, b in firsts]
+
+
+def _are_labels(small: _Side, large: _Side, on_left: bool) -> bool:
+    """Whether `small` holds labels in small type, one line each, and most name a line of the text. They are read
+    across with it, as those in the type of the text are. A label on the left stands beside a line that begins
+    something, after a full stop or a gap, and one on the right beside a line that ends something. A note in the
+    margin stands anywhere."""
+    if small.size() > SMALL_TYPE * large.size() or not small.has_words():
+        return False
+    count = len(small.lines)
+    if count < 2 or len(small.groups()) < count or not large.is_text():
+        return False
+    named = []
+    for group in large.groups():
+        ends = [line[-1].last in CLOSING for line in group[:-1]]
+        whole = [True, *ends] if on_left else [*ends, True]
+        named += [line for line, is_whole in zip(group, whole, strict=True) if is_whole]
+    near = LEVEL + SAME_ROW * (large.size() - small.size())  # a foot is lower in larger type
+    return 2 * _level(small.lines, named, near) > count
+
+
+def _by_rows(left: list[Piece], right: list[Piece], tops: list[float]) -> list[list[Piece]]:
+    """What stands on the two sides of a gutter in the order in which it is read: the left side and then the right
+    one, or row by row where rows begin at `tops`."""
+    cells: list[list[Piece]] = [[] for _ in range(2 * max(1, len(tops)))]
+    for side, found in enumerate((left, right)):
+        for piece in found:
+            row = sum(top <= (piece.top + piece.bottom) / 2 for top in tops[1:])
+            cells[2 * row + side].append(piece)
+    return cells
+
+
 def _rank(left: _Side, right: _Side, width: float, known: bool) -> Rank:
     """How well a band of this width divides the text: NONE when it does not. `known` says that a gutter in the
     same place divides columns elsewhere on the page: a few lines are enough then."""
@@ -358,8 +475,12 @@ def _rank(left: _Side, right: _Side, width: float, known: bool) -> Rank:
     gutter = any(width >= least and count >= many for least, many in GUTTERS)
     texts = [left.is_text(), right.is_text()]
     only_table = any(side.tables and not side.lines for side in (left, right))
+    if all(texts) and _are_rows(left, right):
+        return NONE
     if gutter and (all(texts) or (any(texts) and only_table)):
         return COLUMNS, *score
+    if _are_labels(left, right, True) or _are_labels(right, left, False):
+        return NONE
     if _is_aside(left, right, texts[1], gutter) or _is_aside(right, left, texts[0], gutter):
         return ASIDE, *score
     if gutter and _is_other_type(left, right):
@@ -377,9 +498,7 @@ def _is_aside(small: _Side, large: _Side, is_text: bool, gutter: bool) -> bool:
             return True  # a note in the margin, of any number of lines
         if gutter and len(small.lines) >= ASIDE_LINES:
             # The parts of one line stand at one height.
-            feet = [line[0].bottom for line in large.lines]
-            level = sum(any(abs(line[0].bottom - foot) <= LEVEL for foot in feet) for line in small.lines)
-            return level * 2 < len(small.lines)
+            return _level(small.lines, large.lines) * 2 < len(small.lines)
     return False
 
 
@@ -466,9 +585,17 @@ _LEADER = frozenset(".·…_ ")
 _PAGE_NUMBER = re.compile(r"\d{1,4}|[ivxlc]+", re.IGNORECASE)
 
 
+Span = tuple[float, float]  # x0, x1
+
+
 def grids(region: Region) -> list[Grid]:
     """The tables of a region that have no ruled lines."""
     return [grid for _, grid in _grids(region.pieces)]
+
+
+def is_cell(char: dict) -> bool:
+    """Whether a character is more than one of the leaders between two cells."""
+    return char["text"] not in _LEADER
 
 
 def _table_rows(pieces: list[Piece]) -> list[list[list[Piece]]]:
@@ -477,45 +604,109 @@ def _table_rows(pieces: list[Piece]) -> list[list[list[Piece]]]:
 
 
 def _grids(pieces: list[Piece]) -> list[tuple[list[list[Piece]], Grid]]:
-    """Each run of rows that leave the same bands free, with the table that it is."""
+    """The tables without ruled lines among the pieces: the rows of each, and the table that they are."""
+    ruled = [piece for piece in pieces if piece.table]
     rows = _rows(
-        piece
-        for piece in pieces
-        if piece.words and not piece.table and any(char["text"] not in _LEADER for char in piece.chars)
+        piece for piece in pieces if piece.words and not piece.table and any(map(is_cell, piece.chars))
     )
+    rows, uneven = _evened(rows)
+    spans = [_spans(row) for row in rows]
     found, start, work = [], 0, 0
-    while start + GRID_ROWS <= len(rows):
-        columns: list[tuple[float, float]] = []
-        end = start
-        while end < len(rows):
-            if end > start and _white(rows[end - 1], rows[end]) > GRID_STEP * _type(rows[end]):
-                break
-            wider = _merged([*columns, *((p.x0, p.x1) for p in rows[end])], _type(rows[end]))
-            work += len(wider)
-            if end > start and len(wider) < max(GRID_COLUMNS, len(columns)):
-                break
-            columns, end = wider, end + 1
-        grid = _grid(rows[start:end], columns)
-        if grid:
-            found.append((rows[start:end], grid))
-        start = end if grid else start + 1
-        if work > WORK:
-            break
+    while start + GRID_ROWS <= len(rows) and work <= WORK:
+        if len(spans[start]) < 2:
+            start += 1
+            continue
+        end, across, spent = _run(rows, spans, start, ruled)
+        work += spent
+        after = [n for n in range(start + 1, end) if n not in across]
+        if 2 * sum(_covers(spans[start], spans[n]) for n in after) >= end - start:
+            start += 1  # a caption, or a heading over several columns: it does not say where they are
+            continue
+        table = _grid(rows, spans, range(start, end), across)
+        # The lines of columns that stand beside each other at several heights are no rows.
+        if table and len(uneven.intersection(table[0])) > (1 - GRID_SHARE) * len(table[0]):
+            table = None
+        if table:
+            kept, grid = table
+            found.append((rows[kept.start : kept.stop], grid))
+        start = kept.stop if table else start + 1
     return found
 
 
+def _evened(rows: list[list[Piece]]) -> tuple[list[list[Piece]], set[int]]:
+    """The rows with the parts of a line that stand at two heights as one, and which rows these are."""
+    found: list[list[Piece]] = []
+    uneven = set()
+    for row in rows:
+        if found and _white(found[-1], row) < -ROW_OVERLAP * _type(row):
+            uneven.add(len(found) - 1)
+            if not any(a.x0 < b.x1 and b.x0 < a.x1 for a in found[-1] for b in row):
+                found[-1] = sorted(found[-1] + row, key=lambda p: p.x0)
+                continue
+            uneven.add(len(found))
+        found.append(row)
+    return found, uneven
+
+
+def _run(
+    rows: list[list[Piece]], spans: list[list[Span]], start: int, ruled: list[Piece]
+) -> tuple[int, set[int], int]:
+    """Where the run of rows ends that starts at `start` and leaves the same bands free, which of its rows have a
+    label that spans columns, and the work it took. Such a row, a total or the title of a part, is one of the table
+    when the row after it stands in the columns of those before it."""
+    columns, across, work, end = spans[start], set(), 0, start + 1
+    while end < len(rows):
+        for after in range(end, min(end + 1 + SPANNING_ROWS, len(rows))):
+            if _is_apart(rows[after - 1], rows[after], ruled):
+                return end, across, work
+            wider = _merged([*columns, *spans[after]], _type(rows[after]))
+            work += len(wider)
+            fits = len(wider) >= max(GRID_COLUMNS, len(columns))
+            if fits and (after == end or len(spans[after]) >= GRID_COLUMNS):
+                break
+        else:
+            break
+        across.update(range(end, after))
+        columns, end = wider, after + 1
+    return end, across, work
+
+
+def _is_apart(above: list[Piece], below: list[Piece], ruled: list[Piece]) -> bool:
+    """Whether two rows that follow each other belong to two tables: with much white or a ruled table between them."""
+    if _white(above, below) > GRID_STEP * _type(below):
+        return True
+    both = above + below
+    x0, x1 = min(p.x0 for p in both) + LEVEL, max(p.x1 for p in both) - LEVEL
+    top, bottom = min(p.top for p in both) + LEVEL, max(p.bottom for p in both) - LEVEL
+    return any(t.x0 < x1 and t.x1 > x0 and t.top < bottom and t.bottom > top for t in ruled)
+
+
 def _rows(found: Iterable[Piece]) -> list[list[Piece]]:
-    """Pieces as the rows of a table: those on one baseline, with the marks that are raised above it."""
+    """Pieces as the rows of a table: those on one baseline, with the small ones raised above it or hanging below."""
     rows: list[list[Piece]] = []
     for piece in sorted(found, key=lambda p: (p.bottom, p.x0)):
         if not rows or piece.bottom - rows[-1][0].bottom > SAME_ROW * piece.size:
             rows.append([])
         rows[-1].append(piece)
-    for above, row in zip(rows, rows[1:], strict=False):
-        if above and _type(above) <= SMALL_TYPE * _type(row) and _white(above, row) < 0:
-            row += above
-            above.clear()
+    hanging = []
+    for n, row in enumerate(rows):
+        near = [other for other in rows[max(0, n - 2) : n + 3] if _type(row) <= SMALL_TYPE * _type(other)]
+        line = max(near, key=lambda other: _shared(row, other), default=row)
+        if line is not row and _shared(row, line) * 3 > _type(row):
+            hanging.append((row, line))
+    for row, line in sorted(
+        hanging, key=lambda pair: _type(pair[0])
+    ):  # the smallest first: it can hang on one
+        line += row
+        row.clear()
     return [sorted(row, key=lambda p: p.x0) for row in rows if row]
+
+
+def _shared(one: list[Piece], other: list[Piece]) -> float:
+    """How much of their height two rows share."""
+    return min(max(p.bottom for p in row) for row in (one, other)) - max(
+        min(p.top for p in row) for row in (one, other)
+    )
 
 
 def _white(above: list[Piece], below: list[Piece]) -> float:
@@ -526,9 +717,29 @@ def _type(row: list[Piece]) -> float:
     return max(piece.size for piece in row)
 
 
-def _merged(spans: list[tuple[float, float]], gap: float) -> list[tuple[float, float]]:
+def _spans(row: list[Piece]) -> list[Span]:
+    """Where the cells of a row stand. The sign of a currency is one with the number after it, however far away."""
+    spans: list[Span] = []
+    sign: float | None = None
+    for piece in row:
+        x0 = piece.x0 if sign is None else sign
+        sign = x0 if _is_currency(piece) else None
+        if sign is None:
+            spans.append((x0, piece.x1))
+    if sign is not None:
+        spans.append((sign, row[-1].x1))
+    return _merged(spans, _type(row))
+
+
+def _is_currency(piece: Piece) -> bool:
+    return all(
+        unicodedata.category(char["text"][0]) == "Sc" or char["text"].isspace() for char in piece.chars
+    )
+
+
+def _merged(spans: list[Span], gap: float) -> list[Span]:
     """The spans from left to right, those with less than `gap` between them as one."""
-    merged: list[tuple[float, float]] = []
+    merged: list[Span] = []
     for x0, x1 in sorted(spans):
         if merged and x0 - merged[-1][1] < gap:
             merged[-1] = (merged[-1][0], max(merged[-1][1], x1))
@@ -537,43 +748,70 @@ def _merged(spans: list[tuple[float, float]], gap: float) -> list[tuple[float, f
     return merged
 
 
-def _grid(rows: list[list[Piece]], columns: list[tuple[float, float]]) -> Grid | None:
-    """The rows as a table, or None when they are none."""
-    if len(columns) < GRID_COLUMNS:
+def _covers(row: list[Span], other: list[Span]) -> bool:
+    """Whether a cell of `row` stands over several cells of `other`."""
+    return any(sum(a < x1 and b > x0 for a, b in other) > 1 for x0, x1 in row)
+
+
+def _grid(
+    rows: list[list[Piece]], spans: list[list[Span]], run: range, across: set[int]
+) -> tuple[range, Grid] | None:
+    """The rows of a run that are a table, and the table, or None when they are none. `across` are the rows with a
+    label that spans columns: they have no say in where the columns are."""
+    while True:
+        plain = [n for n in run if n not in across]
+        if len(plain) < GRID_ROWS:
+            return None
+        columns = _merged([span for n in plain for span in spans[n]], max(_type(rows[n]) for n in plain))
+        if len(columns) < GRID_COLUMNS:
+            return None
+        placed = {n: _placed(rows[n], columns) for n in run}
+        # A row with one cell at either end is a line of the text around the table, which stands in one column.
+        # Without it the columns can be narrower.
+        inside = [n for n in plain if sum(map(bool, placed[n])) > 1]
+        if len(inside) < GRID_ROWS:
+            return None
+        kept = range(inside[0], inside[-1] + 1)
+        if kept == run:
+            break
+        run = kept
+    used = [c for c in range(len(columns)) if any(placed[n][c] for n in run)]
+    cells = {n: [placed[n][c] for c in used] for n in run}
+    if not _is_table([cells[n] for n in plain], len(run)):
         return None
-    placed: list[list[list[Piece]]] = []
-    for row in rows:
-        cells: list[list[Piece]] = [[] for _ in columns]
-        for piece in row:
-            cells[next(n for n, (x0, x1) in enumerate(columns) if x0 <= piece.x0 <= x1)].append(piece)
-        placed.append(cells)
-    # A row with one cell at either end is a line of the text around the table, which stands in one column.
-    while placed and sum(map(bool, placed[-1])) < 2:
-        placed.pop()
-    while placed and sum(map(bool, placed[0])) < 2:
-        placed.pop(0)
-    used = [n for n in range(len(columns)) if any(row[n] for row in placed)]
-    if len(placed) < GRID_ROWS or len(used) < GRID_COLUMNS:
-        return None
-    placed = [[row[n] for n in used] for row in placed]
+    return run, Grid([[[char for piece in cell for char in piece.chars] for cell in cells[n]] for n in run])
+
+
+def _placed(row: list[Piece], columns: list[Span]) -> list[list[Piece]]:
+    """The pieces of a row in their columns. One that spans several stands in the first."""
+    cells: list[list[Piece]] = [[] for _ in columns]
+    for piece in row:
+        cells[next((n for n, (_, x1) in enumerate(columns) if piece.x0 < x1), -1)].append(piece)
+    return cells
+
+
+def _is_table(placed: list[list[list[Piece]]], count: int) -> bool:
+    """Whether rows of cells are a table, and no text, list or form that is set in columns. `count` is the number of
+    all its rows, those with a label that spans columns too."""
+    if len(placed[0]) < GRID_COLUMNS or not all(any(row[n] for row in placed) for n in range(len(placed[0]))):
+        return False
     most, times = Counter(sum(map(bool, row)) for row in placed).most_common(1)[0]
-    if most < GRID_COLUMNS or times < GRID_SHARE * len(placed):
-        return None
+    if most < GRID_COLUMNS or times < GRID_SHARE * count:
+        return False
     by_column = [[cell for cell in column if cell] for column in zip(*placed, strict=True)]
     words = [statistics.median(sum(piece.words for piece in cell) for cell in column) for column in by_column]
     if max(words[1:]) > PROSE_WORDS or min(words) >= TEXT_WORDS:
-        return None  # running text
+        return False  # running text
     if not all(map(_is_aligned, by_column[1:])):  # the first column may name rows and, set in, their parts
-        return None
+        return False
     sizes = [statistics.median(piece.size for cell in column for piece in cell) for column in by_column]
     if min(sizes) <= OTHER_TYPE * max(sizes):
-        return None  # a title beside something smaller
+        return False  # a title beside something smaller
     texts = [[_text(cell) for cell in column] for column in by_column]
     if _is_contents(texts) or any(_is_labels(column) for column in texts):
-        return None
-    if min(words) >= 2 and len({_kind(column) for column in texts}) == 1:
-        return None  # a list that is set in columns, such as an index or names
-    return Grid([[[char for piece in cell for char in piece.chars] for cell in row] for row in placed])
+        return False
+    # A list that is set in columns, such as an index or names, is none.
+    return min(words) < 2 or len({_kind(column) for column in texts}) > 1
 
 
 def _text(cell: list[Piece]) -> str:
