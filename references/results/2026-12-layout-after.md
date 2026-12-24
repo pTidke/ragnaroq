@@ -1,21 +1,62 @@
 # How 0.7.0 puts the lines of a page in order
 
-Commit: 03e4fa523ce2c7dd411ef4c42b2463b0854fce30 (the code of ragnaroq 0.7.0)
+Commits: 24c178b7af7b324eeef7c59819890ee67090cf27 (the code of ragnaroq 0.7.0) and 03e4fa523ce2c7dd411ef4c42b2463b0854fce30 (the first gate)
 Machine: 4 CPUs (Intel Xeon @ 2.10GHz), 15 GiB RAM, no GPU, Linux 6.18.44 x86_64, Python 3.12.3, pdfplumber 0.11.11
 Date: 2026-12-24 (UTC)
 
-[The layout reference set](../layout/README.md), read from the text layer without OCR. The rules were tuned on its tuning half. Then they were frozen and the held-out half, whose author wrote no rule and whose pages nobody who wrote one had seen, was scored once. 0.6.2 was scored on it in the same gate, to compare. [Before the work on columns](2026-12-layout-before.md) has the scores of 0.6.2 on the tuning half, and [Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) says what each score counts.
+[The layout reference set](../layout/README.md), read from the text layer without OCR. [Before the work on columns](2026-12-layout-before.md) has the scores of 0.6.2 on the tuning set, and [Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) says what each score counts.
 
-## The held-out half
+The release had two gates, each with a held-out set of its own that was scored once, after the rules were frozen:
 
-| Goal of the release | Result | |
-| --- | --- | --- |
-| At least 98% of the pairs of neighbouring lines in order | 83.2% (1424 of 1712) | missed |
-| At least 95% of the headings found | 80.4% (111 of 138) | missed |
-| At least 95% of the lines called headings right | 94.1% (111 of 118) | missed |
-| No table seen on a page that has none | 0 | met |
+1. **The first gate** scored the rules that were made on the tuning set. They missed the goals.
+2. **The second gate** scored the rules of 0.7.0. More rules had been made by then, on 27 other open pages that are not in the repository.
+
+Nobody who wrote a rule has seen a page of either set. Nobody has looked at which pages broke either: the report of a run quotes them, and a set that has been looked at is no longer held out.
+
+| Goal of the release | First gate | Second gate, 0.7.0 | |
+| --- | --- | --- | --- |
+| At least 98% of the pairs of neighbouring lines in order | 83.2% (1424 of 1712) | 95.3% (1911 of 2006) | missed |
+| At least 95% of the headings found | 80.4% (111 of 138) | 82.7% (158 of 191) | missed |
+| At least 95% of the lines called headings right | 94.1% (111 of 118) | 81.4% (158 of 194) | missed |
+| No table seen on a page that has none | 0 | 0 | met |
+
+The two sets hold different pages, so the two columns do not compare the rules. The second set was therefore scored with the rules of the first gate too, and with 0.6.2.
+
+## The second held-out set
 
 0.7.0:
+
+| Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| all | 26 | 95.3% (1911 of 2006) | 82.7% (158 of 191) | 81.4% (158 of 194) | 0 | 7.0% (3 of 43) | 0 |
+| generated | 15 | 96.8% (1196 of 1236) | 94.8% (109 of 115) | 80.7% (109 of 135) | 0 | 0.0% (0 of 17) | 0 |
+| real | 11 | 92.9% (715 of 770) | 64.5% (49 of 76) | 83.1% (49 of 59) | 0 | 11.5% (3 of 26) | 0 |
+
+The rules of the first gate on the same pages:
+
+| Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| all | 26 | 90.9% (1823 of 2006) | 80.6% (154 of 191) | 80.6% (154 of 191) | 0 | 7.0% (3 of 43) | 0 |
+| generated | 15 | 90.1% (1114 of 1236) | 94.8% (109 of 115) | 79.6% (109 of 137) | 0 | 0.0% (0 of 17) | 0 |
+| real | 11 | 92.1% (709 of 770) | 59.2% (45 of 76) | 83.3% (45 of 54) | 0 | 11.5% (3 of 26) | 0 |
+
+0.6.2 on the same pages:
+
+| Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| all | 26 | 22.5% (451 of 2006) | 41.9% (80 of 191) | 51.0% (80 of 157) | 0 | 0.0% (0 of 43) | 0 |
+| generated | 15 | 18.6% (230 of 1236) | 38.3% (44 of 115) | 51.2% (44 of 86) | 0 | 0.0% (0 of 17) | 0 |
+| real | 11 | 28.7% (221 of 770) | 47.4% (36 of 76) | 50.7% (36 of 71) | 0 | 0.0% (0 of 26) | 0 |
+
+- **The order is close to its goal.** On pages that no rule was made for, about one pair of neighbouring lines in twenty is broken. 0.6.2 broke more than three in four.
+- **The headings are not.** One heading in six is missed, and nearly one line in five that is called a heading is none. On the real pages a third of the headings is missed.
+- **What the rules of the second round brought** is much less here than where they were made. On these pages the order rose from 90.9% to 95.3%, the headings found from 80.6% to 82.7% and the headings right from 80.6% to 81.4%. On the 27 open pages they rose from 76.3% to 99.9%, from 77.0% to 97.0% and from 91.2% to 98.2%. For a layout of your own, expect the numbers of this set.
+- **No line of the text was left out as a header,** and no table was seen where there is none.
+- **One thing may have touched the generated pages.** Their author was shown the title of the work on the second round of rules by accident, when at least 12 of the 15 pages had been chosen. By their account it changed no page.
+
+## The first held-out set
+
+The rules of the first gate:
 
 | Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -31,13 +72,9 @@ Date: 2026-12-24 (UTC)
 | generated | 15 | 25.2% (201 of 797) | 44.7% (34 of 76) | 61.8% (34 of 55) | 0 | 0.0% (0 of 17) | 0 |
 | real | 11 | 22.0% (201 of 915) | 41.9% (26 of 62) | 86.7% (26 of 30) | 0 | 0.0% (0 of 33) | 0 |
 
-- **Much better than 0.6.2, and short of the goals.** On pages that the rules were not made for, about one pair of lines in six is still broken, where 0.6.2 broke three in four. One heading in five is still missed.
-- **The tuning half says too much.** There 99.5% of the pairs are in order and every heading is found (below). The difference between the halves is what the rules owe to the pages they were tuned on. For a layout of your own, expect the numbers of the held-out half.
-- **No line of the text was left out as a header,** and no table was seen where there is none.
+The final rules were not scored on this set: it has judged once.
 
-Which pages broke was not looked at. The report of a run quotes them, and the half would no longer be unseen.
-
-## The tuning half
+## The tuning set
 
 | Pages | Count | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
 | --- | --- | --- | --- | --- | --- | --- | --- |

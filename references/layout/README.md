@@ -2,22 +2,34 @@
 
 Pages whose lines are written down in the order a person reads them. They measure how RAGnaroq puts the text of a PDF page in order, which lines it takes for headings, whether it sees tables where there are none, and whether running headers stay in the text. No label comes from a reader of this project.
 
-| Half | What it holds | Use |
+| Set | What it holds | Use |
 | --- | --- | --- |
 | `tuning/` | 15 generated pages and 10 real ones, in 14 PDFs | The rules are tuned on it. |
-| `heldout/` | 15 generated pages and 11 real ones, in 20 PDFs | **Closed.** A release gate scores it once. |
+| `heldout/` | 15 generated pages and 11 real ones, in 20 PDFs | **Closed.** The first gate of 0.7.0 scored it once. |
+| `heldout-2/` | 15 generated pages and 11 real ones, in 21 PDFs | **Closed.** The second gate of 0.7.0 scored it once. |
 
-## The closed half
+## The closed sets
 
-`references/layout/heldout/` is closed until a release gate names it, as `CLAUDE.md` says of all held-out data. No command and no script may open, copy, list or index it, and nobody who works on the rules may read it. The gate scores it once, after the rules are frozen. The test of this set, `tests/test_layout_refs.py`, takes only names, counts and hashes from it.
+`references/layout/heldout/` and `references/layout/heldout-2/` are closed, as `CLAUDE.md` says of all held-out data. No command and no script may open, copy, list or index them outside a release gate that names them, and nobody who works on the rules may read them. A gate scores a set once, after the rules are frozen, and only its totals are looked at. The test of these sets, `tests/test_layout_refs.py`, takes only names, counts and hashes from them.
 
-It was made on 2026-12-23. The gate of 0.7.0 scored it on 2026-12-24, once with 0.7.0 and once with 0.6.2 to compare, and only the totals were looked at ([the scores](../results/2026-12-layout-after.md)). Nothing had read its pages before. It holds 1,788 labelled lines, 138 of them headings. The SHA-256 of its `labels.jsonl`, which has the SHA-256 of each of its PDFs, is `414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87`. A change to the closed half changes that hash. Whatever would tell more about its pages, such as its scripts and its sources, is inside the folder and closed with it.
+| Folder | Pages | PDFs | Lines | Headings | SHA-256 of its `labels.jsonl` |
+| --- | --- | --- | --- | --- | --- |
+| `heldout/` | 15 generated and 11 real | 20 | 1,788 | 138 | `414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87` |
+| `heldout-2/generated/` | 15 generated | 13 | 1,268 | 115 | `c412203ebd35d4b672a61b02e7ad8ec9c75766b5d25498727aba495ee7446f7c` |
+| `heldout-2/real/` | 11 real | 8 | 807 | 76 | `35f9e57e1ff9faae4d11abeb79ab7945c4d4ef35336c5dc38b5c4ee72a4778d8` |
 
-Two things open it without meaning to. A search of the whole repository does, so leave the folder out: `rg PATTERN -g '!heldout.questions.jsonl' -g '!**/layout/heldout/**' .` An `.ignore` file in the folder keeps `rg` and `ruff` out as well, and its files are left out of diffs, but `grep -r` reads them all. And the report of a run quotes the lines at which the order broke, so a report on this half shows some of what it holds.
+The labels hold the SHA-256 of each PDF, so a change to a closed set changes its hash here. Whatever would tell more about the pages, such as the scripts and the sources, is inside the folders and closed with them.
+
+- **`heldout/`** was made on 2026-12-23. The gate of 0.7.0 scored it on 2026-12-24, when the rules were frozen for the first time. They missed the goals, so more rules were made on other pages, and a new set was needed.
+- **`heldout-2/`** was made on 2026-12-24 by two authors who had seen none of the rules. It was scored on the same day, when the rules were frozen again. The author of the generated pages was shown the title of the work on those rules by accident, when at least 12 of the 15 pages had been chosen, and says that it changed no page. A gate scores its two folders one after the other and adds up the counts.
+
+Both sets were scored with 0.6.2 too, and the second with the rules of the first gate, to compare ([the scores](../results/2026-12-layout-after.md)).
+
+Two things open them without meaning to. A search of the whole repository does, so leave the folders out: `rg PATTERN -g '!heldout.questions.jsonl' -g '!**/layout/heldout*/**' .` An `.ignore` file in each keeps `rg` and `ruff` out as well, and their files are left out of diffs, but `grep -r` reads them all. And the report of a run quotes the lines at which the order broke, so a report on a closed set shows some of what it holds.
 
 ## The format
 
-Each half is a folder of PDFs, of one to three pages each, and a `labels.jsonl` with one line a page:
+Each set is a folder of PDFs, of one to three pages each, and a `labels.jsonl` with one line a page:
 
 ```json
 {"file": "letter.pdf", "sha256": "…", "page": 1, "kind": "generated", "layout": "one column, letter", "source": "", "lines": [{"text": "Dear Mr Lind,", "box": [70.0, 204.3, 136.7, 214.6], "role": "body", "heading": false, "level": 0}]}
@@ -54,7 +66,7 @@ Each line has:
 - **False tables**: the number of tables it gives on pages that have none.
 - **Furniture left out**: the share of the furniture that it keeps out of the text, and the number of other lines it left out by mistake.
 
-[Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) has the details. [Before the work on columns](../results/2026-12-layout-before.md) gives the scores of the tuning half with 0.6.2, and [after it](../results/2026-12-layout-after.md) those of both halves with 0.7.0.
+[Evaluating the layout](../../docs/evaluating.md#evaluating-the-layout) has the details. [Before the work on columns](../results/2026-12-layout-before.md) gives the scores of the tuning set with 0.6.2, and [after it](../results/2026-12-layout-after.md) those of all three sets with 0.7.0.
 
 ## The generated pages
 
@@ -127,7 +139,7 @@ Fetched on 2026-12-23. `fetch_real.py` stops when a PDF is not the one that was 
 
 ## Making more pages
 
-The tools take any folder, and the held-out half was made with them:
+The tools take any folder, and the held-out sets were made with them:
 
 - `drawing.drawn` gives a PDF and its labels from functions that draw pages, and `publisher.label` does so from a `publisher.Document`. `labels.save(folder, "generated", rows)` and `labels.save(folder, "real", rows)` write them.
 - `python references/layout/look.py SET OUT` draws every page with its boxes and numbers. Look at each before you accept its labels.

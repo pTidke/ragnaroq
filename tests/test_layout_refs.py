@@ -1,6 +1,6 @@
 """Checks on the layout reference sets in references/layout/. They never run the scorer.
 
-Of the held-out half they take names, counts and hashes, and nothing of what its pages say.
+Of the held-out sets they take names, counts and hashes, and nothing of what their pages say.
 """
 
 import hashlib
@@ -17,11 +17,26 @@ from pypdf import PdfReader
 from ragnaroq import layouteval
 
 LAYOUT = Path(__file__).resolve().parent.parent / "references" / "layout"
-HALVES = ("tuning", "heldout")
-# What the held-out half holds besides its pages: all that says more about them, and two files that keep
-# searches and diffs out.
-CLOSED = {"SOURCES.md", "fetch.py", "make.py", ".gitattributes", ".ignore"}
-HELDOUT_LABELS = "414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87"
+# The closed sets: their pages by kind, their PDFs, lines and headings, and the hash of their labels, which hold
+# the hash of each PDF, so that one hash pins all of a set.
+CLOSED = {
+    "heldout": (
+        {"generated": 15, "real": 11},
+        (20, 1788, 138),
+        "414bca0b0d9e35f107af808403c0dacb8f06a8fc048224bce252f888b5a9fc87",
+    ),
+    "heldout-2/generated": (
+        {"generated": 15},
+        (13, 1268, 115),
+        "c412203ebd35d4b672a61b02e7ad8ec9c75766b5d25498727aba495ee7446f7c",
+    ),
+    "heldout-2/real": (
+        {"real": 11},
+        (8, 807, 76),
+        "35f9e57e1ff9faae4d11abeb79ab7945c4d4ef35336c5dc38b5c4ee72a4778d8",
+    ),
+}
+SETS = ("tuning", *CLOSED)
 
 
 @pytest.fixture
@@ -33,28 +48,30 @@ def scripts(monkeypatch):
         sys.modules.pop(name, None)
 
 
-def pages_of(half):
-    """The labelled pages of a half as (file, sha256, page, kind), so that no failure can print a line."""
-    folder = LAYOUT / half
-    if half == "heldout" and not folder.exists():
-        pytest.skip("the held-out half is left out of this checkout")
+def pages_of(name):
+    """The labelled pages of a set as (file, sha256, page, kind), so that no failure can print a line."""
+    folder = LAYOUT / name
+    if name in CLOSED and not folder.exists():
+        pytest.skip("the held-out pages are left out of this checkout")
     return [(page.file, page.sha256, page.page, page.kind) for page in layouteval.load_truth(folder)]
 
 
-def sizes_of(half):
-    """How many PDFs, lines and headings a half holds, as numbers alone."""
-    pages = layouteval.load_truth(LAYOUT / half)
+def sizes_of(name):
+    """How many PDFs, lines and headings a set holds, as numbers alone."""
+    pages = layouteval.load_truth(LAYOUT / name)
     marks = [line.heading for page in pages for line in page.lines]
     return len({page.file for page in pages}), len(marks), marks.count(True)
 
 
-@pytest.mark.parametrize("half", HALVES)
-def test_each_half_holds_the_files_that_are_labelled_and_no_other(half):
-    pages = pages_of(half)
-    folder = LAYOUT / half
+@pytest.mark.parametrize("name", SETS)
+def test_each_set_holds_the_pdfs_that_are_labelled_and_no_other(name):
+    pages = pages_of(name)
+    folder = LAYOUT / name
     hashes = {file: sha256 for file, sha256, _, _ in pages}
-    names = {path.name for path in folder.iterdir()} - (CLOSED if half == "heldout" else set())
-    assert sorted(names) == sorted([*hashes, "labels.jsonl"])
+    if name == "tuning":
+        assert sorted(path.name for path in folder.iterdir()) == sorted([*hashes, "labels.jsonl"])
+    # What else a closed folder holds says more about its pages, so a failure here names only PDFs.
+    assert sorted(path.name for path in folder.rglob("*.pdf")) == sorted(hashes)
     for file, sha256 in hashes.items():
         assert hashlib.sha256((folder / file).read_bytes()).hexdigest() == sha256, file
         count = len(PdfReader(folder / file).pages)
@@ -62,9 +79,9 @@ def test_each_half_holds_the_files_that_are_labelled_and_no_other(half):
         assert sorted(page for name, _, page, _ in pages if name == file) == list(range(1, count + 1)), file
 
 
-def test_no_file_is_in_both_halves():
-    tuning, heldout = pages_of("tuning"), pages_of("heldout")
-    assert not {page[1] for page in tuning} & {page[1] for page in heldout}
+def test_no_file_is_in_two_sets():
+    hashes = [{page[1] for page in pages_of(name)} for name in SETS]
+    assert len(set().union(*hashes)) == sum(map(len, hashes))
 
 
 def test_the_tuning_half_has_its_sizes():
@@ -74,16 +91,29 @@ def test_the_tuning_half_has_its_sizes():
     assert sum(path.stat().st_size for path in (LAYOUT / "tuning").iterdir()) < 3_000_000
 
 
-def test_the_heldout_half_is_the_one_the_readme_names():
-    """Its labels hold the hash of each PDF, so one hash pins all of it."""
-    folder = LAYOUT / "heldout"
-    assert Counter(kind for *_, kind in pages_of("heldout")) == {"generated": 15, "real": 11}
-    assert sizes_of("heldout") == (20, 1788, 138)
-    assert hashlib.sha256((folder / "labels.jsonl").read_bytes()).hexdigest() == HELDOUT_LABELS
-    assert sum(path.stat().st_size for path in folder.iterdir()) < 3_000_000
-    readme = (LAYOUT / "README.md").read_text(encoding="utf8")
-    assert "| `heldout/` | 15 generated pages and 11 real ones, in 20 PDFs |" in readme
-    assert "1,788 labelled lines, 138 of them headings" in readme and f"`{HELDOUT_LABELS}`" in readme
+@pytest.mark.parametrize("name", CLOSED)
+def test_each_closed_set_is_the_one_the_readme_names(name):
+    kinds, sizes, labels = CLOSED[name]
+    folder = LAYOUT / name
+    assert Counter(kind for *_, kind in pages_of(name)) == kinds
+    assert sizes_of(name) == sizes
+    assert hashlib.sha256((folder / "labels.jsonl").read_bytes()).hexdigest() == labels
+    assert sum(path.stat().st_size for path in folder.rglob("*")) < 3_000_000
+    pages = " and ".join(f"{count} {kind}" for kind, count in kinds.items())
+    pdfs, lines, headings = sizes
+    row = f"| `{name}/` | {pages} | {pdfs} | {lines:,} | {headings} | `{labels}` |"
+    assert row in (LAYOUT / "README.md").read_text(encoding="utf8")
+
+
+@pytest.mark.parametrize("name", ["heldout", "heldout-2"])
+def test_searches_and_diffs_leave_the_closed_sets_out(name):
+    if not (LAYOUT / name).exists():
+        pytest.skip("the held-out pages are left out of this checkout")
+    for file, rule in ((".ignore", "*"), (".gitattributes", "* binary")):
+        lines = (LAYOUT / name / file).read_text(encoding="utf8").splitlines()
+        assert rule in [" ".join(line.split()) for line in lines], file
+    # What a person or an agent reads before they search the repository names the folder.
+    assert f"`references/layout/{name}/`" in (LAYOUT.parent.parent / "CLAUDE.md").read_text(encoding="utf8")
 
 
 def test_the_generated_pages_are_made_again_byte_for_byte(scripts, tmp_path):
@@ -149,7 +179,7 @@ def test_the_readme_has_every_source_and_every_page(scripts):
 
 
 def test_the_guide_gives_the_scores_of_the_reports():
-    """Its table has a row for each half and version: the totals that the two reports begin with."""
+    """Its table has a row for each set and version: the totals in the order in which the two reports have them."""
     root = LAYOUT.parent.parent
     before, after = (
         [
@@ -160,7 +190,15 @@ def test_the_guide_gives_the_scores_of_the_reports():
         for when in ("before", "after")
     )
     guide = (root / "docs/evaluating.md").read_text(encoding="utf8")
-    rows = ("Held-out, 0.7.0", "Held-out, 0.6.2", "Tuning, 0.7.0", "Tuning, 0.6.2")
+    rows = (
+        "Second held-out set, 0.7.0",
+        "Second held-out set, the rules of the first gate",
+        "Second held-out set, 0.6.2",
+        "First held-out set, the rules of the first gate",
+        "First held-out set, 0.6.2",
+        "Tuning set, 0.7.0",
+        "Tuning set, 0.6.2",
+    )
     for name, scores in zip(rows, [*after, *before], strict=True):
         assert f"| {name} | {scores}\n" in guide
 

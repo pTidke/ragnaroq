@@ -10,10 +10,10 @@ A held-out set judges a release once, after the rules are frozen. No command, sc
 
 - `references/retrieval/heldout.questions.jsonl`
 - The held-out OCR scans: `fw9.pdf`, `f941.pdf`, `f1040sc.pdf`, `p596.pdf` and `i1040gi.pdf`, and whatever `references/README.md` builds from them under `held-out/`. They are not in the repository. Do not download or rebuild them.
-- `references/layout/heldout/`: the held-out half of the layout set. It holds its own labels, scripts and sources, and all of them show the pages.
+- `references/layout/heldout/` and `references/layout/heldout-2/`: the held-out pages of the layout set. They hold their own labels, scripts and sources, and all of them show the pages.
 - Any held-out set added later.
 
-The first and the third are in the repository today, and a search of the whole repository opens them. Leave them out: `rg PATTERN -g '!heldout.questions.jsonl' -g '!**/layout/heldout/**' .` Give this list to every sub-agent you start. Running the test suite is fine: the tests that read these files only count and compare them with each other.
+The first and the third are in the repository today, and a search of the whole repository opens them. Leave them out: `rg PATTERN -g '!heldout.questions.jsonl' -g '!**/layout/heldout*/**' .` Give this list to every sub-agent you start. Running the test suite is fine: the tests that read these files only count and compare them with each other.
 
 The audit of 10 December 2026 opened these. They are development data now, and no score on them may be called held-out:
 

@@ -269,16 +269,21 @@ The exit code is `0` when the set was scored, whatever the scores are: the comma
 
 ### The layout reference set
 
-`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. The held-out half, `references/layout/heldout/`, has 26 pages and is closed ([README](../references/layout/README.md#the-closed-half)). The gate of 0.7.0 scored it once, when the rules were frozen, and 0.6.2 beside it:
+`references/layout/tuning/` holds 25 labelled pages: 15 generated ones, whose labels come from the drawing, and 10 from the Federal Register, the Code of Federal Regulations, a public law and a tax publication, checked word for word against the publisher's own text. Two held-out sets of 26 pages each, `references/layout/heldout/` and `references/layout/heldout-2/`, are closed ([README](../references/layout/README.md#the-closed-sets)).
+
+The first gate of 0.7.0 scored the first held-out set once. The rules missed the goals, more rules were made on other pages, and the second gate scored the second set once. 0.6.2 was scored beside them, and the rules of the first gate also on the second set:
 
 | | Order | Headings found | Headings right | False tables | Furniture left out | Body lines left out |
 | --- | --- | --- | --- | --- | --- | --- |
-| Held-out, 0.6.2 | 23.5% (402 of 1712) | 43.5% (60 of 138) | 70.6% (60 of 85) | 0 | 0.0% (0 of 50) | 0 |
-| Held-out, 0.7.0 | 83.2% (1424 of 1712) | 80.4% (111 of 138) | 94.1% (111 of 118) | 0 | 18.0% (9 of 50) | 0 |
-| Tuning, 0.6.2 | 13.7% (263 of 1916) | 30.9% (46 of 149) | 78.0% (46 of 59) | 0 | 0.0% (0 of 50) | 0 |
-| Tuning, 0.7.0 | 99.5% (1906 of 1916) | 100.0% (149 of 149) | 100.0% (149 of 149) | 0 | 44.0% (22 of 50) | 0 |
+| Second held-out set, 0.7.0 | 95.3% (1911 of 2006) | 82.7% (158 of 191) | 81.4% (158 of 194) | 0 | 7.0% (3 of 43) | 0 |
+| Second held-out set, the rules of the first gate | 90.9% (1823 of 2006) | 80.6% (154 of 191) | 80.6% (154 of 191) | 0 | 7.0% (3 of 43) | 0 |
+| Second held-out set, 0.6.2 | 22.5% (451 of 2006) | 41.9% (80 of 191) | 51.0% (80 of 157) | 0 | 0.0% (0 of 43) | 0 |
+| First held-out set, the rules of the first gate | 83.2% (1424 of 1712) | 80.4% (111 of 138) | 94.1% (111 of 118) | 0 | 18.0% (9 of 50) | 0 |
+| First held-out set, 0.6.2 | 23.5% (402 of 1712) | 43.5% (60 of 138) | 70.6% (60 of 85) | 0 | 0.0% (0 of 50) | 0 |
+| Tuning set, 0.7.0 | 99.5% (1906 of 1916) | 100.0% (149 of 149) | 100.0% (149 of 149) | 0 | 44.0% (22 of 50) | 0 |
+| Tuning set, 0.6.2 | 13.7% (263 of 1916) | 30.9% (46 of 149) | 78.0% (46 of 59) | 0 | 0.0% (0 of 50) | 0 |
 
-The goals were 98% in order, and 95% for the headings found and for the headings right. On the held-out half 0.7.0 misses all three, though it does much better than 0.6.2. The tuning half says too much, because the rules were made on it: for a layout of your own, expect the held-out numbers. The reports: [0.7.0](../references/results/2026-12-layout-after.md), and [0.6.2 on the tuning half](../references/results/2026-12-layout-before.md).
+The goals were 98% in order, and 95% for the headings found and for the headings right. 0.7.0 misses all three on the second held-out set, the order by a little and the headings by much, though it does far better than 0.6.2. The tuning set says too much, because the rules were made on it: for a layout of your own, expect the numbers of the second held-out set. The reports: [0.7.0](../references/results/2026-12-layout-after.md), and [0.6.2 on the tuning set](../references/results/2026-12-layout-before.md).
 
 ## Timing tests
 

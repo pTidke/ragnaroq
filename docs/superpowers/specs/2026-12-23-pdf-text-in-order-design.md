@@ -53,6 +53,8 @@ New module `src/ragnaroq/layout.py`, pure functions over boxes, without pdfplumb
 
 A ruled table counts as one piece, so nothing cuts through it. So does a table without ruled lines (T1) that stands across a gutter.
 
+The words of a justified line can stand further apart than 0.6 of the type size. Pieces side by side are one piece again when together they fill a width that at least two other lines of four words or more have, the white between them is even (within 1 point, at most 4 times the type size), and they are mostly letters. *(second round)*
+
 **Gutters.** A gutter is a blank upright band between pieces. It must run beside at least 3 lines on each side, and be at least 12 points wide, or at least 8 points wide where it runs beside at least 8 lines **(call:** the plan says 12; justified journals set 12 points, and a box is easily a fraction of a point wider than its column**)**. The band ends where a piece crosses it, so a title over two columns ends the gutter below it, and so does a drawn line of at least 36 points. A line that sticks out into a gutter found elsewhere on the page stays in its column.
 
 **Text columns or not.** A gutter separates text columns when both sides are running text:
@@ -71,7 +73,21 @@ Two sides are also apart when the type of one is at most 0.6 of the other's: a t
 
 The words in a picture beside a paragraph, such as TIP, are read before it: at most 2 lines of at most 2 words, in type that differs so much, or beside the middle of a paragraph whose text runs on past them. They may stand as close as 4 points.
 
-Everything else is read across, as before: numbers in front of their items, a contents list and its page numbers, labels and their values, addresses side by side.
+**Blocks that are no running text** *(second round)*, such as addresses, places to sign, lists and price tables, are divided when something shows that their lines are no rows:
+
+- *Twins*: both sides begin level with a label that stands alone and ends in a colon (`Bill to:`, `Ship to:`), or at least two level lines of the two sides begin with the same number, bullet or first word, or hold a telephone number or a mail address each.
+- *A list that goes on*: the numbers or the alphabet of at least 5 entries run on from the foot of the left side to the head of the right one.
+- *Tables with the same columns* on both sides.
+- *No rows*: fewer than half of the lines of the shorter side stand level with one of the other, neither by a small constant step (a value set a little lower than its label) nor because the cells of a row are centred on each other.
+- One side begins in much larger type.
+
+Two level blocks with nothing of this are read across **(call)**. The first draft divided them below 80% level lines, and took the values of real contracts from their labels.
+
+A gutter that would cut the numbers of a list from its items is none.
+
+**Headings in the margin** *(second round)* are regions of their own, read before the text beside them: at least two on a page, at one place, larger, bold or in capitals where the text is not, of at most 5 words, each level with the first line of a text of 3 lines or more on average, that does not go on from it, and with nothing else in that margin. A number of an item, a label with a colon and a term that its definition goes on from are none.
+
+Everything else is read across, as before: numbers in front of their items, a contents list and its page numbers, labels and their values.
 
 **Pairs.** Two sides of running text are still read across when their lines are rows of two cells, such as a fault and its remedy, or a question and its answer:
 
@@ -82,7 +98,7 @@ Two lists whose items each have a mark or a number are columns.
 
 **Labels.** Small type beside the text is a set of labels, and read across with it, when it is at least 2 single lines with white between them, and more than half of them stand level with a line that begins something (labels on the left) or ends something (on the right). A note in the margin stands anywhere.
 
-**Order.** What stands above the gutter, then the left side, then the right side, then what stands below; each part is cut again in the same way. An aside is read in its place from left to right as well.
+**Order.** What stands above the gutter, then the left side, then the right side, then what stands below; each part is cut again in the same way. An aside is read in its place from left to right as well. In the second round came three exceptions: lines of the right side that end above the start of the left one are read first, such as a date at the top right; a line at the foot of the page that both sides end level with is read last; and a heading at the foot of the left side goes with what follows below the gutter.
 
 **Lines.** On a page where no gutter was found, the lines are those of `page.extract_text_lines`, as today, so nothing about the page changes. Otherwise each region's characters are given to the same function by themselves.
 
@@ -92,7 +108,7 @@ Two lists whose items each have a mark or a number are columns.
 
 **A second opinion.** `OcrLine` gains `block`, Tesseract's block number, and `None` for an engine that has none. When the OCR lines in a text-layer line's box come from two or more blocks, with a gap of at least twice the line's height between them, the reading's `columns` is their number, and the policy flags the line `layout.merged-columns` (review). A part of one word is no column: Tesseract gives the number of an item a block of its own **(call)**. Lines of a table are left out of this, since they are flagged already.
 
-Not solved: address blocks side by side in a letter, index pages with short entries, a cover page of small blocks. They are read across. The lines of a scan are read across as well, row by row, as OCR gives them.
+Not solved: level blocks of short lines with nothing that shows that they are no rows, such as two addresses without a label, and tables without ruled lines whose cells hold several lines each. They are read across. The lines of a scan are read across as well, row by row, as OCR gives them.
 
 ## T1: tables without ruled lines
 
@@ -219,6 +235,13 @@ The title of a contents list is a heading, once: where it runs on over its pages
 
 `Line.bold` now says that every word of the line is bold; in 0.6.2, that more than half of its letters are. `Line.italic` is new.
 
+**The second round** added:
+
+- *Headings in the margin* (L1) may stand beside a text: at least two at one place that say different things and are no mark such as TIP, NOTE or WARNING.
+- *The size of a page's own text*: a page with at least 10 lines of running text is measured by their size when it is larger than the document's.
+- *Small capitals* count in the size of the large letters that their words begin with.
+- *Who wrote it*: a line such as "By Alex Marsh" under a heading, names in larger type under a title, and a line in italics that closes a text, with no white above it and some below, are no headings.
+
 ## L7: a wrong text layer that nothing checked
 
 New module `src/ragnaroq/plausible.py`, `implausible(texts) -> bool`, from the text alone **(call)**: `policy.decide` can then judge a stored document without anything from the reader. When a page is implausible, each text-layer line that no other reader read gets `native.text-implausible` (review), and its message says to read the file with an OCR engine.
@@ -280,7 +303,7 @@ Not joined: a table with a line such as "Table 3 (continued)" above its next par
 
 `references/layout/`, with its own README: a tuning half of 25 pages and a held-out half of 26, generated and real, whose order and headings come from the drawing or from the publisher's own text, never from this reader. `ragnaroq evaluate --layout` scores a half. The held-out half was made by someone who does not write the rules. It is scored once, when the rules are frozen.
 
-The gate of 0.7.0:
+The gate that 0.7.0 was planned with:
 
 - order at least 0.98 on the held-out half;
 - at least 95% of its headings found, and at most 5% of the lines called headings are not;
@@ -289,3 +312,5 @@ The gate of 0.7.0:
 - the published accuracy on the IRS scans and the code table not worse.
 
 A number that misses its goal is published as it is, and the owner decides.
+
+**What came of it** ([the scores](../../../references/results/2026-12-layout-after.md)). The first gate, on 24 December 2026, scored the held-out half once: 83.2% of the pairs in order, 80.4% of the headings found, 94.1% right, no false table. The rules had been made for running text in columns, and pages have much else side by side. So a second round of rules was made on 27 open pages drawn for it, while two authors who had seen no rule made a second held-out set, `references/layout/heldout-2/` **(call)**. The second gate scored that set once with the frozen rules: 95.3% in order, 82.7% of the headings found, 81.4% right, no false table. The rules of the first gate reach 90.9%, 80.6% and 80.6% on the same pages, and 0.6.2 reaches 22.5%, 41.9% and 51.0%. So the goals for the order and for the headings are missed, and the headings need more work than the order. That work should begin with real publications, where a third of the headings was missed, and needs a third held-out set.

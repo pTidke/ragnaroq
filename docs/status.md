@@ -23,7 +23,8 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | A model's one-sentence description of an image | Working, optional, off by default (`--describe-images`, `ragnaroq[describe]`) |
 | Chunks that load into Qdrant, Chroma, Pinecone, pgvector and others, and `changes.json` to keep a database in sync | Working (0.3; filter keys for dates, periods, references and defined terms in 0.4, for the issuer and the parties in 0.4.1); see [vector-databases.md](vector-databases.md) |
 | Text-layer reading with line and table-cell boxes | Working |
-| The text of a PDF page in the order it is read: columns and sidebars, footnote marks, headings by how they look | Working (0.7); measured on [labelled pages](evaluating.md#evaluating-the-layout), half of them held out |
+| The text of a PDF page in the order it is read: columns, sidebars and blocks side by side, footnote marks | Working (0.7); on [held-out pages](evaluating.md#the-layout-reference-set), 95% of the neighbouring lines are in order, against 22% in 0.6.2 |
+| Headings of a PDF by how they look and stand | Working (0.7), with more mistakes than the order: on the same pages, 83% are found and 81% of the lines called headings are one |
 | Running headers, footers and page numbers left out of the chunks, divided words joined, paragraphs and tables that run over a page joined | Working (0.7), for PDFs; `--keep-furniture` keeps the headers |
 | Tables without ruled lines | Working (0.7), from three rows and three columns on; not on scans |
 | Values typed into PDF forms | Working (0.7); not the XML of an XFA form |
