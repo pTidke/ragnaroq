@@ -1693,12 +1693,13 @@ def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_re
     assert "ragnaroq" not in folder._body(settings, "docx")
     assert {fmt: readers.READING_VERSIONS[fmt] for fmt in ("pdf", "xlsx", "csv")} == {
         "pdf": "3",
-        "xlsx": "1",
+        "xlsx": "2",
         "csv": "1",
     }
     # docx, html and md 3: a hyphen that never breaks, and raised numbers, are read as the file has them
-    assert all(readers.READING_VERSIONS[f] == "3" for f in ("docx", "html", "md"))
-    assert all(readers.READING_VERSIONS[f] == "2" for f in ("pptx", "json", "xml"))
+    # pptx 3 and xlsx 2: raised numbers, in the same way
+    assert all(readers.READING_VERSIONS[f] == "3" for f in ("docx", "html", "md", "pptx"))
+    assert all(readers.READING_VERSIONS[f] == "2" for f in ("json", "xml"))
     before = folder._hash(settings, "docx")
     monkeypatch.setitem(readers.READING_VERSIONS, "docx", "4")
     assert folder._hash(settings, "docx") != before

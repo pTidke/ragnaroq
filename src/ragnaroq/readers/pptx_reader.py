@@ -1,11 +1,14 @@
 """PowerPoint (.pptx). One page per slide, numbered from 1. Shapes are read in the order of the
 slide's shape tree, groups and `mc:AlternateContent` choices included; each text paragraph is a
 line. Notes are read, and footers, comments, layouts and masters are left out. Charts, SmartArt and
-other embedded objects are not read, and each is flagged."""
+other embedded objects are not read, and each is flagged. A raised number right after a word or a
+number is written in superscript digits."""
 
 import io
+import math
 import zipfile
 
+from .. import footnotes
 from ..anchors import PptxAnchor, cite
 from ..config import Config
 from ..model import Cell, Figure, Flag, Page, Table
@@ -33,15 +36,28 @@ class _Text(str):
     equation = False
 
 
+def _is_raised(run) -> bool:
+    """Whether the run or the field says that its text is raised: a `baseline` above the line, in thousandths of
+    a percent ("30000") or as a percentage ("30%"). One below it is lowered text."""
+    properties = run.find(_A + "rPr")
+    baseline = (properties.get("baseline") or "") if properties is not None else ""
+    try:
+        return 0 < float(baseline.rstrip("%")) < math.inf
+    except ValueError:  # nothing, or no number
+        return False
+
+
 def _paragraph_text(paragraph) -> _Text:
     """The paragraph's text; a line break or a tab element is a space. An equation is read in
-    place from the `m:t` symbols of the first `mc:Choice`, never the fallback copy."""
+    place from the `m:t` symbols of the first `mc:Choice`, never the fallback copy. A raised number is
+    written as `footnotes.written` writes it."""
     parts, equation = [], False
     for child in paragraph:
         if child.tag in (_A + "r", _A + "fld"):
-            parts.extend(t.text or "" for t in child.findall(_A + "t"))
+            raised = _is_raised(child)
+            parts.extend((t.text or "", raised) for t in child.findall(_A + "t"))
         elif child.tag in (_A + "br", _A + "tab"):
-            parts.append(" ")
+            parts.append((" ", False))
         elif child.tag == _MC + "AlternateContent":
             choice = child.find(_MC + "Choice")
             symbols = (
@@ -50,9 +66,9 @@ def _paragraph_text(paragraph) -> _Text:
                 else []
             )
             if symbols:
-                parts.append(" ".join(symbols))
+                parts.append((" ".join(symbols), False))
                 equation = True
-    text = _Text("".join(parts).strip())
+    text = _Text(footnotes.written(parts).strip())
     text.equation = equation
     return text
 
