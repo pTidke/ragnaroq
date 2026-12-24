@@ -50,7 +50,7 @@ class ConversionError(Exception):
 CROWDED_OUT = frozenset({NOT_STARTED, KILLED, "ocr.no-room"})
 _UNREAD_BY_OCR = frozenset({"ocr.no-room", "ocr.timeout", "ocr.reader-failed"})  # each an engine that failed
 # Why a PDF could not be opened, when another try may open it.
-_NOT_ITS_FAULT = frozenset({"budget.open-time", NOT_STARTED, KILLED})
+_NOT_ITS_FAULT = frozenset({"budget.open-time", "budget.open-memory", NOT_STARTED, KILLED})
 
 
 def _has(dictionary, key: str) -> bool:

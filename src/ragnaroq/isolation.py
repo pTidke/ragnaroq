@@ -13,6 +13,7 @@ time limit.
 """
 
 import errno
+import gc
 import io
 import json
 import math
@@ -70,6 +71,8 @@ NOT_STARTED, KILLED = "reader.not-started", "reader.killed"
 NO_ROOM = "a limit on processes, open files or memory was reached"
 _NO_ROOM = frozenset({errno.EAGAIN, errno.ENOMEM, errno.EMFILE, errno.ENFILE})
 _NO_MEMORY = ("allocate memory", "Insufficient memory")  # as torch and OpenCV say it, in errors of their own
+# The modules whose errors can quote a damaged PDF.
+_QUOTES_PDFS = frozenset({"pypdf", "pdfplumber", "pdfminer", "builtins"})
 
 
 def _words(error: BaseException) -> str:
@@ -100,15 +103,17 @@ def not_now(error: BaseException) -> bool:
 
 
 def unless_short(error: BaseException | None) -> None:
-    """Raise what stopped pypdf when that is no fault of the file: the system had no room left, and the next run
-    tries again. pypdf can wrap a MemoryError in errors of its own, whose words do not count: they can quote the
-    file."""
-    from pypdf.errors import PyPdfError
-
-    while isinstance(error, PyPdfError):
-        error = error.__cause__
-    if error is not None and no_room(error):
-        raise error
+    """Raise what stopped a PDF library when that is no fault of the file: the system had no room left, and the next
+    run tries again. The libraries can wrap a MemoryError in errors of their own. What these say does not count, and
+    neither does what Python's own say, such as a ValueError: they can quote the file. None of the libraries raises a
+    plain RuntimeError."""
+    while error is not None:
+        known = isinstance(error, (MemoryError, OSError)) or type(error) is RuntimeError
+        quotes = not known and type(error).__module__.partition(".")[0] in _QUOTES_PDFS
+        if not quotes and no_room(error):
+            raise error
+        wraps = type(error).__name__ == "PdfminerException"  # pdfplumber's, which does not name its cause
+        error = error.__context__ if wraps else error.__cause__
 
 
 def _send(stream, message) -> None:
@@ -331,19 +336,41 @@ def _end_with_the_run(replies) -> None:
         os._exit(0)
 
 
-def _answer(requests, replies) -> None:
-    data, config = _receive(requests)
-    _limit_memory(config.page_memory_mb)
+def _open(data: bytes) -> tuple:
+    """A PDF, opened by pdfplumber, and how many pages it has. pdfplumber looks at the pages only when they are
+    asked for, so a damaged file can fail there too. Raises BudgetExceeded for one, and a shortage as it is."""
     try:
         import pdfplumber
 
-        with _limited(config.page_timeout_seconds):
-            pdf = pdfplumber.open(io.BytesIO(data))
+        pdf = pdfplumber.open(io.BytesIO(data))
+        return pdf, len(pdf.pages)
     except Exception as error:
-        _send(replies, ("error", say(error)))
+        unless_short(error)
+        raise BudgetExceeded("pdf.open-failed", f"The PDF could not be opened ({say(error)}).") from error
+
+
+def _answer(requests, replies) -> None:
+    data, config = _receive(requests)
+    _limit_memory(config.page_memory_mb)
+    pdf = None
+    much = f"Opening the PDF needed more than {config.page_memory_mb:,} MB; it was stopped."
+    full = ("budget", ("budget.open-memory", much))  # made while there is memory for it
+    try:
+        with _limited(config.page_timeout_seconds):
+            pdf, pages = _open(data)
+        reply = ("ready", pages)
+    except BudgetExceeded as error:
+        reply = ("budget", (error.rule, error.message))
+    except MemoryError:
+        reply = full
+    except Exception as error:
+        reply = ("budget", (NOT_STARTED, f"The PDF could not be opened: {NO_ROOM} ({say(error)})."))
+    if pdf is None:
+        gc.collect()  # what was read can still fill the memory: a PDF and its pages hold each other
+        _send(replies, reply)
         return
     with pdf:
-        _send(replies, ("ready", len(pdf.pages)))
+        _send(replies, reply)
         while (request := _receive(requests)) is not None:
             number, crosscheck = request
             try:
@@ -648,10 +675,7 @@ class PageReader(_Worker):
         self.page_count: int | None = None
         self._pdf = self._process = None
         if not config.isolate_pages:
-            import pdfplumber
-
-            self._pdf = pdfplumber.open(io.BytesIO(data))
-            self.page_count = len(self._pdf.pages)
+            self._pdf, self.page_count = _open(data)
         else:
             # Started now, so a PDF that cannot be opened within the limits fails as
             # a whole, before any page is attempted.
@@ -671,7 +695,7 @@ class PageReader(_Worker):
         )
         if kind != "ready":
             self._stop()
-            raise BudgetExceeded("pdf.open-failed", f"The PDF could not be opened ({payload}).")
+            raise BudgetExceeded(*payload)
         self.page_count = payload
 
     def read(self, number: int, crosscheck: bool) -> PageRead:

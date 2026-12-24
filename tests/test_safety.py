@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import select
 import signal
 import subprocess
@@ -155,6 +156,9 @@ def damaged(part: bytes, by: bytes) -> bytes:
     return SOUND.replace(part, by)
 
 
+OF_NO_VERSION = b"/Encrypt << /Filter /Standard /V /Cannot#20allocate#20memory >>"
+
+
 def test_without_its_damage_the_same_pdf_is_read():
     assert [page.kind for page in convert(SOUND, engines=[]).pages] == ["blank"]
 
@@ -168,6 +172,9 @@ def test_without_its_damage_the_same_pdf_is_read():
         pytest.param(damaged(b"/Catalog", b"/Catalog /Names []"), id="names that are a list"),
         # pypdf quotes it, and an error with these words can also say that the system had no memory
         pytest.param(damaged(b"<< /Type /Pages", b"Cannot allocate memory"), id="words"),
+        # so do errors of other kinds: a ValueError, and a NotImplementedError
+        pytest.param(damaged(b"startxref\n0", b"startxref\nCannot allocate memory"), id="words for a number"),
+        pytest.param(damaged(b"/Root 1 0 R", b"/Root 1 0 R " + OF_NO_VERSION), id="words for a version"),
     ],
 )
 def test_a_damaged_pdf_could_not_be_parsed_whatever_pypdf_raises(data):
@@ -191,6 +198,80 @@ def test_a_damaged_pdf_is_one_line_for_convert_and_a_failed_file_for_index(tmp_p
     [entry] = folder.index(tmp_path, Config(), engines=[]).manifest.files
     assert (entry.status, entry.rule) == ("failed", "pdf.unreadable")
     assert entry.error == "The PDF could not be parsed."
+
+
+# ---- damaged PDFs that pypdf accepts, and on which pdfplumber raises more than its own errors
+
+BOX = b"/MediaBox [0 0 200 200]"
+CROPPED = damaged(BOX, BOX + b" /CropBox [0]")  # pdfplumber takes four numbers from every box
+# Nothing refers to it, and only pdfminer looks into it.
+FILTERED = b"""7 0 obj << /Type /ObjStm /N 1 /First 4 /Length 8 /Filter /Cannot#20allocate#20memory >> stream
+8 0 null
+endstream endobj
+"""
+IN_BOTH_MODES = pytest.mark.parametrize("isolated", [True, False], ids=["isolated", "in this process"])
+
+
+@IN_BOTH_MODES
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(CROPPED, id="crop box"),
+        pytest.param(damaged(BOX, BOX + b" /Rotate /A"), id="rotation"),
+        pytest.param(damaged(BOX, b"/MediaBox << >>"), id="dictionary"),
+        pytest.param(damaged(b"[3 0 R]", b"[3 0 R null]"), id="page tree"),
+        # it quotes these words too, and so does pdfminer
+        pytest.param(damaged(BOX, b"/MediaBox [0 0 200 (Cannot allocate memory)]"), id="words"),
+        pytest.param(damaged(b"trailer", FILTERED + b"trailer"), id="words of a filter"),
+    ],
+)
+def test_a_damaged_pdf_could_not_be_opened_whatever_pdfplumber_raises(data, isolated):
+    with pytest.raises(ConversionError, match=r"^The PDF could not be opened \(.+\)\.$") as raised:
+        convert(data, engines=[], config=replace(Config(), isolate_pages=isolated))
+    assert raised.value.rule == "pdf.unreadable"
+
+
+def test_a_shortage_that_the_caller_is_handling_is_not_one_of_the_pdf():
+    """Python adds to an error the one that is being handled when it is raised."""
+    config = replace(Config(), isolate_pages=False)
+    with pytest.raises(ConversionError, match="^The PDF could not be opened") as raised:
+        try:
+            raise MemoryError
+        except MemoryError:
+            convert(damaged(BOX, b"/MediaBox [0 0 200 (A)]"), engines=[], config=config)
+    assert raised.value.rule == "pdf.unreadable"
+
+
+@IN_BOTH_MODES
+def test_a_pdf_that_cannot_be_opened_is_one_line_for_convert_and_a_failed_file_for_index(
+    isolated, tmp_path, capsys
+):
+    path, why = tmp_path / "damaged.pdf", "The PDF could not be opened (IndexError: list index out of range)."
+    path.write_bytes(CROPPED)
+    options = ["--out", str(tmp_path / "out"), "--ocr", "none", *([] if isolated else ["--no-isolation"])]
+    assert main(["convert", str(path), *options]) == 1
+    said = capsys.readouterr().err  # the libraries may warn of the file there too
+    assert "Traceback" not in said
+    assert re.findall(r"\{.*\}", said) == [json.dumps({"error": why})]
+    config = replace(Config(), isolate_pages=isolated)
+    [entry] = folder.index(tmp_path, config, engines=[]).manifest.files
+    assert (entry.status, entry.rule, entry.error) == ("failed", "pdf.unreadable", why)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+def test_a_pdf_that_takes_too_much_memory_to_open_is_not_called_damaged(capsys):
+    """Its crop box holds a list of a thousand lists ten thousand times. pypdf does not look into it, and pdfplumber
+    writes it out, which takes a gigabyte."""
+    lists = b"".join(b"%d 0 obj [%s] endobj\n" % (n, b"%d 0 R " % (n + 1) * 10) for n in range(6, 10))
+    lists += b"10 0 obj [%s] endobj\n" % (b"[]" * 1000)
+    data = damaged(BOX, BOX + b" /CropBox 6 0 R").replace(b"trailer", lists + b"trailer")
+    config = replace(Config(), page_memory_mb=256)
+    assert [page.kind for page in convert(SOUND, engines=[], config=config).pages] == ["blank"]
+    with pytest.raises(ConversionError) as raised:
+        convert(data, engines=[], config=config)
+    assert raised.value.rule == "budget.open-memory"  # so the next run tries it again
+    assert str(raised.value) == "Opening the PDF needed more than 256 MB; it was stopped."
+    assert "Traceback" not in capsys.readouterr().err
 
 
 def test_a_pdf_that_is_refused_before_it_is_parsed_says_why():

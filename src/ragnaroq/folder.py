@@ -129,12 +129,13 @@ RECUT = "the chunking settings or rules changed"
 # like any result; so, after TIMEOUT_TRIES, is a timeout.
 TRANSIENT = frozenset({"file.unreadable", "file.changed", "reader.unavailable", NOT_STARTED})
 # A failure that may have come from how busy the machine was. The file is tried once more, like a timeout.
-BUSY = frozenset({"file.timeout", "budget.open-time", KILLED})
+BUSY = frozenset({"file.timeout", "budget.open-time", "budget.open-memory", KILLED})
 # The flags of a page or an image that another try may read, and what they say stopped this one. A page that
 # breaks a limit by what it holds (`budget.page-glyphs`), or that crashes its reader, would do so again.
 UNREAD = {
     "budget.page-time": "page time",
     "budget.open-time": "page time",
+    "budget.open-memory": "page memory",
     "budget.page-memory": "page memory",
     NOT_STARTED: "page room",
     KILLED: "page room",
