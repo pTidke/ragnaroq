@@ -5,6 +5,7 @@
 ### Fixed
 
 - **Files with a long run of spaces.** The date rules tried every way to split a run of white space after a short number (`Item 1`), a misread day (`lst`) or a month, which takes the square of the run's length: 10,000 spaces took 8 seconds, and some 40,000 made the file fail at the default `--file-timeout` of 120 seconds. The time is now in proportion to the length of the line. The rules find the same dates, so no verdict changes, and no file that was read is read again. A file that failed this way is read by the next run, or, if two runs have already tried it, by one with a longer `--file-timeout` or `--fresh`.
+- **A long paragraph full of amounts.** To find the amounts of money in a text, the rest of the text was copied for each of them, which takes the square of its length: a paragraph of 1.6 million characters with 60,000 amounts took 8 seconds, and now takes less than one. The amounts found are the same, so no file is read or cut again.
 
 ## 0.6.2 — 23 December 2026
 

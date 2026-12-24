@@ -219,10 +219,12 @@ def amounts(text: str) -> list[Match]:
         if currency is None or not _readable(m):
             continue
         number = m["num"] + (m["frac"] or "")
-        after = text[m.start("num") + len(number) :]
-        if m["frac"] and len(m["frac"]) == 4 and _DOT_GROUPED.match(after):
+        # What follows the figure is matched in place: to copy the rest of the text for each amount takes time
+        # that grows with the square of its length.
+        place = m.start("num") + len(number)
+        if m["frac"] and len(m["frac"]) == 4 and _DOT_GROUPED.match(m.string, place):
             continue
-        if _RANGE.match(after):
+        if _RANGE.match(m.string, place):
             continue
         value = _decimal(number)
         for part in _SCALE_PART.findall(m["scale"] or ""):
