@@ -63,7 +63,8 @@ def apply(document: Document, config: Config) -> None:
         height = statistics.median(heights) if heights else 0.0
         paragraph, previous = 0, None
         reach = white = 0.0  # how far down the text goes, and the widest white band since its last line
-        for line in page.lines:
+        heading = 0  # where the last line of a heading is
+        for n, line in enumerate(page.lines):
             line.scripts = scripts_of(line.text)
             if furniture.marked(line):  # it cuts no paragraph: only the white space around it can
                 line.paragraph = paragraph
@@ -73,19 +74,20 @@ def apply(document: Document, config: Config) -> None:
             if line.scripts and config.exclude_scripts and set(line.scripts) <= set(config.exclude_scripts):
                 line.excluded = "script:" + "+".join(line.scripts)
             gap = max(white, line.box.top - reach) if previous else 0.0
-            if (
-                previous
-                and line.id not in goes_on
-                and (
-                    line.role != previous.role
-                    or line.role == "heading"
-                    or line.table_id != previous.table_id
-                    or gap > 0.6 * height
-                    or (line.box.bottom < previous.box.top and not headings.runs_on(previous.text, line.text))
-                )
+            if line.id in goes_on:  # with what stands between the lines of the heading, such as dashes
+                paragraph = page.lines[heading].paragraph
+                for between in page.lines[heading:n]:
+                    between.paragraph = paragraph
+            elif previous and (
+                line.role != previous.role
+                or line.role == "heading"
+                or line.table_id != previous.table_id
+                or gap > 0.6 * height
+                or (line.box.bottom < previous.box.top and not headings.runs_on(previous.text, line.text))
             ):
                 paragraph += 1
             line.paragraph = paragraph
+            heading = n if line.role == "heading" else heading
             previous, reach, white = line, line.box.bottom, 0.0
     join_tables(document)
     document.title = title(document)
@@ -209,25 +211,25 @@ def title(document: Document) -> str | None:
 
 
 def levels(document: Document) -> None:
-    """Give every heading line without a level one. A PDF heading's level is the rank of its font size among the
-    document's heading sizes, largest first; one with a number is as far below "1" as its number is deep. It is
-    at most 6. A heading with no font size, and a heading of any other format, is level 1. A level a reader
-    already set is kept."""
+    """Give every heading line without a level one, at most 6. A PDF heading's level is the rank of its type size
+    among those of the document's headings, largest first. One with a number, or that names a part, is as far below
+    the first of them as `_depths` says, and a part at the top that only a word names is never lower than its size
+    says. A heading with no font size, and a heading of any other format, is level 1. A level a reader already set
+    is kept."""
     ranked: dict[float | None, int] = {}
-    numbered: dict[tuple[int, int], int] = {}  # how deep the number of each heading is, by its paragraph
+    numbered: dict[tuple[int, int], int] = {}  # how deep each heading with a number is, by its paragraph
+    named: set[tuple[int, int]] = set()  # and those of them that a word names, such as "PART I"
     top = 0
     if document.source.format == "pdf":
         lines = [line for line in document.lines() if line.role == "heading"]
         sizes = sorted({line.font_size for line in lines if line.font_size}, reverse=True)
-        ranked = {size: rank for rank, size in enumerate(sizes, 1)}
+        rank = 0
+        for above, size in zip([None, *sizes], sizes, strict=False):
+            rank += above is None or above - size > headings.SAME_SIZE
+            ranked[size] = rank
         firsts = {(line.page, line.paragraph): line for line in reversed(lines)}
-        bare = {headings.bare_number(line.text) for line in firsts.values()} - {None}
-        numbered = {
-            place: depth
-            for place, line in firsts.items()
-            if (depth := headings.depth(line.text))
-            and ((number := headings.bare_number(line.text)) is None or {number - 1, number + 1} & bare)
-        }
+        numbered = _depths({place: firsts[place].text for place in sorted(firsts)})
+        named = {place for place in numbered if not headings.depth(firsts[place].text)}
         if numbered:
             least = min(numbered.values())
             ranks = Counter(
@@ -237,4 +239,56 @@ def levels(document: Document) -> None:
     for line in document.lines():
         if line.role == "heading" and line.level == 0:
             depth = numbered.get((line.page, line.paragraph))
-            line.level = min(top + depth - 1 if depth else ranked.get(line.font_size, 1), 6)
+            by_size = ranked.get(line.font_size, 1)
+            line.level = min(top + depth - 1 if depth else by_size, 6)
+            if depth == 1 and (line.page, line.paragraph) in named:
+                line.level = min(line.level, by_size)
+
+
+def _depths(texts: dict[tuple[int, int], str]) -> dict[tuple[int, int], int]:
+    """How deep each heading is that has a number or names a part, from the texts of all in their order. An annex is
+    always at the top. Of the other kinds (part, chapter, section, a bare number), the one that the document has
+    fewer of stands above the one it has more of, or else the one that comes first. A heading stands below the kinds
+    above its own that came before it in the text or in its annex, and is never less deep than its own number: "1.1" is below "1.". An annex on
+    the first page, with no other part before it, is the label of the whole: "Exhibit 10.1" above a contract. A few
+    bare numbers stand above the named parts only where they hold some: one article may have a list of its own."""
+    bare = {headings.bare_number(text) for text in texts.values()} - {None}
+    kinds: dict[tuple[int, int], str] = {}
+    for place, text in texts.items():
+        number = headings.bare_number(text)
+        if number is None or {number - 1, number + 1} & bare:
+            kind = headings.part_of(text)
+            if kind is not None:
+                kinds[place] = kind
+    counts = Counter(kinds.values())
+    own = {place: max(1, headings.depth(texts[place])) for place in kinds}
+    least = {kind: min(own[place] for place in kinds if kinds[place] == kind) for kind in counts}
+    is_inside = not _holds_parts(texts, kinds)
+    order = sorted(
+        counts,
+        key=lambda kind: (kind != headings.ANNEX, least[kind], kind == "" and is_inside, counts[kind]),
+    )
+    found, seen = {}, set()
+    first = next(iter(texts), (0, 0))[0]
+    for place, kind in kinds.items():
+        if kind != headings.ANNEX:
+            seen.add(kind)
+        elif seen or place[0] > first:
+            seen = {kind}
+        above = sum(other in seen for other in order[: order.index(kind)])
+        found[place] = own[place] + max(0, above + 1 - least[kind])
+    return found
+
+
+def _holds_parts(texts: dict[tuple[int, int], str], kinds: dict[tuple[int, int], str]) -> bool:
+    """Whether a named part stands between two bare numbers that follow each other, such as "2." and "3."."""
+    last, is_between = None, False
+    for place, kind in kinds.items():
+        if kind:
+            is_between |= kind != headings.ANNEX
+        elif headings.depth(texts[place]) == 1:
+            number = int(re.match(r"\d+", texts[place].strip())[0])
+            if is_between and last is not None and number == last + 1:
+                return True
+            last, is_between = number, False
+    return False

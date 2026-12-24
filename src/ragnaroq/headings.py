@@ -11,10 +11,11 @@ its second half a wrong name. Lengths are in points, and y grows downwards.
 import re
 import statistics
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from functools import cached_property
-from itertools import groupby, islice, takewhile
+from itertools import accumulate, chain, groupby, islice, takewhile, zip_longest
 
 from . import forms, furniture
 from .model import Document, Line
@@ -42,11 +43,13 @@ QUOTES = 50  # and so many large texts of a page are looked for in its sentences
 # The words that name a part of a document. In capitals at the start of a line, the first ones are enough.
 NAMED = re.compile(r"(?:CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b|SEC\.(?=\s*\d)")
 _PART = (
-    r"(?:title|chapter|(?:sub)?part|section|sec\.|article|schedule|annex(?:ure)?|appendix|exhibit|attachment)"
+    r"(?:(?:sub)?(?:title|chapter|part)|section|sec\.|article|schedule|annex(?:ure)?|appendix|exhibit|attachment)"
     r"(?:\s*\d{1,3}|\s+(?-i:[IVXLC]{1,6}|[ivxlc]{1,6}|[A-Z]))\b(?:[.–-]\d{1,3})*(?:\([a-z\d]{1,3}\))*"
 )
 _NAMED_PART = re.compile(_PART, re.IGNORECASE)
 _PART_ALONE = re.compile(_PART + r"\W*|appendix|exhibit|attachment", re.IGNORECASE)
+ANNEX = "annex"
+_ANNEXES = {ANNEX, "annexure", "schedule", "appendix", "exhibit", "attachment"}
 _SECTION = re.compile(
     r"(?:section|sec\.|article)\s*(?:\d{1,3}|[ivxlc]{1,6})((?:\.\d{1,3})*)\b", re.IGNORECASE
 )
@@ -62,10 +65,10 @@ _DATE = re.compile(
 )
 _SIGNS = re.compile(r"(?:by|per|its|signed|signatures?)\s*:|/s/", re.IGNORECASE)
 _TO_FILL_IN = re.compile(
-    r"(?:signed\b|signatures?\b|(?:by|per|witness|name|title|date):)|.*__", re.IGNORECASE
+    r"(?:signed\b|signatures?\b|(?:by|per|witness|name|title|date):)|/s/|.*__", re.IGNORECASE
 )
 _LABEL = re.compile(r":(?=\s|$)")
-_ENTRY = re.compile(r"[\s.·…_](\d{1,4})$")  # with a letter before it
+_ENTRY = re.compile(r"(?:[\s·…_]|(?<!\d)\.)(\d{1,4})$")  # with a letter before it; "4.50" is a price
 _LETTER = re.compile(r"[^\W\d_]")
 _CONTENTS = re.compile(r"(?:table\s+of\s+)?contents\W*", re.IGNORECASE)
 _QUOTED = re.compile(r"[“„«\"'‘].*[”“»\"'’]\W?")
@@ -100,6 +103,21 @@ def depth(text: str) -> int:
     return (number[1] or number[2]).count(".") + 1 if number and not _DATE.match(text) else 0
 
 
+def _name_of_part(text: str) -> str:
+    """The word at the start of a heading, "chapter" of "CHAPTER 2 RATES", and nothing before a bare number."""
+    return re.match(r"[^\W\d_]*", text.strip())[0].casefold()
+
+
+def part_of(text: str) -> str | None:
+    """The kind of part of a document that a heading begins: "chapter", ANNEX for all that stands behind the text,
+    "" for one that has only a number, and None for one without."""
+    text = text.strip()
+    if not _NAMED_PART.match(text) and not _PART_ALONE.fullmatch(text):
+        return "" if depth(text) else None
+    name = _name_of_part(text)
+    return ANNEX if name in _ANNEXES else {"sec": "section"}.get(name, name)
+
+
 def _digits(text: str) -> str:
     """The number at the start of a heading: "3.2" of "3.2 Scope of work"."""
     number = _NUMBER.match(text.strip())
@@ -119,8 +137,10 @@ def _end(text: str) -> str:
 def _starts_low(text: str) -> bool:
     """Whether a text starts in lower case, as the middle of a sentence does and an item of a list may."""
     text = text.strip()
-    first = next((char for char in text if char.isalnum()), "")
-    return first.islower() and not _LIST_ITEM.match(text.lstrip("("))
+    if text.startswith("(cid:"):  # a sign that the font gives no letter for, mostly a bullet
+        return False
+    text = text.lstrip(_QUOTE_MARKS + "([")  # another mark, such as a bullet, starts an item
+    return text[:1].islower() and not _LIST_ITEM.match(text)
 
 
 def _in_capitals(text: str) -> bool:
@@ -207,7 +227,7 @@ class _Marker:
     def __init__(self, document: Document, aside: Collection[str]):
         self.pages = [_without_underlines(page.lines, aside) for page in document.pages]
         self.entries = {id for page in document.pages for id in forms.entries(page.lines)}  # of a form
-        body = [line for lines in self.pages for line in lines if line.role != "table"]
+        body = _text([line for lines in self.pages for line in lines])
         sizes = [
             line.font_size for line in body if line.font_size for _ in range(max(1, len(line.text) // 20))
         ]
@@ -228,6 +248,7 @@ class _Marker:
         )
         self.white = _usual(gaps) if gaps else 0.0  # between two lines of a paragraph
         self.columns = {id: column for lines in self.pages for id, column in _columns(lines)}
+        self.foot = _foot(self.pages)
 
     def mark(self) -> set[str]:
         pages = [self._blocks(lines) for lines in self.pages]
@@ -340,9 +361,38 @@ class _Marker:
             and (kind == PLAIN or block.words > SHORT or not _is_start(text))
         ):
             return False
-        if kind == BOLD:
-            return not _is_name(block)
-        return _stands_alone(block) and self._is_marked(block)
+        if kind in (BOLD, CAPITALS) and self._is_name(block):
+            return False
+        return kind == BOLD or (_stands_alone(block) and self._is_marked(block))
+
+    def _is_name(self, block: _Block) -> bool:
+        """Whether it is the name of somebody: under the last line of a letter, a line to sign on or "write to:", or
+        with one short line for the office below it, at the foot of the text or, of several people, under its title.
+        Elsewhere such words above a short line are a heading: "Security Deposit" above "Two months of rent"."""
+        names = [
+            [word for word in name.split() if word.casefold() not in _JOINS_NAMES]
+            for name in re.split(r",|\s(?:and|&)\s", block.lines[0].text.strip())
+        ]
+        if not all(2 <= len(name) <= 3 and all(word[0].isupper() for word in name) for name in names):
+            return False
+        above, office = block.before, block.after
+        is_led_to = above and (above.end == "," or (above.is_open and above.end == ":"))
+        if is_led_to or (above and (_SIGNS.match(above.text) or not above.text.strip("_ "))):
+            # The text of a letter stands below its subject, which stands below "Dear Sir,".
+            return not (office and _is_running(office.text))
+        if any(len(word) > 2 and word.isupper() for name in names for word in name):
+            return False
+        if (
+            not office
+            or office.is_apart
+            or office.look.kind not in (PLAIN, ITALIC)
+            or office.words > 2 * RUNNING
+        ):
+            return False
+        if office.end in tuple(".:") or (office.after and not office.after.is_apart):
+            return False
+        is_under_title = above and above.is_heading and above.look.kind == LARGER_TYPE
+        return block.lines[0].id in self.foot or bool(is_under_title and len(names) > 1)
 
     def _is_marked(self, block: _Block) -> bool:
         """Whether a line in the text's own type is a heading by its capitals, its slant or its number."""
@@ -353,7 +403,9 @@ class _Marker:
             return False
         if kind == CAPITALS:
             longest = max(sum(char.isalpha() for char in word) for word in block.text.split())
-            is_word = longest >= (4 if block.words > 1 else 5)  # not "UK", "AND" or a postcode
+            # Not "UK", "AND" or a postcode. "FEES" is one below "ARTICLE 1".
+            is_name = before and _PART_ALONE.fullmatch(before.text)
+            is_word = longest >= (4 if block.words > 1 or is_name else 5)
             return is_word and (not self.size or not size or size >= SMALLER * self.size)
         if not after or block.words > SHORT or _starts_low(block.text):
             return False
@@ -369,6 +421,16 @@ class _Marker:
             before and depth(before.text) and before.end != "." and not before.is_heading
         )
         return not is_item and (block.is_apart or bare_number(block.text) is None)
+
+
+def _text(lines: list[Line]) -> list[Line]:
+    """The lines that show how the text looks: those outside of tables. Where the tables hold most of what a document
+    says, the headings above them may be all the rest. Its running text shows the look then or, without one, all of
+    its lines do."""
+    body = [line for line in lines if line.role != "table"]
+    if sum(len(line.text) for line in body) >= (1 - MOST) * sum(len(line.text) for line in lines):
+        return body
+    return [line for line in body if not line.bold and _is_running(line.text)] or lines
 
 
 def _is_read(line: Line, aside: Collection[str]) -> bool:
@@ -459,16 +521,24 @@ def _interrupts(block: _Block) -> bool:
 
 def _drop_quotes(blocks: list[_Block]) -> None:
     """Large words with which a sentence of the same page starts and goes on are a quote from it. A text that names
-    a heading ("see Late payment of fees, below") does not start so."""
+    a heading ("see Late payment of fees, below") does not start so. The text right below a heading may, but not
+    below large words in italics: these are set in the middle of a text, just above the sentence they come from."""
     large = (
         one for one in blocks if one.is_heading and one.look.kind == LARGER_TYPE and one.words >= RUNNING
     )
     quotes = list(islice(large, QUOTES))
-    text = " ".join(block.text for block in blocks if block.look.kind == PLAIN) if quotes else ""
+    plain = [block for block in blocks if block.look.kind == PLAIN] if quotes else []
+    text = " ".join(block.text for block in plain)
+    ends = accumulate(len(block.text) + 1 for block in plain)
+    starts = dict(zip(map(id, plain), chain([0], ends), strict=False))
     for block in quotes:
-        words = rf"(?:^|[.!?]\s+){re.escape(block.text.strip(_QUOTE_MARKS))}\s+(?=\S)"
-        starts = re.finditer(words, text, re.IGNORECASE)
-        block.is_heading = not any(text[found.end()].islower() for found in starts)
+        words = re.escape(block.text.strip(_QUOTE_MARKS)) + r"\s+(?=\S)"
+        below = starts.get(id(block.after))
+        is_above = below is not None and re.compile(words, re.IGNORECASE).match(text, below)
+        if is_above and not block.look.italic:
+            continue
+        found = re.finditer(rf"(?:^|[.!?]\s+){words}", text, re.IGNORECASE)
+        block.is_heading = not any(text[one.end()].islower() for one in found)
 
 
 def _stands_beside(block: _Block) -> bool:
@@ -481,25 +551,22 @@ def _stands_beside(block: _Block) -> bool:
     return beside.box.x0 >= last.box.x1 and beside.box.top > near
 
 
-def _is_name(block: _Block) -> bool:
-    """Whether bold type sets the names of people: under the last line of a letter, or with one short line below
-    them for their office."""
-    names = [
-        [word for word in name.split() if word.casefold() not in _JOINS_NAMES]
-        for name in re.split(r",|\s(?:and|&)\s", block.text)
-    ]
-    if not all(2 <= len(name) <= 3 for name in names):
-        return False
-    if not all(
-        word[0].isupper() and (len(word) <= 2 or not word.isupper()) for name in names for word in name
-    ):
-        return False
-    if block.before and block.before.end == ",":
-        return True
-    office = block.after
-    if not office or office.is_apart or office.look.kind not in (PLAIN, ITALIC) or office.words > 2 * RUNNING:
-        return False
-    return office.end not in tuple(".:") and (not office.after or office.after.is_apart)
+def _is_running(text: str) -> bool:
+    """Whether a line is one of running text: longer than an office or an address, or the end of a sentence."""
+    words = len(text.split())
+    return words > 2 * RUNNING or (words >= RUNNING and _end(text) in tuple(".!?"))
+
+
+def _foot(pages: list[list[Line]]) -> set[str]:
+    """The ids of the last lines of the text that are no running text, where those who sign it stand: at the end of
+    the document, and before a page that starts an annex."""
+    found: set[str] = set()
+    pages = [lines for lines in pages if lines]
+    for lines, after in zip_longest(pages, pages[1:]):
+        if after is None or part_of(after[0].text) == ANNEX:
+            last = takewhile(lambda line: not _is_running(line.text), reversed(lines[-NEAR_LINES:]))
+            found.update(line.id for line in last)
+    return found
 
 
 def _entries_of_contents(lines: list[Line]) -> set[str]:
@@ -590,17 +657,18 @@ def _more(block: _Block, following: list[_Block]) -> list[_Block]:
 
 
 def _drop_lists(blocks: list[_Block]) -> None:
-    """Numbered headings that follow each other with no text between them are a list of the parts."""
+    """Numbered headings that follow each other with no text between them are a list of the parts. A part, its first
+    chapter and its first section are none: one word names several entries of a list."""
 
     def part(block: _Block) -> int:
-        """The kind of part it names: -1 for a chapter or a schedule, or how deep its number is."""
+        """-1 for a chapter or a schedule, or how deep its number is."""
         if not block.is_heading or block.look.kind == LARGER_TYPE:
             return 0
         return -1 if _NAMED_PART.match(block.text) else depth(block.text)
 
     for kind, run in groupby(blocks, part):
         run = list(run)
-        if kind and len(run) >= ENTRIES:
+        if kind and max(Counter(_name_of_part(block.text) for block in run).values()) >= ENTRIES:
             for block in run:
                 block.is_heading = False
 
