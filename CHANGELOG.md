@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A run that was killed** (by hand, or by the system when memory ran out) could leave a worker process running for good. A damaged PDF, such as one with an object that refers to itself, can put a worker in an endless loop, and only the run's time limit ended it. A worker now ends with its run, also in the middle of a page. In a single long step, such as a search through a very long line, it may go on computing for up to a minute past its time limit. On Windows nothing changes.
+
 ## 0.6.2 — 23 December 2026
 
 The speed release: the same output, read several times faster. `ragnaroq index` and `ragnaroq convert` read up to four pages or files at once, and a keyword search reads an index on disk instead of every chunk. A page with a text layer no longer fails for being too large to draw, and a page or an OCR that ran out of time is tried again by the next run. A run now ends with a summary of what it did; `--dry-run` says what a run would do, and `ragnaroq status` how the last one left a folder. No format, chunking rule or trust rule changed: with the same options, OCR engines and libraries, the first run of 0.6.2 on a 0.6.1 index reads again only the files with a page, or the OCR of a page or an image, that failed before, and lists nothing else in `changes.json`.

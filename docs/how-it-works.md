@@ -67,6 +67,8 @@ A crafted or broken PDF can make a parser spin for minutes, use memory until the
 
 A page fails alone, and the rest of the document is read. One that breaks a limit is flagged with the limit (`budget.page-time`, `budget.page-memory`, `budget.page-glyphs`), one on which the parser itself breaks with `page.crashed`, and one whose reader the system killed, or had no room for, with `reader.killed` or `reader.not-started`. Tesseract has its own limit, `--ocr-timeout`, 120 seconds a page or image by default. A page that ran out of time or memory, or for which the system had no room, is [tried once more](commands.md#what-was-left-unread) by the next `ragnaroq index`. A PDF that cannot even be opened within the limits fails as a whole. `--no-isolation` reads in the same process: quicker to start, with no time or memory limit.
 
+A worker does not outlive its run: when the run is killed, the worker ends too, also in the middle of a page. In a single long step, such as a search through a very long line, it may go on computing for up to a minute past its time limit. On Windows a worker notices only after the page or file it is reading.
+
 ## Files you did not choose
 
 A hostile file must not hang or crash a run, or run anything.
