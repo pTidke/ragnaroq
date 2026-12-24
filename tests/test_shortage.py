@@ -402,6 +402,8 @@ IN_LIBRARIES = {
         "OpenCV(5.1.0) /io/opencv/modules/core/src/alloc.cpp:73: error: (-4:Insufficient memory) Failed to "
         "allocate 432000000 bytes in function 'OutOfMemoryError'\n"
     ),
+    # Python, of a library that it was to load, in the words of older Linux systems
+    "import": ImportError("libzstd.so.1: failed to map segment from shared object: Cannot allocate memory"),
 }
 
 
