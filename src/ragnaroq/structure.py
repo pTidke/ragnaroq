@@ -249,9 +249,10 @@ def _depths(texts: dict[tuple[int, int], str]) -> dict[tuple[int, int], int]:
     """How deep each heading is that has a number or names a part, from the texts of all in their order. An annex is
     always at the top. Of the other kinds (part, chapter, section, a bare number), the one that the document has
     fewer of stands above the one it has more of, or else the one that comes first. A heading stands below the kinds
-    above its own that came before it in the text or in its annex, and is never less deep than its own number: "1.1" is below "1.". An annex on
-    the first page, with no other part before it, is the label of the whole: "Exhibit 10.1" above a contract. A few
-    bare numbers stand above the named parts only where they hold some: one article may have a list of its own."""
+    above its own that came before it in the text or in its annex, and is never less deep than its own number: "1.1"
+    is below "1.". An annex on the first page, with no other part before it, is the label of the whole: "Exhibit
+    10.1" above a contract. A few bare numbers stand above the named parts only where they hold some: one article
+    may have a list of its own."""
     bare = {headings.bare_number(text) for text in texts.values()} - {None}
     kinds: dict[tuple[int, int], str] = {}
     for place, text in texts.items():

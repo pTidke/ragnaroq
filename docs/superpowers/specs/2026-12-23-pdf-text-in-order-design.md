@@ -73,6 +73,15 @@ The words in a picture beside a paragraph, such as TIP, are read before it: at m
 
 Everything else is read across, as before: numbers in front of their items, a contents list and its page numbers, labels and their values, addresses side by side.
 
+**Pairs.** Two sides of running text are still read across when their lines are rows of two cells, such as a fault and its remedy, or a question and its answer:
+
+- *of one line each*: at least 80% of the lines of each side stand level with one of the other, and at least 90% of them end a sentence or stand above one that begins something new;
+- *of several lines*: the same wide white divides both sides into at least 3 groups that begin level, 90% of the groups are units in the same sense, and the groups of the two sides are not all of the same length. Paragraphs of one length stand level in two columns of text as well. Each row is then read whole, its left cell first.
+
+Two lists whose items each have a mark or a number are columns.
+
+**Labels.** Small type beside the text is a set of labels, and read across with it, when it is at least 2 single lines with white between them, and more than half of them stand level with a line that begins something (labels on the left) or ends something (on the right). A note in the margin stands anywhere.
+
 **Order.** What stands above the gutter, then the left side, then the right side, then what stands below; each part is cut again in the same way. An aside is read in its place from left to right as well.
 
 **Lines.** On a page where no gutter was found, the lines are those of `page.extract_text_lines`, as today, so nothing about the page changes. Otherwise each region's characters are given to the same function by themselves.
@@ -87,7 +96,13 @@ Not solved: address blocks side by side in a letter, index pages with short entr
 
 ## T1: tables without ruled lines
 
-In `layout.py` as well, on what L1 did not divide. A grid is a run of at least 3 rows, at most 2.5 line steps apart, whose pieces leave the same blank bands free, so that there are at least 3 columns, and at least 60% of the rows fill the same number of them. A row stands on one baseline, within 0.2 of the type size; small marks raised above it belong to it. Rows with one cell at either end are text around the table. The cells come from the bands found **(call:** the plan names pdfplumber's text strategy, which guesses its columns from single letters and cuts words; the bands are known already**)**.
+In `layout.py` as well, on what L1 did not divide. A grid is a run of at least 3 rows, at most 2.5 line steps apart, whose pieces leave the same blank bands free, so that there are at least 3 columns, and at least 60% of the rows fill the same number of them. The cells come from the bands found **(call:** the plan names pdfplumber's text strategy, which guesses its columns from single letters and cuts words; the bands are known already**)**.
+
+- *A row* stands on one baseline, within 0.2 of the type size. Small characters raised above it or hanging below it belong to it (`CO₂`), and so does a part of the line that stands a little higher or lower, when the two share more than 0.4 of their height and do not stand above each other. When more than 40% of the rows are such, they are the lines of columns with different line steps, and no table.
+- *A label over several columns* has no say in where the columns are. A caption or a heading over two columns is a line above the table. Inside it, up to 2 rows one after the other may have such a label (a total, the name of a part): they belong to the table when the row after them stands in the columns of those before.
+- *Rows with one cell* at either end are text around the table, and the columns are worked out again without them.
+- *The sign of a currency* is one with the number after it, however far away.
+- *A ruled table* between two rows ends the table. Rows that are shaded in turn are therefore not one table: each shaded row is a ruled table of its own, as in 0.6.2, and the others are lines of text.
 
 It is not a table when
 
@@ -98,7 +113,7 @@ It is not a table when
 - all columns hold 2 words or more and start and end alike: an index, or names;
 - the type of one column is at most 0.6 of another's.
 
-The lines are not changed: a row stays one line, with role `table`. The table gets `borderless=True`, and the policy adds `table.borderless` (review) to `table.structure-unverified`.
+The lines are not changed: a row stays one line, with role `table`. A line that stands in the box of the table, but not wholly in its cells, stays a line of text, since only the cells of a table are written. The table gets `borderless=True`, and the policy adds `table.borderless` (review) to `table.structure-unverified`.
 
 ## L2: running headers, footers and page numbers
 
@@ -148,7 +163,7 @@ None of the Federal Register documents divides a word (1 line of 100 ends in a h
 
 ## L4: a scan with a thin text layer
 
-In `pipeline._checked`, for a page flagged `native.image-backed`, once the first engine has read it for the cross-check: count the characters of the OCR lines whose centre lies in no line of the text layer. When there are at least 200, and at least 3 times as many as the text layer has, the page becomes `scanned`, and the remaining engines read it too, as they read any scan.
+In `pipeline._checked`, for a page flagged `native.image-backed`, once the first engine has read it for the cross-check: count the characters of the OCR lines whose centre lies in no line of the text layer. A line of the layer that is more than twice as high as the OCR line does not count: a watermark in large or turned type covers whole lines of the scan. When there are at least 200, and at least 3 times as many as the text layer has, the page becomes `scanned`, and the remaining engines read it too, as they read any scan.
 
 The lines of the text layer stay as they are, with their source, and are checked by OCR. The other OCR lines are added, and all are put in rows and numbered again **(call:** the plan makes the text layer a reading of the OCR lines; but where it has text, that text is exact, and OCR of a stamp is often wrong**)**. The page gets `native.partial-text-layer` (review).
 
@@ -161,18 +176,19 @@ New module `src/ragnaroq/footnotes.py`. In `native.read_page`, a digit is writte
 So the number in front of a note stays as it is. So do the upper half of a fraction (before a slash), and a number with letters, such as the power "2n". The cells of a table are put together again from the changed characters. The page gets one flag, `text.superscript`, that says how many marks it has **(call:** on the page, because any flag on a line of a PDF sends it to a person**)**.
 
 - `crosscheck.compare`: a mark is not part of a critical token. The other engine may leave it out, read its digits after the number or after a space, or read 1 to 3 other signs for it. It is the same whichever text is given first.
-- The finders (`semantic/find.py`), the checks of dates and the search's tokens (`chunkeval/bm25.py`) read a superscript digit as a space, so `2024⁴` holds the year 2024 and the word `2024`. A quote keeps the mark. `TOKENS_VERSION` rises: a keyword index is then made again from the chunks.
+- The finders (`semantic/find.py`) and the checks of dates read a superscript digit as a space, so `2024⁴` holds the year 2024. A quote keeps the mark. Two raised digits right after a price are its cents, though, and are read: `$5⁹⁹` is 5.99. `$10⁶` is no amount.
+- In the search's tokens (`chunkeval/bm25.py`), raised digits after a digit are a word of their own, since they may be cents or a power: `2024⁴` is found as `2024` and as `4`. After a letter they are left out. `TOKENS_VERSION` rises: a keyword index is then made again from the chunks.
 
 ## L6: headings
 
 New module `src/ragnaroq/headings.py`, called by `structure.apply`. The plan has three rules: a bold line that stands alone, capitals that stand alone, a numbered line that stands alone. These were tuned on the tuning half of the layout set, and on 80 open contracts and notices without labels, where each heading won or lost was read.
 
-**Blocks.** Lines that look alike (type size, bold, italic, capitals) and go on from one to the next are one block, judged as a whole. The next line goes on when it is centred like the first, starts in lower case, had no room at the end of the line above, or when that line ends in a comma or a word such as "of". It never does after `.`, `!`, `?` or `:`, across a gap, or when it has a number of its own. A gap is white wider than the usual white between two lines of a sentence by 0.3 of a line. In the text's own type every line is a block.
+**Blocks.** Lines that look alike (type size, bold, italic, capitals) and go on from one to the next are one block, judged as a whole. The next line goes on when it is centred like the first, starts in lower case, had no room at the end of the line above, or when that line ends in a comma or a word such as "of". Whether there was room, the lines nearby show, and the next line itself. It never does after `.`, `!`, `?` or `:`, across a gap, or when it has a number of its own. A gap is white wider than the usual white between two lines of a sentence by 0.3 of a line. In the text's own type every line is a block.
 
 **What makes a heading.** One of these, in a block of at most 30 words whose lines have at most 120 characters:
 
 - *larger type*, from 1.15 of the text's. It ends in a full stop only with at most 12 words;
-- *bold*, when less than half of the text is bold;
+- *bold*, when less than half of the text is bold. Where tables hold more than half of a document's text, its running text shows how the text looks, or, without any, all of its lines do;
 - *a named part*: CHAPTER, PART, SCHEDULE, ANNEXURE, APPENDIX or SECTION in capitals, or `SEC.` and a number, after a gap, a finished sentence or a short line;
 - *capitals*, with a word of at least 4 letters (5 when it stands alone), in type of at least 0.9 of the text's;
 - *italic*, with at most 12 words, above text in plain type or a numbered heading;
@@ -180,7 +196,14 @@ New module `src/ragnaroq/headings.py`, called by `structure.apply`. The plan has
 
 The last three must stand alone: after a gap, a heading or a finished sentence, and not above a text that goes on from them in lower case. Without a gap below, the line must end so early that the next word would have had room.
 
-**What is none**, whatever it looks like: a line of a table or a form; text in brackets or in quotes; dates, signatures, and labels to fill in; words that a sentence goes on past, or that a sentence of the page starts with (a quote set large); a word beside a paragraph, such as TIP; the names of people under a letter or with their office below them; the entries of a contents list, with or without page numbers; three or more numbered headings with no text between them, which are a list, but not when they are counted (`Article 1`, `Article 2`); what is typed into a form, and the label in the text's own type right above it. A line that ends in a comma, a semicolon or a dash is none, nor is one that ends in a colon, unless it is in capitals, or bold with a number.
+**What is none**, whatever it looks like: a line of a table or a form; text in brackets or in quotes; dates, signatures, and labels to fill in; a word beside a paragraph, such as TIP; what is typed into a form, and the label in the text's own type right above it. And these:
+
+- *Words from a sentence*: large words that a sentence goes on past, or with which a sentence of the page starts. The text right below a heading may begin with its words, but not below words in italics, which are a quote set large. A line that begins with a bullet or another mark goes on with no sentence.
+- *A contents list*, with or without page numbers. Page numbers never go down and end at one place; the cents of `4.50` are none. `Article 1`, `Article 2` are counted, and no entries.
+- *A list of the parts*: three or more headings with no text between them that the same word or a bare number begins. `PART I`, `CHAPTER 1` and `SECTION 1` above each other are three headings.
+- *The name of a person*, two or three words with capitals, bold or in capitals: right below a line that ends in a comma, a line to sign on or "write to:", unless running text follows, as below "Dear Sir,". With a short line for the office below it, also in the last 6 lines of the text or before an annex, or, for several people, under a large title. Elsewhere a short bold line above a short line is a heading (`Security Deposit` above `Two months of rent`).
+
+A line that ends in a comma, a semicolon or a dash is none, nor is one that ends in a colon, unless it is in capitals, or bold with a number.
 
 The title of a contents list is a heading, once: where it runs on over its pages it is a header (L2).
 
@@ -188,7 +211,11 @@ The title of a contents list is a heading, once: where it runs on over its pages
 
 **Joined.** A part and its name (`ARTICLE 1` above `FEES`) and the pieces of a title around "and", "between" or "to the" are one heading.
 
-**Levels.** A numbered heading takes its level from the depth of its number, below the level of the type size that most of the first numbers have; others take the rank of their type size. A number without a full stop counts only when the next or the last number is there too.
+**Levels.** Without a number, a heading takes the rank of its type size; sizes at most half a point apart are one. With a number, or as a named part, it takes its level from its depth, below the level of the type size that most of the first ones have:
+
+- An annex, schedule, exhibit, appendix or attachment is at the top. On the first page, with no part before it, it is the label of the whole document (`Exhibit 10.1` above a contract), and pushes nothing down.
+- Of the other kinds (part, chapter, article, section, a bare number), the one that the document has fewer of stands above, or, with as many, the one that comes first. A heading is one deeper for each such kind that came before it in the text or in its annex, and never less deep than its own number: `1.1` is below `1.`.
+- Bare numbers stand above the named parts only where they hold some, since one article may have a list of its own. A number without a full stop counts only when the next or the last number is there too.
 
 `Line.bold` now says that every word of the line is bold; in 0.6.2, that more than half of its letters are. `Line.italic` is new.
 
@@ -200,24 +227,30 @@ The plan's signal, the share of words without a vowel, does not separate: a rand
 
 | Share | Real pages, highest | Program text and data, highest | Limit | Wrong maps |
 |---|---|---|---|---|
-| Pairs of letters that are not among the 150 most common of 34 languages, in the different words of four letters or more | 0.29 | 0.46 | 0.5 | medians 0.73 to 0.85 |
+| Pairs of letters that are not among the 150 most common of 34 languages, in the different words of four letters or more | 0.28 | 0.46 | 0.5 | medians 0.73 to 0.85 |
 | Marks such as `!"#$%`, where two characters that are not digits stand together | 0.06 | 0.52 | 0.6 | median 0.96 for a font whose codes start at `!` |
 | Accented letters, of all Latin letters | 0.31 | 0 | 0.7 | 1.0 for Cyrillic, Greek, Hebrew, Arabic or Thai read as Western letters |
 
-A page with fewer than 60 pairs, some twenty different words, is not judged. A word with a digit in it counts only when it stands on the page more than once, as a code does not.
+A page with fewer than 60 pairs, some twenty different words, is not judged. What `-`, `/` or `.` joins is one word, and one with a digit in it counts only when it stands on the page more than once, as a code does not. Words in capitals do not count on a page with more small letters than capitals: they are codes and abbreviations there. A mark beside a bracket may belong to a figure, such as `(2.5)%`, and does not count.
 
-Measured on 938 pages of 55 open PDFs (contracts, IRS notices, forms and publications in English, Spanish and Vietnamese, laws in one to three columns), on 270 pages of program text and data, and on the Declaration of Human Rights in 310 languages with Latin letters. No real page is flagged. Seven wrong maps of the 789 pages in English and Spanish with enough words (the next letter, the third letter on, glyph numbers, letters exchanged, letters and digits exchanged, codes given by first use from `!` and from `A`) are missed on 11 of 5,523 pages, where few words are left, and 400 random exchanges on 40 of 3,200. Hindi typed in an old font that draws it from Latin letters (Kruti Dev) is caught too. Pages of protein sequences or of share symbols alone are flagged, and so is Mam, a language of Guatemala (0.504).
+A map can also turn every letter into one character: `???? ??`. A page is implausible too when, of at least 20 words of two characters or more, more than half are one character that repeats. Leaders, rules and digits are no words here.
+
+Measured on 938 pages of 55 open PDFs (contracts, IRS notices, forms and publications in English, Spanish and Vietnamese, laws in one to three columns), on 270 pages of program text and data, and on the Declaration of Human Rights in 310 languages with Latin letters. No real page is flagged. Seven wrong maps of the 789 pages in English and Spanish with enough words (the next letter, the third letter on, glyph numbers, letters exchanged, letters and digits exchanged, codes given by first use from `!` and from `A`) are missed on 12 of 5,523 pages, where few words are left, and 400 random exchanges on 47 of 3,200. Hindi typed in an old font that draws it from Latin letters (Kruti Dev) is caught too. Pages of protein sequences or of share symbols alone are flagged, and so is Mam, a language of Guatemala (0.505). A map that writes digits for letters is not seen.
 
 ## F1: values typed into forms
 
 New module `src/ragnaroq/forms.py`. In the worker, from the page's annotations as pdfplumber gives them **(call:** the plan says pypdf; the worker has the time and memory limits, and knows the page's rotation and crop box**)**.
 
 - A text field or a choice with a value gives a line for each line of the value, at the field's rectangle, `source="pdf-form"`. A checkbox or a radio button gives `☑` or `☐`. A button that only does something, a signature, a password field, and a field that is hidden or not shown on screen give none.
-- The line follows the text line that stands to its left at its height, or else the one above it, in its own column.
+- The line follows the text line that stands to its left at its height, or else the one above it, in its own column. Two stand at one height when they share half of the height of the lower one; for a box to tick, 0.4 is enough, since it often stands a little higher than its words.
+- Where one row of values stands right under a row of labels, each value follows its own label **(call)**: `Last name`, then `Finch`, then `Your social security number`. Two line heights of white divide the labels. Each value must stand under exactly one of them, and there must be no second row of values. Labels printed under their fields are not matched.
 - A text line is divided at the fields between its words **(call)**: `Insured? ☐ Yes ☑ No`. A value after the whole line would mislead: in `a … ☑ b … ☑ c … ☐`, the box of each answer seems to belong to the next one. The parts keep the top and the bottom of the line, and none is a heading. An engine reads such a row as one line, so its reading is divided too, by the letters that the two have in common (`forms.apart`), and each part is checked against its own share.
 - In a table, the value also goes between the words of its cell, since a table is shown and cut by its cells.
 - It is `accepted` when the checks for any text pass: the value is what the file holds, and there is nothing to misread. It has no OCR reading, since the page is drawn without the fields that were read. The printed square of a box to tick is painted out too, since an engine reads it as a letter; one that stands on a picture stays.
+- A form can hold a look for a field, drawn by the program that filled it in, and it can differ from the value. When the look of a text field shows letters or digits that are not those of the value, the line gets `form.shown-otherwise` (review), which quotes what the page shows. A look that is missing or empty, or that the form asks the viewer to draw again, says nothing.
 - On a scan the values are put among the lines that OCR read (`forms.woven`). No engine says where the words of a line stand, so none is divided there: the values at its height follow it, and the page gets `form.inside-line` (review). An empty box on a scan is flagged `form.empty-on-scan`, since a mark made by hand is only in the picture.
+- A password is never read: its field is taken off the page before OCR sees it, on a scan as well.
+- What a cropped or turned page shows is worked out in one place (`forms.on_sheet`), for its text, its fields and its drawing alike. A crop box without a size, or beside the sheet, hides nothing.
 - `pdf.form-fields` stays only where a value was not read. It is a flag of the page now, and counts them by reason; those on no page are counted in a flag of the document. A form of the XFA kind gets `form.xfa` (review).
 
 Measured on eleven open IRS forms filled in with made-up values: each of the 1,211 values and marks that were read is what a viewer draws in its field, and the only other thing a viewer draws is the text of a button. On six of them, Tesseract confirms 65% of the characters of the text layer, and 52% before, when the values were drawn with the page. The values take 25 to 50 ms on a page with 70 to 105 of them.

@@ -241,6 +241,7 @@ def test_the_changelog_of_0_7_0_says_what_it_added_changed_and_fixed():
         "form.xfa",
         "form.inside-line",
         "form.empty-on-scan",
+        "form.shown-otherwise",
         "native.text-implausible",
         "native.partial-text-layer",
         "pdf.headers-footers",
@@ -1634,7 +1635,7 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 def test_the_changelog_opens_with_0_7_0_and_keeps_the_entries_before_it():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
     assert headings[:8] == [
-        f"{VERSION} — 23 December 2026",
+        f"{VERSION} — 24 December 2026",
         f"{FASTER} — 23 December 2026",
         f"{FIXES} — 10 December 2026",
         f"{POST} — 8 December 2026",
