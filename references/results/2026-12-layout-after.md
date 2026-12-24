@@ -13,6 +13,8 @@ The release had two gates, each with a held-out set of its own that was scored o
 
 Nobody who wrote a rule has seen a page of either set. Nobody has looked at which pages broke either: the report of a run quotes them, and a set that has been looked at is no longer held out.
 
+Two slips with the files, neither of which showed a page. Scripts that copy the repository for a test run had copied the first set into three scratch folders. And after both gates a text search for other results went through these copies, and through the folder in which the second set was made, until it was stopped. It printed only the results it was looking for.
+
 | Goal of the release | First gate | Second gate | |
 | --- | --- | --- | --- |
 | At least 98% of the pairs of neighbouring lines in order | 83.2% (1424 of 1712) | 95.3% (1911 of 2006) | missed |
