@@ -3,6 +3,7 @@ outcome is set up on purpose."""
 
 import io
 import json
+import re
 import time
 
 import pdfplumber
@@ -179,6 +180,77 @@ def test_a_file_with_no_known_answer_is_refused_plainly(scanned_pdf, tmp_path):
     fake.write_text("<html>Access Denied</html>")
     with pytest.raises(ValueError, match="is not a PDF"):
         reference.make(fake, "clean", tmp_path)
+
+
+SIZE = b"/MediaBox [ 0 0 300 200 ]"
+
+
+def two_pages(second_size: bytes) -> bytes:
+    """A PDF of two pages with a line of text on each, whose second page has this for its size."""
+    out = io.BytesIO()
+    page = canvas.Canvas(out, pagesize=(300, 200))
+    for text in LINES[:2]:
+        page.drawString(20, 100, text)
+        page.showPage()
+    page.save()
+    first, second, rest = out.getvalue().split(SIZE)
+    return first + SIZE + second + second_size + rest
+
+
+NO_SIZE = b"/MediaBox [ 0 0 0 0 ]"
+PAGE_2 = r"Page 2 of damaged\.pdf could not be read \(.+\)\."
+
+
+@pytest.mark.parametrize(
+    "size, why",
+    [
+        pytest.param(SIZE + b" /CropBox [0]", r"damaged\.pdf could not be parsed as a PDF\.", id="its pages"),
+        pytest.param(NO_SIZE, PAGE_2, id="reading one"),
+        pytest.param(SIZE + b" /CropBox [400 0 500 90]", PAGE_2, id="drawing one"),
+    ],
+)
+def test_a_damaged_pdf_has_no_reference_and_the_command_says_so_in_one_line(size, why, tmp_path, capsys):
+    path = tmp_path / "damaged.pdf"
+    path.write_bytes(two_pages(size))
+    with pytest.raises(ValueError, match=f"^{why}$"):
+        reference.make(path, "clean", tmp_path)
+    assert main(["reference", "make", str(path), "--out", str(tmp_path), "--profile", "clean"]) == 1
+    said = json.loads(capsys.readouterr().err)
+    assert re.fullmatch(why, said.pop("error")) and said == {"pdf": str(path), "profile": "clean"}
+
+
+def test_a_damaged_page_can_be_left_out_of_a_reference(tmp_path):
+    path = tmp_path / "damaged.pdf"
+    path.write_bytes(two_pages(NO_SIZE))
+    _, truth = reference.make(path, "clean", tmp_path, pages={1})
+    assert [page.source_page for page in reference.load(truth).pages] == [1]
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        pytest.param("pdfminer.pdfdocument.PDFDocument.get_page_labels", id="opening it"),
+        pytest.param("pdfminer.pdfinterp.PDFPageInterpreter.process_page", id="reading a page"),
+    ],
+)
+@pytest.mark.parametrize(
+    "error",
+    [MemoryError(), ImportError("_rust.abi3.so: failed to map segment from shared object")],
+    ids=["any", "to load a library"],
+)
+def test_a_pdf_for_which_no_memory_is_left_is_not_called_damaged(
+    error, function, three_lines, tmp_path, monkeypatch, capsys
+):
+    """pdfplumber wraps what pdfminer raises, this too."""
+
+    def full(*args):
+        raise error
+
+    monkeypatch.setattr(function, full)
+    with pytest.raises(MemoryError):
+        reference.make(three_lines, "clean", tmp_path)
+    assert main(["reference", "make", str(three_lines), "--out", str(tmp_path)]) == 1
+    assert json.loads(capsys.readouterr().err)["error"] == "Reading the file ran out of memory."
 
 
 def test_wrong_lines_that_both_readers_agree_on_are_caught_as_false_accepts(clean_reference):

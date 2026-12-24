@@ -13,7 +13,6 @@ person) use the same truth format.
 """
 
 import hashlib
-import io
 import json
 import math
 import time
@@ -23,6 +22,7 @@ from pathlib import Path
 
 from . import native
 from .config import Config
+from .isolation import BudgetExceeded, _open, say, unless_short
 
 FORMAT = "ragnaroq-reference/1"
 
@@ -133,6 +133,55 @@ def _roughen(image, profile: Profile):
     return image
 
 
+def _known(raw, number: int, place: int, profile: Profile, config: Config) -> tuple | None:
+    """The image of page `number` of a PDF, and its text as the truth about page `place` of the reference. None when
+    the page has no known answer."""
+    raw, _ = native.visible(raw)
+    read = native.read_page(raw, number, config)
+    # A scanned image with a text layer over it carries someone else's OCR, not
+    # the page's own text: it has no known answer.
+    if read.kind != "native" or any(flag.rule == "native.image-backed" for flag in read.flags):
+        return None
+    width, height = float(raw.width), float(raw.height)
+    origin_x, origin_y = raw.bbox[0], raw.bbox[1]
+    words, ignored = [], []
+    # Some PDFs draw text twice, slightly offset, to fake bold. Count it once.
+    # A gap of a fifth of the type size is a space a reader sees, whether or not the PDF
+    # draws a space character there ("2." and "Violation" placed 2.5 pt apart).
+    found_words = raw.dedupe_chars().extract_words(
+        keep_blank_chars=False, use_text_flow=False, x_tolerance_ratio=WORD_GAP
+    )
+    for found in found_words:
+        text = unicodedata.normalize("NFC", found["text"]).strip()
+        # Text with no size is never drawn (hidden labels, link text): no
+        # scanner could see it, so it is not part of the answer.
+        too_small = (
+            float(found["x1"]) - float(found["x0"]) < 0.5
+            or float(found["bottom"]) - float(found["top"]) < 0.5
+        )
+        if not text or too_small:
+            continue
+        word = Word(
+            text,
+            float(found["x0"]) - origin_x,
+            float(found["top"]) - origin_y,
+            float(found["x1"]) - origin_x,
+            float(found["bottom"]) - origin_y,
+        )
+        (words if found.get("upright", True) else ignored).append(word)
+    words = [_tilted(w, width, height, profile.tilt) for w in _joined(words)]
+    ignored = [_tilted(w, width, height, profile.tilt) for w in ignored]
+    image = _roughen(native.render(raw, profile.dpi, config.max_render_pixels), profile)
+    return image, TruthPage(
+        number=place,
+        source_page=number,
+        width=width,
+        height=height,
+        words=tuple(words),
+        ignored=tuple(ignored),
+    )
+
+
 def make(
     source: str | Path,
     profile: str | Profile,
@@ -146,8 +195,6 @@ def make(
 
     Only pages with a usable text layer are kept, since only they have a known
     answer. Returns the two paths."""
-    import pdfplumber
-
     name = profile if isinstance(profile, str) else "custom"
     chosen = PROFILES[profile] if isinstance(profile, str) else profile
     config = config or Config()
@@ -160,59 +207,23 @@ def make(
     if not data.startswith(b"%PDF-"):
         raise ValueError(f"{source.name} is not a PDF.")
     try:
-        pdf = pdfplumber.open(io.BytesIO(data))
-    except Exception as error:  # pdfminer raises many kinds for a damaged file
+        pdf, _ = _open(data)
+    except BudgetExceeded as error:
         raise ValueError(f"{source.name} could not be parsed as a PDF.") from error
     with pdf:
         for number, raw in enumerate(pdf.pages, 1):
             if pages and number not in pages:
                 continue
-            raw, _ = native.visible(raw)
-            read = native.read_page(raw, number, config)
-            # A scanned image with a text layer over it carries someone else's OCR, not
-            # the page's own text: it has no known answer.
-            if read.kind != "native" or any(flag.rule == "native.image-backed" for flag in read.flags):
-                continue
-            width, height = float(raw.width), float(raw.height)
-            origin_x, origin_y = raw.bbox[0], raw.bbox[1]
-            words, ignored = [], []
-            # Some PDFs draw text twice, slightly offset, to fake bold. Count it once.
-            # A gap of a fifth of the type size is a space a reader sees, whether or not the PDF
-            # draws a space character there ("2." and "Violation" placed 2.5 pt apart).
-            found_words = raw.dedupe_chars().extract_words(
-                keep_blank_chars=False, use_text_flow=False, x_tolerance_ratio=WORD_GAP
-            )
-            for found in found_words:
-                text = unicodedata.normalize("NFC", found["text"]).strip()
-                # Text with no size is never drawn (hidden labels, link text): no
-                # scanner could see it, so it is not part of the answer.
-                too_small = (
-                    float(found["x1"]) - float(found["x0"]) < 0.5
-                    or float(found["bottom"]) - float(found["top"]) < 0.5
-                )
-                if not text or too_small:
-                    continue
-                word = Word(
-                    text,
-                    float(found["x0"]) - origin_x,
-                    float(found["top"]) - origin_y,
-                    float(found["x1"]) - origin_x,
-                    float(found["bottom"]) - origin_y,
-                )
-                (words if found.get("upright", True) else ignored).append(word)
-            words = [_tilted(w, width, height, chosen.tilt) for w in _joined(words)]
-            ignored = [_tilted(w, width, height, chosen.tilt) for w in ignored]
-            images.append(_roughen(native.render(raw, chosen.dpi, config.max_render_pixels), chosen))
-            kept.append(
-                TruthPage(
-                    number=len(kept) + 1,
-                    source_page=number,
-                    width=width,
-                    height=height,
-                    words=tuple(words),
-                    ignored=tuple(ignored),
-                )
-            )
+            try:
+                known = _known(raw, number, len(kept) + 1, chosen, config)
+            except Exception as error:  # the libraries raise many kinds for a damaged page
+                unless_short(error)
+                raise ValueError(
+                    f"Page {number} of {source.name} could not be read ({say(error)})."
+                ) from error
+            if known is not None:
+                images.append(known[0])
+                kept.append(known[1])
     if not images:
         raise ValueError(f"{source.name} has no page with a usable text layer, so it has no known answer.")
     pdf_path = out / f"{stem}.pdf"
