@@ -896,3 +896,138 @@ def test_the_words_of_a_justified_line_are_one_piece():
     assert words((50, "ring"), (90, "us"), (120, "at"), (150, "six")) == [1, 1, 1, 1]  # it ends too early
     assert words((50, "ring"), (80, "us"), (120, "after"), (165, "x")) == [1, 1, 1, 1]  # its white is uneven
     assert words((50, "11"), (80, "22"), (110, "333"), (145, "44444")) == [1, 1, 1, 1]  # numbers in columns
+
+
+# ---- rows beside blocks, in one band
+
+
+LABELS, VALUES = ["Vessel", "Berth", "Term", "Fee"], ["Grey Heron", "North quay", "One year", "Ninety pounds"]
+
+
+@pytest.mark.parametrize("gap", [25, 60])
+def test_a_large_title_above_rows_takes_no_value_from_its_label(gap):
+    invoice = column(50, 100 + gap, ["Invoice number", "Invoice date", "Payment due"])
+    invoice += column(170, 100 + gap, ["GH 118", "4 May 2026", "18 May 2026"])
+    found = parts(put(50, 100, "INVOICE", 22) + invoice)
+    assert "Invoice numberGH 118" in found[-1] and sum(map(len, found)) == 4
+    prices = column(50, 100 + gap, ["Rope, ten mm", "Bow line", "Thin cord"])
+    prices += column(300, 100 + gap, ["8.90 EUR", "11.40 EUR", "2.10 EUR"])
+    assert "Bow line11.40 EUR" in parts(put(50, 100, "Ropes", 18) + prices)[-1]
+
+
+def test_rows_above_two_places_to_sign_stay_rows():
+    rows = column(50, 100, LABELS) + column(300, 100, VALUES)
+    signed = [["Name: Kim Heron", "Date: 4 May"], ["Name: Alex Marsh", "Date: 5 May"]]
+    page = rows + column(50, 180, signed[0]) + column(300, 180, signed[1])
+    across = [a + b for a, b in zip(LABELS, VALUES, strict=True)]
+    assert parts(page) == [across, *signed]
+    # The names of the parties stand above the places and belong to them.
+    named = [["HARBOUR BOARD", *signed[0]], ["GREY HERON LTD", *signed[1]]]
+    page = rows + put(50, 180, named[0][0]) + put(300, 180, named[1][0])
+    page += column(50, 220, signed[0]) + column(300, 220, signed[1])
+    assert parts(page) == [across, *named]
+
+
+def test_rows_below_two_addresses_stay_rows():
+    sold = ["Sold to:", "Grey Heron Shipping Ltd", "14 Quay Street", "Port Amsel"]
+    ship = ["Ship to:", "Marsh and Daughters", "Unit 3, Long Yard", "Norrvale"]
+    page = column(50, 100, sold) + column(300, 100, ship)
+    page += column(50, 170, LABELS) + column(300, 170, VALUES)
+    assert parts(page) == [sold, ship, [a + b for a, b in zip(LABELS, VALUES, strict=True)]]
+
+
+def test_the_same_day_on_both_sides_of_a_statement_is_no_label():
+    page = []
+    for n, (day, what, sum_) in enumerate(
+        [("04 May", "Harbour fee", "62.10"), ("05 May", "Ropes", "18.40"), ("07 May", "Paint", "9.95")]
+    ):
+        y = 100 + 44 * n
+        page += put(50, y, day) + column(110, y, [what, "card ending 118", "Port Amsel"])
+        page += put(300, y, day) + put(400, y, sum_)
+    (rows,) = parts(page)
+    assert rows[0] == "04 MayHarbour fee04 May62.10"
+
+
+def test_justified_columns_under_a_justified_paragraph_stay_columns():
+    """Side by side, their lines fill the width of the paragraph with even white."""
+    wide = ("the harbour master keeps a list " * 4)[:99]
+    columns = [line for x in (50, 220, 390) for line in column(x, 150, [LEFT[0]] * 4)]
+    assert parts(column(50, 100, [wide] * 2) + columns) == [[wide] * 2, *[[LEFT[0]] * 4] * 3]
+
+
+def test_headings_in_two_margins_a_hair_apart():
+    """The two parts of the page start a fraction of a point apart, on both sides of a half."""
+    lines = ["Nine years at sea, four on the quay"] * 3
+
+    def headed(y, x, *names):
+        return [c for n, name in enumerate(names) for c in put(50, y + 44 * n, name) + column(x, y + 44 * n, lines)]
+
+    kim = ["Referee:", "Captain Kim Heron, Norrvale", "01632 960 418"]
+    alex = ["Referee:", "Captain Alex Marsh", "01632 960 419"]
+    page = headed(100, 150, "PROFILE", "WORK") + column(50, 200, kim) + column(300, 200, alex)
+    found = parts(page + headed(260, 150.6, "SCHOOLS", "SKILLS"))
+    assert found == [
+        *[["PROFILE"], lines, ["WORK"], lines, kim, alex],
+        *[["SCHOOLS"], lines, ["SKILLS"], lines],
+    ]
+
+
+STOCK = [
+    ("Rope, ten mm", "120", "North store", "8.90"),
+    ("Bow line", "45", "South store", "11.40"),
+    ("Fender", "8", "West quay", "14.20"),
+    ("Anchor chain", "60", "West quay", "31.00"),
+]
+
+
+@pytest.mark.parametrize("head", [[], [("Article", "Pieces", "Store", "Price")]])
+def test_a_table_of_two_kinds_of_things_and_numbers_is_one_table(head):
+    """Its two halves are set alike, but what stands in their columns is not."""
+    page = []
+    for n, (what, count, store, price) in enumerate([*head, *STOCK]):
+        y = 100 + 14 * n
+        page += put(50, y, what) + put(168 - 5 * len(count), y, count)
+        page += put(180, y, store) + put(298 - 5 * len(price), y, price)
+    assert parts(page) == [["".join(row) for row in [*head, *STOCK]]]
+    assert sum(len(layout.grids(region)) for region in layout.regions(page)) == 1
+
+
+def test_a_column_that_goes_on_beside_loses_no_lines_at_its_foot():
+    """Its last two lines, under a heading, are read before the right side that goes on from them, though a page
+    number stands close below."""
+    left = [*LEFT, "Lower fees"]
+    foot = ["a boat pays a lower fee when its owner", "asks for it before it is due, and pays"]
+    right = ["in the week after that.", *RIGHT[:4]]
+    page = column(50, 100, LEFT) + put(50, 100 + 12 * len(LEFT) + 10, left[-1], 12)
+    page += column(50, 100 + 12 * len(LEFT) + 24, foot) + column(300, 100, right)
+    page += put(270, 100 + 12 * len(LEFT) + 60, "7")
+    assert [line for part in parts(page) for line in part] == [*left, *foot, *right, "7"]
+
+
+def test_names_in_the_middle_of_their_cells_stay_with_them():
+    cells = [["The quay is open to all boats", "from the first of May on, and", "every boat pays a fee."]] * 3
+    page = []
+    for n, name in enumerate(["North quay", "South quay", "West quay"]):
+        page += put(50, 112 + 60 * n, name) + column(200, 100 + 60 * n, cells[n])
+    assert len(parts(page)) == 1
+
+
+def test_small_labels_level_with_the_top_of_larger_values():
+    page = []
+    for n, (label, value) in enumerate(zip(LABELS, VALUES, strict=True)):
+        page += put(50, 109 + 20 * n, label, 8) + put(200, 113 + 20 * n, value, 12)
+    assert len(parts(page)) == 1
+
+
+def test_large_pages_of_headings_take_no_square_of_their_size():
+    n = 1000
+    bold = [
+        dict(char, fontname="Arial-Bold")
+        for k in range(n)
+        for char in put(50, 118 + 12 * n + 18 * k, "Boats and ropes")
+    ]
+    page = column(50, 100, ["a list of boats"] * n) + column(300, 100, ["a list of boats"] * n) + bold
+    page += put(50, 118 + 12 * n + 18 * n, "all of it " * 12)
+    begun = time.perf_counter()
+    layout.regions(page)
+    assert time.perf_counter() - begun < 5

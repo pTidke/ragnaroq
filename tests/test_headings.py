@@ -1096,7 +1096,8 @@ def test_the_type_size_of_small_capitals_is_that_of_the_large_ones():
         for word, size in words:
             x += 4 if size == 10 else 0  # a new word starts with a large one
             for letter in word:
-                found.append({"text": letter, "size": size, "x0": x, "x1": x + 5})
+                if letter != " ":
+                    found.append({"text": letter, "size": size, "x0": x, "x1": x + 5})
                 x += 5
         return found
 
@@ -1105,6 +1106,8 @@ def test_the_type_size_of_small_capitals_is_that_of_the_large_ones():
     assert native._type_size(chars(("LATE", 8), ("PAYMENT", 8))) == 8
     assert native._type_size(chars(("L", 10), ("ate", 8), ("P", 10), ("ayment", 8))) == 8  # no capitals
     assert native._type_size(chars(("T", 30), ("HE", 8), ("HARBOUR", 8))) == 8  # a large first letter
+    assert native._type_size(chars(("T", 10), ("HE HARBOUR BOARD PAYS", 8))) == 8  # only the first is raised
+    assert native._type_size(chars(("F", 10), ("EES", 8))) == 10
     assert native._type_size([{"text": "a"}]) is None
 
 
@@ -1162,6 +1165,8 @@ def test_headings_in_the_margin(look):
     "names",
     [
         ["TIP", "NOTE", "WARNING"],  # what stands in pictures beside a text
+        ["HINWEIS", "ACHTUNG!"],
+        ["Nota", "Atención"],
         ["BERTH", "BERTH", "BERTH"],  # the same each time
         ["PROFILE"],  # one alone may be such a mark
     ],
@@ -1170,11 +1175,56 @@ def test_marks_beside_paragraphs_are_no_headings(names):
     assert headings(in_margin(*names, bold=True)) == []
 
 
+def test_the_labels_of_a_scanned_form_are_no_headings_in_a_margin():
+    """On a scan nothing says how a margin is set, and each row of a form begins at one place."""
+    rows = [row | {"size": None} for row in text()]
+    for name, value in (("SURNAME", "Marsh"), ("DATE OF BIRTH", "12 March 1984"), ("BERTH", "North 4")):
+        rows += [line(name, size=None, gap=10.0), line(value, size=None, x=300.0, gap=-STEP)]
+    assert headings(rows) == []
+
+
 @pytest.mark.parametrize("gap", [0.0, 8.0])
 def test_who_wrote_a_text_is_no_heading(gap):
     title = line("The harbour after the storm", size=16.0)
     byline = line("By Alex Marsh", bold=True, gap=gap)
     assert headings([title, byline, *text(), *text()]) == [title["text"]]
+
+
+def test_who_wrote_an_article_is_no_heading_where_the_small_headings_look_alike():
+    title = line("The harbour after the storm", size=26.0)
+    byline, small = line("By Alex Marsh", bold=True), line("Who pays", bold=True, gap=8.0)
+    assert headings([title, byline, *text(), small, *text()]) == [title["text"], small["text"]]
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["By Phone", "By Post"],
+        ["By Mutual Agreement", "For Cause"],
+        ["By Bank Transfer", "By Direct Debit"],  # each could be a name; the second stands below a text
+    ],
+)
+def test_a_heading_that_begins_with_by(names):
+    rows = [line("How to pay", size=14.0)]
+    for name in names:
+        rows += [line(name, bold=True, gap=8.0), *text(gap=2.0)]
+    assert headings(rows) == ["How to pay", *names]
+
+
+@pytest.mark.parametrize("size", [12.0, 26.0])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Annual Report and Financial Statements",
+        "Fire Safety & Emergency Procedures",
+        "Balance Sheet, Income Statement and Cash Flow",
+        "Risk Management and Internal Control¹",
+    ],
+)
+def test_a_heading_of_pairs_of_words_below_another_is_no_list_of_authors(name, size):
+    title = line("Harbour Holdings Limited", bold=True, size=14.0)
+    rows = [title, line(name, size=size, gap=8.0), *text(), *text()]
+    assert headings(rows) == [title["text"], name]
 
 
 def test_the_names_of_the_authors_below_a_title_are_no_heading():
@@ -1192,6 +1242,21 @@ def test_a_line_in_italics_that_closes_a_paragraph_is_no_heading():
     assert headings(rows) == []
     # With white above it, it belongs to what follows.
     assert headings([*text(), details | {"gap": 8.0}, *text(gap=0.0)]) == [details["text"]]
+
+
+ANSWERS = [
+    ["Sign in to your account and choose details", "or ring our customer service centre between", "nine and five."],
+    ["Yes, you can."],
+]
+
+
+@pytest.mark.parametrize("answer", ANSWERS)
+def test_questions_in_larger_type_are_no_text_of_their_page(answer):
+    """There may be more lines of them than lines of an answer that are as long."""
+    rows = []
+    for n in range(12):
+        rows += [line(f"How do I change berth {n}?", size=14.0, gap=8.0), *[line(one) for one in answer]]
+    assert len(headings(rows)) == 12
 
 
 def test_the_text_of_a_page_is_no_heading_where_the_rest_is_set_smaller():

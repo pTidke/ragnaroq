@@ -88,6 +88,21 @@ MARKED = {
     f"{TUNING}/irs-rp-25-08.pdf",
     f"{TUNING}/irs-rp-25-09.pdf",
 }
+# The contracts with two places to sign or two addresses side by side, which 0.4.1 read straight across, line by
+# line ("Name: Mitesh Patel Name: Judson Hannigan"), and 0.7.0 one after the other.
+SIDE_BY_SIDE = {
+    f"{TUNING}/cuad-{name}-11.pdf"
+    for name in (
+        "agency-agreements",
+        "co-branding",
+        "development",
+        "distributor",
+        "hosting",
+        "license-agreements",
+        "outsourcing",
+        "sponsorship",
+    )
+}
 # The Markdown documents whose metadata holds a cite of one line or of a run of blocks, which chunking rules 3
 # give as one range ("line 1", where 0.4.1 gave "lines 1–1"), and of them the one with a table, whose summary
 # chunk names the table's range of lines so in its `text` and `embedding_text` (rules 3; not a PDF's).
@@ -193,9 +208,9 @@ def others(pairs) -> list[tuple[str, dict, dict]]:
     return [pair for pair in pairs if not pair[0].endswith(".pdf")]
 
 
-def test_every_line_is_as_0_4_1_read_it_but_for_the_marks_of_footnotes(pairs):
+def test_every_line_is_as_0_4_1_read_it_but_for_footnotes_and_blocks_side_by_side(pairs):
     differ = {label for label, before, now in pairs if now["reading"]["lines"] != before["reading"]["lines"]}
-    assert differ == MARKED
+    assert differ == MARKED | SIDE_BY_SIDE
     assert sum(label.endswith(".pdf") for label, _, _ in pairs) >= 27
 
 

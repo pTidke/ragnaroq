@@ -23,6 +23,8 @@ from .model import Document, Line
 LARGER = 1.15  # type at least so many times as large as the text's is larger
 SMALLER = 0.9  # capitals in type smaller than this part of the text's are no heading
 SAME_SIZE = 0.5  # type sizes at most this far apart are one size
+SMALL_SHARE = 0.1  # at most this part of the letters of a page is set smaller than its text
+FAR_SMALLER = 0.6  # who wrote an article is set in type at most this part of its title's, or in a look of its own
 CHARACTERS = 120  # a line of a heading has at most so many
 WORDS = 30  # and the whole heading so many
 SHORT = 12  # one that only its slant or its number shows, or that ends like a sentence, has at most so many
@@ -75,10 +77,22 @@ _QUOTED = re.compile(r"[“„«\"'‘].*[”“»\"'’]\W?")
 _BRACKETED = re.compile(r"\[.*\]")
 _QUOTE_MARKS = " \"'“”„‘’«»…."
 _DASHES = re.compile(r"[-–—=_]{3,}")
-_BYLINE = re.compile(r"[Bb]y\s+[A-Z]")
-_RAISED = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹*†‡]")  # the marks of the notes on a name
-# What stands beside a paragraph in a picture, and names nothing.
-_MARKS = frozenset("attention caution danger example hint important info note notes tip tips warning".split())
+_BYLINE = re.compile(r"[Bb]y\s+(?=[A-Z])")
+NOTE_MARKS = "⁰¹²³⁴⁵⁶⁷⁸⁹*†‡"  # those of the notes on a name
+_RAISED = re.compile(f"[{NOTE_MARKS}]")
+# What stands beside a paragraph in a picture, and names nothing: in English, then in German, French, Spanish,
+# Italian, Portuguese and Dutch, where it is another word.
+_MARKS = frozenset(
+    """
+    attention caution danger example hint important info information note notes tip tips warning
+    achtung beispiel gefahr hinweis hinweise tipp tipps vorsicht warnung wichtig
+    avertissement conseil conseils exemple remarque remarques
+    advertencia atención consejo consejos ejemplo importante nota notas peligro precaución
+    attenzione avvertenza esempio note pericolo suggerimento
+    atenção aviso cuidado dica dicas exemplo perigo
+    gevaar opmerking voorbeeld waarschuwing
+    """.split()
+)
 # Words that join two parts of a title, and that end no heading.
 _LINKS = frozenset(
     "among and as at between by for from in into of on or that the this to whereas with &".split()
@@ -254,10 +268,12 @@ class _Marker:
         self.columns = {id: column for lines in self.pages for id, column in _columns(lines)}
         self.foot = _foot(self.pages)
         self.in_margin: set[str] = set()
+        self.bylines: set[str] = set()
 
     def mark(self) -> set[str]:
         pages = [self._blocks(lines) for lines in self.pages]
         self.in_margin = _in_margin(pages)
+        self.bylines = {id for blocks in pages for id in _bylines(blocks)}
         for lines, blocks in zip(self.pages, pages, strict=True):
             listed = _entries_of_contents(lines)
             for block in blocks:
@@ -309,15 +325,16 @@ class _Marker:
 
     def _text_size(self, lines: list[Line]) -> float | None:
         """The type size of a page's text: the document's, or its own where much of it is running text in larger
-        type, as the text of a book is beside the many small lines of its index."""
-        sizes = [
-            line.font_size
-            for line in lines
-            if line.font_size and line.role != "table" and _is_running(line.text)
-        ]
+        type and hardly any is smaller, as the text of a book is beside the many small lines of its index. Where
+        more is smaller, as the answers below questions in larger type, that is the text."""
+        lines = [line for line in lines if line.font_size and line.role != "table"]
+        sizes = [line.font_size for line in lines if _is_running(line.text)]
         if not self.size or len(sizes) < ENOUGH_LINES:
             return self.size
-        return max(self.size, statistics.median(sizes))
+        size = statistics.median(sizes)
+        smaller = sum(len(line.text) for line in lines if line.font_size < size - SAME_SIZE)
+        is_text = smaller <= SMALL_SHARE * sum(len(line.text) for line in lines)
+        return max(self.size, size) if is_text else self.size
 
     def _goes_on(self, block: _Block, line: Line) -> bool:
         """Whether a line that looks like the block right above it goes on with it."""
@@ -340,6 +357,19 @@ class _Marker:
         width = (after.box.x1 - after.box.x0) * word / max(word, len(after.text))
         return line.box.x1 + width <= right - spare * (right - left)
 
+    def _is_byline(self, block: _Block) -> bool:
+        """Whether it belongs to what stands above it: it says who wrote what the heading there names, or is a line
+        in italics with white under it and none above it."""
+        above, below = block.before, block.after
+        if not above:
+            return False
+        if above.is_heading:
+            is_smaller = block.look.kind == LARGER_TYPE and block.look.size < above.look.size
+            return block.lines[0].id in self.bylines or (is_smaller and _are_authors(block.text))
+        if block.look.kind != ITALIC or block.is_apart or _is_start(block.text):
+            return False
+        return not below or below.is_apart
+
     def _is_heading(self, block: _Block) -> bool:
         kind, text, end = block.look.kind, block.text, block.end
         if (
@@ -353,7 +383,7 @@ class _Marker:
             or _QUOTED.fullmatch(text)
             or _interrupts(block)
             or (_stands_beside(block) and block.lines[0].id not in self.in_margin)
-            or _is_byline(block)
+            or self._is_byline(block)
         ):
             return False
         if kind == LARGER_TYPE:
@@ -573,11 +603,12 @@ def _stands_beside(block: _Block) -> bool:
 
 def _in_margin(pages: list[list[_Block]]) -> set[str]:
     """The ids of the lines of headings in the margin, each beside the first line of its text: there are several,
-    which look alike, start at one place and say different things."""
+    which look alike, start at one place and say different things. On a scan, without a type size, nothing tells
+    them from the labels of a form."""
     found: list[list[_Block]] = []
     for blocks in pages:
         for block in blocks:
-            if not _stands_beside(block) or block.look.kind in (PLAIN, ITALIC, TABLE):
+            if not block.look.size or block.look.kind in (PLAIN, ITALIC, TABLE) or not _stands_beside(block):
                 continue
             first, beside = block.lines[0].box, block.following.lines[0].box
             if first.top >= beside.bottom or beside.top >= first.bottom:
@@ -589,27 +620,49 @@ def _in_margin(pages: list[list[_Block]]) -> set[str]:
                     break
             else:
                 found.append([block])
+    said = [[(block, block.text.casefold().strip(" .:!")) for block in others] for others in found]
     return {
         block.lines[0].id
-        for others in found
-        if 1 < len({block.text.casefold() for block in others} - _MARKS) >= 0.8 * len(others)
-        for block in others
-        if block.text.casefold() not in _MARKS
+        for others in said
+        if 1 < len({text for _, text in others} - _MARKS) >= 0.8 * len(others)
+        for block, text in others
+        if text not in _MARKS
     }
 
 
-def _is_byline(block: _Block) -> bool:
-    """Whether it belongs to what stands above it: it says who wrote what the heading there names, or is a line in
-    italics with white under it and none above it."""
-    above, below = block.before, block.after
-    if not above:
-        return False
-    if above.is_heading:
-        is_larger = block.look.kind == LARGER_TYPE
-        return bool(_BYLINE.match(block.text)) or (is_larger and len(_names(block.text)) > 1)
-    if block.look.kind != ITALIC or block.is_apart or _is_start(block.text):
-        return False
-    return not below or below.is_apart
+def _bylines(blocks: list[_Block]) -> set[str]:
+    """The ids of the lines of a page that may name the author of a text, "By Alex Marsh". None stands below a line of
+    text, and nothing else has the look of such a line, or it stands under a title in far larger type: "By Post" and
+    "By Mutual Agreement" are headings."""
+    found: list[list[_Block]] = []
+    others: list[_Look] = []
+    for block in (block for block in blocks if block.look.kind not in (PLAIN, TABLE)):
+        start = _BYLINE.match(block.text)
+        is_one = start and _names(block.text[start.end() :])
+        if is_one and not (block.before and block.before.look.kind == PLAIN):
+            looks = next((some for some in found if some[0].look.is_like(block.look)), None)
+            if looks is None:
+                found.append(looks := [])
+            looks.append(block)
+        elif not any(look.is_like(block.look) for look in others):
+            others.append(block.look)
+
+    def is_far_smaller(block: _Block) -> bool:
+        size = block.before.look.size if block.before else None
+        return bool(size and block.look.size) and block.look.size <= FAR_SMALLER * size
+
+    return {
+        block.lines[0].id
+        for some in found
+        for block in some
+        if is_far_smaller(block) or not any(look.is_like(some[0].look) for look in others)
+    }
+
+
+def _are_authors(text: str) -> bool:
+    """Whether it names several people, with the mark of a note after one that is not the last: "Alex Marsh¹, Kim
+    Heron²". Without a mark it may be a heading: "Risk Management and Internal Control"."""
+    return len(_names(text)) > 1 and bool(_RAISED.search(text.rstrip(NOTE_MARKS + " ,")))
 
 
 def _names(text: str) -> list[list[str]]:

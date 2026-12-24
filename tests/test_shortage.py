@@ -493,7 +493,7 @@ class Misreads(Bars):
 
     def read(self, image, languages):
         return [
-            replace(line, text=line.text.replace("Page", "Rage 7")) for line in super().read(image, languages)
+            replace(line, text=line.text.replace("Entry", "Retry 7")) for line in super().read(image, languages)
         ]
 
 

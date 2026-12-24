@@ -201,7 +201,7 @@ def lines_set_in(look: re.Pattern, found: list[dict]) -> list[bool]:
 
 def _type_size(chars: list[dict]) -> float | None:
     """The type size of a line: the usual one of its characters. In small capitals that is the size of the large
-    ones, with which its words start."""
+    ones, with which its words start: not the first word alone, whose letter may only be raised."""
     sizes = [float(c["size"]) for c in chars if c.get("size")]
     if not sizes:
         return None
@@ -211,7 +211,8 @@ def _type_size(chars: list[dict]) -> float | None:
         largest = max(float(c["size"]) for c in letters)
         starts = {id(word[0]) for word in _split(chars)}
         large = [id(c) in starts for c in letters if float(c["size"]) == largest]
-        if usual < largest <= usual / SMALL_CAPITALS and 2 * sum(large) > len(large):
+        is_usual = 2 * sum(large) > len(large) and (sum(large) > 1 or len(starts) == 1)
+        if usual < largest <= usual / SMALL_CAPITALS and is_usual:
             usual = largest
     return round(usual, 2)
 
