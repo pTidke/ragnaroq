@@ -97,10 +97,10 @@ def no_room(error: BaseException) -> bool:
 def unless_short(error: BaseException | None) -> None:
     """Raise what stopped a PDF library when that is no fault of the file: the system had no room left, and the next
     run tries again. The libraries can wrap a MemoryError in errors of their own. What these say does not count, and
-    neither does what Python's own say, such as a ValueError: they can quote the file. None of the libraries raises a
-    plain RuntimeError."""
+    neither does what most of Python's own say, such as a ValueError: they can quote the file. No library raises an
+    ImportError or a plain RuntimeError for what is in a file."""
     while error is not None:
-        known = isinstance(error, (MemoryError, OSError)) or type(error) is RuntimeError
+        known = isinstance(error, (MemoryError, OSError, ImportError)) or type(error) is RuntimeError
         quotes = not known and type(error).__module__.partition(".")[0] in _QUOTES_PDFS
         if not quotes and no_room(error):
             raise error
