@@ -5,7 +5,7 @@ the machine stalls, or crash the process outright. So the text layer of each pag
 read, and the page drawn for OCR, in a worker process that has a memory cap, and the
 caller gives each page a time limit. A page that breaks a limit, or kills the worker,
 fails alone with the reason; the worker is started again for the next page, and the
-rest of the document comes out as usual.
+rest of the document comes out as usual. When the caller is gone, the worker ends too.
 
 OCR itself runs in the calling process: the page image it reads is already bounded by
 `Config.max_render_pixels`, and Tesseract runs as a separate program with its own
@@ -20,14 +20,16 @@ import os
 import pickle
 import queue
 import re
+import select
 import signal
 import struct
 import subprocess
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -243,6 +245,24 @@ def _limit_memory(megabytes: int) -> None:
         pass
 
 
+_SPARE = 60  # seconds that a worker may compute beyond its time limit
+
+
+@contextmanager
+def _limited(seconds: float) -> Iterator[None]:
+    """For one page or file: have the system end this worker once it has computed for this long, and `_SPARE` more.
+    The run, which goes by the clock, stops it before that. This is for a worker whose run is gone while a single
+    long step, such as a regular expression, keeps Python's lock: `_end_with_the_run` cannot act before the step is
+    done. Only computing counts, so a worker that was paused with its run comes to no harm."""
+    with suppress(Exception):  # Windows has no such timer
+        signal.setitimer(signal.ITIMER_PROF, seconds + _SPARE)
+    try:
+        yield
+    finally:
+        with suppress(Exception):
+            signal.setitimer(signal.ITIMER_PROF, 0)
+
+
 def first_to_go(process: int | str = "self") -> None:
     """Have the system end this process before the one it works for, when memory runs out. Linux ends the process
     that has most of it, and this counts as having all of it. A run whose worker is ended does that piece of work
@@ -272,10 +292,43 @@ def _serve(answer=None) -> None:
     os.dup2(nothing, 0)
     os.close(nothing)
     os.dup2(2, 1)
+    _watch_the_run(replies)
     try:
         (answer or _answer)(requests, replies)
     except (EOFError, BrokenPipeError):  # the caller has gone
         pass
+
+
+def _watch_the_run(replies) -> None:
+    """Have this worker end by itself as soon as its run is gone, also in the middle of a page. It is the run that
+    keeps the time limits, and a worker in an endless loop looks at neither pipe.
+
+    A thread waits for that. (Linux can end a process with the one that started it, PR_SET_PDEATHSIG, but goes by the
+    thread that did, and a run starts workers from threads that end before it.) The memory limit counts address
+    space, and a thread takes 72 MB of it unasked: this one leaves them to the reading, with a small stack and no
+    heap of its own. On Windows, and where this fails, as when the system has no thread left to give, the worker
+    reads without."""
+    if not hasattr(select, "poll"):  # Windows
+        return
+    with suppress(Exception):  # only glibc gives a thread a heap
+        import ctypes
+
+        ctypes.CDLL(None).mallopt(-8, 1)  # M_ARENA_MAX, as `_one_heap` in cli.py
+    with suppress(Exception):
+        usual = threading.stack_size(256 * 1024)
+        try:
+            Helper(_end_with_the_run, replies).start()
+        finally:
+            threading.stack_size(usual)
+
+
+def _end_with_the_run(replies) -> None:
+    """A thread of the worker: wait until nobody is left who could read the answers, and end the process. That the
+    requests have ended is no reason to: those that came are still answered."""
+    watch = select.poll()
+    watch.register(replies, select.POLLHUP)  # macOS has to be asked; Linux says POLLERR, asked or not
+    if any(said & (select.POLLHUP | select.POLLERR) for _, said in watch.poll()):
+        os._exit(0)
 
 
 def _answer(requests, replies) -> None:
@@ -284,7 +337,8 @@ def _answer(requests, replies) -> None:
     try:
         import pdfplumber
 
-        pdf = pdfplumber.open(io.BytesIO(data))
+        with _limited(config.page_timeout_seconds):
+            pdf = pdfplumber.open(io.BytesIO(data))
     except Exception as error:
         _send(replies, ("error", say(error)))
         return
@@ -293,7 +347,8 @@ def _answer(requests, replies) -> None:
         while (request := _receive(requests)) is not None:
             number, crosscheck = request
             try:
-                reply = ("ok", read_one(pdf, number, config, crosscheck))
+                with _limited(config.page_timeout_seconds):
+                    reply = ("ok", read_one(pdf, number, config, crosscheck))
             except BudgetExceeded as error:
                 reply = ("budget", (error.rule, error.message))
             except MemoryError:
@@ -345,7 +400,8 @@ def _answer_files(requests, replies) -> None:
         if request is None:
             break
         data, name, base = request
-        reply = _read_file(data, name, config, base)
+        with _limited(config.file_timeout_seconds):
+            reply = _read_file(data, name, config, base)
         del data, request
         try:
             _send_result(replies, reply[1]) if reply[0] == "ok" else _send(replies, reply)
@@ -546,6 +602,10 @@ class _Worker:
             code = process.wait(5)
         except subprocess.TimeoutExpired:
             code = None
+        # `_limited` ended it before this process did, which was held up: it ran out of time all the same.
+        if hasattr(signal, "SIGPROF") and code == -signal.SIGPROF:
+            self._stop()
+            raise BudgetExceeded(*late)
         self._relay.wait(time.monotonic() + 2)  # its last words, if it wrote any
         message = f"{self._who} {how_it_stopped(code, self._fault)} {when}."
         if self._last:
