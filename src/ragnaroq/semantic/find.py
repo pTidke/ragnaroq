@@ -209,7 +209,7 @@ _AMOUNT = re.compile(
 )
 _PERCENT = re.compile(rf"{_NUMBER}\s*(?:%|(?i:per\s*cent\b|percent\b))")
 _SCALE_PART = re.compile(rf"(?i:{_SCALE_WORD}|cr\.?|mn|bn|[km])")
-CENTS = 2  # so many raised digits after a price are its cents
+CENTS, SMALL_PRICE = 2, 3  # so many raised digits after a price of at most so many are its cents
 # More digits than this are not read as a value: the number would not read back from JSON.
 _MAX_DIGITS = 30
 # "1.000,50" and "1.000.000" group with the dot: read as a decimal they would be wrong.
@@ -233,7 +233,8 @@ def _readable(m: re.Match) -> bool:
 
 
 def amounts(text: str) -> list[Match]:
-    """Raised digits are read as a space here too, but for two: "$5⁹⁹" is 5.99, and "$10⁶" is no amount of 10."""
+    """Raised digits are read as a space here too, but for two: "$5⁹⁹" is 5.99, and "$10⁶" is no amount of 10. After
+    a large amount, as in "Rs. 1,250¹²", they are the mark of a footnote."""
     found, plain = [], blanked(text)
     for m in _AMOUNT.finditer(plain):
         currency = m["pre"] or m["post"]
@@ -244,7 +245,7 @@ def amounts(text: str) -> list[Match]:
         after, raised, end = plain[place:], raised_at(text, place), m.end()
         if raised and number == "10":
             continue
-        if len(raised) == CENTS and not m["frac"] and not m["scale"]:
+        if len(raised) == CENTS and len(number) <= SMALL_PRICE and not m["frac"] and not m["scale"]:
             number, end = f"{number}.{raised}", max(end, place + CENTS)
         if m["frac"] and len(m["frac"]) == 4 and _DOT_GROUPED.match(after):
             continue

@@ -153,11 +153,17 @@ def test_the_check_of_dates_reads_past_a_mark():
     "text, found",
     [
         ("costs $5⁹⁹ at the door", [("$5⁹⁹", 5.99)]),
-        ("costs EUR 1,299⁰⁰ with tax", [("EUR 1,299⁰⁰", 1299)]),
-        ("costs 1,299⁵⁰ EUR with tax", [("1,299⁵⁰ EUR", 1299.5)]),
+        ("costs EUR 299⁰⁰ with tax", [("EUR 299⁰⁰", 299)]),
+        (
+            "a deposit of Rs. 1,250¹² and",
+            [("Rs. 1,250", 1250)],
+        ),  # note 12: such a price is no longer a small one
+        ("a cap of USD 250000¹⁵ in all", [("USD 250000", 250000)]),
+        ("costs 299⁵⁰ EUR with tax", [("299⁵⁰ EUR", 299.5)]),
         ("from $5⁹⁹ - $7⁴⁹ each", [("$7⁴⁹", 7.49)]),  # the first of a range has no value, as in "$5 - $7"
         ("a fine of $100² a day", [("$100", 100)]),
         ("a fine of $5.50¹² a day", [("$5.50", 5.5)]),  # it has its cents
+        ("a fine of $5.5¹² a day", [("$5.5", 5.5)]),
         ("a fund of $5¹² million", [("$5¹² million", 5_000_000)]),
         ("a budget of $10⁶ was set", []),
         ("a budget of 10⁶ EUR was set", []),

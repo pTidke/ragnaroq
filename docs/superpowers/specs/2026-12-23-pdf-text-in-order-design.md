@@ -176,7 +176,7 @@ New module `src/ragnaroq/footnotes.py`. In `native.read_page`, a digit is writte
 So the number in front of a note stays as it is. So do the upper half of a fraction (before a slash), and a number with letters, such as the power "2n". The cells of a table are put together again from the changed characters. The page gets one flag, `text.superscript`, that says how many marks it has **(call:** on the page, because any flag on a line of a PDF sends it to a person**)**.
 
 - `crosscheck.compare`: a mark is not part of a critical token. The other engine may leave it out, read its digits after the number or after a space, or read 1 to 3 other signs for it. It is the same whichever text is given first.
-- The finders (`semantic/find.py`) and the checks of dates read a superscript digit as a space, so `2024⁴` holds the year 2024. A quote keeps the mark. Two raised digits right after a price are its cents, though, and are read: `$5⁹⁹` is 5.99. `$10⁶` is no amount.
+- The finders (`semantic/find.py`) and the checks of dates read a superscript digit as a space, so `2024⁴` holds the year 2024. A quote keeps the mark. Two raised digits right after a price below 1,000 are its cents, though, and are read: `$5⁹⁹` is 5.99. After a larger amount they are a mark, since a contract has footnotes and no such prices. `$10⁶` is no amount.
 - In the search's tokens (`chunkeval/bm25.py`), raised digits after a digit are a word of their own, since they may be cents or a power: `2024⁴` is found as `2024` and as `4`. After a letter they are left out. `TOKENS_VERSION` rises: a keyword index is then made again from the chunks.
 
 ## L6: headings
