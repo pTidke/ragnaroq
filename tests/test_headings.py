@@ -11,6 +11,7 @@ from ragnaroq import native, structure
 from ragnaroq.config import Config
 from ragnaroq.model import Box, Document, Engine, Line, Page, Source, Table
 from ragnaroq.pipeline import convert
+from ragnaroq.semantic.paragraphs import paragraphs
 
 STEP = 12.0  # from one line of the text to the next, for lines that are 10 points high
 
@@ -380,6 +381,37 @@ def test_a_title_underlined_with_dashes():
         line("Name and address"),
     ]
     assert headings([*rows, *text()]) == ["AGREEMENT ON THE USE OF A BERTH"]
+
+
+def test_a_heading_with_dashes_between_its_lines_is_one():
+    rows = [
+        line("BERTH AGREEMENT", x=170.0),
+        *text(),
+        line("ARTICLE 1", gap=8.0, x=180.0),
+        line("---------", x=180.0),
+        line("FEES", x=190.0),
+        *text(gap=8.0),
+        line("ARTICLE 2", gap=8.0, x=180.0),
+        line("---------", x=180.0),
+        line("NOTICES", x=185.0),
+        line("-------", x=185.0),
+        *text(gap=8.0),
+    ]
+    document = document_of(rows)
+    found: dict[int, list[str]] = {}
+    for one in document.lines():
+        found.setdefault(one.paragraph, []).append(one.text)
+    assert list(found.values()) == [
+        ["BERTH AGREEMENT"],
+        TEXT,
+        ["ARTICLE 1", "---------", "FEES"],
+        TEXT,
+        ["ARTICLE 2", "---------", "NOTICES"],
+        ["-------"],
+        TEXT,
+    ]
+    paths = {one.heading_path[-1] for one in paragraphs(document) if one.kind == "body"}
+    assert all("FEES" in path or "NOTICES" in path for path in paths - {"BERTH AGREEMENT"})
 
 
 def test_a_title_above_the_names_of_the_parties():
@@ -796,6 +828,107 @@ def test_a_number_in_a_title_is_no_number_of_a_section():
     assert levels(rows) == [1, 2, 2, 2]
 
 
+def outline(*pages: list[str | dict]) -> list[tuple[int, str]]:
+    """The level of each heading of pages that are given by their headings, with a text under each."""
+    rows = [
+        [
+            row
+            for one in page
+            for row in (one if isinstance(one, dict) else line(one, bold=True, gap=8.0), *text(gap=8.0))
+        ]
+        for page in pages
+    ]
+    return [(one.level, one.text) for one in document_of(*rows).lines() if one.role == "heading"]
+
+
+TITLE = line("Rules of the harbour", size=16.0)
+
+
+@pytest.mark.parametrize("size", [10.0, 12.0])
+def test_a_kind_of_heading_that_there_are_fewer_of_is_above_the_others(size):
+    found = [
+        (1, TITLE["text"]),
+        (2, "ARTICLE I. MEMBERS"),
+        (3, "Section 1. Admission"),
+        (3, "Section 2. Fees"),
+        (2, "ARTICLE II. MEETINGS"),
+        (3, "Section 1. Annual meeting"),
+        (2, "ANNEX A Service levels"),
+        (3, "1. Hours"),
+        (3, "2. Credits"),
+    ]
+    rows = [line(name, bold=True, gap=8.0, size=size if level == 2 else 10.0) for level, name in found[1:]]
+    assert outline([TITLE, *rows]) == found
+
+
+def test_parts_chapters_and_sections_have_levels_of_their_own():
+    found = [
+        (1, TITLE["text"]),
+        (2, "1. Before you read"),
+        (2, "PART I Berths"),
+        (3, "CHAPTER 1 Fees"),
+        (4, "2. Fees of a month"),
+        (5, "2.1 Fees in winter"),
+        (4, "3. Late payment"),
+        (3, "CHAPTER 2 Repairs"),
+        (4, "4. Who repairs"),
+        (2, "PART II Boats"),
+        (3, "CHAPTER 3 Names"),
+        (4, "5. The register"),
+        (2, "SCHEDULE 1 Forms"),
+        (3, "PART I The register"),
+        (2, "SCHEDULE 2 Lists"),
+    ]
+    assert outline([TITLE, *(name for _, name in found[1:])]) == found
+
+
+def test_as_many_of_two_kinds_have_the_order_of_the_document():
+    names = [
+        "ARTICLE I. MEMBERS",
+        "Section 1. Admission",
+        "ARTICLE II. MEETINGS",
+        "Section 1. Annual meeting",
+    ]
+    assert outline([TITLE, *names]) == [(1, TITLE["text"]), *zip([2, 3, 2, 3], names, strict=True)]
+
+
+def test_a_list_inside_one_article_is_not_above_the_articles():
+    before = [f"ARTICLE {n}. Rule {n}" for n in (1, 2, 3)]
+    after = [f"ARTICLE {n}. Rule {n}" for n in (4, 5)]
+    found = outline([TITLE, *before, "1. Ropes", "2. Nets", *after])
+    assert [name for level, name in found if level == 2] == [*before, *after]
+
+
+def test_the_label_of_a_contract_that_is_an_exhibit_moves_no_level():
+    names = ["Exhibit 10.1", "RECITALS", "1. Fees", "2. Rules"]
+    after = [(1, "EXHIBIT A"), (2, "1. Hours"), (2, "2. Credits")]
+    assert outline(names, [name for _, name in after]) == [*((1, name) for name in names), *after]
+
+
+def test_a_part_that_is_set_larger_is_not_below_its_size():
+    size = {"size": 14.0, "gap": 8.0}
+    rows = [TITLE, "1. Fees", "2. Rules", line("SCHEDULE 1 Lists", **size), line("Boats", size=12.0, gap=8.0)]
+    assert [level for level, _ in outline(rows)] == [1, 4, 4, 2, 3]
+
+
+def test_sizes_that_are_nearly_the_same_have_one_level():
+    sizes = {"Fees": 13.0, "Rules": 12.99, "Boats": 12.6, "Lists": 11.6}
+    rows = [line(name, size=size, gap=8.0) for name, size in sizes.items()]
+    assert [level for level, _ in outline([TITLE, *rows])] == [1, 2, 2, 2, 3]
+
+
+def test_the_path_of_a_section_names_its_article():
+    names = [
+        "ARTICLE I. MEMBERS",
+        "Section 1. Admission",
+        "ARTICLE II. MEETINGS",
+        "Section 1. Annual meeting",
+    ]
+    rows = [row for name in names for row in (line(name, bold=True, gap=8.0), *text(gap=8.0))]
+    paths = [one.heading_path for one in paragraphs(document_of([TITLE, *rows]))]
+    assert paths[-1] == (TITLE["text"], "ARTICLE II. MEETINGS", "Section 1. Annual meeting")
+
+
 def test_without_numbers_the_size_gives_the_level():
     rows = [
         line("Rules of the harbour", size=16.0),
@@ -842,7 +975,9 @@ def tables(names: list[str], cells: float, **look) -> list[dict]:
     for n, name in enumerate(names):
         rows.append(line(name, gap=12.0, **look))
         rows += [
-            line(f"{k} Rope of cotton, white, {k} metres", table=f"p1-t{n}", size=cells, gap=0.0 if k else 8.0)
+            line(
+                f"{k} Rope of cotton, white, {k} metres", table=f"p1-t{n}", size=cells, gap=0.0 if k else 8.0
+            )
             for k in range(6)
         ]
     return rows

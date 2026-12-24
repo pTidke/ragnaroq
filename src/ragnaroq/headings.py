@@ -404,7 +404,10 @@ class _Marker:
             return False
         if kind == CAPITALS:
             longest = max(sum(char.isalpha() for char in word) for word in block.text.split())
-            is_word = longest >= (4 if block.words > 1 else 5)  # not "UK", "AND" or a postcode
+            is_more = block.words > 1 or (
+                before and _PART_ALONE.fullmatch(before.text)
+            )  # "ARTICLE 1" above "FEES"
+            is_word = longest >= (4 if is_more else 5)  # not "UK", "AND" or a postcode
             return is_word and (not self.size or not size or size >= SMALLER * self.size)
         if not after or block.words > SHORT or _starts_low(block.text):
             return False
