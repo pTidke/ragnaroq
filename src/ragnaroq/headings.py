@@ -312,8 +312,10 @@ class _Marker:
 
     def _has_room(self, line: Line, after: Line, spare: float = 0.0) -> bool:
         """Whether the first word of the next line would have had room at the end of this one, with a part of the
-        column's width to spare. If not, the text goes on there for want of room."""
+        column's width to spare. If not, the text goes on there for want of room. The next line shows how far the
+        column goes, too."""
         left, right = self.columns[line.id]
+        right = max(right, after.box.x1)
         word = len(after.text.split()[0]) + 1
         width = (after.box.x1 - after.box.x0) * word / max(word, len(after.text))
         return line.box.x1 + width <= right - spare * (right - left)

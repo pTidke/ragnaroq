@@ -444,6 +444,17 @@ def test_a_label_right_below_a_heading_is_not_part_of_it():
     assert headings([*text(), *rows, *text()]) == ["SCHEDULE A – The Products at the Start"]
 
 
+def test_a_heading_above_a_bold_sentence_on_a_page_of_few_lines():
+    """The sentence shows how far the lines go. Nothing else on the page does."""
+    rows = [
+        line("SCHEDULE C - THE TERRITORIES", bold=True, x1=176),
+        line("The territories are made up of the following countries:", bold=True, x1=235),
+        line("Global - all countries", x1=123),
+        line("ODM Supply Agreement 13", x=256),
+    ]
+    assert headings(text(*TEXT * 6), rows) == ["SCHEDULE C - THE TERRITORIES"]
+
+
 def test_bold_words_at_the_start_of_a_line_that_end_a_sentence_are_no_heading():
     rows = [
         line("This agreement is made on the 4th day of May 2026 (the first day, or the"),
