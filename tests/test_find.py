@@ -190,6 +190,14 @@ def test_finders_are_linear_on_separator_runs(name):
     assert time.perf_counter() - started < 2
 
 
+def test_many_amounts_in_one_text_are_found_in_linear_time():
+    text = "₹5 is due on the last day. " * 60_000
+    started = time.perf_counter()
+    found = amounts(text)
+    assert time.perf_counter() - started < 3  # 8 seconds when each amount copied the rest of the text
+    assert len(found) == 60_000
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -249,7 +257,7 @@ def test_amounts_with_scale_words_and_suffixes(text, amount, currency):
     assert [m.value for m in amounts(text)] == [{"amount": amount, "currency": currency}]
 
 
-@pytest.mark.parametrize("text", ["€ 1.000,50", "Rs. 5-10 lakh", "A$5", "C$5", "€ 1.000.000"])
+@pytest.mark.parametrize("text", ["€ 1.000,50", "Rs. 5-10 lakh", "Rs. 2.5-10 lakh", "A$5", "C$5", "€ 1.000.000"])
 def test_a_form_that_cannot_be_valued_gets_no_value(text):
     assert amounts(text) == []
 
