@@ -566,6 +566,8 @@ def test_a_large_heading_whose_words_begin_the_text_below_it(name):
     assert headings(rows) == ["Rules of the harbour", name]
     # A sentence further down may begin so too.
     assert headings([*rows, *text(f"{name} is told to all.")]) == ["Rules of the harbour", name]
+    rows[3]["italic"] = True
+    assert headings(rows) == ["Rules of the harbour"]
 
 
 def test_a_name_under_a_letter_is_no_heading():
@@ -880,6 +882,14 @@ def test_parts_chapters_and_sections_have_levels_of_their_own():
         (2, "SCHEDULE 2 Lists"),
     ]
     assert outline([TITLE, *(name for _, name in found[1:])]) == found
+
+
+def test_a_subtitle_of_a_law_stands_between_its_title_and_its_sections():
+    names = [
+        *("TITLE I—HARBOURS", "Subtitle A—Fees", "SEC. 101. FEES OF THE PORT", "SEC. 102. BERTHS"),
+        *("Subtitle B—Rules", "SEC. 103. NOISE", "TITLE II—BOATS", "Subtitle A—Owners", "SEC. 201. REGISTER"),
+    ]
+    assert [level for level, _ in outline([TITLE, *names])] == [1, 2, 3, 4, 4, 3, 4, 2, 3, 4]
 
 
 def test_as_many_of_two_kinds_have_the_order_of_the_document():

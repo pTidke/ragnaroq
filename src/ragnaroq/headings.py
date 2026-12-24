@@ -43,7 +43,7 @@ QUOTES = 50  # and so many large texts of a page are looked for in its sentences
 # The words that name a part of a document. In capitals at the start of a line, the first ones are enough.
 NAMED = re.compile(r"(?:CHAPTER|PART|SCHEDULE|ANNEXURE|APPENDIX|SECTION)\b|SEC\.(?=\s*\d)")
 _PART = (
-    r"(?:title|chapter|(?:sub)?part|section|sec\.|article|schedule|annex(?:ure)?|appendix|exhibit|attachment)"
+    r"(?:(?:sub)?(?:title|chapter|part)|section|sec\.|article|schedule|annex(?:ure)?|appendix|exhibit|attachment)"
     r"(?:\s*\d{1,3}|\s+(?-i:[IVXLC]{1,6}|[ivxlc]{1,6}|[A-Z]))\b(?:[.–-]\d{1,3})*(?:\([a-z\d]{1,3}\))*"
 )
 _NAMED_PART = re.compile(_PART, re.IGNORECASE)
@@ -378,9 +378,8 @@ class _Marker:
         above, office = block.before, block.after
         is_led_to = above and (above.end == "," or (above.is_open and above.end == ":"))
         if is_led_to or (above and (_SIGNS.match(above.text) or not above.text.strip("_ "))):
-            return not office or not _is_running(
-                office.text
-            )  # as below "Dear Sir," and the subject of a letter
+            # The text of a letter stands below its subject, which stands below "Dear Sir,".
+            return not (office and _is_running(office.text))
         if any(len(word) > 2 and word.isupper() for name in names for word in name):
             return False
         if (
@@ -404,10 +403,9 @@ class _Marker:
             return False
         if kind == CAPITALS:
             longest = max(sum(char.isalpha() for char in word) for word in block.text.split())
-            is_more = block.words > 1 or (
-                before and _PART_ALONE.fullmatch(before.text)
-            )  # "ARTICLE 1" above "FEES"
-            is_word = longest >= (4 if is_more else 5)  # not "UK", "AND" or a postcode
+            # Not "UK", "AND" or a postcode. "FEES" is one below "ARTICLE 1".
+            is_name = before and _PART_ALONE.fullmatch(before.text)
+            is_word = longest >= (4 if block.words > 1 or is_name else 5)
             return is_word and (not self.size or not size or size >= SMALLER * self.size)
         if not after or block.words > SHORT or _starts_low(block.text):
             return False
@@ -523,7 +521,8 @@ def _interrupts(block: _Block) -> bool:
 
 def _drop_quotes(blocks: list[_Block]) -> None:
     """Large words with which a sentence of the same page starts and goes on are a quote from it. A text that names
-    a heading ("see Late payment of fees, below") does not start so, and the text right below a heading may."""
+    a heading ("see Late payment of fees, below") does not start so. The text right below a heading may, but not
+    below large words in italics: these are set in the middle of a text, just above the sentence they come from."""
     large = (
         one for one in blocks if one.is_heading and one.look.kind == LARGER_TYPE and one.words >= RUNNING
     )
@@ -535,7 +534,8 @@ def _drop_quotes(blocks: list[_Block]) -> None:
     for block in quotes:
         words = re.escape(block.text.strip(_QUOTE_MARKS)) + r"\s+(?=\S)"
         below = starts.get(id(block.after))
-        if below is not None and re.compile(words, re.IGNORECASE).match(text, below):
+        is_above = below is not None and re.compile(words, re.IGNORECASE).match(text, below)
+        if is_above and not block.look.italic:
             continue
         found = re.finditer(rf"(?:^|[.!?]\s+){words}", text, re.IGNORECASE)
         block.is_heading = not any(text[one.end()].islower() for one in found)
