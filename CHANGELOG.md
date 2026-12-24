@@ -55,6 +55,8 @@ On 26 labelled pages that nobody who wrote a rule had seen, read from the text l
 - **Three goals are missed,** that of the order by a little, those of the headings by much. It was the second try: on another 26 pages the first rules had put 83.2% in order, so more were made. A review of these found 15 faults. They are mended, and the pages were not scored again.
 - **Real documents.** Of the 794 pages of 80 public PDFs, nearly all of them contracts, 721 have the lines that 0.6.2 read. 52 differ only in how footnote marks are written, and 21 hold the same letters in other lines or in another order, nearly all of them at places to sign and at addresses. 1,102 lines are left out of the text: 528 page numbers, 415 footers and 159 headers.
 - **Verdicts.** On the two public sets of scans, the IRS forms and the code table, every line that is still scored has the verdict it had, and no accepted line is wrong on a number, date or negation. 26 page numbers, headers and footers are no longer scored.
+- **Names.** On the 48 documents of the tuning set, `--semantic` gives 7 of 23 issuers and 29 of 45 parties, none wrong. 0.6.2 gave 7 and 30: the model now reads two contracts without their footers and with one place to sign after the other, and answers a little otherwise.
+- **Time.** `convert` takes as long as 0.6.2's: 57 to 60 s for a PDF of 60 pages with a text layer (0.6.2: 62 to 63 s), and 18 to 24 s for a scan of 20 pages (17 to 20 s).
 - **An upgrade.** On a folder of 120 files, an upgrade of 0.6.2's index gives the index that a new run gives, the same to the byte but for `changes.json`, and the run after it lists nothing. `--jobs 1` gives what `--jobs 4` gives.
 
 ## 0.6.2 — 23 December 2026
