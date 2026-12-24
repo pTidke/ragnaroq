@@ -1,5 +1,12 @@
 # Changelog
 
+## Next release
+
+### Fixed
+
+- **A damaged PDF that ended in a traceback.** On a damaged file pypdf can raise more than its own errors, for example when the `/Encrypt` entry names an object that only refers to itself. `ragnaroq convert` then ended in a traceback, `convert()` raised an `AttributeError`, and `index` said `AttributeError while reading the file.` Such a PDF now fails as any other that cannot be parsed: `convert()` raises a `ConversionError`, the command says `The PDF could not be parsed.` in one line, and an index lists the file as failed with that message.
+- **A PDF that ran out of memory while pypdf opened it** was called damaged, and was not tried again, where pypdf wraps the `MemoryError` in an error of its own, as its newer versions do. It now fails by the rule `reader.killed`, as other files that run out of memory do, and the next run reads it once more. An index keeps what 0.6.2 said of either kind of file until the file or a setting changes, or until a run with `--fresh`.
+
 ## 0.6.2 — 23 December 2026
 
 The speed release: the same output, read several times faster. `ragnaroq index` and `ragnaroq convert` read up to four pages or files at once, and a keyword search reads an index on disk instead of every chunk. A page with a text layer no longer fails for being too large to draw, and a page or an OCR that ran out of time is tried again by the next run. A run now ends with a summary of what it did; `--dry-run` says what a run would do, and `ragnaroq status` how the last one left a folder. No format, chunking rule or trust rule changed: with the same options, OCR engines and libraries, the first run of 0.6.2 on a 0.6.1 index reads again only the files with a page, or the OCR of a page or an image, that failed before, and lists nothing else in `changes.json`.

@@ -63,16 +63,25 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
         names = root.get("/Names", {})
         names = names.get_object() if hasattr(names, "get_object") else names
         fields = reader.get_fields() or {}
-    except PyPdfError as error:
-        raise ConversionError("The PDF could not be parsed.") from error
+        active = root.get("/OpenAction") or root.get("/AA") or names.get("/JavaScript")
+        attached = names.get("/EmbeddedFiles")
+    except ConversionError:
+        raise
+    except Exception as error:  # on a damaged file pypdf raises more than its own errors
+        raised = error
+        while isinstance(error, PyPdfError):  # it can wrap a MemoryError, and its own words can quote the file
+            error = error.__cause__
+        if error is not None and no_room(error):  # no fault of the file: the next run tries it again
+            raise error
+        raise ConversionError("The PDF could not be parsed.") from raised
     flags = []
-    if root.get("/OpenAction") or root.get("/AA") or names.get("/JavaScript"):
+    if active:
         flags.append(
             Flag(
                 rule="pdf.active-content", severity="review", message="Has actions or scripts; none are run."
             )
         )
-    if names.get("/EmbeddedFiles"):
+    if attached:
         flags.append(
             Flag(rule="pdf.embedded-files", severity="review", message="Has attachments that were not read.")
         )
