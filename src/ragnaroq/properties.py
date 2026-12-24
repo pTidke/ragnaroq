@@ -14,6 +14,7 @@ from xml.etree.ElementTree import TreeBuilder
 # read files at once must not see that.
 from defusedxml.ElementTree import DefusedXMLParser
 
+from .isolation import unless_short
 from .model import Properties
 
 VALUE_LIMIT = 1000  # characters of a value
@@ -78,9 +79,8 @@ def _unless_damaged(read: Callable, *given):
     """What `read(*given)` finds in the file, or None for what is not there, damaged or over a limit."""
     try:
         return read(*given)
-    except MemoryError:  # not the file's fault: it is read again when there is room
-        raise
-    except Exception:
+    except Exception as error:
+        unless_short(error)  # not the file's fault: it is read again when there is room
         return None
 
 

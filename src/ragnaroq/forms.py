@@ -984,6 +984,8 @@ def of_document(reader) -> list[Flag]:
     fields have a value and stand on no page."""
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
+    from .isolation import unless_short  # not above: it reads pages, and so imports this module
+
     def listed(node, key: str) -> list:
         value = node.get(key)
         value = value.get_object() if value is not None else None
@@ -1023,5 +1025,6 @@ def of_document(reader) -> list[Flag]:
         if valued:
             flags.append(_not_read(Counter({"on no page": len(valued)})))
         return flags
-    except Exception:  # pypdf raises many kinds for a damaged file
+    except Exception as error:  # pypdf raises many kinds for a damaged file
+        unless_short(error)
         return [_not_read(Counter({"in a damaged form": 1}))]

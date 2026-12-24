@@ -15,8 +15,10 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+import pypdf
 import pytest
 from PIL import Image, ImageFile
+from pypdf.errors import PdfReadError
 from test_jobs import (
     FOUR,
     ONE,
@@ -32,6 +34,7 @@ from test_jobs import (
     state,
     texts,
 )
+from test_safety import with_entry
 
 from ragnaroq import Config, convert, folder, isolation, jobs, pipeline
 from ragnaroq.isolation import FileReader, PageReader, Writer
@@ -735,6 +738,60 @@ def test_a_file_that_this_process_had_no_memory_for_is_tried_once_more(tmp_path,
     assert tries(1) == [("read", "failed", "reader.killed", 1)]
     [entry] = index(root, ONE).manifest.files
     assert (entry.status, entry.error, len(entry.chunk_ids)) == ("ok", "", 1)
+
+
+@pytest.mark.parametrize("error", [*NO_ROOM.values(), *IN_LIBRARIES.values()], ids=[*NO_ROOM, *IN_LIBRARIES])
+def test_a_pdf_that_found_no_room_to_be_opened_is_not_called_damaged(error, monkeypatch):
+    def reader(stream):
+        raise error
+
+    monkeypatch.setattr(pypdf, "PdfReader", reader)
+    with pytest.raises(type(error)) as caught:
+        convert(bars(1), engines=[])
+    assert caught.value is error
+
+
+def of_pypdf(cause: Exception) -> PdfReadError:
+    """An error of pypdf's own with another inside it."""
+    error = PdfReadError("Error reading PDF file.")
+    error.__cause__ = cause
+    return error
+
+
+@pytest.mark.parametrize(
+    "error", [of_pypdf(MemoryError()), of_pypdf(of_pypdf(MemoryError()))], ids=["once", "twice"]
+)
+def test_a_pdf_for_which_pypdf_had_no_memory_is_read_by_the_next_run(error, tmp_path, monkeypatch):
+    """pypdf wraps a MemoryError in one error of its own, or in two. 0.6.2 took it for a damaged file."""
+
+    def reader(stream):
+        raise error
+
+    root = a_note_and_a_scan(tmp_path / "root")
+    with monkeypatch.context() as patched:
+        patched.setattr(pypdf, "PdfReader", reader)
+        entry = index(root, ONE).manifest.files[1]
+    assert (entry.status, entry.rule) == ("failed", "reader.killed")
+    assert entry.error == "Reading the file ran out of memory."
+    assert index(root, ONE).failed == 0
+
+
+@pytest.mark.parametrize("error", [MemoryError(), of_pypdf(MemoryError())], ids=["as it is", "wrapped"])
+@pytest.mark.parametrize("entry", ["/OpenAction 9 0 R", "/AcroForm 9 0 R"], ids=["action", "form"])
+def test_an_object_that_pypdf_had_no_memory_to_look_up_is_not_taken_for_damage(entry, error, monkeypatch):
+    data = with_entry(entry)  # it has no object 9, and so no action and no form
+    real = pypdf.PdfReader.get_object
+
+    def look_up(reader, reference):
+        if getattr(reference, "idnum", reference) == 9:
+            raise error
+        return real(reader, reference)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(pypdf.PdfReader, "get_object", look_up)
+        with pytest.raises(MemoryError):
+            convert(data, engines=[])
+    assert convert(data, engines=[]).flags == []
 
 
 @pytest.mark.parametrize(

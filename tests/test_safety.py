@@ -1,5 +1,7 @@
 """Safety limits for PDFs you did not choose. Synthetic PDFs only."""
 
+import io
+import json
 import signal
 import subprocess
 import sys
@@ -9,7 +11,8 @@ import pytest
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
-from ragnaroq import Config, ConversionError, convert, isolation
+from ragnaroq import Config, ConversionError, convert, folder, isolation
+from ragnaroq.cli import main
 
 
 @pytest.fixture(scope="module")
@@ -125,3 +128,124 @@ def test_a_library_printing_in_the_worker_does_not_garble_the_pages(native_pdf, 
     chatty = convert(native_pdf, engines=[])
     quiet = convert(native_pdf, engines=[], config=replace(Config(), isolate_pages=False))
     assert [line.text for line in chatty.lines()] == [line.text for line in quiet.lines()]
+
+
+# ---- damaged PDFs, on which pypdf raises more than its own errors
+
+# Its /Encrypt entry names an object that is nothing but a reference to itself.
+DAMAGED = b"""%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj
+5 0 obj 5 0 R endobj
+6 0 obj null endobj
+trailer << /Root 1 0 R /Encrypt 5 0 R >>
+startxref
+0
+%%EOF
+"""
+SOUND = DAMAGED.replace(b" /Encrypt 5 0 R", b"")
+
+
+def damaged(part: bytes, by: bytes) -> bytes:
+    assert SOUND.count(part) == 1
+    return SOUND.replace(part, by)
+
+
+def test_without_its_damage_the_same_pdf_is_read():
+    assert [page.kind for page in convert(SOUND, engines=[]).pages] == ["blank"]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(DAMAGED, id="encryption"),
+        pytest.param(damaged(b"/Root 1 0 R", b"/Size 6"), id="trailer"),
+        pytest.param(damaged(b"/Catalog", b"/Catalog /Names 5"), id="names"),
+        pytest.param(damaged(b"/Catalog", b"/Catalog /Names []"), id="names that are a list"),
+        # pypdf quotes it, and an error with these words can also say that the system had no memory
+        pytest.param(damaged(b"<< /Type /Pages", b"Cannot allocate memory"), id="words"),
+    ],
+)
+def test_a_damaged_pdf_could_not_be_parsed_whatever_pypdf_raises(data):
+    with pytest.raises(ConversionError) as raised:
+        convert(data, engines=[])
+    assert str(raised.value) == "The PDF could not be parsed."
+
+
+def test_a_pdf_that_is_damaged_only_in_its_form_is_read_and_flagged():
+    document = convert(damaged(b"/Catalog", b"/Catalog /AcroForm << /Fields [5 0 R] >>"), engines=[])
+    assert [page.kind for page in document.pages] == ["blank"]
+    [flag] = document.flags
+    assert flag.rule == "pdf.form-fields" and "in a damaged form" in flag.message
+
+
+def test_a_damaged_pdf_is_one_line_for_convert_and_a_failed_file_for_index(tmp_path, capsys):
+    path = tmp_path / "damaged.pdf"
+    path.write_bytes(DAMAGED)
+    assert main(["convert", str(path), "--out", str(tmp_path / "out"), "--ocr", "none"]) == 1
+    assert json.loads(capsys.readouterr().err) == {"error": "The PDF could not be parsed."}
+    [entry] = folder.index(tmp_path, Config(), engines=[]).manifest.files
+    assert (entry.status, entry.rule) == ("failed", "pdf.unreadable")
+    assert entry.error == "The PDF could not be parsed."
+
+
+def test_a_pdf_that_is_refused_before_it_is_parsed_says_why():
+    locked = io.BytesIO()
+    canvas.Canvas(locked, encrypt="secret").save()
+    for data, config, why in (
+        (DAMAGED, replace(Config(), max_bytes=100), "The file is larger than the byte budget."),
+        (b"A note.", Config(), "The file is not a PDF."),
+        (locked.getvalue(), Config(), "The PDF is encrypted."),
+    ):
+        with pytest.raises(ConversionError) as raised:
+            convert(data, engines=[], config=config)
+        assert str(raised.value) == why
+
+
+# ---- catalog entries that hold nothing
+
+
+def with_entry(entry: str) -> bytes:
+    """The sound PDF with one more entry in its catalog. Its object 5 refers to itself, its object 6 is null, and it
+    has no object 9."""
+    return damaged(b"/Pages 2 0 R", b"/Pages 2 0 R " + entry.encode())
+
+
+@pytest.fixture(scope="module")
+def pages_without():
+    return convert(SOUND, engines=[]).pages
+
+
+@pytest.mark.parametrize("nothing", ["null", "6 0 R", "9 0 R", "<< >>"])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "/Names {}",
+        "/OpenAction {}",
+        "/AA {}",
+        "/Names << /JavaScript {} >>",
+        "/Names << /EmbeddedFiles {} >>",
+    ],
+)
+def test_a_catalog_entry_that_holds_nothing_is_as_good_as_left_out(entry, nothing, pages_without):
+    """The standard says so of null, and of a reference to no object (ISO 32000-1, 7.3.9 and 7.3.10)."""
+    document = convert(with_entry(entry.format(nothing)), engines=[])
+    assert document.pages == pages_without
+    assert document.flags == []
+
+
+@pytest.mark.parametrize(
+    "entry, rule",
+    [
+        ("/OpenAction 5 0 R", "pdf.active-content"),
+        ("/AA 5 0 R", "pdf.active-content"),
+        ("/Names << /JavaScript 5 0 R >>", "pdf.active-content"),
+        ("/Names << /EmbeddedFiles 5 0 R >>", "pdf.embedded-files"),
+    ],
+)
+def test_an_action_or_attachment_that_cannot_be_read_is_flagged_and_the_pdf_is_read(entry, rule):
+    """Whether its object holds null cannot be told: pypdf raises on object 5."""
+    document = convert(with_entry(entry), engines=[])
+    assert [flag.rule for flag in document.flags] == [rule]
+    assert [page.kind for page in document.pages] == ["blank"]

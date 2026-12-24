@@ -97,6 +97,18 @@ def not_now(error: BaseException) -> bool:
     return no_room(error) or isinstance(error, TimeoutError)
 
 
+def unless_short(error: BaseException | None) -> None:
+    """Raise what stopped pypdf when that is no fault of the file: the system had no room left, and the next run
+    tries again. pypdf can wrap a MemoryError in errors of its own, whose words do not count: they can quote the
+    file."""
+    from pypdf.errors import PyPdfError
+
+    while isinstance(error, PyPdfError):
+        error = error.__cause__
+    if error is not None and no_room(error):
+        raise error
+
+
 def _send(stream, message) -> None:
     _send_body(stream, pickle.dumps(message, protocol=pickle.HIGHEST_PROTOCOL))
 

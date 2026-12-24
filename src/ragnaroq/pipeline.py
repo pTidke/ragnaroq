@@ -18,7 +18,17 @@ from .config import Config
 from .crosscheck import columns_inside, lies_in, text_inside, to_points
 from .export.chunks import to_chunks, to_jsonl
 from .export.markdown import to_markdown
-from .isolation import KILLED, NO_ROOM, NOT_STARTED, BudgetExceeded, PageRead, PageReader, no_room, say
+from .isolation import (
+    KILLED,
+    NO_ROOM,
+    NOT_STARTED,
+    BudgetExceeded,
+    PageRead,
+    PageReader,
+    no_room,
+    say,
+    unless_short,
+)
 from .jobs import Pages, Slots
 from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Properties, Reading, Source
@@ -43,11 +53,24 @@ _UNREAD_BY_OCR = frozenset({"ocr.no-room", "ocr.timeout", "ocr.reader-failed"}) 
 _NOT_ITS_FAULT = frozenset({"budget.open-time", NOT_STARTED, KILLED})
 
 
+def _has(dictionary, key: str) -> bool:
+    """Whether a PDF dictionary holds something under `key`. An entry that is null, or that names an object that is
+    null or does not exist, is as good as left out (ISO 32000-1, 7.3.9 and 7.3.10)."""
+    from pypdf.generic import is_null_or_none
+
+    value = dictionary.get(key)
+    try:
+        return bool(value) and not is_null_or_none(value)
+    except Exception as error:  # what it names cannot be read, but the entry is there
+        unless_short(error)
+        return True
+
+
 def _preflight(
     data: bytes, config: Config
 ) -> tuple[int, list[Flag], list[tuple[float, float]], Properties | None]:
     from pypdf import PdfReader
-    from pypdf.errors import PyPdfError
+    from pypdf.generic import is_null_or_none
 
     if len(data) > config.max_bytes:
         raise ConversionError("The file is larger than the byte budget.")
@@ -65,18 +88,23 @@ def _preflight(
             except Exception:  # a page whose size cannot be read still gets a place
                 sizes.append((0.0, 0.0))
         root = reader.trailer["/Root"]
-        names = root.get("/Names", {})
-        names = names.get_object() if hasattr(names, "get_object") else names
-    except PyPdfError as error:
+        names = root.get("/Names")
+        names = {} if is_null_or_none(names) else names.get_object()  # as good as left out: see `_has`
+        active = _has(root, "/OpenAction") or _has(root, "/AA") or _has(names, "/JavaScript")
+        attached = _has(names, "/EmbeddedFiles")
+    except ConversionError:
+        raise
+    except Exception as error:  # on a damaged file pypdf raises more than its own errors
+        unless_short(error)
         raise ConversionError("The PDF could not be parsed.") from error
     flags = []
-    if root.get("/OpenAction") or root.get("/AA") or names.get("/JavaScript"):
+    if active:
         flags.append(
             Flag(
                 rule="pdf.active-content", severity="review", message="Has actions or scripts; none are run."
             )
         )
-    if names.get("/EmbeddedFiles"):
+    if attached:
         flags.append(
             Flag(rule="pdf.embedded-files", severity="review", message="Has attachments that were not read.")
         )
