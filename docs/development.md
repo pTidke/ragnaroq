@@ -1,6 +1,6 @@
 # Development
 
-How to run the tests, keep the schemas in step with the code, and find your way around the source.
+How to run the tests, keep the schemas in step with the code, and find your way around the source. [architecture.md](architecture.md) draws how the parts work together, and says which version to raise for which change.
 
 ## Tests and checks
 
