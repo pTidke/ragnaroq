@@ -69,7 +69,7 @@ def _preflight(data: bytes, config: Config) -> tuple[int, list[Flag], list[tuple
         raise
     except Exception as error:  # on a damaged file pypdf raises more than its own errors
         raised = error
-        while isinstance(error, PyPdfError):  # it can wrap a MemoryError, and its own words can quote the file
+        while isinstance(error, PyPdfError):  # it can wrap a MemoryError, and its words can quote the file
             error = error.__cause__
         if error is not None and no_room(error):  # no fault of the file: the next run tries it again
             raise error
