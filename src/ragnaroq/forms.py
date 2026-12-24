@@ -17,14 +17,16 @@ from math import inf
 from statistics import median_low
 
 from .anchors import pdf_anchor
-from .crosscheck import text_inside
+from .crosscheck import COLUMN_GAP, text_inside
 from .model import Box, Cell, Flag, Line, Table
 from .ocr import OcrLine
 
 SOURCE = "pdf-form"
 TICKED, EMPTY = "☑", "☐"
+SHOWN_OTHERWISE = "form.shown-otherwise"  # the one flag of a line that is set here and not by the policy
 MOST_CHARACTERS = 200_000  # of the values of one page; a value that would go over it is not read
 
+_MOST_QUOTED = 80  # characters of what a field shows, in a message
 # Flags of an annotation, and of a field (PDF 32000-1:2008, tables 165, 226 and 228).
 _HIDDEN, _NO_VIEW = 1 << 1, 1 << 5
 _PASSWORD, _RADIO, _PUSH_BUTTON = 1 << 13, 1 << 15, 1 << 16
@@ -42,6 +44,7 @@ class _Field:
     texts: tuple[str, ...] = ()  # the value, line by line
     unread: str = ""  # why the value is not read, where it is not
     box: Box | None = None
+    look: object = None  # what the file draws for a text field, a stream
     place: int = 0  # among the annotations of the page
 
 
@@ -60,7 +63,9 @@ def _name(value) -> str | None:
     from pdfminer.psparser import PSLiteral
 
     value = _resolved(value)
-    return value.name if isinstance(value, PSLiteral) and isinstance(value.name, str) else None
+    if not isinstance(value, PSLiteral):
+        return None
+    return str(value.name)  # one that is not UTF-8 is bytes; pdfminer spells it so as the key of a dictionary
 
 
 def _marks(value) -> int:
@@ -124,7 +129,7 @@ def _ticked(widget: dict, entries: dict) -> bool:
     viewer, and its value only where the file names none."""
     if (look := _name(widget.get("AS"))) is not None:
         return look != "Off"
-    if "V" not in entries or (value := _text(entries["V"])) == "Off":
+    if "V" not in entries or (value := _name(entries["V"]) or _text(entries["V"])) == "Off":
         return False
     looks = _resolved(widget.get("AP"))
     looks = _resolved(looks.get("N")) if isinstance(looks, dict) else None
@@ -154,9 +159,9 @@ def _chosen(entries: dict) -> list[str]:
     return [shown.get(code, code) for code in codes]
 
 
-def _box(page, rectangle) -> Box | None:
-    """A field's rectangle as the lines of the page are measured: from the top left corner of what is shown of
-    the page, turned as the page is. None when nothing of it is shown."""
+def on_sheet(page, rectangle) -> tuple[float, float, float, float]:
+    """A rectangle of the file where pdfplumber measures the characters of a page: from the top left corner of the
+    sheet, turned as the page is shown. pdfplumber's own boxes are not turned with the page."""
     x0, y0, x1, y1 = (float(_resolved(value)) for value in _resolved(rectangle))
     (x0, x1), (y0, y1) = sorted((x0, x1)), sorted((y0, y1))
     left, low, right, high = page.page_obj.mediabox
@@ -169,9 +174,16 @@ def _box(page, rectangle) -> Box | None:
             x0, top, x1, bottom = high - y1, right - x1, high - y0, right - x0
         case _:
             x0, top, x1, bottom = x0 - left, high - y1, x1 - left, high - y0
-    across, down = page.root_page.mediabox[0] - page.bbox[0], page.root_page.mediabox[1] - page.bbox[1]
-    x0, x1 = max(0.0, x0 + across), min(float(page.width), x1 + across)
-    top, bottom = max(0.0, top + down), min(float(page.height), bottom + down)
+    across, down = page.root_page.mediabox[:2]
+    return x0 + across, top + down, x1 + across, bottom + down
+
+
+def _box(page, rectangle) -> Box | None:
+    """A field's rectangle as the lines of the page are measured: from the top left corner of what is shown of
+    the page. None when nothing of it is shown."""
+    x0, top, x1, bottom = on_sheet(page, rectangle)
+    x0, x1 = max(0.0, x0 - page.bbox[0]), min(float(page.width), x1 - page.bbox[0])
+    top, bottom = max(0.0, top - page.bbox[1]), min(float(page.height), bottom - page.bbox[1])
     return Box(x0=x0, top=top, x1=x1, bottom=bottom) if x1 - x0 >= 1 and bottom - top >= 1 else None
 
 
@@ -189,6 +201,8 @@ def _field(page, widget) -> _Field | None:
         return None
     elif kind == "Sig":
         return _Field(unread="signature")
+    elif kind == "Tx" and marks & _PASSWORD:
+        return _Field(unread="password") if entries["V"] not in (b"", "") else None
     elif kind in ("Tx", "Ch"):
         shown = _chosen(entries) if kind == "Ch" else [_text(entries["V"])]
         texts = [line for text in shown for line in _lines(text)]
@@ -200,9 +214,9 @@ def _field(page, widget) -> _Field | None:
     box = None if hidden else _box(page, widget.get("Rect"))
     if box is None:
         return _Field(unread="not shown") if texts != [EMPTY] else None
-    if kind == "Tx" and marks & _PASSWORD:
-        return _Field(unread="password")
-    return _Field(tuple(texts), box=box)
+    looks = _resolved(widget.get("AP")) if kind == "Tx" else None
+    look = _resolved(looks.get("N")) if isinstance(looks, dict) else None
+    return _Field(tuple(texts), box=box, look=look)
 
 
 def _fields(page) -> Iterator[_Field]:
@@ -234,8 +248,52 @@ def _fields(page) -> Iterator[_Field]:
         yield replace(field, place=place)
 
 
+def _drawn(page, look, form: dict) -> str:
+    """The text that a look of a field draws, in its own fonts."""
+    from pdfminer.pdfdevice import PDFTextDevice
+    from pdfminer.pdfinterp import PDFPageInterpreter
+
+    said = []
+
+    class Reader(PDFTextDevice):
+        def render_char(self, matrix, font, fontsize, scaling, rise, cid, *_) -> float:
+            said.append(font.to_unichr(cid))  # raises for a letter that the font does not name
+            return font.char_width(cid) * fontsize * scaling
+
+    named = _resolved(look.get("Resources")) or _resolved(form.get("DR")) or {}
+    fonts = page.pdf.rsrcmgr  # keeps each font that was read
+    PDFPageInterpreter(fonts, Reader(fonts)).render_contents(named, [look])
+    return "".join(said)
+
+
+def _signs(text: str) -> str:
+    return "".join(char for char in unicodedata.normalize("NFKC", text) if char.isalnum())
+
+
+def _shown_otherwise(page, field: _Field) -> list[Flag]:
+    """A flag for a text field that is drawn with other letters or digits than its value has: a program can store
+    0.055 and draw 5.50%. A look that is empty or cannot be read says nothing, and so does each look of a form that
+    asks the viewer to draw them again."""
+    from pdfminer.pdftypes import PDFStream
+
+    if not isinstance(field.look, PDFStream):
+        return []
+    try:
+        form = _resolved(page.pdf.doc.catalog.get("AcroForm")) or {}
+        drawn = "" if _resolved(form.get("NeedAppearances")) else _drawn(page, field.look, form)
+    except Exception:  # pdfminer raises many kinds for a damaged file
+        return []
+    if not _signs(drawn) or _signs(drawn) == _signs("".join(field.texts)):
+        return []
+    drawn = " ".join(drawn.split())
+    drawn = drawn if len(drawn) <= _MOST_QUOTED else drawn[:_MOST_QUOTED] + "…"
+    message = f'The page shows "{drawn}" in this field. The text is the value that the file holds.'
+    return [Flag(rule=SHOWN_OTHERWISE, severity="review", message=message)]
+
+
 # ---- where a value stands
 
+_SQUARE = 1.5  # a field that is no more times as wide as it is high is a box to tick, or as small as one
 _NEAR = 12  # points between a box to tick and the word that belongs to it, at most
 
 
@@ -258,18 +316,20 @@ def _middle(box: Box) -> float:
 
 
 def _level(line: Box, value: Box) -> bool:
-    """Whether a line and a value stand side by side."""
-    return value.top <= _middle(line) <= value.bottom or line.top <= _middle(value) <= line.bottom
+    """Whether a line and a value stand side by side: they share half of the height of the lower one. A box to tick
+    needs a little less, since it often stands higher than its words, and a line's box reaches below its letters."""
+    line_height, height = line.bottom - line.top, value.bottom - value.top
+    shared = min(line.bottom, value.bottom) - max(line.top, value.top)
+    square = value.x1 - value.x0 <= _SQUARE * height
+    return shared >= (0.4 if square else 0.5) * min(line_height, height)
 
 
 def _before(line: Box, value: Box) -> bool:
     """Whether a line is read before a value: it stands above it, or begins to its left at its height. One that
     begins over the field is a label whose box reaches into it, or a mark printed there."""
-    if _middle(line) > value.bottom:
-        return False
-    if _middle(line) < value.top or line.x0 < value.x0:
-        return True
-    return line.x0 < value.x1 and line.top <= _middle(value)
+    if not _level(line, value):
+        return _middle(line) < _middle(value)
+    return line.x0 < value.x0 or (line.x0 < value.x1 and line.top <= _middle(value))
 
 
 def _columns(boxes: list[Box]) -> list[_Column]:
@@ -367,6 +427,7 @@ def _part(line: Line, words: list[Word]) -> Line:
 
 
 _Row = list[tuple[Line, list[dict]]]  # lines, each with its characters; a value has none
+_Ends = dict[int, list[Line]]  # the values that follow a line or a part of it, by the words up to its end
 
 
 def _divided(line: Line, found: Found, values: list[Line]) -> _Row:
@@ -377,14 +438,70 @@ def _divided(line: Line, found: Found, values: list[Line]) -> _Row:
         start = at
         while at < len(words) and (value is None or words[at].x0 < value.box.x1 - 1):
             at += 1
-        if at - start == len(words):
-            row.append((line, found.chars))
-        elif at > start:
-            chars = [char for word in words[start:at] for char in word.chars]
-            row.append((_part(line, words[start:at]), chars))
+        row += _piece(line, found, start, at)
         if value:
             row.append((value, []))
     return row
+
+
+def _piece(line: Line, found: Found, start: int, end: int) -> _Row:
+    """Some words of a line, as a line."""
+    if end - start == len(found.words):
+        return [(line, found.chars)]
+    words = found.words[start:end]
+    return [(_part(line, words), [char for word in words for char in word.chars])] if words else []
+
+
+def _right_below(label: Box, value: Box) -> bool:
+    """Whether a value stands under a label, with no more white between them than the label is high."""
+    across = min(label.x1, value.x1) - max(label.x0, value.x0)
+    near = value.top - label.bottom <= label.bottom - label.top
+    return across > 1 and near and _middle(label) < _middle(value) and not _level(label, value)
+
+
+def _labels(line: Box, words: list[Word]) -> Iterator[tuple[Box, int]]:
+    """The parts of a line that wide white sets apart, as in a row of labels, each with the number of the words up
+    to its end. Running text is one."""
+    start = 0
+    for end in range(1, len(words) + 1):
+        gap = words[end].x0 - words[end - 1].x1 if end < len(words) else inf
+        if gap >= COLUMN_GAP * (line.bottom - line.top):
+            x0 = words[start].x0
+            yield line.model_copy(update={"x0": x0, "x1": max(x0, words[end - 1].x1)}), end
+            start = end
+    if not words:
+        yield line, 0
+
+
+def _to_labels(boxes: list[Box], found: list[Found] | None, after: dict[int, list[Line]]) -> dict[int, _Ends]:
+    """Take from `after` the values that stand in one row, each under a label of its own in the row of lines above
+    them, and give them by the place of that line and the number of its words up to the end of the label. When it
+    is not clear for one of the values, they all stay as they are."""
+    ends: dict[int, _Ends] = {}
+    for spot, values in after.items():
+        if not spot or len(values) > _MOST_LINES:
+            continue
+        if not all(_level(values[0].box, value.box) for value in values):
+            continue
+        if spot < len(boxes) and any(_level(boxes[spot], value.box) for value in values):
+            continue  # the label is beside them
+        first = spot - 1
+        while first and spot - first < _MOST_LINES and _level(boxes[first - 1], boxes[spot - 1]):
+            first -= 1
+        labels = [
+            (label, at, end)
+            for at in range(first, spot)
+            for label, end in _labels(boxes[at], found[at].words if found else [])
+        ]
+        over = [[label for label in labels if _right_below(label[0], value.box)] for value in values]
+        lines = {at for some in over for _, at, _ in some}
+        between = any(_level(boxes[at], value.box) for at in lines for value in after.get(at + 1, []))
+        if between or len(labels) == 1 or any(len(some) != 1 for some in over):
+            continue
+        after[spot] = []
+        for value, ((_, at, end),) in zip(values, over, strict=True):
+            ends.setdefault(at, {}).setdefault(end, []).append(value)
+    return ends
 
 
 def _woven(lines: list[Line], values: list[Line], flags: list[Flag], found: list[Found] | None) -> _Row:
@@ -396,6 +513,13 @@ def _woven(lines: list[Line], values: list[Line], flags: list[Flag], found: list
     for value in values:
         after.setdefault(_spot(columns, value), []).append(value)
     rows: dict[int, _Row] = {}
+    for at, ends in _to_labels(boxes, found, after).items():
+        rows[at + 1], start = [], 0
+        words = len(found[at].words) if found else 0
+        for end in sorted({*ends, words}):
+            rows[at + 1] += _piece(lines[at], found[at], start, end) if words else [(lines[at], letters[at])]
+            rows[at + 1] += [(value, []) for value in _rows(ends.get(end, []))]
+            start = end
     inside = 0
     for spot in sorted(after):
         if not spot:
@@ -460,13 +584,13 @@ def _goes_on(line: Box, value: Box) -> bool:
 
 def parts(lines: list[Line]) -> list[list[Line]]:
     """The lines of a page that were divided at the fields between their words, each as its parts: they have the
-    top and the bottom of the whole line, and only values stand between them."""
+    top and the bottom of the whole line, and only values stand between them, beside or right below the first."""
     rows: list[list[Line]] = [[]]
     apart = False
     for line in lines:
         last = rows[-1][-1] if rows[-1] else None
         if line.source == SOURCE:
-            apart = apart or (last is not None and _level(last.box, line.box))
+            apart = apart or bool(last and (_level(last.box, line.box) or _right_below(last.box, line.box)))
             continue
         if last and apart and (last.box.top, last.box.bottom) == (line.box.top, line.box.bottom):
             rows[-1].append(line)
@@ -783,7 +907,7 @@ def placed(
         if field.unread:
             unread[field.unread] += 1
             continue
-        box = field.box
+        box, said = field.box, _shown_otherwise(page, field)
         for text in field.texts:
             values.append(
                 Line(
@@ -795,6 +919,7 @@ def placed(
                     raw=text,
                     text=unicodedata.normalize("NFC", text),
                     source=SOURCE,
+                    flags=[flag.model_copy() for flag in said],
                 )
             )
     if unread:
@@ -810,11 +935,12 @@ def placed(
 
 
 def drawing(page, dpi: int):
-    """The page as pdfplumber draws it, without the fields whose values were read; None for a page that has none.
+    """The page as pdfplumber draws it, without the fields whose values were read and without passwords; None for
+    a page that has neither.
 
     pdfplumber draws the values of a form with the page. An engine would read them beside labels that the text
-    layer has without them, and on a scan each value would be there twice."""
-    fields = [field for field in _fields(page) if not field.unread]
+    layer has without them, and on a scan each value would be there twice. A password can be drawn in clear text."""
+    fields = [field for field in _fields(page) if field.unread in ("", "password")]
     if not fields:
         return None
     import pypdfium2

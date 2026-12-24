@@ -81,12 +81,18 @@ def visible(page):
 
     Returns the page restricted to that area and the number of characters that lie
     outside it. Line boxes are then measured from the visible area's top-left, which
-    is where every viewer draws the page from.
+    is where every viewer draws the page from. A crop box without a size, or beside the sheet, hides nothing.
     """
-    crop = tuple(float(v) for v in page.cropbox)
-    if crop == tuple(float(v) for v in page.mediabox):
+    corners, crop = page.page_obj.mediabox, page.page_obj.cropbox
+    sheet = *sorted(corners[::2]), *sorted(corners[1::2])
+    page.page_obj.mediabox = sheet = sheet[0], sheet[2], sheet[1], sheet[3]
+    x0, x1 = (min(max(x, sheet[0]), sheet[2]) for x in sorted(crop[::2]))
+    y0, y1 = (min(max(y, sheet[1]), sheet[3]) for y in sorted(crop[1::2]))
+    whole = (x0, y0, x1, y1) == tuple(sheet) or x0 == x1 or y0 == y1
+    page.cropbox = page.mediabox if whole else forms.on_sheet(page, (x0, y0, x1, y1))
+    if whole:
         return page, 0
-    inside = page.crop(crop, relative=False, strict=False)
+    inside = page.crop(page.cropbox, relative=False, strict=False)
     return inside, len(page.chars) - len(inside.chars)
 
 

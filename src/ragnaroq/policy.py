@@ -26,7 +26,7 @@ from .crosscheck import (
     shares_words,
     without_marks,
 )
-from .forms import EMPTY
+from .forms import EMPTY, SHOWN_OTHERWISE
 from .forms import SOURCE as FORM
 from .model import Document, Figure, Flag, Line, Page, Reading, Resolution
 from .plausible import implausible
@@ -34,7 +34,7 @@ from .plausible import implausible
 # Text read straight from a file's content: no second reader exists, and none is needed.
 EXACT_SOURCES = {"docx", "xlsx", "pptx", "html", "md", "json", "xml", "csv"}
 # Rules a reader of a file's content sets on a line itself; deciding again keeps them.
-READER_RULES = tuple(f"{source}." for source in sorted(EXACT_SOURCES))
+READER_RULES = (*(f"{source}." for source in sorted(EXACT_SOURCES)), SHOWN_OTHERWISE)
 VLM = "vlm:"  # sources starting with this are third readings (a local vision model)
 THIRD = "crosscheck.third-reader"
 # Flags the third reader may look past: the disagreement it settles, and a lone "|",
