@@ -2143,6 +2143,110 @@ def test_an_interrupted_rechunk_costs_no_reading_on_the_next_run(tmp_path, monke
     assert not (root / STATE / "tmp").exists()
 
 
+FIVE = {f"{name}.md": f"# {name}\n\nWhat the harbour says of {name}.\n" for name in "abcde"}
+
+
+def killed_after(monkeypatch, count: int) -> list[str]:
+    """Make the run stop once it has put the output of so many files in place. Gives their paths."""
+    done, real = [], folder._install
+
+    def interrupted(held, out, entry):
+        real(held, out, entry)
+        done.append(entry.path)
+        if len(done) == count:
+            monkeypatch.setattr(folder, "_install", real)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(folder, "_install", interrupted)
+    return done
+
+
+def test_a_first_run_that_was_killed_keeps_the_files_it_had_finished(tmp_path, monkeypatch):
+    """Fault E4: with no manifest yet, every file was read again, also those whose output was whole."""
+    root, whole = tmp_path / "root", tmp_path / "whole"
+    for folder_ in (root, whole):
+        folder_.mkdir()
+        small(folder_, **FIVE)
+    run(whole, Config(jobs=1))
+    done = killed_after(monkeypatch, 3)
+    with pytest.raises(KeyboardInterrupt):
+        run(root, Config(jobs=1))
+    assert len(done) == 3 and not (root / STATE / "manifest.json").exists()
+    reads = count_reads(monkeypatch)
+    report = run(root, Config(jobs=1))
+    assert sorted(reads.paths) == sorted(set(FIVE) - set(done))  # the rest only
+    assert {step.path: step.action for step in report.steps} == {
+        name: "reused" if name in done else "read" for name in FIVE
+    }
+    # What a consumer is told is what one whole run tells.
+    assert changes(root) == changes(whole) and changes(root)["reset"]
+    assert (root / STATE / "chunks.jsonl").read_bytes() == (whole / STATE / "chunks.jsonl").read_bytes()
+    assert entries(report).keys() == set(FIVE) and not (root / STATE / "tmp").exists()
+
+
+def test_a_later_run_that_was_killed_keeps_the_new_and_changed_files_it_had_finished(tmp_path, monkeypatch):
+    """Fault E4: the manifest lists the changed file with other content and the new file not at all, so both were
+    read again although the killed run had finished them."""
+    root, whole = tmp_path / "root", tmp_path / "whole"
+    root.mkdir()
+    small(root, **FIVE)
+    run(root, Config(jobs=1))
+    edits = {
+        "a.md": "# a\n\nEdited once.\n",
+        "aa.md": "# aa\n\nA new file.\n",
+        "e.md": "# e\n\nEdited too.\n",
+    }
+    small(root, **edits)
+    shutil.copytree(root, whole)
+    run(whole, Config(jobs=1))
+    done = killed_after(monkeypatch, 2)
+    with pytest.raises(KeyboardInterrupt):
+        run(root, Config(jobs=1))
+    assert done == ["a.md", "aa.md"]
+    assert steps_planned(root) == {
+        **dict.fromkeys(("b.md", "c.md", "d.md"), ("reused", "")),
+        "a.md": ("reused", ""),
+        "aa.md": ("reused", ""),
+        "e.md": ("read", folder.CHANGED),
+    }
+    reads = count_reads(monkeypatch)
+    report = run(root, Config(jobs=1))
+    assert reads.paths == ["e.md"]
+    assert changes(root) == changes(whole)
+    assert len(report.changes.added) == 1 and len(report.changes.changed) == 2
+    assert (root / STATE / "chunks.jsonl").read_bytes() == (whole / STATE / "chunks.jsonl").read_bytes()
+
+
+def steps_planned(root) -> dict[str, tuple[str, str]]:
+    return {
+        step.path: (step.action, step.why) for step in folder.plan(root, Config(jobs=1), engines=[]).steps
+    }
+
+
+@pytest.mark.parametrize("change", ["content", "option", "chunking", "fresh"])
+def test_what_a_killed_run_finished_is_read_again_when_it_no_longer_fits(tmp_path, monkeypatch, change):
+    """Its output is taken over only for the same bytes under the same keys, and never by `--fresh`."""
+    root = tmp_path / "root"
+    root.mkdir()
+    small(root, **FIVE)
+    killed_after(monkeypatch, 3)
+    with pytest.raises(KeyboardInterrupt):
+        run(root, Config(jobs=1))
+    config, fresh = Config(jobs=1), change == "fresh"
+    if change == "content":
+        (root / "a.md").write_text("# a\n\nEdited after the run was killed.\n", encoding="utf8")
+    elif change == "option":
+        config = replace(config, max_cells=1_000)
+    elif change == "chunking":
+        config = replace(config, chunk_chars=600)
+    reads = count_reads(monkeypatch)
+    report = run(root, config, fresh=fresh)
+    assert sorted(reads.paths) == (sorted(FIVE) if change != "content" else ["a.md", "d.md", "e.md"])
+    assert {step.why for step in report.steps if step.action == "read"} == {folder.NEW}
+    text = {chunk["metadata"]["path"]: chunk["text"] for chunk in chunks_of(root)}
+    assert ("Edited after the run was killed." in text["a.md"]) == (change == "content")
+
+
 def test_an_interrupted_upgrade_goes_on_where_it_stopped(tmp_path, monkeypatch):
     """What it had read by then is not read again, but it is listed: that run could not list it."""
     root = a_0_3_folder(tmp_path)

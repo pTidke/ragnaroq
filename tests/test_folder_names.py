@@ -315,6 +315,35 @@ def test_a_run_that_was_stopped_keeps_what_the_model_said(root, monkeypatch):
     assert [metadata_of(root, path) for path in FILES] == named
 
 
+def test_a_first_run_that_was_stopped_while_it_named_the_files_reads_none_of_them_again(root, monkeypatch):
+    """Fault E4: the names are found before the manifest is written, so a first index that was killed there read
+    every file again. Its readings are taken over, and the names it had found are kept."""
+    whole = root.parent / "whole"
+    shutil.copytree(root, whole)
+    run(whole, namer=FakeNamer(EVERY))
+    namer, real = FakeNamer(EVERY), folder._write_file
+
+    def stopping(held, name, write_to):
+        if name == "manifest.json":
+            raise _Stopped
+        real(held, name, write_to)
+
+    with monkeypatch.context() as here:
+        here.setattr(folder, "_write_file", stopping)
+        with pytest.raises(_Stopped):
+            run(root, namer=namer)
+    calls = len(namer.calls)
+    assert calls == len(FILES) and not (root / STATE / "manifest.json").exists()
+    reads = count_reads(monkeypatch)
+    report = run(root, namer=namer)
+    assert reads.paths == [] and {step.action for step in report.steps} == {"reused"}
+    assert len(namer.calls) == calls  # what the model said is kept too
+    assert [metadata_of(root, path) for path in FILES] == [metadata_of(whole, path) for path in FILES]
+    assert (root / STATE / "chunks.jsonl").read_bytes() == (whole / STATE / "chunks.jsonl").read_bytes()
+    for name in ("changes.json", "metadata.json"):
+        assert (root / STATE / name).read_bytes() == (whole / STATE / name).read_bytes(), name
+
+
 def test_a_changed_file_is_named_again_and_the_others_are_not(root):
     namer = FakeNamer(EVERY)
     run(root, namer=namer)

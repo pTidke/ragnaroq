@@ -470,6 +470,8 @@ def _under_its_key(answer: bytes, entry: FileEntry, beside: bytes | None) -> byt
 
 
 def _load_manifest(held: _State, notes: list[str]) -> Manifest | None:
+    """The manifest of the last run that ended, or None: when there is none yet, and when the one that is there
+    cannot be used, which a note says."""
     try:
         text = _read_at("manifest.json", held.state)
     except FileNotFoundError:
@@ -1385,6 +1387,9 @@ class _Planner:
     chosen: Settings
     before: dict[str, FileEntry]  # the last run's entries but the skipped ones, by file id
     fresh: bool
+    # Whether the output of a file that the last manifest does not know may be taken over from a run that did not
+    # end. Not beside a manifest that cannot be read: then every file is read again, as the note says.
+    resumes: bool = True
 
     def todo(self, found: Found) -> _Todo:
         config, settings = self.config, self.settings
@@ -1405,12 +1410,10 @@ class _Planner:
         def again(why: str) -> _Todo:
             return _Todo("read", why, read, task)
 
-        if previous is None:
-            return again(NEW)
-        if not previous.sha256:
-            return again(FAILED)  # it could not even be opened
-        if previous.sha256 != sha:
-            return again(CHANGED)
+        if previous is None or previous.sha256 != sha:
+            # FAILED: it could not even be opened
+            why = NEW if previous is None else CHANGED if previous.sha256 else FAILED
+            return self._left_by_a_run_that_did_not_end(found, read, task, sha, override) or again(why)
         # What was recorded is settled for the format the reader found, which a name may not tell.
         recorded = _hash(settings, previous.format) if previous.format else task.hashed
         carried = _stored(self.held, found, sha, recorded)
@@ -1435,6 +1438,26 @@ class _Planner:
             if loaded is None:
                 return again(LOST)
         return _Todo("reused", "", read, task, carried, newer, loaded)
+
+    def _left_by_a_run_that_did_not_end(
+        self, found: Found, read: Read, task: _Task, sha: str, override: Override | None
+    ) -> _Todo | None:
+        """What to do with a file that the last manifest does not list with these bytes, when its whole output
+        is there all the same: a run that was killed made it, and wrote no manifest. It is taken over as that run
+        left it. Not when anything of it would have to be made again: then the file is read, as it was before."""
+        if self.fresh or not self.resumes or not sha:
+            return None
+        carried = _stored(self.held, found, sha, task.hashed)
+        if carried is None or _try_again(carried, self.config):
+            return None
+        if carried.chunking != _chunking_key(self.config, override):
+            return None
+        loaded = None
+        if carried.status != "failed":
+            loaded = _load_outputs(self.held, carried)
+            if loaded is None:
+                return None
+        return _Todo("reused", "", read, task, carried, True, loaded)
 
 
 def _stored(held: _State, found: Found, sha: str, settings: str) -> FileEntry | None:
@@ -2022,7 +2045,7 @@ def plan(
             raise FolderError(f"{root} is not a folder.") from None
         stack.callback(os.close, root_fd)
         chosen = _load_overrides(root_fd, config)
-        held, old = _State(root_fd, -1, -1, -1), None
+        held, old, said = _State(root_fd, -1, -1, -1), None, len(notes)
         state = _open_state(root_fd, make=False)
         if state is not None:
             stack.callback(os.close, state)
@@ -2032,13 +2055,14 @@ def plan(
                 stack.callback(os.close, files)
                 held.files = files
             old = _load_manifest(held, notes)
+        resumes = old is not None or len(notes) == said  # a note here says that the manifest cannot be used
         if engines is None:
             engines = available(config.languages, timeout=config.ocr_timeout_seconds)
         engines = list(engines)
         config = _as_the_engines_allow(config, engines)
         settings = _settings(config, engines, third_reader, describer)
         before = _present(old)
-        planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh)
+        planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh, resumes)
         steps = []
         for found in walk(root_fd):
             todo = planner.todo(found)
@@ -2374,13 +2398,15 @@ def _run(
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
     config = _as_the_engines_allow(config, engines)
+    said = len(notes)
     old = _load_manifest(held, notes)
+    resumes = old is not None or len(notes) == said  # a note here says that the manifest cannot be used
     leftover = set() if old else _leftover_ids(held)
     before = _present(old)
     readers = [reader for reader in (*engines, third_reader, describer) if reader is not None]
     slots = Slots(jobs_for(config, readers))
     settings = _settings(config, engines, third_reader, describer, slots.data)
-    planner = _Planner(held, real_root, config, settings, chosen, before, fresh)
+    planner = _Planner(held, real_root, config, settings, chosen, before, fresh, resumes)
     entries: list[FileEntry] = []
     steps: list[Step] = []
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files

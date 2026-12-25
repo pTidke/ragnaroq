@@ -167,7 +167,7 @@ ragnaroq index FOLDER [options]
 
 - A file that fails, fails alone: its entry gets `status: failed`, an `error` and a `rule`, the other files are read and written, and the run exits `1`.
 - When the system has no process or memory left for a job, the run goes on with fewer jobs, says so, and gives the same result.
-- Each file is made whole in a private temp folder and then moved into place by the main thread. `manifest.json` is written last. So a run that is killed leaves the last manifest and whole file folders, never half of one. What the next run can take over from it depends on the last manifest ([interrupted runs](#backup-recovery-and-interrupted-runs)).
+- Each file is made whole in a private temp folder and then moved into place by the main thread. `manifest.json` is written last. So a run that is killed leaves the last manifest and whole file folders, never half of one. The next run takes over the files that it finished ([interrupted runs](#backup-recovery-and-interrupted-runs)).
 - A second run on the same folder stops at once with "Another ragnaroq index is already running on this folder; wait for it to finish."
 
 ### Graph B: reading a PDF
@@ -917,7 +917,7 @@ The index takes 1.67 MB for each 1,000 chunks. It changes nothing outside `.ragn
    ragnaroq index FOLDER --semantic --semantic-download
    ```
 
-   It needs about 4.5 GiB of memory, and took a median of 5.3 seconds a document. Do this on a folder that is already indexed: the names pass runs before the manifest is written, so a first index that is killed during it reads every file again.
+   It needs about 4.5 GiB of memory, and took a median of 5.3 seconds a document. The names pass runs before the manifest is written. A run that is killed during it costs no reading: the next run takes over the files as they were read, and names those that the killed run did not come to.
 3. Add `--semantic` to the script of the routine run. Leave it out once, and that run takes the names off the chunks.
 4. Open `.ragnaroq/metadata.json` and read `proposals`: names that the text gives and no rule backs. For each one that is right, copy its `confirm` line into `[confirm]` of `ragnaroq.toml`; for a wrong name that a rule did back, add it to `[reject]`. The next run backs the stored answers again and does not ask the model.
 5. Settle spellings in `[names]`: `"Internal Revenue Service" = ["IRS", "I.R.S."]`.
@@ -981,15 +981,17 @@ To roll back, install the older version and run its `ragnaroq index`: it reads e
 
 To back up, copy `.ragnaroq/` while no run is working on the folder. To restore, put it back and run: files whose content and keys still fit are reused.
 
-**What a killed run costs.** The next run takes over a file that the killed run finished only when the last manifest already lists that file with the same content. So:
+**What a killed run costs.** The files that it was reading when it was killed, and no more. The next run takes over each file that the killed run finished: its output is whole in `.ragnaroq/files/`, and says which content and which settings it was made from. So:
 
 | The killed run was | The next run |
 | --- | --- |
 | An upgrade, or a run after an option changed | Goes on with the files that the killed run did not come to |
-| A run after files were added or changed | Reads those new and changed files again, also the ones that the killed run finished |
-| The first index of the folder | Reads every file again: there is no manifest yet |
+| A run after files were added or changed | The same: the new and changed files that the killed run finished are not read again |
+| The first index of the folder | The same, though there is no manifest yet |
 
-For the first index of a very large folder, do not rely on one long run. Add the files in batches, and let a run end after each batch: every run that ends writes a manifest, and the next one builds on it. Start long runs so that a closed terminal does not end them (`nohup`, a service or the scheduler), on a host with memory to spare.
+It reports these files as `reused`, and `changes.json` lists them as one run without the kill would: against the last manifest, or all as added when there is none. A file is read again all the same when its content or a setting changed after the kill, when something in it was left unread, with `--fresh`, and beside a manifest that cannot be read.
+
+Start long runs so that a closed terminal does not end them (`nohup`, a service or the scheduler), on a host with memory to spare.
 
 ### Sizing and watching
 

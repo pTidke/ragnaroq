@@ -1079,7 +1079,7 @@ folder.index(sys.argv[1], Config(jobs=4, chunk_chars=int(sys.argv[2])), engines=
 @pytest.mark.parametrize("change", ["words", "settings"])
 def test_a_run_killed_with_four_jobs_resumes(change, tmp_path, monkeypatch):
     """Four files of a dozen are in place when the run is killed. The next one ends where one that nobody
-    killed ends."""
+    killed ends, and reads none of the four again."""
     roots, config = [tmp_path / "killed", tmp_path / "whole"], replace(FOUR, chunk_chars=300)
     text = "# Note {0}\n\n" + "\n\n".join(
         f"Part {part} of note {{0}} is about {{1}}." * 4 for part in range(9)
@@ -1099,7 +1099,9 @@ def test_a_run_killed_with_four_jobs_resumes(change, tmp_path, monkeypatch):
     for root in roots:
         index(root, config, [])
     assert state(roots[0]) == state(roots[1])
-    assert len(reads) == (24 if change == "words" else 0)  # what is only cut again is never read again
+    # The run that was killed had read four of the changed files: eight are left for the next, and twelve for the
+    # run that nobody killed. What is only cut again is never read again.
+    assert len(reads) == (8 + 12 if change == "words" else 0)
 
 
 def test_an_interrupt_ends_the_run_and_its_jobs(tmp_path, temporary):
