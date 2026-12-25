@@ -724,6 +724,7 @@ def test_one_job_starts_no_thread(parallel, monkeypatch):
     assert seen == {here}
 
 
+@pytest.mark.timing
 def test_an_interrupt_ends_a_conversion_and_its_jobs():
     def interrupt(number):
         if number == 2:
@@ -749,6 +750,7 @@ time.sleep(60)
 """
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four jobs"])
 @pytest.mark.parametrize("what", ["convert", "index"])
 def test_an_interrupt_does_not_wait_for_tesseract(what, config, tmp_path):
@@ -1104,6 +1106,7 @@ def test_a_run_killed_with_four_jobs_resumes(change, tmp_path, monkeypatch):
     assert len(reads) == (8 + 12 if change == "words" else 0)
 
 
+@pytest.mark.timing
 def test_an_interrupt_ends_the_run_and_its_jobs(tmp_path, temporary):
     root = tmp_path / "root"
     pages_with_images(root, 2)
@@ -1140,6 +1143,7 @@ def all_ended(seconds: float) -> bool:
     return not ours()
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("gap", [0.05, 0.3])
 def test_a_second_interrupt_leaves_no_document_behind(gap, tmp_path, temporary, monkeypatch):
     """The jobs are writing when it comes. What they write is private, and is removed with the run."""

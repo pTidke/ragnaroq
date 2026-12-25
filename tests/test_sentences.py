@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 from ragnaroq.chunking.sentences import Cut, pack, sentences
 
 
@@ -91,6 +93,7 @@ def test_a_protected_sentence_may_overrun_by_half():
     assert Cut(0, 1, False).long is False
 
 
+@pytest.mark.timing
 def test_sentences_and_pack_are_linear():
     text = "A b. " * 100_000
     started = time.perf_counter()
@@ -106,6 +109,7 @@ def test_pack_repeats_one_sentence_and_never_cuts_one():
     assert all(len(g) <= 20 and not c.long for g, c in zip(got, cuts, strict=True))
 
 
+@pytest.mark.timing
 def test_long_runs_stay_linear_without_sentence_ends_or_spaces():
     for text in ("x" * 300_000, " " * 300_000, "a." * 150_000):
         started = time.perf_counter()

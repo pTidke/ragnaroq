@@ -9,7 +9,28 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # A merge whose files a pull request has just passed with is not tested again. When this job fails, or was
+  # not needed, the others run.
+  already:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.ask.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/already-tested.sh | tee -a "$GITHUB_OUTPUT"
   test:
+    needs: already
+    if: ${{ !cancelled() && needs.already.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -24,9 +45,26 @@ jobs:
       # numpy, for the vector index's tests with a stand-in embedding model.
       - run: pip install -e ".[test,serve]" numpy
       - run: ruff check .
-      - run: python -m pytest -q
+      - run: python -m pytest -q -n 4 --dist worksteal -m "not timing"
+  # The tests that measure time, one after another on a machine of their own: beside others they fail by chance.
+  timing:
+    needs: already
+    if: ${{ !cancelled() && needs.already.outputs.tested != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Tesseract with English and Hindi data
+        run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-hin
+      - run: pip install -e ".[test,serve]" numpy
+      - run: python -m pytest -q -m timing
   # The second reader for real: CPU PyTorch, EasyOCR and its English models (cached).
   easyocr:
+    needs: already
+    if: ${{ !cancelled() && needs.already.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

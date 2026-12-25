@@ -3,6 +3,8 @@
 import itertools
 import random
 
+import pytest
+
 from ragnaroq.semantic.groups import LEGAL_SUFFIXES, Groups, group, key
 from ragnaroq.semantic.model import Alias, DocumentMetadata, Name, Proposal
 from ragnaroq.semantic.overrides import RoleValues, load_settings
@@ -519,6 +521,7 @@ def test_the_confirm_line_always_loads():
         assert tuple(sorted(loaded[entry.path].issuer)) == tuple(sorted(loaded[entry.path].parties)) == want
 
 
+@pytest.mark.timing
 def test_many_proposals_with_one_key_are_named_once_per_component():
     import time
 
@@ -530,6 +533,7 @@ def test_many_proposals_with_one_key_are_named_once_per_component():
     assert elapsed < 1.0
 
 
+@pytest.mark.timing
 def test_grouping_is_near_linear():
     import time
 

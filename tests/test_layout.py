@@ -435,6 +435,7 @@ def test_an_empty_page():
     assert region.chars == [] and layout.grids(region) == []
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("shape", ["stairs", "grid", "heap"])
 def test_a_page_made_to_be_slow_is_read_across(shape):
     many = 6000
@@ -1118,6 +1119,7 @@ def test_small_labels_level_with_the_top_of_larger_values():
     assert len(parts(page)) == 1
 
 
+@pytest.mark.timing
 def test_large_pages_of_headings_take_no_square_of_their_size():
     n = 1400
     bold = [

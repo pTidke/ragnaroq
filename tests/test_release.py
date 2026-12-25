@@ -1168,7 +1168,7 @@ def test_the_readme_says_how_to_search_and_serve(tmp_path, monkeypatch):
 
 def test_ci_installs_the_serve_extra_and_numpy_and_the_readme_says_so():
     workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
-    test_job = workflow.split("\n  test:\n")[1].split("\n  easyocr:\n")[0]
+    test_job = workflow.split("\n  test:\n")[1].split("\n  timing:\n")[0]
     assert '- run: pip install -e ".[test,serve]" numpy' in test_job
     assert 'python-version: "3.12"' in test_job
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
@@ -1193,20 +1193,22 @@ def _commands(job: str) -> list[str]:
     return commands
 
 
-def test_a_release_runs_every_command_of_the_ci_test_job():
+def test_a_release_runs_every_command_of_the_ci_test_jobs():
     """A release is tested as a pull request is, with the same OCR program, extras, lint and tests, so the
     server's tests and the vector index's are not skipped before an upload."""
     checks = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
     release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf8")
-    ci = _commands(checks.split("\n  test:\n")[1].split("\n  easyocr:\n")[0])
+    test, timing = checks.split("\n  test:\n")[1].split("\n  easyocr:\n")[0].split("\n  timing:\n")
     build = _commands(release.split("\n  build:\n")[1].split("\n  publish:\n")[0])
-    assert ci == [
+    install = [
         "sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-hin",
         'pip install -e ".[test,serve]" numpy',
-        "ruff check .",
-        "python -m pytest -q",
     ]
-    for command in ci:
+    # between them, the two jobs run every test
+    several = 'python -m pytest -q -n 4 --dist worksteal -m "not timing"'
+    assert _commands(test) == [*install, "ruff check .", several]
+    assert _commands(timing) == [*install, "python -m pytest -q -m timing"]
+    for command in {*_commands(test), *_commands(timing)}:
         assert command in build, command
     # it does all that CI does and builds, so with less time it could be stopped where CI passed
     ci_limit, limit = (

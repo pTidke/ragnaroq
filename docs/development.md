@@ -30,6 +30,13 @@ ragnaroq schema --metadata > schemas/metadata.schema.json
 
 A few tests measure time. Some compare ratios, not seconds, so a slow machine alone seldom fails them: a large input against a small one, each timed as the fastest of three or more runs, several of them with Python's garbage collector off (two also have a ceiling of 10 or 20 seconds), and two HTML tests that compare one read with twice the time to parse a plain page plus half a second. The others have an absolute ceiling of one to ten seconds, set at several times what they take on an idle machine. A machine that is heavily loaded can still make one fail by chance: run that test again alone before looking for a cause.
 
+These tests carry the marker `timing`, and `tests/test_ci.py` fails when one does not. CI runs them alone and the others on four workers. The same here takes about 11 minutes on 4 CPUs, a third of the time of a plain `python -m pytest`:
+
+```bash
+python -m pytest -n 4 --dist worksteal -m "not timing"
+python -m pytest -m timing
+```
+
 ## Layout
 
 ```

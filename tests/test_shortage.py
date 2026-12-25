@@ -60,6 +60,7 @@ def allow(patched, threads: int) -> None:
     patched.setattr(threading.Thread, "start", start)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("threads", range(4))
 def test_a_pool_does_all_its_work_with_the_threads_it_gets(threads, monkeypatch):
     allow(monkeypatch, threads)

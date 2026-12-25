@@ -70,6 +70,7 @@ formats = [
 serve = ["mcp>=2.3,<3"]
 test = [
   "pytest>=8",
+  "pytest-xdist>=3.2",
   "reportlab>=4",
   "ruff>=0.6",
   "python-docx>=1.1,<2",
@@ -87,7 +88,10 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["model: runs a real model, and is skipped when its files are not there"]
+markers = [
+  "model: runs a real model, and is skipped when its files are not there",
+  "timing: measures time, so CI runs it alone and the others on several workers",
+]
 
 [tool.ruff]
 target-version = "py312"

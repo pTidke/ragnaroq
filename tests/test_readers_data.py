@@ -233,6 +233,7 @@ def _timed(data, name):
     return min(took)
 
 
+@pytest.mark.timing
 def test_a_wide_file_reads_in_linear_time():
     shapes = {
         "w.xml": lambda n: ("<r>" + "<a>x</a>" * n + "</r>").encode(),
@@ -247,6 +248,7 @@ def test_a_wide_file_reads_in_linear_time():
         assert big < 10 and big / max(small, 0.01) < 9, (name, small, big)
 
 
+@pytest.mark.timing
 def test_a_crafted_unterminated_string_does_not_stall_the_depth_check():
     import time
 
@@ -364,6 +366,7 @@ def test_json_too_deep_is_still_a_refusal():
     assert refused.value.rule == "json.too-deep"
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("name", ["a", "{}"])
 def test_the_names_of_many_columns_take_time_in_line_with_their_number(name):
     """Fault E9: each name was looked for in the list of those before it, so 80,000 columns took half a minute.

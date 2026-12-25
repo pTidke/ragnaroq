@@ -722,6 +722,7 @@ def test_a_run_stopped_after_its_extra_try_says_what_changed(wrong, tmp_path, mo
 # ---- the limit itself
 
 
+@pytest.mark.timing
 def test_tesseract_says_when_it_ran_out_of_time(tmp_path):
     slow = a_program(tmp_path, "tesseract", "import time; time.sleep(30)")
     started = time.monotonic()

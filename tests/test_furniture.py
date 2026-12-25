@@ -683,6 +683,7 @@ def test_a_left_out_line_between_two_lines_of_a_paragraph_does_not_cut_it():
 # ---- size
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("kind", ["one form", "forms", "one page", "alike"])
 def test_marking_takes_time_in_line_with_the_pages(kind):
     """A file is not chosen by us: many lines in the bands of every page, or on one page, cost no more each."""
@@ -712,6 +713,7 @@ def test_marking_takes_time_in_line_with_the_pages(kind):
     assert seconds(*large) < 24 * max(seconds(*small), 0.01)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("numbers", ["{k}0{p}", "Page {k}0{p}", "{k}0{p} | Rules", "{k}0{square}"])
 def test_a_header_of_many_numbers_takes_time_in_line_with_them(numbers):
     """Fault E16: each number of a header was compared with every number of the page before, and the line was

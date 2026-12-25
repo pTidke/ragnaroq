@@ -1369,6 +1369,7 @@ def seconds(rows: list[dict]) -> float:
     return min(times)
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("shape", SLOW)
 def test_the_time_grows_with_the_text(shape):
     """Nothing limits the time of this step, so no file may be made to take hours. Eight times the text takes
@@ -1405,6 +1406,7 @@ LOOKS = {
 }
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("shape", LOOKS)
 def test_the_time_grows_with_the_looks(shape):
     """Fault E16: a file may give every line a look or a place of its own. Each was compared with every other, so

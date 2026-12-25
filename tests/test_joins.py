@@ -192,6 +192,7 @@ def test_a_joined_paragraph_that_ends_a_document_leaves_the_marks_of_its_pages()
     assert re.findall(r"<!-- page (\d) -->", text) == ["1", "2"]
 
 
+@pytest.mark.timing
 def test_joining_takes_time_in_line_with_the_pages():
     def seconds(count: int) -> float:
         document = made(*[["the harbour council keeps", "a register of every vessel"]] * count)
@@ -437,6 +438,7 @@ def test_no_line_changes():
     assert document.model_dump_json() == before
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "line", ["the infor-", "a-" * 20_000, "b" * 40_000 + "-", "-" * 40_000, "a’" * 20_000 + "-"]
 )
@@ -865,6 +867,7 @@ def test_a_damaged_document_still_shows_every_row_once(said):
     assert describe(document).structure.tables
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("head", [["Vessel", "Length"], ["Term", "Definition"]])
 def test_a_table_over_many_pages_takes_time_in_line_with_its_rows(head):
     """Its cells hold two lines, so that none is a line of the page, or of the Markdown."""
