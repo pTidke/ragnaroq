@@ -3211,6 +3211,47 @@ def test_the_demo_folder_scores_ok_on_every_exact_file(tmp_path, capsys):
     assert printed["exact"]["failed"] == [] and printed["exact"]["ok"] == printed["exact"]["files"]
 
 
+SIGNS = ROOT / "references" / "signs"
+
+
+def test_the_signs_folder_holds_a_key_for_each_file_and_scores_ok_on_each(tmp_path, capsys):
+    """Numbers set above and below the line, Word's own hyphen and fonts with codes of their own, each as a
+    person reads it off the page. They are beside the demo folder and not in it: tests count the files of that
+    one, and compare them with what earlier versions read."""
+    files = sorted(path.name for path in SIGNS.iterdir() if not path.name.endswith(".expected.jsonl"))
+    assert files == ["signs.docx", "signs.html", "signs.md", "signs.pptx", "signs.xlsx"]
+    assert sorted(path.name for path in SIGNS.glob("*.jsonl")) == [f"{name}.expected.jsonl" for name in files]
+    code = main(["evaluate", str(SIGNS), "--out", str(tmp_path / "signs")])
+    assert code == 0 and json.loads(capsys.readouterr().out)["exact"] == {"files": 5, "ok": 5, "failed": []}
+
+
+def test_the_signs_keys_say_what_a_person_reads_and_which_line_must_be_flagged():
+    def keyed(name: str) -> list[dict]:
+        return [
+            json.loads(line) for line in (SIGNS / f"{name}.expected.jsonl").read_text("utf8").splitlines()
+        ]
+
+    word = keyed("signs.docx")
+    assert [item.get("text") for item in word] == [
+        "Notes on Rates",
+        "For FY 2024-25 the limit is 5,000¹ rupees.",  # Word's hyphen that never breaks, and a raised number
+        "The cap is 1.2 × 10⁶ rupees.",  # the sign is a `w:sym` of the font Symbol
+        "Income ≤ 7 lakh pays no tax.",  # typed as £ and set in Symbol
+        "Interest runs for 2¹⁄₂ years.",
+        "A doubling takes log₂8 = 3 periods.",
+        None,  # a tick of Wingdings: the reader does not know the font, and must say so
+    ]
+    assert word[-1]["flag"] == "docx.symbol" and keyed("signs.pptx")[-1] == {
+        "anchor": {"type": "pptx", "slide": 1, "shape": "Content 2", "paragraph": 3},
+        "flag": "pptx.symbol",
+    }
+    for name, lines in {"signs.pptx": 3, "signs.xlsx": 3, "signs.html": 3, "signs.md": 2}.items():
+        texts = [item["text"] for item in keyed(name) if "text" in item]
+        assert sum(any(sign in text for sign in "¹₂≤") for text in texts) == lines, name
+    for text in (DOCS["evaluating.md"], (ROOT / "references" / "README.md").read_text(encoding="utf8")):
+        assert "ragnaroq evaluate references/signs --out results/signs" in text
+
+
 # --- fix round 1: the docs state what the code does -----------------------------------------------------------
 
 
