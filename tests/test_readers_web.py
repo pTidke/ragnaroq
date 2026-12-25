@@ -892,6 +892,17 @@ def test_n_an_empty_file_is_an_empty_document_and_a_parse_error_is_a_refusal(mon
         read_html("<p>x</p>")
     assert refused.value.rule == "html.invalid"
 
+    def hungry(
+        *args, **kwargs
+    ):  # libxml2 found no memory, and says it as a syntax error with a code of its own
+        raise etree.XMLSyntaxError("unknown error", etree.ErrorTypes.ERR_NO_MEMORY, 0, 0)
+
+    monkeypatch.setattr(lxml.html, "document_fromstring", hungry)
+    with pytest.raises(
+        MemoryError
+    ):  # the fault of the moment: the run says `file.memory`, and a higher limit reads it
+        read_html("<p>x</p>")
+
     def bug(*args, **kwargs):
         raise KeyError("a bug in our code")
 

@@ -39,6 +39,27 @@ def alt_text(*candidates: str | None) -> str:
     return ""
 
 
+_XML_NO_MEMORY = 2  # libxml2's XML_ERR_NO_MEMORY
+
+
+def unless_no_memory(error: BaseException) -> None:
+    """Raise a MemoryError when what stopped a parser says only that there was no memory. That is the fault of the
+    moment and not of the file: the run says `file.memory`, and a higher limit reads the file again. libxml2 says
+    it as a syntax error with a code of its own, and a library can wrap either in an error of its own."""
+    seen: BaseException | None = error
+    for _ in range(8):  # the error, and what it came from
+        if seen is None:
+            return
+        if isinstance(seen, MemoryError):
+            raise seen
+        if (
+            type(seen).__module__.partition(".")[0] == "lxml"
+            and getattr(seen, "code", None) == _XML_NO_MEMORY
+        ):
+            raise MemoryError from error
+        seen = seen.__cause__ or seen.__context__
+
+
 def start(data: bytes, name: str, fmt: str, config: Config, components: dict[str, str]) -> Document:
     """An empty document with one body page named after the file."""
     return Document(

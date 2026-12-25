@@ -60,10 +60,8 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         )
     if not rows:
         return ReadResult(document)
-    header, taken = (
-        [],
-        set(),
-    )  # a file may have as many columns as cells are read: no name is looked for in a list
+    # A file may have as many columns as cells are read: no name is looked for in a list.
+    header, taken = [], set()
     for i in range(width):
         label = rows[0][i] if i < len(rows[0]) and rows[0][i].strip() else f"column {i + 1}"
         while label in taken:

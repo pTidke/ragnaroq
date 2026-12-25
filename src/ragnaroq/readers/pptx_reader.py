@@ -431,6 +431,9 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = archive.namelist()
     except (zipfile.BadZipFile, KeyError, etree.XMLSyntaxError, PackageNotFoundError, ValueError) as error:
+        _build.unless_no_memory(
+            error
+        )  # of the moment and not of the file, though lxml calls it a syntax error
         raise ReaderRefused("pptx.invalid", f"{name} could not be read as a presentation: {error}") from error
     for number, slide in enumerate(slides, 1):
         reader.slide(number, slide)

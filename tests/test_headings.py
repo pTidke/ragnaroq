@@ -1409,4 +1409,6 @@ LOOKS = {
 def test_the_time_grows_with_the_looks(shape):
     """Fault E16: a file may give every line a look or a place of its own. Each was compared with every other, so
     32,000 of them took three minutes. Eight times the lines take 8 times as long."""
-    assert seconds(LOOKS[shape](16_000)) < 24 * max(seconds(LOOKS[shape](2_000)), 0.01)
+    # Eight times the lines took 9 to 17 times as long in 24 runs, and takes 64 times as long when each line is
+    # held against every other.
+    assert seconds(LOOKS[shape](16_000)) < 32 * max(seconds(LOOKS[shape](2_000)), 0.01)

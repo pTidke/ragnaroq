@@ -303,6 +303,7 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
     except MemoryError:  # of the moment and not of the file: the run says so, and a higher limit reads it
         raise
     except Exception as error:  # openpyxl raises many kinds for a broken file
+        _build.unless_no_memory(error)  # which lxml can call a syntax error
         raise ReaderRefused("xlsx.invalid", f"{name} could not be opened as a workbook: {error}") from error
     document = _build.start(data, name, "xlsx", config, {"reader:xlsx": READER_VERSIONS["xlsx"]})
     unread, comments = _package(data)

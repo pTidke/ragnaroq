@@ -1175,3 +1175,45 @@ def test_a_word_file_that_there_is_no_memory_for_is_not_called_broken(monkeypatc
     monkeypatch.setattr(docx, "Document", hungry)
     with pytest.raises(MemoryError):
         read_docx(data)
+
+
+def no_memory_in_the_parser():
+    """What lxml raises when libxml2 itself finds no memory: a syntax error with the code for it, as a Word file
+    of 60,000 paragraphs gave under a limit of 110 MB."""
+    from lxml import etree
+
+    return etree.XMLSyntaxError("unknown error", etree.ErrorTypes.ERR_NO_MEMORY, 0, 0)
+
+
+def test_no_memory_that_the_parser_calls_a_syntax_error_is_not_the_fault_of_a_word_file(monkeypatch):
+    import docx
+
+    data = docx_bytes(p("One"))
+
+    def hungry(*args, **kwargs):
+        raise no_memory_in_the_parser()
+
+    monkeypatch.setattr(docx, "Document", hungry)
+    with pytest.raises(MemoryError):
+        read_docx(data)
+
+
+@pytest.mark.parametrize("part", ["fonts", "theme"])
+def test_no_memory_for_the_fonts_or_the_theme_of_a_word_file_does_not_read_it_without_them(monkeypatch, part):
+    """A table of fonts that is broken names no font. One that there was no memory for is not broken: with a
+    higher limit the same file would be read with its fonts."""
+    from lxml import etree
+
+    fonts = '<w:font w:name="Odd"><w:charset w:val="02"/></w:font>'
+    data = docx_bytes(p("One"), fonts=fonts, theme=theme("Calibri"))
+    assert read_docx(data).document.lines()
+    real, tag = etree.fromstring, {"fonts": b"<w:fonts", "theme": b"<a:theme"}[part]
+
+    def hungry(text, *args, **kwargs):
+        if tag in bytes(text):
+            raise no_memory_in_the_parser()
+        return real(text, *args, **kwargs)
+
+    monkeypatch.setattr(etree, "fromstring", hungry)
+    with pytest.raises(MemoryError):
+        read_docx(data)

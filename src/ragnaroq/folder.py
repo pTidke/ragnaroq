@@ -1410,7 +1410,7 @@ class _Planner:
         def again(why: str) -> _Todo:
             return _Todo("read", why, read, task)
 
-        if previous is None or previous.sha256 != sha:
+        if previous is None or not previous.sha256 or previous.sha256 != sha:
             # FAILED: it could not even be opened
             why = NEW if previous is None else CHANGED if previous.sha256 else FAILED
             return self._left_by_a_run_that_did_not_end(found, read, task, sha, override) or again(why)
@@ -2045,7 +2045,7 @@ def plan(
             raise FolderError(f"{root} is not a folder.") from None
         stack.callback(os.close, root_fd)
         chosen = _load_overrides(root_fd, config)
-        held, old, said = _State(root_fd, -1, -1, -1), None, len(notes)
+        held, old, noted = _State(root_fd, -1, -1, -1), None, len(notes)
         state = _open_state(root_fd, make=False)
         if state is not None:
             stack.callback(os.close, state)
@@ -2055,7 +2055,7 @@ def plan(
                 stack.callback(os.close, files)
                 held.files = files
             old = _load_manifest(held, notes)
-        resumes = old is not None or len(notes) == said  # a note here says that the manifest cannot be used
+        resumes = old is not None or len(notes) == noted  # a note here says that the manifest cannot be used
         if engines is None:
             engines = available(config.languages, timeout=config.ocr_timeout_seconds)
         engines = list(engines)
@@ -2398,9 +2398,9 @@ def _run(
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
     engines = list(engines)
     config = _as_the_engines_allow(config, engines)
-    said = len(notes)
+    noted = len(notes)
     old = _load_manifest(held, notes)
-    resumes = old is not None or len(notes) == said  # a note here says that the manifest cannot be used
+    resumes = old is not None or len(notes) == noted  # a note here says that the manifest cannot be used
     leftover = set() if old else _leftover_ids(held)
     before = _present(old)
     readers = [reader for reader in (*engines, third_reader, describer) if reader is not None]

@@ -172,7 +172,8 @@ def _declared(document) -> frozenset[str]:
         if rel.reltype.endswith("/fontTable") and not rel.is_external:
             try:
                 fonts = etree.fromstring(rel.target_part.blob).iter(_W + "font")
-            except etree.XMLSyntaxError:
+            except etree.XMLSyntaxError as error:
+                _build.unless_no_memory(error)
                 continue
             for font in fonts:
                 charset = font.find(_W + "charset")
@@ -192,7 +193,8 @@ def _theme(document) -> dict[str, str]:
         if rel.reltype.endswith("/theme") and not rel.is_external:
             try:
                 scheme = etree.fromstring(rel.target_part.blob).find(f"{_A}themeElements/{_A}fontScheme")
-            except etree.XMLSyntaxError:
+            except etree.XMLSyntaxError as error:
+                _build.unless_no_memory(error)
                 continue
             for size in ("major", "minor") if scheme is not None else ():
                 for script, names in (
@@ -762,5 +764,6 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
     except MemoryError:  # of the moment and not of the file: the run says so, and a higher limit reads it
         raise
     except Exception as error:  # python-docx and lxml raise many kinds for a broken file
+        _build.unless_no_memory(error)  # which lxml can call a syntax error
         raise ReaderRefused("docx.invalid", f"{name} could not be read as a document: {error}") from error
     return ReadResult(document, reader.images)

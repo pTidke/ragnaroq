@@ -981,7 +981,7 @@ To roll back, install the older version and run its `ragnaroq index`: it reads e
 
 To back up, copy `.ragnaroq/` while no run is working on the folder. To restore, put it back and run: files whose content and keys still fit are reused.
 
-**What a killed run costs.** The files that it was reading when it was killed, and no more. The next run takes over each file that the killed run finished: its output is whole in `.ragnaroq/files/`, and says which content and which settings it was made from. So:
+**What a killed run costs.** The files that it was reading when it was killed, and little more. The next run takes over each file that the killed run finished: its output is whole in `.ragnaroq/files/`, and says which content and which settings it was made from. So:
 
 | The killed run was | The next run |
 | --- | --- |
@@ -989,7 +989,9 @@ To back up, copy `.ragnaroq/` while no run is working on the folder. To restore,
 | A run after files were added or changed | The same: the new and changed files that the killed run finished are not read again |
 | The first index of the folder | The same, though there is no manifest yet |
 
-It reports these files as `reused`, and `changes.json` lists them as one run without the kill would: against the last manifest, or all as added when there is none. A file is read again all the same when its content or a setting changed after the kill, when something in it was left unread, with `--fresh`, and beside a manifest that cannot be read.
+It reports these files as `reused`, and `changes.json` lists them against the last manifest, or all as added when there is none. After a kill it can list more chunks as changed or removed than a run without the kill would. A file is read again all the same when its content or a setting changed after the kill, when something in it was left unread, with `--fresh`, beside a manifest that cannot be read, and when its name tells another format than its content, such as a workbook named `.docx`.
+
+A `manifest.json` that was removed by hand, with `.ragnaroq/files/` left in place, is the last row of the table: the files are taken over, and only `--fresh` reads them all again.
 
 Start long runs so that a closed terminal does not end them (`nohup`, a service or the scheduler), on a host with memory to spare.
 

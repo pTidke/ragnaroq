@@ -676,6 +676,15 @@ def test_a_file_that_changes_while_it_is_read_is_not_indexed_torn(demo, monkeypa
     report = run(demo)
     entry = entries(report)["rates.csv"]
     assert entry.status == "failed" and entry.rule == "file.changed" and entry.sha256 == ""
+    # It could not be read last time: that is why it is read, whatever else is true of it. Also when it cannot be
+    # read now either, with `--fresh`, and after its stored failure is gone.
+    plain = folder.plan(demo, Config(), engines=[])
+    fresh = folder.plan(demo, Config(), engines=[], fresh=True)
+    shutil.rmtree(demo / STATE / "files" / entry.file_id)
+    gone = folder.plan(demo, Config(), engines=[])
+    for planned in (plain, fresh, gone):
+        step = next(step for step in planned.steps if step.path == "rates.csv")
+        assert (step.action, step.why) == ("read", folder.FAILED)
     monkeypatch.undo()
     assert entries(run(demo))["rates.csv"].status in ("ok", "review")  # tried again, and fine
 

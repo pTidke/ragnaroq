@@ -653,6 +653,9 @@ def read(data: bytes, name: str, config: Config, base: Path | None = None) -> Re
             return ReadResult(document)
         raise ReaderRefused("html.invalid", f"{name} could not be read as a page: {error}") from error
     except (etree.LxmlError, ValueError) as error:
+        _build.unless_no_memory(
+            error
+        )  # of the moment and not of the file, though lxml calls it a syntax error
         raise ReaderRefused("html.invalid", f"{name} could not be read as a page: {error}") from error
     head = root.find("head")
     title = head.find("title") if head is not None else None

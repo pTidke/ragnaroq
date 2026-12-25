@@ -628,6 +628,20 @@ def test_m2_alternate_content_with_no_choice_is_flagged():
     assert "lost" not in texts(result)
 
 
+def test_no_memory_that_the_parser_calls_a_syntax_error_is_not_the_fault_of_a_deck(monkeypatch):
+    """libxml2 says that it found no memory as a syntax error with a code of its own. `pptx.invalid` is the fault
+    of the file, and a higher limit does not read it again."""
+    import pptx
+    from lxml import etree
+
+    def hungry(*args, **kwargs):
+        raise etree.XMLSyntaxError("unknown error", etree.ErrorTypes.ERR_NO_MEMORY, 0, 0)
+
+    monkeypatch.setattr(pptx, "Presentation", hungry)
+    with pytest.raises(MemoryError):
+        read_pptx(save(new_deck("One")))
+
+
 def test_m3_a_bad_extent_is_zero_and_a_walk_error_is_not_an_invalid_file(monkeypatch):
     from ragnaroq.readers import pptx_reader
 

@@ -177,7 +177,7 @@ def test_no_document_or_version_names_a_release_that_is_not_out():
         last[major, minor] = max(patch, last.get((major, minor), 0))
     major, minor = max(last)
     later = [f"{major}.{minor + 1}.0", *(f"{line[0]}.{line[1]}.{patch + 1}" for line, patch in last.items())]
-    assert {"0.4.3", "0.6.3"} < set(later) and len(later) == len(last) + 1
+    assert len(later) == len(last) + 1 and later[0] not in later[1:]
     texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
     for name, text in texts.items():
         for one in later:
