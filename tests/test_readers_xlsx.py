@@ -493,3 +493,21 @@ def test_a_raised_number_in_a_cell_keeps_its_place_beside_a_formula_and_a_format
     )
     assert (line_at(result, "B1").text, line_at(result, "B1").value.stored) == ("5000", 5000)
     assert line_at(result, "C1").value.formula == "=B1*2"
+
+
+def test_a_workbook_that_there_is_no_memory_for_is_not_called_broken(monkeypatch):
+    """Fault E8: `xlsx.invalid` is the fault of the file, and a higher limit does not read it again. No memory
+    is the fault of the moment, and the run says `file.memory`."""
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    book.active["A1"] = "One"
+    held = io.BytesIO()
+    book.save(held)
+
+    def hungry(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(openpyxl, "load_workbook", hungry)
+    with pytest.raises(MemoryError):
+        read_bytes(held.getvalue(), "t.xlsx", Config())

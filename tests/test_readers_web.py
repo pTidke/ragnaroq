@@ -184,6 +184,26 @@ def test_a_local_image_is_read_from_beside_the_file(tmp_path):
     assert list(md.images.values()) == [png(), png() + b"x"]
 
 
+@pytest.mark.parametrize("below", [False, True], ids=["a path", "a folder and the names below it"])
+def test_an_image_link_that_names_a_folder_is_no_image_and_the_file_is_read(tmp_path, below):
+    """Fault E3: the whole file failed with `IsADirectoryError`, where a run over a folder says the place of the
+    file as the folder and the names below it."""
+    (tmp_path / "pictures" / "more").mkdir(parents=True)
+    (tmp_path / "pictures" / "logo.png").write_bytes(png())
+    (tmp_path / "to-pictures").symlink_to(tmp_path / "pictures")
+    base = (str(tmp_path), ()) if below else tmp_path
+    sources = ["pictures", "pictures/", "pictures/more", "./pictures/more/..", "to-pictures"]
+    result = body("<p>Read on.</p>" + "".join(f'<img src="{src}">' for src in sources), base=base)
+    assert texts(result) == ["Read on."]
+    assert [own(f) for f in figures(result)] == [["image.not-found"]] * len(sources)
+    assert result.images == {}
+    md = read_md("Read on.\n\n" + "\n\n".join(f"![x]({src})" for src in sources), base=base)
+    assert texts(md) == ["Read on."]
+    assert [own(f) for f in figures(md)] == [["image.not-found"]] * len(sources)
+    # the picture inside the folder is read as before
+    assert body('<img src="pictures/logo.png">', base=base).images == {"p1-f1": png()}
+
+
 def test_an_image_path_leaving_the_folder_is_refused(tmp_path):
     site = tmp_path / "site"
     site.mkdir()

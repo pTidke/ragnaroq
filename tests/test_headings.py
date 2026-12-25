@@ -920,6 +920,20 @@ def test_a_list_inside_one_article_is_not_above_the_articles():
     assert [name for level, name in found if level == 2] == [*before, *after]
 
 
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["ARTICLEIV FEES", "ARTICLEV RULES"],
+        ["SECTIONII", "1. Fees", "2. Rules"],
+        ["1. Fees", "ARTICLEIV", "2. Rules"],
+    ],
+)
+def test_the_name_of_a_part_that_is_run_into_its_number_stops_no_file(names):
+    """Fault E15: such a heading has the depth of a number and begins with none. A `TypeError` kept the file
+    from being cut."""
+    assert [name for _, name in outline([TITLE, *names])] == [TITLE["text"], *names]
+
+
 def test_the_label_of_a_contract_that_is_an_exhibit_moves_no_level():
     names = ["Exhibit 10.1", "RECITALS", "1. Fees", "2. Rules"]
     after = [(1, "EXHIBIT A"), (2, "1. Hours"), (2, "2. Credits")]

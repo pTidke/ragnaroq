@@ -191,10 +191,11 @@ class Images:
             if key in self.files:
                 os.close(fd)
                 return Loaded(data=self.files[key])
+        size = os.fstat(fd)
+        if not stat.S_ISREG(size.st_mode):  # a folder, which is no file to open, or a device
+            os.close(fd)
+            return _not_found()
         with os.fdopen(fd, "rb") as handle:
-            size = os.fstat(fd)
-            if not stat.S_ISREG(size.st_mode):
-                return _not_found()
             if size.st_size > self.config.max_image_bytes or not self._room(size.st_size):
                 return _too_large(self.config)
             data = handle.read(self.config.max_image_bytes + 1)

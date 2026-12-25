@@ -300,6 +300,8 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
             # with the runs of its texts, which say what is raised; `cached` has each text without them
             formulas = openpyxl.load_workbook(io.BytesIO(data), data_only=False, rich_text=True)
             cached = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    except MemoryError:  # of the moment and not of the file: the run says so, and a higher limit reads it
+        raise
     except Exception as error:  # openpyxl raises many kinds for a broken file
         raise ReaderRefused("xlsx.invalid", f"{name} could not be opened as a workbook: {error}") from error
     document = _build.start(data, name, "xlsx", config, {"reader:xlsx": READER_VERSIONS["xlsx"]})

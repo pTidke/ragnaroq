@@ -759,6 +759,8 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         reader.notes("footnote")
         reader.notes("endnote")
         document.flags.extend(_flags(reader))
+    except MemoryError:  # of the moment and not of the file: the run says so, and a higher limit reads it
+        raise
     except Exception as error:  # python-docx and lxml raise many kinds for a broken file
         raise ReaderRefused("docx.invalid", f"{name} could not be read as a document: {error}") from error
     return ReadResult(document, reader.images)

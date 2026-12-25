@@ -298,7 +298,10 @@ class _Side:
 
     def groups(self) -> list[Lines]:
         """Its lines, divided where the white between two of them is wider than usual. The usual white is that of the
-        closer half. Where all of it is as wide as between columns, each line stands alone."""
+        closer half. Where all of it is as wide as between columns, each line stands alone. A side of drawn lines
+        or tables alone has no lines, and so no groups."""
+        if not self.lines:
+            return []
         size = self.size()
         whites = [_white(above, below) for above, below in zip(self.lines, self.lines[1:], strict=False)]
         usual = statistics.median(sorted(whites)[: (len(whites) + 1) // 2]) if whites else 0.0
@@ -455,9 +458,14 @@ def _by_headings(parts: list[list[Piece]]) -> list[list[Piece]]:
         # Two places a hair apart have the same headings.
         margins = [_in_margin(lines(part), *place)[0] for place in sorted(places)]
         by_piece = {id(heading[0]): heading for margin in margins for heading in margin}
-        headings = sorted(by_piece.values(), key=lambda heading: heading[0].top)
+        # By one of two such places a line can go on a heading, and by the other begin one. It is of the first.
+        headings, held = [], set()
+        for heading in sorted(by_piece.values(), key=lambda heading: heading[0].top):
+            own = [piece for piece in heading if id(piece) not in held]
+            if own:
+                headings.append(own)
+                held.update(map(id, own))
         tops = [heading[0].top - LEVEL for heading in headings]
-        held = {id(piece) for heading in headings for piece in heading}
         texts: list[list[Piece]] = [[] for _ in range(len(tops) + 1)]
         for piece in part:
             if id(piece) not in held:

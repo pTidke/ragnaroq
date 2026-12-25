@@ -1160,3 +1160,18 @@ def test_a_blank_that_never_breaks_in_the_font_symbol_is_a_blank():
         and text.endswith("\u03b3")
     )
     assert line_rules(result) == [[]]
+
+
+def test_a_word_file_that_there_is_no_memory_for_is_not_called_broken(monkeypatch):
+    """Fault E8: `docx.invalid` is the fault of the file, and a higher limit does not read it again. No memory is
+    the fault of the moment, and the run says `file.memory`."""
+    import docx
+
+    data = docx_bytes(p("One"))
+
+    def hungry(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(docx, "Document", hungry)
+    with pytest.raises(MemoryError):
+        read_docx(data)
