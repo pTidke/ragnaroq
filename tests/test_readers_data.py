@@ -1,6 +1,7 @@
 """JSON, CSV and XML readers and the registry that finds them."""
 
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -361,3 +362,30 @@ def test_json_too_deep_is_still_a_refusal():
     with pytest.raises(ReaderRefused) as refused:
         read_bytes(b"[" * 300 + b"]" * 300, "deep.json", Config())
     assert refused.value.rule == "json.too-deep"
+
+
+@pytest.mark.parametrize("name", ["a", "{}"])
+def test_the_names_of_many_columns_take_time_in_line_with_their_number(name):
+    """Fault E9: each name was looked for in the list of those before it, so 80,000 columns took half a minute.
+    Eight times the columns take 8 times as long, all with one name or each with its own."""
+
+    def seconds(columns: int) -> float:
+        data = ",".join(name.format(n) for n in range(columns)).encode()
+        times = []
+        for _ in range(3):
+            start = time.process_time()
+            read_bytes(data, "wide.csv", Config())
+            times.append(time.process_time() - start)
+        return min(times)
+
+    assert seconds(40_000) < 24 * max(seconds(5_000), 0.01)
+
+
+def test_columns_of_one_name_are_told_apart_by_their_place():
+    doc = read_bytes(b"a,a,a (3),a\n1,2,3,4\n", "same.csv", Config()).document
+    assert [cite(line.anchor) for line in doc.lines()][4:] == [
+        "row 2, a",
+        "row 2, a (2)",
+        "row 2, a (3)",
+        "row 2, a (4)",
+    ]

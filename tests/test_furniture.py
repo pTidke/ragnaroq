@@ -712,6 +712,27 @@ def test_marking_takes_time_in_line_with_the_pages(kind):
     assert seconds(*large) < 24 * max(seconds(*small), 0.01)
 
 
+@pytest.mark.parametrize("numbers", ["{k}0{p}", "Page {k}0{p}", "{k}0{p} | Rules", "{k}0{square}"])
+def test_a_header_of_many_numbers_takes_time_in_line_with_them(numbers):
+    """Fault E16: each number of a header was compared with every number of the page before, and the line was
+    read from its start for each, so 4,000 numbers took a quarter of a minute. Eight times the numbers take 8
+    times as long, whether they count the pages or not."""
+    body = [(200 + 14 * k, f"The berth {k} is let by the year to one vessel.") for k in range(20)]
+
+    def seconds(count: int) -> float:
+        tops = [
+            " ".join(numbers.format(k=k, p=p, square=p * p) for k in range(1, count + 1)) for p in range(6)
+        ]
+        found, times = scanned(*[[(20, top), *body] for top in tops]), []
+        for _ in range(3):
+            start = time.process_time()
+            mark(found, Config())
+            times.append(time.process_time() - start)
+        return min(times)
+
+    assert seconds(4_000) < 24 * max(seconds(500), 0.01)
+
+
 # ---- forms
 
 

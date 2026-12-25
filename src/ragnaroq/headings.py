@@ -8,10 +8,11 @@ What is in doubt is no heading: one that is missed stays in the text, but a wron
 its second half a wrong name. Lengths are in points, and y grows downwards.
 """
 
+import math
 import re
 import statistics
 from bisect import bisect_left
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from functools import cached_property
@@ -198,6 +199,43 @@ class _Look:
     def is_like(self, other: "_Look") -> bool:
         same = (self.kind, self.bold, self.italic) == (other.kind, other.bold, other.italic)
         return same and abs(self.size - other.size) <= SAME_SIZE
+
+
+class _Alike:
+    """What has been seen, by its look and by where it starts: `first` gives the first of it that is like another,
+    as a list does that is asked from its start. A file may give every line a look of its own, and asking each of
+    them for each takes the square of their number. Here a look is asked only for what is near it: a cell is twice
+    as wide as what counts as alike, so what is alike is in the same cell or in the one beside it."""
+
+    def __init__(self) -> None:
+        self.cells: dict[tuple, list[tuple[int, _Look, float, object]]] = defaultdict(list)
+        self.count = 0
+
+    @staticmethod
+    def _cell(look: _Look, x0: float) -> tuple[int, int] | None:
+        if not (math.isfinite(look.size) and math.isfinite(x0)):
+            return None  # it is like nothing, itself included
+        return math.floor(look.size / (2 * SAME_SIZE)), math.floor(x0 / (2 * ALIGNED))
+
+    def add(self, look: _Look, value: object, x0: float = 0.0) -> None:
+        cell = self._cell(look, x0)
+        if cell is not None:
+            self.cells[look.kind, look.bold, look.italic, *cell].append((self.count, look, x0, value))
+            self.count += 1
+
+    def first(self, look: _Look, x0: float = 0.0):
+        """What was added first of all that looks like this and starts at most `ALIGNED` from `x0`, or None."""
+        cell = self._cell(look, x0)
+        if cell is None:
+            return None
+        near = [
+            one
+            for size in range(cell[0] - 1, cell[0] + 2)
+            for place in range(cell[1] - 1, cell[1] + 2)
+            for one in self.cells.get((look.kind, look.bold, look.italic, size, place), ())
+            if one[1].is_like(look) and abs(one[2] - x0) <= ALIGNED
+        ]
+        return min(near, key=lambda one: one[0])[3] if near else None
 
 
 @dataclass(eq=False)
@@ -607,6 +645,7 @@ def _in_margin(pages: list[list[_Block]]) -> set[str]:
     which look alike, start at one place and say different things. On a scan, without a type size, nothing tells
     them from the labels of a form."""
     found: list[list[_Block]] = []
+    alike = _Alike()  # the groups of `found`, by the look and the place of the first of each
     for blocks in pages:
         for block in blocks:
             if not block.look.size or block.look.kind in (PLAIN, ITALIC, TABLE) or not _stands_beside(block):
@@ -614,13 +653,11 @@ def _in_margin(pages: list[list[_Block]]) -> set[str]:
             first, beside = block.lines[0].box, block.following.lines[0].box
             if first.top >= beside.bottom or beside.top >= first.bottom:
                 continue
-            for others in found:
-                one = others[0]
-                if one.look.is_like(block.look) and abs(one.lines[0].box.x0 - first.x0) <= ALIGNED:
-                    others.append(block)
-                    break
-            else:
-                found.append([block])
+            others = alike.first(block.look, first.x0)
+            if others is None:
+                found.append(others := [])
+                alike.add(block.look, others, first.x0)
+            others.append(block)
     said = [[(block, block.text.casefold().strip(" .:!")) for block in others] for others in found]
     return {
         block.lines[0].id
@@ -636,17 +673,21 @@ def _bylines(blocks: list[_Block]) -> set[str]:
     text, and nothing else has the look of such a line, or it stands under a title in far larger type: "By Post" and
     "By Mutual Agreement" are headings."""
     found: list[list[_Block]] = []
-    others: list[_Look] = []
+    alike, others = (
+        _Alike(),
+        _Alike(),
+    )  # the groups of `found` by the look of their first, and the other looks
     for block in (block for block in blocks if block.look.kind not in (PLAIN, TABLE)):
         start = _BYLINE.match(block.text)
         is_one = start and _names(block.text[start.end() :])
         if is_one and not (block.before and block.before.look.kind == PLAIN):
-            looks = next((some for some in found if some[0].look.is_like(block.look)), None)
+            looks = alike.first(block.look)
             if looks is None:
                 found.append(looks := [])
+                alike.add(block.look, looks)
             looks.append(block)
-        elif not any(look.is_like(block.look) for look in others):
-            others.append(block.look)
+        elif others.first(block.look) is None:
+            others.add(block.look, block.look)
 
     def is_far_smaller(block: _Block) -> bool:
         size = block.before.look.size if block.before else None
@@ -656,7 +697,7 @@ def _bylines(blocks: list[_Block]) -> set[str]:
         block.lines[0].id
         for some in found
         for block in some
-        if is_far_smaller(block) or not any(look.is_like(some[0].look) for look in others)
+        if is_far_smaller(block) or others.first(some[0].look) is None
     }
 
 

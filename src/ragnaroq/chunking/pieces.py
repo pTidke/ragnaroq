@@ -558,14 +558,15 @@ def join_small(
 
     waiting = list(pieces)
     kept: list[Piece] = []
+    texts = 0  # the text pieces in `kept`: a piece that joins one of them adds none
     for i, piece in enumerate(waiting):
-        texts = sum(1 for one in kept if one.kind == "text")
         if small(piece) and i + 1 < len(waiting) and fits(piece, waiting[i + 1], lead if not texts else 0):
             waiting[i + 1] = merged(context, piece, waiting[i + 1])
         elif small(piece) and kept and fits(kept[-1], piece, lead if texts == 1 else 0):
             kept[-1] = merged(context, kept[-1], piece)
         else:
             kept.append(piece)
+            texts += piece.kind == "text"
     return kept
 
 
