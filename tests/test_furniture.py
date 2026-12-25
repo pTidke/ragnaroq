@@ -700,10 +700,12 @@ def test_marking_takes_time_in_line_with_the_pages(kind):
 
     def seconds(pages: int, lines: int) -> float:
         found, times = document(pages, lines), []
-        for _ in range(3):  # the fastest of three: other programs run as well
-            start = time.perf_counter()
+        # The fastest of three, in the time that this process itself worked: other tests run beside it, and
+        # what they take is no time of the marking.
+        for _ in range(3):
+            start = time.process_time()
             mark(found, Config())
-            times.append(time.perf_counter() - start)
+            times.append(time.process_time() - start)
         return min(times)
 
     small, large = ((1, 4_000), (1, 32_000)) if kind == "one page" else ((40, 50), (320, 50))
