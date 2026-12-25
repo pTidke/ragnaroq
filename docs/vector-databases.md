@@ -1,6 +1,6 @@
 # Loading chunks into a vector database
 
-`ragnaroq index ./folder` writes `.ragnaroq/chunks.jsonl`, with every chunk of the folder. `ragnaroq convert` writes one for a single PDF. Either file is built to load as it stands. Every line is one chunk:
+`ragnaroq index ./folder` writes `.ragnaroq/chunks.jsonl`, with every chunk of the folder. `ragnaroq convert` writes one for a single file. Either file is built to load as it stands. Every line is one chunk:
 
 ```json
 {"id": "6f1c…", "text": "…", "embedding_text": "…", "metadata": {…}, "anchors": […]}

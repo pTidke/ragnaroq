@@ -6,7 +6,7 @@ Coordinates are PDF points with a top-left origin on the displayed page.
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from .anchors import Anchor, PdfAnchor
 
@@ -222,6 +222,8 @@ class Document(Model):
     pages: list[Page]
     flags: list[Flag] = Field(default_factory=list)
     summary: dict[str, int] = Field(default_factory=dict)
+    # The pictures of the file that `convert` read, by figure id, for `write` to save. They are in no JSON.
+    _pictures: dict[str, bytes] | None = PrivateAttr(default=None)
 
     @field_validator("schema_version")
     @classmethod

@@ -1,5 +1,6 @@
-"""A PDF in, an anchored document out: `convert` runs every stage in order. `write` puts the outputs of a
-document of any format in a folder, and `name_outputs` names its issuer and parties there."""
+"""A file in, an anchored document out: `convert` runs every stage of a PDF in order, and gives a file of another
+format to its reader. `write` puts the outputs of a document in a folder, and `name_outputs` names its issuer and
+parties there."""
 
 import hashlib
 import importlib.metadata
@@ -13,7 +14,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import __version__, forms, policy, properties, structure, third
+from . import __version__, forms, isolation, policy, properties, structure, third
 from .anchors import Anchor, pdf_anchor
 from .config import Config
 from .crosscheck import columns_inside, lies_in, text_inside, to_points
@@ -35,6 +36,7 @@ from .jobs import count as jobs_for
 from .model import Box, Document, Engine, Flag, Line, Page, Properties, Reading, Source
 from .native import PARTIAL_CHARACTERS, PARTIAL_TIMES, is_image_backed
 from .ocr import EngineTimeout, LineReader, OcrEngine, OcrLine, available
+from .readers import ReaderRefused, detect, read_as_pdf
 from .semantic.overrides import Override
 from .semantic.stage import Budget, Cached, NameReader, names_key, reader_identity, run_stage
 
@@ -65,6 +67,26 @@ def _has(dictionary, key: str) -> bool:
     except Exception as error:  # what it names cannot be read, but the entry is there
         unless_short(error)
         return True
+
+
+def _failure(error: ReaderRefused | BudgetExceeded) -> ConversionError:
+    """The error of a reader as the one that `convert` raises, with the reader's rule."""
+    failure = ConversionError(error.message)
+    failure.rule = error.rule
+    return failure
+
+
+def _name_of(data: bytes) -> str:
+    """A name for bytes that came with none, from the format that their content shows."""
+    fmt = detect("", data)
+    if fmt is None:
+        failure = ConversionError(
+            "These bytes are not a PDF, a Word, Excel or PowerPoint file, or a whole web page. For another format, "
+            'give the name of the file too: convert(data, filename="notes.md").'
+        )
+        failure.rule = "format.unknown"
+        raise failure
+    return f"document.{fmt}"
 
 
 def _preflight(
@@ -401,15 +423,27 @@ def convert(
     third_cache: str | Path | None = None,
     slots: Slots | None = None,
 ) -> Document:
-    """Convert one PDF. `engines=None` uses whatever OCR engines are installed;
-    pass `[]` to read the text layer only. A `third_reader` reads the scanned lines the
-    first two readers disagree on, and the verdict is decided again with its reading.
+    """Convert one file of any format that RAGnaroq reads: a path, or its bytes with its name as `filename` (a
+    PDF, an Office file and most web pages are told by their bytes alone). `write` saves the document, with the
+    pictures of a file that is not a PDF.
 
-    `config.jobs` pages are read at once, in threads; the result does not depend on it. `slots` is the
-    share that an `index` run gives each of its files (see jobs.py)."""
+    Raises `ConversionError` for a file that cannot be read, with its `rule`, and `ReaderUnavailable` (of
+    `ragnaroq.readers`) when the library of its format is not installed.
+
+    The rest is for PDFs. `engines=None` uses whatever OCR engines are installed; pass `[]` to read the text
+    layer only. A `third_reader` reads the scanned lines the first two readers disagree on, and the verdict is
+    decided again with its reading. `config.jobs` pages are read at once, in threads; the result does not depend
+    on it. `slots` is the share that an `index` run gives each of its files (see jobs.py)."""
     config = config or Config()
     data = source if isinstance(source, bytes) else Path(source).read_bytes()
-    name = filename or (Path(source).name if not isinstance(source, bytes) else "document.pdf")
+    name = filename or (_name_of(data) if isinstance(source, bytes) else Path(source).name)
+    try:
+        if not read_as_pdf(name, data):
+            read = isolation.read_file(data, name, config, base=None)
+            read.document._pictures = read.images
+            return read.document
+    except (ReaderRefused, BudgetExceeded) as error:
+        raise _failure(error) from error
     count, flags, sizes, claims = _preflight(data, config)
     if engines is None:
         engines = available(config.languages, timeout=config.ocr_timeout_seconds)
@@ -428,10 +462,7 @@ def convert(
     try:
         reader = PageReader(data, config)
     except BudgetExceeded as error:
-        failure = ConversionError(error.message)
-        if error.rule in _NOT_ITS_FAULT:
-            failure.rule = error.rule
-        raise failure from error
+        raise (_failure(error) if error.rule in _NOT_ITS_FAULT else ConversionError(error.message)) from error
     with reader, slots.watch(reader):  # at once: what failed before it would leave the process behind
         with slots.pages() as at_once:
             waiting = [start(number, at_once) for number in range(1, count + 1)]
@@ -513,10 +544,10 @@ def write(
     parents: bool = True,
 ) -> dict[str, Path]:
     """Write the four output files and return their paths. With `images` (a reader's
-    figure id to bytes), each distinct image is saved under `images/` first, so the files
-    carry the saved paths. `metadata.json` holds what `describe` found and the chunking the
-    rules chose (or `override` made); the chunks are cut by exactly that choice. `path` is
-    the file's path for matching overrides and naming chunks (default: the document's filename).
+    figure id to bytes; default: those of the file that `convert` read), each distinct image
+    is saved under `images/` first, so the files carry the saved paths. `metadata.json` holds
+    what `describe` found and the chunking the rules chose (or `override` made); the chunks
+    are cut by exactly that choice. `path` is the file's path for matching overrides and naming chunks (default: the document's filename).
     `out` is made when it is missing, and so are the folders above it, unless `parents` is off."""
     from . import figures
     from .readers import ReadResult
@@ -526,6 +557,7 @@ def write(
     config = config or Config()
     out = Path(out)
     out.mkdir(parents=parents, exist_ok=True)
+    images = document._pictures if images is None else images
     if images is not None:
         figures.save(ReadResult(document, images), out, config)
     path = path or document.source.filename

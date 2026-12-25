@@ -102,6 +102,8 @@ More options, each with its own page:
 
 A `ragnaroq.toml` at the folder's root can choose the chunking of a file or a pattern ([chunking.md](chunking.md#overrides-ragnaroqtoml)) and settle names ([names.md](names.md#ragnaroqtoml-names-confirm-and-reject)).
 
+From Python, `index("my-folder")` does the same, with the same defaults, and returns a report: `failed` counts the files that failed, and `needs_review` says whether something needs a person (the exit codes `1` and `2` of the command). It takes other settings as a `Config`, and the OCR engines as `engines` (`[]` reads text layers only). It raises `FolderError` when the folder cannot be indexed.
+
 ### What was left unread
 
 On a busy machine OCR may run out of time on a page, a page may reach a limit of its own, or the system may have no process or memory left for it. The file is still indexed, with everything else in it. The run names the file and the pages on stderr, and says what can help:
@@ -143,6 +145,8 @@ document = convert("notification.pdf", config=Config(languages=("eng",)))
 print(document.summary)        # the count of lines accepted, flagged and blocked, and more
 write(document, "out/")
 ```
+
+`convert` takes a path, or the bytes of a file with its name (`convert(data, filename="notes.md")`), and reads every format within the limits of the command. A file that cannot be read raises `ConversionError`: its message says why, and its `rule` names the reason (`format.unknown`, `file.timeout`). A library that is not installed raises `ReaderUnavailable`, of `ragnaroq.readers`. The document holds the pictures of a file that is not a PDF until `write` saves them; `document.json` does not hold them.
 
 ## `ragnaroq status`
 

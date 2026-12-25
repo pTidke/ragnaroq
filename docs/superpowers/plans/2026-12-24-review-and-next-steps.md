@@ -119,7 +119,8 @@ E1 and E2 matter most: they were the only ones found where a wrong number is `ac
 | 1 (0.6.2) | S1 to S8, D4 | Done and released | The 0.6.2 entry of the changelog; `references/results/2026-12-faster-reading.md` |
 | 2, first part (0.7.0) | L1 to L7, T1, T2, F1, A2, S6, the PDF part of M2 | Done and released, with the gate missed | `references/results/2026-12-layout-after.md`. Only two `later("R1")` marks are left in `tests/test_pdf_layout.py` |
 | 2, second part | R1, T3, I1, A1, V1 | Not started. Each waits for a reference set | No Devanagari set, no real scans (E3), no tables set |
-| 3 | D1, D2, D3, D5, D6, D7 | Not started | `ragnaroq/__init__.py` still exports no `index` (D6) |
+| 3 | D6 | Done after 0.7.2 | `tests/test_python_api.py` |
+| 3 | D1, D2, D3, D5, D7 | Not started | |
 | 4 to 7 | C, M, Q, X, G | Not started | |
 | Health | H1, H2, H3, H5, H7 | Not started. H4 is half done: the PowerPoint and XML readers raise `ReaderRefused`, and there is no fuzz test. H6 is documented and not in CI. H8 and H9 were not checked | `.github/workflows/checks.yml`, `pyproject.toml` |
 | Measurement | E5 layout set | Done, and both of its held-out halves are spent | `references/layout/` |
@@ -234,7 +235,7 @@ The plan's order is right. Keep it. B2 (splitting `folder.py`), which had to com
 
 | Order | Package | What | Why it matters in production |
 | --- | --- | --- | --- |
-| 1 | D6 | Export `index`, `IndexReport` and `FolderError`; correct the package docstring; `py.typed`; `convert()` for every format | Small. A Python caller today must import from `ragnaroq.folder` |
+| 1 | D6 | Export `index`, `IndexReport` and `FolderError`; correct the package docstring; `py.typed`; `convert()` for every format | Done after 0.7.2. For the changelog: `convert()` read PDFs only and raised `ConversionError` for every other file; it now reads every format, in a worker with the limits of the command, and `write()` saves the pictures. Bytes with no name that are of no format get another message, which asks for `filename`. Nothing that is written changes, and no version was raised |
 | 2 | D3 | An `[index]` table in `ragnaroq.toml`; the settings recorded in the manifest; the run names the setting that changed | Removes the largest trap of operation: today every option must be repeated on every command line, and one forgotten switch reads a format again or takes the names off the chunks |
 | 3 | D5 | `--exclude GLOB`, `--state-dir DIR` | A folder that is read-only or on a share cannot hold `.ragnaroq/` today |
 | 4 | D1 | Reuse a reading by content: moves and copies; `moved` in `changes.json` | A renamed file is a removal and an addition today: read again and embedded again |
@@ -281,6 +282,6 @@ No change to their order. Two conditions before Phase 4 (0.8.0) opens: the chunk
 3. Point releases: faults E1 and E2 are released in 0.7.1, and faults E22, E20, E3, E4, E8, E9, E15 and E16 in 0.7.2, with part of the cleanup of group A. Left of group A and B: A2, A3, A5, A9, B3 and B4. E21 waits with E5, E6 and E7 for the release that cuts again.
 4. `folder.py` is split and CI runs on four workers, both after 0.7.2. Left: macOS and 3.13 in CI, and the fuzz test.
 5. Layout: study the spent sets, try the outline, build the validation, held-out and furniture sets, report intervals.
-6. Phase 3: D6, D3, D5, then D8, D9, D1, D2, D7, D10.
+6. Phase 3: D6 is done after 0.7.2. Then D3, D5, D8, D9, D1, D2, D7, D10.
 7. Layout gate 3, under the new rule, in one release with what is ready of the second part of Phase 2.
 8. Phase 4, when its sets exist.

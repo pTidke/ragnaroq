@@ -283,7 +283,7 @@ def test_a_pdf_that_is_refused_before_it_is_parsed_says_why():
         (locked.getvalue(), Config(), "The PDF is encrypted."),
     ):
         with pytest.raises(ConversionError) as raised:
-            convert(data, engines=[], config=config)
+            convert(data, engines=[], config=config, filename="notice.pdf")
         assert str(raised.value) == why
 
 

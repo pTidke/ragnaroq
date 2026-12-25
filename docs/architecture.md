@@ -234,7 +234,7 @@ bytes of a PDF
 
 ### Graph C: reading any other file
 
-**Trigger:** node A7 for a file that is not a PDF, or `ragnaroq convert FILE`. **Code:** `readers.read_bytes`. **Output:** a `Document` whose text is exact.
+**Trigger:** node A7 for a file that is not a PDF, or `ragnaroq convert FILE`. **Code:** `readers.read_bytes`, in a worker process (`isolation.read_file`); from Python, `pipeline.convert` gives it the file. **Output:** a `Document` whose text is exact.
 
 ```
 bytes and name
