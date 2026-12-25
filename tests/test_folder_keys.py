@@ -146,6 +146,7 @@ CONFIG_FIELDS = {  # each field of Config: another value, and the formats whose 
     "max_zip_entries": (9, OTHERS),
     "max_image_bytes": (9, OTHERS),
     "max_figure_ocr_lines": (9, OTHERS),
+    "exclude": (("drafts/",), set()),  # it says which files are read, not how
     "jobs": (3, set()),
     "policy": (Policy(version="another"), set()),  # its fields are below; its version is in document.json
     "third_reader": (ThirdReaderSettings(dpi=200, budget_seconds=9.0), set()),

@@ -55,6 +55,7 @@ def test_status_of_an_indexed_folder(demo):
     found = status.look(demo)
     assert found.model_dump() == {
         "folder": str(demo),
+        "state_dir": None,
         "indexed_at": "2026-12-22T19:46:40Z",
         "ragnaroq": __version__,
         "settings": json.loads((demo / STATE / "manifest.json").read_text(encoding="utf8"))["settings"],

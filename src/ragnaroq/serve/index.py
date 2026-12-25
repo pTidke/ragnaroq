@@ -36,11 +36,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import __version__
-from ..folder.state import STATE, FolderError, _flock, _open_dir, _remove_at
+from ..folder.state import FolderError, _flock, _open_dir, _remove_at, state_of
 from ..keyword import INDEX
 from ..ocr import EngineUnavailable
 from .embed import BATCH, NEEDS, Embedder, EmbedPin
-from .folder import ServedFolder, _not_indexed
+from .folder import ServedFolder, _named, _not_indexed
 
 if TYPE_CHECKING:
     import numpy as np
@@ -117,14 +117,17 @@ class _Replaced(Exception):
     """An update replaced the index while it was read."""
 
 
-def load_index(root: Path, key: str, *, vectors: bool = True) -> "VectorIndex | None":
+def load_index(
+    root: Path, key: str, *, vectors: bool = True, state_dir: Path | str | None = None
+) -> "VectorIndex | None":
     """The vector index of the model `key` in the indexed folder `root`. None when there is none, when it is
     of another index version or key, or when it is not whole (a file missing, cut, or not what an update
     writes); never a mix of two updates. A missing numpy raises EngineUnavailable. Without `vectors` it holds
-    none, and needs no numpy: it then says only which chunks have one."""
+    none, and needs no numpy: it then says only which chunks have one. `state_dir` is where the folder's index is,
+    when that is not in the folder."""
     if not _KEY.fullmatch(key):
         return None
-    where = Path(root) / STATE / INDEX / key
+    where = state_of(root, state_dir) / INDEX / key
     for _ in range(_READS):
         try:
             return _read(where, key, vectors)
@@ -186,13 +189,18 @@ def _read(where: Path, key: str, vectors: bool) -> "VectorIndex | None":
 
 
 def update_index(
-    root: Path, embedder: Embedder, progress: Callable[[str], None] | None = None
+    root: Path,
+    embedder: Embedder,
+    progress: Callable[[str], None] | None = None,
+    *,
+    state_dir: Path | str | None = None,
 ) -> IndexUpdate:
     """Bring the vector index of `embedder` in the indexed folder `root` up to date with its chunks, and say
     what it did. A chunk whose text has a vector in the last index keeps it; the other texts are embedded in
     chunk order, each once, and `progress` is told how many so far. The whole index is then written and
     swapped in (see the module's docstring). A pinned model (`pinned`, as LocalEmbedder has) is recorded
-    in `index.json` by its pin; another embedder by its key alone.
+    in `index.json` by its pin; another embedder by its key alone. `state_dir` is where the folder's index is, when
+    that is not in the folder.
 
     Raises FolderNotIndexed when the folder is not indexed, FolderError while an index run holds it or
     when its lock cannot be taken, EngineUnavailable when the model cannot run, ValueError when it gives
@@ -200,18 +208,19 @@ def update_index(
     written; the last index is then as it was. Each message is one line."""
     started = time.monotonic()
     root, key = Path(root), embedder.key
+    state = state_of(root, state_dir)
     if os.name != "posix":
         raise FolderError("The vector index is kept on Linux and macOS only in this version.")
     if not _KEY.fullmatch(key):
         raise ValueError(f"{key!r} is not a name a vector index can be kept under")
     np = _numpy()
     with contextlib.ExitStack() as stack:
-        stack.callback(os.close, _hold_lock(root))
-        served = ServedFolder.open(root)
-        chunks_sha256 = hashlib.sha256((root / STATE / "chunks.jsonl").read_bytes()).hexdigest()
+        stack.callback(os.close, _hold_lock(root, state_dir))
+        served = ServedFolder.open(root, state_dir)
+        chunks_sha256 = hashlib.sha256((state / "chunks.jsonl").read_bytes()).hexdigest()
         texts = [chunk["embedding_text"] for chunk in served.chunks]
         digests = [text_sha256(text) for text in texts]
-        old = load_index(root, key)
+        old = load_index(root, key, state_dir=state_dir)
         # A vector is reused by its text's digest, from any row that has it. Its last bits are those of the
         # batch it was made in (a vector's last bits can depend on the other texts of its batch, through the
         # padding), so an updated index may differ in those bits from one built from scratch.
@@ -242,13 +251,14 @@ def update_index(
             for chunk, sha in zip(served.chunks, digests, strict=True)
         )
         _write(
-            root,
+            state,
             key,
             {
                 "vectors.f32": vectors.tobytes(),
                 "rows.jsonl": rows.encode(),
                 "index.json": json.dumps(meta, indent=2).encode(),
             },
+            follow=state_dir is not None,
         )
         present = set(digests)
         embedded = sum(sha not in kept for sha in digests)
@@ -275,30 +285,32 @@ def _embed(embedder: Embedder, texts: Sequence[str], progress, np) -> "np.ndarra
     return made
 
 
-def _hold_lock(root: Path) -> int:
+def _hold_lock(root: Path, state_dir: Path | str | None) -> int:
     """The folder's lock, held as an index run holds it, until the descriptor returned is closed. The lock
     file is the one an index run made: it is opened, never created, and nothing is written to it, or
     anywhere outside index/. It is opened for writing all the same, because an NFS client takes an
     exclusive flock only on a file open for writing. A lock that is not a file raises FolderError."""
+    lock = _named(state_dir, "lock")
     try:
-        fd = os.open(root / STATE / "lock", os.O_RDWR | _NOFOLLOW | _NONBLOCK)
+        fd = os.open(state_of(root, state_dir) / "lock", os.O_RDWR | _NOFOLLOW | _NONBLOCK)
     except FileNotFoundError:
-        ServedFolder.open(root)  # says why the folder is not indexed
-        raise _not_indexed(root, f"no {STATE}/lock") from None
+        ServedFolder.open(root, state_dir)  # says why the folder is not indexed
+        raise _not_indexed(root, f"no {lock}", state_dir) from None
     except OSError as error:
         if error.errno not in (errno.ELOOP, errno.EISDIR, errno.EMLINK):
             raise
-        raise FolderError(f"The folder could not be locked ({STATE}/lock is not a file).") from None
+        raise FolderError(f"The folder could not be locked ({lock} is not a file).") from None
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
-        raise FolderError(f"The folder could not be locked ({STATE}/lock is not a file).")
+        raise FolderError(f"The folder could not be locked ({lock} is not a file).")
     return _flock(fd)
 
 
-def _write(root: Path, key: str, files: dict[str, bytes]) -> None:
-    """Write `files` whole in `.ragnaroq/index/.<key>.part/`, each synced to disk, then swap that folder in as
-    `<key>`. Whatever stops it before the swap leaves the last index as it was."""
-    state = os.open(root / STATE, os.O_RDONLY | _DIRECTORY | _NOFOLLOW)
+def _write(where: Path, key: str, files: dict[str, bytes], *, follow: bool) -> None:
+    """Write `files` whole in `index/.<key>.part/` of the folder's index, `where`, each synced to disk, then swap
+    that folder in as `<key>`. Whatever stops it before the swap leaves the last index as it was. `where` may be a
+    link with `follow`, as only a path that the user gave may be."""
+    state = os.open(where, os.O_RDONLY | _DIRECTORY | (0 if follow else _NOFOLLOW))
     try:
         parent = _open_dir(INDEX, state)
     finally:

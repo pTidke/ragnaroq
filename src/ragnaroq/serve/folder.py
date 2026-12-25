@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from .. import keyword
 from ..chunkeval.bm25 import BM25
 from ..export.citing import citation
-from ..folder import MANIFEST_VERSION, STATE, Manifest
+from ..folder import MANIFEST_VERSION, STATE, Manifest, marked, other_folder, state_of
 from ..jsonl import rows
 from ..keyword import Damaged, Held, Stored, open_stored
 from ..model import Document
@@ -64,14 +64,30 @@ def shell_quote(value: str | os.PathLike) -> str:
     return shlex.quote(text)
 
 
-def index_command(root: str | os.PathLike, *flags: str) -> str:
+def folder_arguments(root: str | os.PathLike, state_dir: str | os.PathLike | None = None) -> str:
+    """The folder `root` as a command takes it, with `--state-dir` when its index is in `state_dir`."""
+    return shell_quote(root) + (f" --state-dir {shell_quote(state_dir)}" if state_dir is not None else "")
+
+
+def index_command(root: str | os.PathLike, *flags: str, state_dir: str | os.PathLike | None = None) -> str:
     """`ragnaroq index` on the folder `root` with `flags` (each quoted already where it needs to be), as one
     line to type."""
-    return " ".join(["ragnaroq index", shell_quote(root), *flags])
+    return " ".join(["ragnaroq index", folder_arguments(root, state_dir), *flags])
 
 
-def _not_indexed(root: Path, reason: str) -> FolderNotIndexed:
-    return FolderNotIndexed(f"{root}: {' '.join(reason.split())}; run: {index_command(root)}")
+def _not_indexed(root: Path, reason: str, state_dir: Path | None = None) -> FolderNotIndexed:
+    run = index_command(root, state_dir=state_dir)
+    return FolderNotIndexed(f"{root}: {' '.join(reason.split())}; run: {run}")
+
+
+def _unreadable(root: Path, state_dir: Path | None, name: str, error: Exception) -> FolderNotIndexed:
+    """The file `name` of the folder's index cannot be read, which `error` says."""
+    return _not_indexed(root, f"{_named(state_dir, name)} cannot be read ({_why(error)})", state_dir)
+
+
+def _named(state_dir: Path | None, name: str) -> str:
+    """A file of an index, as messages name it."""
+    return f"{STATE if state_dir is None else state_dir}/{name}"
 
 
 def _not_a_folder(root: Path) -> FolderNotIndexed | None:
@@ -87,6 +103,12 @@ def _not_a_folder(root: Path) -> FolderNotIndexed | None:
     if not stat.S_ISDIR(found.st_mode):
         what = "a file, not a folder" if stat.S_ISREG(found.st_mode) else "not a folder"
         return FolderNotIndexed(f"{root} is {what}; search the folder that holds it")
+    for place in (root, root.absolute().parent):
+        if folder := marked(place):  # an index that is not in its folder
+            return FolderNotIndexed(
+                f"{root} is inside the index ragnaroq keeps for a folder; give that folder and its index instead: "
+                f"{folder_arguments(folder, place)}"
+            )
     holder = None
     for parts in (root.parts, root.absolute().parts):
         if STATE in parts:
@@ -127,7 +149,7 @@ class DocumentPage:
     next_line: int | None  # the `from_line` of the next page; None after the last line
 
 
-def _chunks(root: Path, data: bytes) -> list[dict]:
+def _chunks(root: Path, state_dir: Path | None, data: bytes) -> list[dict]:
     """The chunks of `data`, the bytes of the folder's `chunks.jsonl`."""
     chunks = []
     try:
@@ -140,16 +162,16 @@ def _chunks(root: Path, data: bytes) -> list[dict]:
                 raise ValueError(f"line {number}: not a chunk")
             chunks.append(row)
     except ValueError as error:
-        raise _not_indexed(root, f"{STATE}/chunks.jsonl cannot be read ({_why(error)})") from None
+        raise _unreadable(root, state_dir, "chunks.jsonl", error) from None
     return chunks
 
 
-def _documents(root: Path, data: bytes) -> list[dict]:
+def _documents(root: Path, state_dir: Path | None, data: bytes) -> list[dict]:
     """The documents of `data`, the bytes of the folder's `metadata.json`."""
     try:
         master = FolderMetadata.model_validate_json(data)
     except ValueError as error:
-        raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
+        raise _unreadable(root, state_dir, "metadata.json", error) from None
     return [document.model_dump(mode="json") for document in master.documents]
 
 
@@ -205,7 +227,8 @@ class ServedFolder:
     one (`on_disk`), else from `chunks`, all the rows of `chunks.jsonl` in file order. Whoever asks for `chunks`,
     `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder answers from them from then
     on. `documents` are the documents of the folder's `metadata.json`, and `vector_index` gives the vectors of
-    an embedding model's index."""
+    an embedding model's index. `state` is the folder that holds the index: `state_dir`, or when that is None the
+    `.ragnaroq` of the folder `root`."""
 
     def __init__(
         self,
@@ -214,8 +237,9 @@ class ServedFolder:
         manifest: Manifest,
         stored: Stored | None = None,
         metadata: Held | None = None,
+        state_dir: Path | None = None,
     ) -> None:
-        self.root = root
+        self.root, self.state_dir, self.state = root, state_dir, state_of(root, state_dir)
         self.stamp = stamp
         self._file_ids = {
             entry.path: entry.file_id for entry in manifest.files if entry.status in ("ok", "review")
@@ -225,66 +249,69 @@ class ServedFolder:
 
     def __reduce__(self):
         """A copy, such as `multiprocessing` makes for another process, opens the folder itself."""
-        return type(self).open, (self.root,)
+        return type(self).open, (self.root, self.state_dir)
 
     @classmethod
-    def open(cls, root: Path | str) -> "ServedFolder":
-        """Open the folder's index. One that is missing, written by another version, unreadable or
-        half-written raises FolderNotIndexed."""
-        return cls.with_manifest(root)[0]
+    def open(cls, root: Path | str, state_dir: Path | str | None = None) -> "ServedFolder":
+        """Open the folder's index: the one in `state_dir`, where `index` was given one. One that is missing,
+        written by another version, unreadable, half-written or of another folder raises FolderNotIndexed."""
+        return cls.with_manifest(root, state_dir)[0]
 
     @classmethod
-    def with_manifest(cls, root: Path | str) -> "tuple[ServedFolder, Manifest]":
+    def with_manifest(
+        cls, root: Path | str, state_dir: Path | str | None = None
+    ) -> "tuple[ServedFolder, Manifest]":
         """The same, with the manifest that was read."""
         root = Path(root)
-        state = root / STATE
+        state, state_dir = state_of(root, state_dir), None if state_dir is None else Path(state_dir)
+        if state_dir is not None and (other := other_folder(state, root)):
+            raise FolderNotIndexed(f"{root}: {state_dir} is the index of {other}, not of this folder")
         try:
             data = (state / "manifest.json").read_bytes()
-        except FileNotFoundError:
-            raise _not_a_folder(root) or _not_indexed(root, f"no {STATE}/manifest.json") from None
-        except NotADirectoryError:
-            raise _not_a_folder(root) or _not_indexed(root, f"no {STATE}/manifest.json") from None
+        except (FileNotFoundError, NotADirectoryError):
+            missing = _not_indexed(root, f"no {_named(state_dir, 'manifest.json')}", state_dir)
+            raise _not_a_folder(root) or missing from None
         except OSError as error:
-            raise _not_indexed(root, f"{STATE}/manifest.json cannot be read ({_why(error)})") from None
+            raise _unreadable(root, state_dir, "manifest.json", error) from None
         try:
             manifest = Manifest.model_validate_json(data)
         except ValueError as error:
-            raise _not_indexed(root, f"{STATE}/manifest.json cannot be read ({_why(error)})") from None
+            raise _unreadable(root, state_dir, "manifest.json", error) from None
         if manifest.schema_version != MANIFEST_VERSION:
-            raise _not_indexed(
-                root, f"the index has schema {manifest.schema_version}, not {MANIFEST_VERSION}"
-            )
+            reason = f"the index has schema {manifest.schema_version}, not {MANIFEST_VERSION}"
+            raise _not_indexed(root, reason, state_dir)
         stamp = hashlib.sha256(data).hexdigest()
         ids = [chunk_id for entry in manifest.files for chunk_id in entry.chunk_ids]
         stored = open_stored(state, ids)
         if stored is not None:
             try:
-                return cls(root, stamp, manifest, stored, Held(state / "metadata.json")), manifest
+                held = Held(state / "metadata.json")
             except OSError as error:
-                raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
-        served = cls(root, stamp, manifest)
+                raise _unreadable(root, state_dir, "metadata.json", error) from None
+            return cls(root, stamp, manifest, stored, held, state_dir), manifest
+        served = cls(root, stamp, manifest, state_dir=state_dir)
         try:
-            served.chunks = _chunks(root, (state / "chunks.jsonl").read_bytes())
+            served.chunks = _chunks(root, state_dir, (state / "chunks.jsonl").read_bytes())
         except OSError as error:
-            raise _not_indexed(root, f"{STATE}/chunks.jsonl cannot be read ({_why(error)})") from None
+            raise _unreadable(root, state_dir, "chunks.jsonl", error) from None
         if [chunk["id"] for chunk in served.chunks] != ids:
-            raise _not_indexed(
-                root, f"{STATE}/chunks.jsonl does not match manifest.json (an index run may be under way)"
-            )
+            chunks = _named(state_dir, "chunks.jsonl")
+            reason = f"{chunks} does not match manifest.json (an index run may be under way)"
+            raise _not_indexed(root, reason, state_dir)
         try:
-            served.documents = _documents(root, (state / "metadata.json").read_bytes())
+            served.documents = _documents(root, state_dir, (state / "metadata.json").read_bytes())
         except OSError as error:
-            raise _not_indexed(root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
+            raise _unreadable(root, state_dir, "metadata.json", error) from None
         return served, manifest
 
     def fresh(self) -> "ServedFolder":
         """This folder while its `manifest.json` is unchanged and nothing was written into the files it holds, or
         while a new load fails; else the new load."""
         try:
-            now = hashlib.sha256((self.root / STATE / "manifest.json").read_bytes()).hexdigest()
+            now = hashlib.sha256((self.state / "manifest.json").read_bytes()).hexdigest()
             if now == self.stamp and all(file.whole() for file in (self._stored, self._metadata) if file):
                 return self
-            return self.open(self.root)
+            return self.open(self.root, self.state_dir)
         except (OSError, FolderNotIndexed):
             return self
 
@@ -346,10 +373,13 @@ class ServedFolder:
                 try:
                     data = self._stored.read()
                 except Damaged:
-                    reason = f"{STATE}/chunks.jsonl changed while it was in use"
-                    raise _not_indexed(self.root, reason) from None
-                vars(self)["chunks"] = _chunks(self.root, data)
+                    raise self._changed("chunks.jsonl") from None
+                vars(self)["chunks"] = _chunks(self.root, self.state_dir, data)
             return vars(self)["chunks"]
+
+    def _changed(self, name: str) -> FolderNotIndexed:
+        reason = f"{_named(self.state_dir, name)} changed while it was in use"
+        return _not_indexed(self.root, reason, self.state_dir)
 
     @cached_property
     def by_id(self) -> dict[str, int]:
@@ -367,10 +397,10 @@ class ServedFolder:
         try:
             data = self._metadata.read()
         except ValueError:
-            raise _not_indexed(self.root, f"{STATE}/metadata.json changed while it was in use") from None
+            raise self._changed("metadata.json") from None
         except OSError as error:
-            raise _not_indexed(self.root, f"{STATE}/metadata.json cannot be read ({_why(error)})") from None
-        return _documents(self.root, data)
+            raise _unreadable(self.root, self.state_dir, "metadata.json", error) from None
+        return _documents(self.root, self.state_dir, data)
 
     def vector_index(self, key: str) -> "VectorIndex | None":
         """The vector index of the embedding model `key` in the folder, None when there is none (see
@@ -379,14 +409,15 @@ class ServedFolder:
         from .index import INDEX, load_index
 
         try:
-            found = os.stat(self.root / STATE / INDEX / key / "index.json")
+            found = os.stat(self.state / INDEX / key / "index.json")
             seen = (found.st_dev, found.st_ino, found.st_mtime_ns, found.st_size)
         except (OSError, ValueError):
             seen = None
         kept = self._vectors.get(key)
         if kept is None or kept[0] != seen:
             # Looked at before it is read: an update that lands between the two is read again next time.
-            kept = self._vectors[key] = (seen, None if seen is None else load_index(self.root, key))
+            index = None if seen is None else load_index(self.root, key, state_dir=self.state_dir)
+            kept = self._vectors[key] = (seen, index)
         return kept[1]
 
     def document_page(self, path: str, from_line: int = 0, max_chars: int = 20_000) -> DocumentPage:
@@ -407,12 +438,11 @@ class ServedFolder:
         if file_id is None:
             raise ValueError(f"{path!r} is not a document of this folder")
         try:
-            data = (self.root / STATE / "files" / file_id / "document.json").read_bytes()
+            data = (self.state / "files" / file_id / "document.json").read_bytes()
             document = Document.model_validate_json(data)
         except (OSError, ValueError) as error:
-            raise _not_indexed(
-                self.root, f"{STATE}/files/{file_id}/document.json ({path}) cannot be read ({_why(error)})"
-            ) from None
+            name = f"files/{file_id}/document.json ({path})"
+            raise _unreadable(self.root, self.state_dir, name, error) from None
         lines = [
             line
             for line in document.lines()

@@ -41,7 +41,7 @@ review   generated/consultancy-rao.pdf
 - **read**: it is new, or it changed, or a setting did.
 - **cut again**: only its chunks were made again, from its stored `document.json`.
 - **reused**: neither, because what the last run made of it still holds. That run may be one that was killed: the files it finished are not read again.
-- **skipped**, by reason, such as `hidden`, `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
+- **skipped**, by reason, such as `hidden`, `excluded` (by [`--exclude`](#files-left-out---exclude)), `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
 
 The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. With no OCR engine installed that is every page with a text layer; a scanned page has no text then, and `ragnaroq status` lists it as `ocr.unavailable`. With one engine it is each scanned page, and each other page that the engine could not read.
 
@@ -93,8 +93,10 @@ The running headers, footers and page numbers of a PDF are left out of the chunk
 
 `--jobs 1` reads one page at a time.
 
-More options, each with its own page:
+More options, each with its own place:
 
+- `--exclude GLOB` leaves files out ([below](#files-left-out---exclude)).
+- `--state-dir DIR` keeps the index outside the folder ([below](#an-index-outside-the-folder---state-dir)).
 - `--embed`, with `--embed-model`, `--embed-models` and `--embed-download`: keep a vector index beside the chunks, for vector and hybrid search ([serving.md](serving.md#the-vector-index)).
 - `--semantic`, with `--semantic-models`, `--semantic-download`, `--semantic-seconds` and `--semantic-budget`: name each document's issuer and parties ([names.md](names.md#switching-it-on)).
 - `--describe-images`, with `--describe-models` and `--describe-download`: a model's one-sentence description of each image ([output.md](output.md#images)).
@@ -102,7 +104,51 @@ More options, each with its own page:
 
 A `ragnaroq.toml` at the folder's root can hold the options of every run ([below](#settings-that-stay-index)), choose the chunking of a file or a pattern ([chunking.md](chunking.md#overrides-ragnaroqtoml)) and settle names ([names.md](names.md#ragnaroqtoml-names-confirm-and-reject)).
 
-From Python, `index("my-folder")` does the same, with the same defaults, and returns a report: `failed` counts the files that failed, and `needs_review` says whether something needs a person (the exit codes `1` and `2` of the command). It takes other settings as a `Config`, and the OCR engines as `engines` (`[]` reads text layers only). It raises `FolderError` when the folder cannot be indexed. It checks the table `[index]` and does not use it: the settings are its arguments. `report.changed_settings` holds the lines on settings that are not those of the last run, and `notice=print` prints each before any file is read.
+From Python, `index("my-folder")` does the same, with the same defaults, and returns a report: `failed` counts the files that failed, and `needs_review` says whether something needs a person (the exit codes `1` and `2` of the command). It takes other settings as a `Config`, and the OCR engines as `engines` (`[]` reads text layers only). It raises `FolderError` when the folder cannot be indexed. It checks the table `[index]` and does not use it: the settings are its arguments, `Config(exclude=("drafts/",))` too. `state_dir="DIR"` is `--state-dir`. `report.changed_settings` holds the lines on settings that are not those of the last run, and `notice=print` prints each before any file is read.
+
+### Files left out: `--exclude`
+
+```bash
+ragnaroq index ./my-folder --exclude 'drafts/' --exclude '*.tmp'
+```
+
+A file that a pattern matches is not read. It is listed as skipped, with the reason `excluded`, and its chunks, if it had any, are removed. A folder that is left out whole is one entry in the list, and is not entered. A pattern is matched against the path from the folder's root, with the rules of [`[chunking]`](chunking.md#overrides-ragnaroqtoml): case counts, and `*` crosses folders.
+
+| Pattern | Leaves out |
+| --- | --- |
+| `drafts/` | Everything in the folder `drafts` at the root |
+| `*/drafts/` | Everything in each folder `drafts` below another folder. Give both to leave out every `drafts` |
+| `*.tmp` | Every file whose name ends in `.tmp`, in any folder |
+| `reports/*.csv` | Every CSV file in `reports`, and in the folders below it |
+| `notes.md` | The file `notes.md` at the root |
+
+- Put a pattern in quotes, or the shell puts file names in its place.
+- `exclude` in the table `[index]` ([below](#settings-that-stay-index)) leaves files out of every run. The command line adds to that list and takes nothing from it.
+- A pattern that leaves nothing out gets a note, with what may be wrong: `drafts` for `drafts/`, or another case.
+- A change of the patterns reads no other file again. A file that comes back is read as a new one.
+- A symbolic link to a file that is left out is left out too. A picture that a page shows is read with that page, wherever it lies.
+
+### An index outside the folder: `--state-dir`
+
+```bash
+ragnaroq index /mnt/share/reports --state-dir ~/indexes/reports
+ragnaroq status /mnt/share/reports --state-dir ~/indexes/reports
+ragnaroq search /mnt/share/reports "when are returns due" --state-dir ~/indexes/reports
+ragnaroq serve /mnt/share/reports --state-dir ~/indexes/reports
+```
+
+For a folder that cannot be written to, or that should stay as it is: `DIR` takes the place of `.ragnaroq/` and holds the same files, and nothing is written in the folder. `DIR` is made when it is not there. Give it to `status`, `search` and `serve` as well: without it they look for `.ragnaroq/` in the folder.
+
+`DIR` must be a folder of its own for each indexed folder. Its `folder.json` says which one it is the index of. A command stops, and changes nothing, when `DIR`:
+
+- is inside the folder, where a run without `--state-dir` would read the index as documents. Do not put it in another folder that you index, for the same reason;
+- is the index of another folder that is still there;
+- holds files that are not of an index: a run could remove them;
+- holds the index of files, and the folder is empty. A share that is not mounted is an empty folder, and the run would remove everything.
+
+An index that is in the folder already can be moved: `mv my-folder/.ragnaroq DIR`, where `DIR` is not there yet and nothing uses the index, and the next run with `--state-dir DIR` reads nothing again. A folder that was moved, or that has another path in a container, keeps its index too.
+
+`--state-dir` is not a key of `[index]`. A folder that cannot be written to can still hold a `ragnaroq.toml` that its owner put there; without one, give every option on the command line.
 
 ### Settings that stay: `[index]`
 
@@ -124,14 +170,16 @@ chunk-chars = 800
 | `embed-model` | The name of an embedding model, as `--embed-model` takes it |
 | `chunk-chars` | A whole number from 200 to 4,000 |
 | `jobs` | A whole number, 0 for one a processor |
+| `exclude` | A list of patterns, as `--exclude` takes them: `["drafts/", "*.tmp"]` |
 
-Each key is the long name of the option. What the command line gives wins: `--lang eng` over `lang`, and `--no-trust-native`, `--no-semantic` and `--no-embed` over a `true`. The other options are for the command line only. A mistake stops the run before any file is read, with a message that names the line. `ragnaroq convert` reads no `ragnaroq.toml`.
+Each key is the long name of the option. What the command line gives wins, except that `--exclude` adds to `exclude`: `--lang eng` over `lang`, and `--no-trust-native`, `--no-semantic` and `--no-embed` over a `true`. The other options are for the command line only. A mistake stops the run before any file is read, with a message that names the line. `ragnaroq convert` reads no `ragnaroq.toml`.
 
 The manifest records the settings of each run, whether they came from the file or the command line. When one is not what it was in the last run, the run says so before it reads a file, with `--quiet` too, and so does `--dry-run`:
 
 ```
 --lang was eng+hin in the last run and is eng now: 6 files are read again for it.
 --chunk-chars was 800 in the last run and is 1,200 now: 4 files are cut again for it.
+--exclude was none in the last run and is drafts/ now: 3 files are left out for it.
 ```
 
 - Every setting that changes what is written is recorded, and the OCR engines and models that ran, with their versions. `--jobs` is not, because it changes nothing.
@@ -209,7 +257,7 @@ review   guide.docx: docx.comments 1, docx.tracked-changes 1
 - **The keyword index.** Without one that fits the chunks, search still works, but each search reads every chunk first ([serving.md](serving.md#limits)).
 - **Each vector index**, with how many of the chunks have a vector. The others rank by keyword only.
 
-`--json` prints one JSON object with the same: `folder`, `indexed_at`, `ragnaroq`, `settings` (all of them, the defaults too; empty after a run of a version that recorded none), `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error) and `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read).
+`--json` prints one JSON object with the same: `folder`, `state_dir` (`null` when the index is in the folder), `indexed_at`, `ragnaroq`, `settings` (all of them, the defaults too; empty after a run of a version that recorded none), `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error) and `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read).
 
 It cannot tell whether files changed since the last run: `ragnaroq index ./my-folder --dry-run` can.
 
@@ -226,6 +274,7 @@ ragnaroq search ./my-folder "penalty for late filing" --json
 - `--retriever` is `auto` (the default), `bm25`, `vector` or `hybrid`. `auto` is hybrid where the folder has a vector index of the embedding model and the model runs, else BM25; a note on stderr says which it chose and why ([serving.md](serving.md#retrievers)).
 - `--json` prints one JSON object, with each chunk's whole text. Without it, each hit is printed with its `cite` and `status` and the first 300 characters of its text, and "no hits" goes to stderr when there are none.
 - `--embed-model`, `--embed-models` and `--embed-download` choose the embedding model, as for `index`.
+- `--state-dir DIR` is where the index is, when `index` was given one ([above](#an-index-outside-the-folder---state-dir)). `serve` and `status` take it too.
 
 ## `ragnaroq serve`
 
@@ -233,7 +282,7 @@ ragnaroq search ./my-folder "penalty for late filing" --json
 ragnaroq serve ./my-folder
 ```
 
-It serves an indexed folder, read-only, to an MCP host on the same machine over stdio. It needs `ragnaroq[serve]`. It takes `--embed-model` and `--embed-models`, and never downloads a model. [serving.md](serving.md#the-tools) has the tools, and the [README](../README.md#use-it-from-an-ai-assistant) how to add it to Claude Code or Claude Desktop.
+It serves an indexed folder, read-only, to an MCP host on the same machine over stdio. It needs `ragnaroq[serve]`. It takes `--embed-model`, `--embed-models` and `--state-dir`, and never downloads a model. [serving.md](serving.md#the-tools) has the tools, and the [README](../README.md#use-it-from-an-ai-assistant) how to add it to Claude Code or Claude Desktop.
 
 ## `ragnaroq evaluate` and `ragnaroq reference make`
 

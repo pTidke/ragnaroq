@@ -1,7 +1,10 @@
 """What a run keeps: the `.ragnaroq` folder, and the entry of each file in it.
 
 `.ragnaroq` is opened once and its descriptor held. `files/` and `tmp/` are opened from it, and every read, write,
-rename and removal inside it names a file relative to one of those descriptors, never following a link."""
+rename and removal inside it names a file relative to one of those descriptors, never following a link.
+
+With `--state-dir`, a folder elsewhere takes the place of `.ragnaroq`, and holds the same. Its `folder.json` says
+which folder it is the index of."""
 
 import contextlib
 import errno
@@ -25,6 +28,8 @@ from ..semantic.model import DocumentMetadata, Grounded
 MANIFEST_VERSION = "0.4.2"
 READABLE_MANIFESTS = ("0.3.0", "0.4.0", "0.4.1", MANIFEST_VERSION)  # an older one is upgraded in place
 STATE = ".ragnaroq"
+MARK = "folder.json"  # in an index that is not in its folder: `{"folder": the path of that folder}`
+_MARK_PART = f".{MARK}.part"
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
@@ -169,6 +174,124 @@ def _open_state(root: int, *, make: bool = True) -> int | None:
                 f"{STATE} in this folder is not a folder, so nothing was written. Remove it and run again."
             ) from None
         raise
+
+
+def state_of(root: Path | str, state_dir: Path | str | None = None) -> Path:
+    """The folder that holds the index of `root`: its `.ragnaroq`, or `state_dir`."""
+    return Path(root) / STATE if state_dir is None else Path(state_dir)
+
+
+def _place_of(state_dir: Path | str | None, root: Path) -> Path | None:
+    """`state_dir`, or None when it is where the index is without it. A place inside the folder `root` is refused:
+    a run without `--state-dir` would read what is there as documents. So is the index of another folder."""
+    if state_dir is None:
+        return None
+    where, real = Path(state_dir), Path(os.path.realpath(state_dir))
+    if real.name == STATE and _same(real.parent, root):
+        return None
+    if any(_same(above, root) for above in (real, *real.parents)):
+        raise FolderError(
+            f"--state-dir {where} is inside {root}, where its files would be read as documents. Give a folder "
+            "outside it."
+        )
+    if other := other_folder(where, root):
+        raise _of_another(where, other, root)
+    return where
+
+
+def _same(one: Path | str, other: Path | str) -> bool:
+    """Whether two paths lead to one folder, also where case does not count or it is mounted twice."""
+    try:
+        return os.path.samefile(one, other)
+    except (OSError, ValueError):
+        return False
+
+
+def _of_another(where: Path, folder: str, root: Path) -> FolderError:
+    return FolderError(
+        f"--state-dir {where} is the index of {folder}, not of {root}. Give each folder a place of its own."
+    )
+
+
+def _open_place(where: Path, root: Path, *, make: bool = True) -> int | None:
+    """The folder `where`, which holds the index of `root` instead of its `.ragnaroq`: made when it is not there,
+    None then without `make`. It is the user's own path, so links on the way to it are followed."""
+    try:
+        if make:
+            os.makedirs(where, _PRIVATE_DIR, exist_ok=True)
+        state = os.open(where, os.O_RDONLY | _DIRECTORY)
+    except FileNotFoundError:
+        return None
+    except (FileExistsError, NotADirectoryError):
+        raise FolderError(f"--state-dir {where} is not a folder.") from None
+    try:
+        _check_place(state, where, root)
+    except BaseException:
+        os.close(state)
+        raise
+    return state
+
+
+def _check_place(state: int, where: Path, root: Path) -> None:
+    """Stop a run that would write over the index of another folder, or into a folder with other files: it removes
+    `tmp/`, and what it does not know in `files/`."""
+    if other := other_folder(where, root):
+        raise _of_another(where, other, root)
+    foreign = sorted(set(os.listdir(state)) - {"lock", _MARK_PART})
+    if foreign and marked(where) is None and not _is_an_index(state):
+        raise FolderError(
+            f"--state-dir {where} holds files that are not of an index ({_shown_name(foreign[0])}), and a run could "
+            "remove them. Give a new or an empty folder."
+        )
+
+
+def _shown_name(name: str) -> str:
+    return os.fsencode(name).decode("utf-8", "backslashreplace")
+
+
+def _is_an_index(state: int) -> bool:
+    """Whether a folder without `folder.json` holds a manifest of ours: a `.ragnaroq` that was moved there."""
+    try:
+        manifest = json.loads(_read_at("manifest.json", state))
+    except (OSError, ValueError) as error:
+        _unless_full(error)
+        return False
+    return isinstance(manifest, dict) and {"schema_version", "ragnaroq", "files"} <= set(manifest)
+
+
+def marked(where: Path) -> str | None:
+    """The path of the folder that the index in `where` is of, as its `folder.json` has it; None without one."""
+    try:
+        mark = json.loads((where / MARK).read_bytes())
+    except (OSError, ValueError) as error:
+        _unless_full(error)
+        return None
+    ours = isinstance(mark, dict) and set(mark) == {"folder"} and isinstance(mark["folder"], str)
+    return mark["folder"] if ours and os.path.isabs(mark["folder"]) else None
+
+
+def other_folder(where: Path, root: Path) -> str | None:
+    """The path of the folder that the index in `where` is of, when that is another one than `root`. Two paths of one
+    folder are one, and a folder that is no longer where it was is taken for `root`: it was moved, or this is a
+    container, where it has another path."""
+    real = os.path.realpath(where)
+    folder = marked(where) or (os.path.dirname(real) if os.path.basename(real) == STATE else None)
+    if folder is None or not os.path.isdir(folder) or _same(folder, root):
+        return None
+    return folder
+
+
+def _mark(state: int, where: Path, root: Path) -> None:
+    """Record in the index `where`, whose lock this run holds, that it is of the folder `root`."""
+    folder = os.path.realpath(root)
+    if marked(where) == folder:
+        return
+    fd = os.open(_MARK_PART, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, _PRIVATE_FILE, dir_fd=state)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(json.dumps({"folder": folder}).encode())
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(_MARK_PART, MARK, src_dir_fd=state, dst_dir_fd=state)
 
 
 def _open_file(name: str, parent: int, *, single: bool = False) -> int:

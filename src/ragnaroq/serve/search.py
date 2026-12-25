@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..chunkeval.bm25 import tokens
-from ..folder import STATE
 from ..ocr import EngineUnavailable
 from .embed import CANDIDATES, DEFAULT, LocalEmbedder, candidate_keys, default_folder, embed_flags
 from .filters import Filters
@@ -90,7 +89,8 @@ class _ModelFailed(_NoVectors):
 def _make_index(served: ServedFolder, embedder: "Embedder") -> str:
     """The command that brings the vector index of `embedder` in the folder up to date, quoted for the shell:
     with the switches that choose its model and files (see `embed_flags`)."""
-    return f"run: {index_command(served.root, '--embed', *embed_flags(embedder))}"
+    command = index_command(served.root, "--embed", *embed_flags(embedder), state_dir=served.state_dir)
+    return f"run: {command}"
 
 
 def _no_index(served: ServedFolder, embedder: "Embedder") -> str:
@@ -101,7 +101,7 @@ def _no_index(served: ServedFolder, embedder: "Embedder") -> str:
     others = [
         name
         for key, name in candidate_keys().items()
-        if key != embedder.key and (served.root / STATE / INDEX / key / "index.json").is_file()
+        if key != embedder.key and (served.state / INDEX / key / "index.json").is_file()
     ]
     if not others:
         return _make_index(served, embedder)
@@ -167,6 +167,7 @@ def search(
     filters: Filters | None = None,
     retriever: str = "auto",
     embedder: "Embedder | None" = None,
+    state_dir: Path | str | None = None,
 ) -> SearchResult:
     """The `k` (1 to MAX_K) chunks of `folder` that best match `query`, of those `filters` let through
     (by default the accepted and flagged ones). The query's whitespace is collapsed, a query with no word or
@@ -182,9 +183,9 @@ def search(
     searches: a new embedder loads its model again.
 
     `folder` is a loaded folder, kept by the caller so its BM25 and its vector index are read once, or the
-    path of one. A bad argument raises ValueError, as do vector and hybrid when there is no vector index of
-    the model or the model cannot run, and a folder that is not indexed raises FolderNotIndexed, each in one
-    line."""
+    path of one, with `state_dir` the folder that holds its index, when `index` was given one. A bad argument
+    raises ValueError, as do vector and hybrid when there is no vector index of the model or the model cannot
+    run, and a folder that is not indexed raises FolderNotIndexed, each in one line."""
     if not isinstance(query, str):
         raise ValueError(f"the query must be a string, not {type(query).__name__}")
     try:
@@ -209,7 +210,7 @@ def search(
     if len(query) > MAX_QUERY_CHARS:
         notes.append(f"the query was cut to its first {MAX_QUERY_CHARS:,} characters, of {len(query):,}")
         query = query[:MAX_QUERY_CHARS]
-    served = folder if isinstance(folder, ServedFolder) else ServedFolder.open(folder)
+    served = folder if isinstance(folder, ServedFolder) else ServedFolder.open(folder, state_dir)
     picked = Filters() if filters is None else filters
     allowed = served.allowed(picked)
     if filters is not None and not allowed:

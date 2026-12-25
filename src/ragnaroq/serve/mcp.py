@@ -223,9 +223,14 @@ def _chunk(served: ServedFolder, chunk_id: str, context: str) -> dict:
     }
 
 
-def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | None" = None) -> "MCPServer":
+def build_server(
+    root: Path,
+    embedder_factory: "Callable[[], Embedder | None] | None" = None,
+    state_dir: Path | str | None = None,
+) -> "MCPServer":
     """The MCP server of the indexed folder at `root`, with its four tools, not yet running. A folder that is
-    not indexed raises FolderNotIndexed, and a missing `mcp` SDK EngineUnavailable, each in one line.
+    not indexed raises FolderNotIndexed, and a missing `mcp` SDK EngineUnavailable, each in one line. `state_dir`
+    is the folder that holds its index, when `index` was given one.
 
     `embedder_factory` makes the embedder of the queries. It is called once, by the first search, and the
     embedder is kept. Without one, or when it gives None, the embedder is the default embedding model's,
@@ -253,7 +258,7 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
                 wrong = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in cause.errors())
                 raise ToolError(f"Error executing tool {name}: {wrong}") from cause
 
-    served = ServedFolder.open(root)
+    served = ServedFolder.open(root, state_dir)
     server = Server("ragnaroq", version=__version__)
     read_only = ToolAnnotations(read_only_hint=True)
     embedder: Embedder | None = None
@@ -265,7 +270,9 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
         nonlocal embedder
         if embedder is None:
             made = embedder_factory() if embedder_factory else None
-            embedder = LocalEmbedder(download=False, serving=root) if made is None else made
+            embedder = made
+            if made is None:
+                embedder = LocalEmbedder(download=False, serving=root, state_dir=state_dir)
         return embedder
 
     def logged(served: ServedFolder, *arguments) -> dict:
@@ -336,10 +343,14 @@ def build_server(root: Path, embedder_factory: "Callable[[], Embedder | None] | 
     return server
 
 
-def run_stdio(root: Path, embedder_factory: "Callable[[], Embedder | None] | None" = None) -> None:
+def run_stdio(
+    root: Path,
+    embedder_factory: "Callable[[], Embedder | None] | None" = None,
+    state_dir: Path | str | None = None,
+) -> None:
     """Serve the indexed folder at `root` over stdin and stdout until the host closes them. Run at a
     terminal, where nothing would show that it waits for a host, it says so on stderr once it is built."""
-    server = build_server(root, embedder_factory)
+    server = build_server(root, embedder_factory, state_dir)
     if sys.stdin is not None and sys.stdin.isatty():
         print(
             f"ragnaroq serve: serving {root} over stdio to an MCP host (start it from the host's settings); "

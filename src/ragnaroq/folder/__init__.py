@@ -1,19 +1,19 @@
 """`ragnaroq index`: a folder of files made ready for retrieval, and kept ready.
 
-Everything is written under `<folder>/.ragnaroq/`; the originals are only ever opened for
-reading. A run reads each supported file, writes `files/<file_id>/` for it, and ends with
-the folder's files: `chunks.jsonl` (every file's chunks, by path), `changes.json` (what differs
-from the last run, for a vector database to follow), `metadata.json` (the catalogue, every
+Everything is written under `<folder>/.ragnaroq/`, or in the folder that `state_dir` names (state.py); the
+originals are only ever opened for reading. A run reads each supported file, writes `files/<file_id>/` for
+it, and ends with the folder's files: `chunks.jsonl` (every file's chunks, by path), `changes.json` (what
+differs from the last run, for a vector database to follow), `metadata.json` (the catalogue, every
 document's entry, the links between documents and the glossary), `chunking-plan.json` and
-`chunking-plan.md`, and last `manifest.json` (so a run that is interrupted only costs the next
-run some reading). `index/keyword.sqlite` is made from `chunks.jsonl`, for search (keyword.py).
+`chunking-plan.md`, and last `manifest.json` (so a run that is interrupted only costs the next run some
+reading). `index/keyword.sqlite` is made from `chunks.jsonl`, for search (keyword.py).
 
-One file's failure never stops the run. A file that is unchanged since the last run, read
-with the same reading key, is not read again; when only its chunking key changed (the chunk
-size, the override that applies to it, a new chunking rule) its metadata and chunks are made again
-from the `document.json` it already has. `ragnaroq.toml` at the folder's root may name a strategy for
-files, and hold options of the command (`[index]`). The manifest records the settings of the run, so the next
-one can say which of them changed.
+One file's failure never stops the run. A file that is unchanged since the last run, read with the same
+reading key, is not read again; when only its chunking key changed (the chunk size, the override that
+applies to it, a new chunking rule) its metadata and chunks are made again from the `document.json` it
+already has. A file that `Config.exclude` leaves out is not read. `ragnaroq.toml` at the folder's root may
+name a strategy for files, and hold options of the command (`[index]`). The manifest records the settings of
+the run, so the next one can say which of them changed.
 
 A file of which a time or memory limit, or OCR that failed, left a page or an image unread is read
 once more by the next run (`FileEntry.retry`), and then left alone until its bytes, its settings or
@@ -73,6 +73,9 @@ from .state import (  # noqa: F401
     Manifest,
     Setting,
     file_id,
+    marked,
+    other_folder,
+    state_of,
 )
 
 # What the module promises. The other names above are for the rest of the program and its tests.

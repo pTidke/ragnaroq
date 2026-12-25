@@ -17,9 +17,9 @@ from ..model import Model
 from ..ocr import LineReader, OcrEngine, available
 from ..semantic.groups import group
 from ..semantic.model import DocumentMetadata, Grounded
-from ..semantic.overrides import Settings
+from ..semantic.overrides import IndexValue, Settings
 from ..semantic.stage import NameReader, reader_identity
-from .files import Found, _load_options, _load_overrides, walk
+from .files import Found, _left_out, _load_options, _load_overrides, walk
 from .keys import _as_the_engines_allow, _settings
 from .names import (
     _kept_answer,
@@ -31,15 +31,17 @@ from .names import (
     _under_its_key,
 )
 from .outputs import Changes, _says_otherwise, _write_chunks, _write_folder_files, compare
-from .planner import LOST, Plan, Step, _Planner, _Todo, _unmatched_notes
+from .planner import LOST, Plan, Step, _exclude_notes, _Planner, _Todo, _unmatched_notes
 from .reading import _Context, _Contexts, _cut_one, _Done, _Private, _read_again, _read_one, _Task
 from .settings import _changed, _is_there, _recorded
 from .state import (
     _DIRECTORY,
     MANIFEST_VERSION,
+    STATE,
     FileEntry,
     FolderError,
     Manifest,
+    _check_place,
     _copy_stored,
     _differs,
     _existing_dir,
@@ -49,8 +51,11 @@ from .state import (
     _load_manifest,
     _load_outputs,
     _lock,
+    _mark,
     _open_dir,
+    _open_place,
     _open_state,
+    _place_of,
     _present,
     _remove_at,
     _State,
@@ -90,7 +95,7 @@ def supported() -> bool:
     return os.name == "posix" and hasattr(os, "fwalk")
 
 
-def options(root: Path | str) -> dict[str, str | int | bool]:
+def options(root: Path | str) -> dict[str, IndexValue]:
     """The table `[index]` of the folder's `ragnaroq.toml`: options of `ragnaroq index`, by their long names. The
     command takes them for its own; `index` and `plan` only check them, and go by their arguments."""
     if not supported():
@@ -121,6 +126,7 @@ def index(
     describer=None,
     namer: NameReader | None = None,
     fresh: bool = False,
+    state_dir: Path | str | None = None,
     progress: Callable[[str, str], None] | None = None,
     each: Callable[[FileEntry, Step], None] | None = None,
     notice: Callable[[str], None] | None = None,
@@ -130,7 +136,8 @@ def index(
     cannot be indexed. `config` holds the settings (default: those of the command). `engines=None` uses the OCR
     engines installed here; `[]` reads text layers only. `describer` (off by default) writes a
     sentence for each image, kept as a label. `namer` (off by default) names each document's issuer
-    and parties from its stored reading. `fresh` reads every file again. When a file is done, `each` is
+    and parties from its stored reading. `fresh` reads every file again. `state_dir` is a folder that takes the place
+    of `.ragnaroq/`, for a folder that cannot be written to: give it to `search` too. When a file is done, `each` is
     called with its entry and its step, and `progress` with its path and its status. Before any file is read,
     `notice` is called with a line for each setting that is not what it was in the last run
     (`changed_settings`). The options in the table `[index]` of the folder's `ragnaroq.toml` are those of the
@@ -150,16 +157,22 @@ def index(
     with contextlib.ExitStack() as stack:
         root_fd = stack.enter_context(_opened(root))
         chosen = _load_overrides(root_fd, config)  # a mistake stops the run before anything is written
-        state = _open_state(root_fd)
-        stack.callback(os.close, state)
-        stack.callback(os.close, _lock(state))  # the lock goes with it
-        files = _open_dir("files", state)
-        stack.callback(os.close, files)
-        _remove_at("tmp", state)  # what an interrupted run left
-        tmp = _open_dir("tmp", state)
-        stack.callback(os.close, tmp)
+        place = _place_of(state_dir, root)
+        with _writable(place, root):
+            state = _open_state(root_fd) if place is None else _open_place(place, root)
+            stack.callback(os.close, state)
+            stack.callback(os.close, _lock(state))  # the lock goes with it
+            if place is not None:
+                _check_place(state, place, root)  # again: another run may have had it until now
+                _unless_emptied(root_fd, state, place, root)
+                _mark(state, place, root)
+            files = _open_dir("files", state)
+            stack.callback(os.close, files)
+            _remove_at("tmp", state)  # what an interrupted run left
+            tmp = _open_dir("tmp", state)
+            stack.callback(os.close, tmp)
         held = _State(root_fd, state, files, tmp)
-        return _run(
+        report = _run(
             held,
             os.path.realpath(root),
             config,
@@ -172,6 +185,8 @@ def index(
             namer,
             notice,
         )
+        report.notes += _beside(held, place)
+        return report
 
 
 def plan(
@@ -183,6 +198,7 @@ def plan(
     describer=None,
     namer: NameReader | None = None,
     fresh: bool = False,
+    state_dir: Path | str | None = None,
 ) -> Plan:
     """What `index` with the same options would do with each file of the folder `root`, and why. It reads every
     file, to tell whether it changed, and writes nothing: a folder that was never indexed gets no `.ragnaroq`,
@@ -196,7 +212,11 @@ def plan(
         root_fd = stack.enter_context(_opened(root))
         chosen = _load_overrides(root_fd, config)
         held, old, noted = _State(root_fd, -1, -1, -1), None, len(notes)
-        state = _open_state(root_fd, make=False)
+        place = _place_of(state_dir, root)
+        if place is None:
+            state = _open_state(root_fd, make=False)
+        else:
+            state = _open_place(place, root, make=False)
         if state is not None:
             stack.callback(os.close, state)
             held.state = state
@@ -204,6 +224,8 @@ def plan(
             if files is not None:
                 stack.callback(os.close, files)
                 held.files = files
+            if place is not None:
+                _unless_emptied(root_fd, state, place, root)
             old = _load_manifest(held, notes)
         resumes = old is not None or len(notes) == noted  # a note here says that the manifest cannot be used
         if engines is None:
@@ -216,21 +238,61 @@ def plan(
         changed = _changed(held, old, recorded, settings, before.values(), config)
         planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh, resumes)
         steps = []
-        for found in walk(root_fd):
+        for found in walk(root_fd, config.exclude):
             todo = planner.todo(found)
             steps.append(Step(path=found.path, action=todo.action, why=todo.why))
         steps.sort(key=lambda step: step.path)
         indexed = {step.path for step in steps if step.action != "skipped"}
         was = sorted(entry.path for entry in before.values())
-        notes += _unmatched_notes(chosen, steps)
+        notes += _exclude_notes(chosen, config.exclude, steps) + _unmatched_notes(chosen, steps)
         if namer is not None:
             _unapplied_notes(chosen, indexed, notes)
         else:
             _stage_off_note(chosen, notes)
             if go := _names_go_note(entry for entry in before.values() if entry.path in indexed):
                 notes.append(go)
+        notes += _beside(held, place)
     removed = [path for path in was if path not in indexed]
     return Plan(steps=steps, removed=removed, changed_settings=changed, notes=notes)
+
+
+@contextlib.contextmanager
+def _writable(place: Path | None, root: Path) -> Iterator[None]:
+    """Say of an index that cannot be written where it is, and that it can be elsewhere."""
+    try:
+        yield
+    except OSError as error:
+        if error.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+            raise
+        if place is not None:
+            raise FolderError(f"Nothing can be written in {place} ({error.strerror}).") from None
+        raise FolderError(
+            f"Nothing can be written in {root} ({error.strerror}), so its index cannot be kept there. Give it "
+            "another place: --state-dir DIR."
+        ) from None
+
+
+def _unless_emptied(root_fd: int, state: int, place: Path, root: Path) -> None:
+    """Stop a run on an empty folder whose index is elsewhere and holds files. A share that is not mounted is an
+    empty folder: the run would take every file for removed, and all that was read of them would be lost."""
+    if os.listdir(root_fd):
+        return
+    if files := len(_present(_load_manifest(_State(root_fd, state, -1, -1), []))):
+        raise FolderError(
+            f"{root} is empty, and its index in {place} holds {files:,} file{'' if files == 1 else 's'}, so nothing "
+            "was changed. If it is on a share, is that mounted? If its files are gone for good, remove "
+            f"{place}."
+        )
+
+
+def _beside(held: _State, place: Path | None) -> list[str]:
+    """What to note when the folder holds an index of its own too, and this one is in `place`."""
+    if place is None or not _is_there(held, STATE):
+        return []
+    return [
+        f"{STATE}/ in the folder is another index, which this run did not change: a command without --state-dir "
+        "uses that one. Remove it if nothing needs it."
+    ]
 
 
 def _tell(notice: Callable[[str], None] | None, line: str) -> None:
@@ -270,8 +332,12 @@ def _run(
     changed = _changed(held, old, recorded, settings, before.values(), config)
     for line in changed:
         _tell(notice, line)
-    if namer is None and (go := _names_go_note(e for e in before.values() if _is_there(held, e.path))):
-        _tell(notice, go)
+    if namer is None:
+        stay = (
+            e for e in before.values() if _is_there(held, e.path) and not _left_out(e.path, config.exclude)
+        )
+        if go := _names_go_note(stay):
+            _tell(notice, go)
     planner = _Planner(held, real_root, config, settings, chosen, before, fresh, resumes)
     entries: list[FileEntry] = []
     steps: list[Step] = []
@@ -466,7 +532,7 @@ def _run(
             while True:
                 before = given.copy()
                 try:
-                    for found in walk(held.root):
+                    for found in walk(held.root, config.exclude):
                         one = found.path, found.skipped
                         if before[one]:
                             before[one] -= 1
@@ -509,7 +575,7 @@ def _run(
         notes.append(f"{undescribed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
     steps.sort(key=lambda step: step.path)
-    notes += _unmatched_notes(chosen, steps)
+    notes += _exclude_notes(chosen, config.exclude, steps) + _unmatched_notes(chosen, steps)
     _name_files(held, entries, outputs, chosen, namer, identity, config, notes)
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
     ordered = [outputs[entry.file_id][0] for entry in entries if entry.file_id in outputs]

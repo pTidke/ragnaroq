@@ -54,6 +54,7 @@ _IN_NO_KEY = (
     "chunk_chars",  # in the chunking key
     "file_timeout_seconds",  # a failure records the limit it broke (FileEntry.limit)
     "ocr_timeout_seconds",  # so does a page or an image that OCR did not read in time (FileEntry.ocr_limit)
+    "exclude",  # a file that it leaves out has no key, and no other file is read otherwise for it
     "isolate_pages",
     "jobs",
     "names",
