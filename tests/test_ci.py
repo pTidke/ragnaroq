@@ -43,7 +43,9 @@ def untold(source: str) -> list[str]:
     for one in functions:
         if not one.name.startswith("test_"):
             continue
-        calls = {node.func.id for node in ast.walk(one) if isinstance(node, ast.Call) and hasattr(node.func, "id")}
+        calls = {
+            node.func.id for node in ast.walk(one) if isinstance(node, ast.Call) and hasattr(node.func, "id")
+        }
         marked = any(ast.unparse(decorator) == "pytest.mark.timing" for decorator in one.decorator_list)
         if (_takes_a_time(one) or calls & helpers) and not marked:
             found.append(one.name)
@@ -59,7 +61,9 @@ def test_what_counts_as_measuring_time():
     helper = "def took():\n    start = time.perf_counter()\n    return time.perf_counter() - start\n"
     assert untold(helper + "def test_a():\n    assert took() < 1\n") == ["test_a"]
     assert untold(helper + "@pytest.mark.timing\ndef test_a():\n    assert took() < 1\n") == []
-    assert untold("def test_a():\n    start = time.time()\n    assert time.time() - start < 1\n") == ["test_a"]
+    assert untold("def test_a():\n    start = time.time()\n    assert time.time() - start < 1\n") == [
+        "test_a"
+    ]
     assert untold("def test_a():\n    run(deadline=time.monotonic() - 1)\n") == []
 
 
@@ -71,7 +75,12 @@ def history(tmp_path):
 
     def git(*args):
         ran = subprocess.run(
-            ["git", *args], cwd=tmp_path, env=os.environ | names | plain, check=True, capture_output=True, text=True
+            ["git", *args],
+            cwd=tmp_path,
+            env=os.environ | names | plain,
+            check=True,
+            capture_output=True,
+            text=True,
         )
         return ran.stdout.strip()
 
