@@ -88,6 +88,23 @@ READING_VERSIONS: dict[str, str] = {
     "xml": "2",
 }
 
+# Every extension a reader takes, as the message about formats lists them (`detect` looks at the content first).
+EXTENSIONS = (
+    "pdf",
+    "docx",
+    "xlsx",
+    "pptx",
+    "html",
+    "htm",
+    "xhtml",
+    "md",
+    "markdown",
+    "json",
+    "xml",
+    "csv",
+    "tsv",
+)
+
 _MAIN_PARTS = {"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml"}
 _BOMS = {b"\xef\xbb\xbf": "utf-8", b"\xff\xfe": "utf-16", b"\xfe\xff": "utf-16"}
 
@@ -152,6 +169,20 @@ def detect(name: str, data: bytes) -> str | None:
     return None
 
 
+def read_as_pdf(name: str, data: bytes) -> bool:
+    """Whether the file goes to the reader of PDFs, and not to one of `read_bytes`. A file whose content is of no
+    format goes to the reader that its name asks for, which says what is wrong with it. Raises `ReaderRefused`
+    when the name asks for none."""
+    fmt = detect(name, data)
+    if fmt is None:
+        fmt = Path(name).suffix.lower().lstrip(".")
+        if fmt not in EXTENSIONS:
+            raise ReaderRefused(
+                "format.unknown", f"{name} is not a format RAGnaroq reads: {', '.join(EXTENSIONS)}."
+            )
+    return fmt == "pdf"
+
+
 def _module(fmt: str):
     try:
         return importlib.import_module(f"{__name__}.{fmt}_reader")
@@ -171,7 +202,8 @@ def read_bytes(
     third_reader=None,
     base: Path | None = None,
 ) -> ReadResult:
-    """Read one file. Raises `ReaderRefused` for a file that must not be read, and
+    """Read one file, one that is not a PDF in this process and with no limit of time or memory (`convert` reads it
+    in a worker, within the limits). Raises `ReaderRefused` for a file that must not be read, and
     `ReaderUnavailable` when the format's library is missing."""
     fmt = detect(name, data)
     if fmt is None:
@@ -199,6 +231,7 @@ def refused_document(name: str, data: bytes, error: ReaderRefused) -> Document:
 
 
 __all__ = [
+    "EXTENSIONS",
     "READER_VERSIONS",
     "READING_VERSIONS",
     "Page",
@@ -206,6 +239,7 @@ __all__ = [
     "ReaderRefused",
     "ReaderUnavailable",
     "detect",
+    "read_as_pdf",
     "read_bytes",
     "refused_document",
 ]

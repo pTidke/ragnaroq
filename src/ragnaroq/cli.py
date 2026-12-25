@@ -26,17 +26,16 @@ from collections import Counter
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from . import __version__, evaluate, folder, isolation, reference, status
+from . import __version__, evaluate, folder, reference, status
 from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
-from .isolation import BudgetExceeded
 from .jobs import MEMORY_A_JOB, MOST, says_parallel
 from .model import Document
 from .ocr import EngineUnavailable, available
 from .ocr.easyocr import EasyOcr
 from .pipeline import ConversionError, convert, name_outputs, write
 from .policy import needs_review
-from .readers import ReaderRefused, ReaderUnavailable, detect
+from .readers import ReaderRefused, ReaderUnavailable, read_as_pdf
 from .reference import PROFILES
 from .semantic.overrides import Override
 from .semantic.rules import MAX_CHARS_LIMITS, STRATEGIES
@@ -49,25 +48,6 @@ from .serve.index import update_index
 from .serve.search import HYBRID_DEFAULT, MAX_K, RETRIEVERS, search
 
 _SHOWN_CHARS = 300  # the characters of a hit's text that `search` prints without --json
-
-# Every extension a reader takes, as the formats message lists them (detect() decides by content first).
-_EXTENSIONS = (
-    "pdf",
-    "docx",
-    "xlsx",
-    "pptx",
-    "html",
-    "htm",
-    "xhtml",
-    "md",
-    "markdown",
-    "json",
-    "xml",
-    "csv",
-    "tsv",
-)
-# Names that say a file is meant for one of the readers other than the PDF one.
-_READ_SUFFIXES = set(_EXTENSIONS) - {"pdf"}
 
 
 def _chunk_chars(text: str) -> int:
@@ -619,29 +599,9 @@ def main(argv: list[str] | None = None) -> int:
     name = Path(args.pdf).name
     try:
         data = Path(args.pdf).read_bytes()
-        fmt = detect(name, data)
-        suffix = Path(name).suffix.lower().lstrip(".")
-        if fmt is None and suffix not in _READ_SUFFIXES and suffix != "pdf":
-            print(
-                json.dumps({"error": f"{name} is not a format RAGnaroq reads: {', '.join(_EXTENSIONS)}."}),
-                file=sys.stderr,
-            )
-            return 1
-        images = None
-        if fmt == "pdf" or (fmt is None and suffix == "pdf"):  # the latter: convert says why it is not
-            engines = readers(config)
-            document = convert(data, config=config, engines=engines, filename=name, third_reader=third_reader)
-        else:  # a name that says a supported format goes to its reader, which may refuse the bytes
-            result = isolation.read_file(data, name, config, base=None)
-            document, images = result.document, result.images
-    except (
-        BudgetExceeded,
-        ConversionError,
-        EngineUnavailable,
-        ReaderRefused,
-        ReaderUnavailable,
-        OSError,
-    ) as error:
+        engines = readers(config) if read_as_pdf(name, data) else []  # none is looked for in vain
+        document = convert(data, config=config, engines=engines, filename=name, third_reader=third_reader)
+    except (ConversionError, EngineUnavailable, ReaderRefused, ReaderUnavailable, OSError) as error:
         print(json.dumps({"error": getattr(error, "message", None) or str(error)}), file=sys.stderr)
         return 1
     except MemoryError:
@@ -651,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
         Override(pattern=f"--strategy {args.strategy}", strategy=args.strategy) if args.strategy else None
     )
     try:
-        files = write(document, args.out, config, images, override=override)
+        files = write(document, args.out, config, override=override)
     except OSError as error:
         print(
             json.dumps({"error": f"{args.out} cannot be written ({error.strerror or error})."}),

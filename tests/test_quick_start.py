@@ -1,5 +1,6 @@
 """The README's Quick start, run as it is written: its commands on a copy of the 48 sample documents it names,
-on a machine with no OCR engine installed, print the summary, the lines and the search results it shows."""
+on a machine with no OCR engine installed, print the summary, the lines and the search results it shows. The
+Python of the README is run too."""
 
 import re
 import shlex
@@ -8,8 +9,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from folder_parts import patch_inside
 
-from ragnaroq import cli
+from ragnaroq import cli, pipeline
 from ragnaroq.cli import main
 
 if sys.platform == "win32":
@@ -71,3 +73,31 @@ def test_the_quick_start_prints_what_the_readme_shows(tmp_path, monkeypatch, cap
     assert out.strip() == _output_of(query).strip()
     assert err.startswith("auto chose bm25: no vector index of ")
     assert err.endswith("; run: ragnaroq index my-docs --embed\n")
+
+
+def test_the_python_of_the_readme_runs(tmp_path, monkeypatch, capsys):
+    """The blocks of "Use it from Python", one after the other, on the folder and the file that they name."""
+    part = README.split("\n### Use it from Python\n")[1].split("\n### ")[0]
+    blocks = re.findall(r"```python\n(.*?)```", part, re.S)
+    assert blocks[0].startswith("from ragnaroq import index, search\n")
+    shutil.copytree(SAMPLES, tmp_path / "my-docs")
+    shutil.copy(next(SAMPLES.rglob("*.pdf")), tmp_path / "notification.pdf")
+    monkeypatch.chdir(tmp_path)
+    patch_inside(monkeypatch, "available", lambda *args, **kwargs: [])  # no OCR engine installed
+    monkeypatch.setattr(pipeline, "available", lambda *args, **kwargs: [])
+    printed = []
+    for block in blocks:
+        names = {}  # each block runs alone
+        exec(block, names)
+        printed.append(capsys.readouterr().out)
+    first, second, third = printed
+    assert first.splitlines()[0] == "0 True"  # no file failed, and a person has lines to look at
+    assert len(first.splitlines()) > 1
+    assert second.startswith("bm25 ")  # no vector index
+    assert "'accepted': " in third
+    assert sorted(path.name for path in (tmp_path / "out").iterdir()) == [
+        "chunks.jsonl",
+        "document.json",
+        "document.md",
+        "metadata.json",
+    ]

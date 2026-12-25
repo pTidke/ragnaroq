@@ -82,7 +82,7 @@ def supported() -> bool:
 
 def index(
     root: Path | str,
-    config: Config,
+    config: Config | None = None,
     *,
     engines: Sequence[OcrEngine] | None = None,
     third_reader: LineReader | None = None,
@@ -92,7 +92,9 @@ def index(
     progress: Callable[[str, str], None] | None = None,
     each: Callable[[FileEntry, Step], None] | None = None,
 ) -> IndexReport:
-    """Index the folder `root` (see the module's docstring). `engines=None` uses the OCR
+    """Index the folder `root` as `ragnaroq index` does: what it writes is in `.ragnaroq/`, and the report says
+    how the run went (`failed` files, and whether something `needs_review`). Raises `FolderError` when the folder
+    cannot be indexed. `config` holds the settings (default: those of the command). `engines=None` uses the OCR
     engines installed here; `[]` reads text layers only. `describer` (off by default) writes a
     sentence for each image, kept as a label. `namer` (off by default) names each document's issuer
     and parties from its stored reading. `fresh` reads every file again. When a file is done, `each` is
@@ -107,6 +109,7 @@ def index(
     if not supported():
         raise FolderError(UNSUPPORTED)
     _check_room()
+    config = config or Config()
     root = Path(root)
     with contextlib.ExitStack() as stack:
         try:

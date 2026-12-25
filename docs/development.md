@@ -67,4 +67,4 @@ references/                    reference sets, results and the demo folder
 
 ## Extending
 
-Adding a format means one module in `readers/` with a `read(data, name, config)` function, and its name in `FORMATS` and `detect`. Adding an OCR engine means one class with `name`, `version()` and `read(image, languages)`, and with `data(languages)` where its version does not tell what data it reads with (`ocr/__init__.py`). Adding a rule means one function from text to flags, listed in `validators/__init__.py`.
+Adding a format means one module in `readers/` with a `read(data, name, config)` function, and its name in `FORMATS`, `EXTENSIONS` and `detect`. Adding an OCR engine means one class with `name`, `version()` and `read(image, languages)`, and with `data(languages)` where its version does not tell what data it reads with (`ocr/__init__.py`). Adding a rule means one function from text to flags, listed in `validators/__init__.py`.

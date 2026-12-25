@@ -303,15 +303,20 @@ It writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` int
 
 ### Use it from Python
 
-Indexing a folder is a command, `ragnaroq index`: run it first. From Python that is `subprocess.run(["ragnaroq", "index", "my-docs"])`, where exit code `2` means written, with lines to review. Searching an indexed folder and reading one PDF are Python calls:
+Index a folder, then search it:
 
 ```python
-from ragnaroq import search
+from ragnaroq import index, search
+
+report = index("my-docs")                  # does what `ragnaroq index my-docs` does, with the same defaults
+print(report.failed, report.needs_review)  # how many files failed, and whether something needs a person
 
 result = search("my-docs", "when are returns due", k=5)
 for hit in result.hits:
     print(hit.cite, hit.status, hit.text)
 ```
+
+`index` takes other settings as a `Config`, for example `index("my-docs", Config(languages=("eng", "hin")))`, and raises `FolderError` when the folder cannot be indexed. `report.manifest.files` holds every file with its status, and why it failed or was skipped. The vectors come from the command: `ragnaroq index my-docs --embed`.
 
 Each call given a path opens the folder again. For many searches, open the folder and load the embedding model once and pass them in:
 
@@ -325,15 +330,17 @@ result = search(folder, "when are returns due", k=5, filters=parse_filters(["fil
 print(result.retriever, result.note)       # the ranking that ran, and why: hybrid where the folder has a vector index and the model's files are found
 ```
 
-To read one PDF (for other formats, use `ragnaroq convert`):
+To read one file, of any format that RAGnaroq reads:
 
 ```python
 from ragnaroq import convert, write
 
 document = convert("notification.pdf")     # convert(..., config=Config(languages=("eng", "hin"))), with Config from ragnaroq, adds OCR languages
 print(document.summary)                    # the count of lines accepted, flagged and blocked, and more
-write(document, "out/")
+write(document, "out/")                    # the files that `ragnaroq convert` writes, with the pictures of a Word or web page
 ```
+
+`convert` raises `ConversionError` for a file that cannot be read, and its message says why.
 
 ### Choose how files are cut: `ragnaroq.toml`
 

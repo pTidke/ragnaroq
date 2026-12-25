@@ -9,12 +9,19 @@ from .pipeline import ConversionError, convert, write  # noqa: E402
 from .readers import read_bytes  # noqa: E402
 from .serve.search import search  # noqa: E402
 
+# isort: split
+# After `serve`: the two load parts of each other, and only this order loads them whole.
+from .folder import FolderError, IndexReport, index  # noqa: E402
+
 __all__ = [
     "Config",
     "ConversionError",
     "Document",
+    "FolderError",
+    "IndexReport",
     "Policy",
     "convert",
+    "index",
     "read_bytes",
     "search",
     "write",
