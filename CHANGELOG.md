@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.7.2 — 25 December 2026
+
+Fixes for text of Word, PowerPoint, Excel, HTML and Markdown files that 0.7.1 still read wrongly and accepted, for files that could not be read, and for a run that is killed. A letter set in the font Symbol read as the letter, so `5 μg` read `5 mg`, and a lowered number ran into the number beside it (`log28`), with no flag on the line. The first run of 0.7.2 reads the files of those five formats again, once, and reuses every other file, PDFs included. No format changes.
+
+### Changed
+
+- **Text that Word or PowerPoint sets in the font Symbol is read as the sign that it shows:** `5 mg` with its `m` in Symbol reads `5 μg`, and a `×` that Word takes from Symbol by its code (`w:sym`) reads `×` and is accepted, where 0.7.1 gave `�` and a flag. The table is the one that Unicode and Adobe publish. It gives a character for 160 of the font's codes, and a test compares it with the copies that pypdf, reportlab and pdfminer carry. [docs/limits.md](docs/limits.md#other-files) says which fonts of a file are seen.
+- **A sign of another font with codes of its own is marked, also where it is typed as text.** A tick of Wingdings, typed as `ü`, reads `�`: 0.7.1 read it as the letter, and accepted it. So do the signs of Symbol that the table gives no character for, which are the pieces of tall brackets, and `®`, `©` and `™`, and a sign where the file does not settle which font shows it. The line is flagged `docx.symbol` or the new `pptx.symbol`, which names the font and the code, and `encoding.unmapped`, and is not accepted.
+- **A lowered number and a fraction, in Word, PowerPoint, Excel, HTML and Markdown,** are written as the file sets them. A lowered number right after a digit or right before one is written in subscript digits: `5₁₀` and `log₂8`, not `510` and `log28`. One that touches no digit stays where it is (`H2O`). A fraction right after a whole number keeps its halves raised and lowered: `2¹⁄₂`, not `21⁄2`. A raised number right after a digit is written raised before a slash too: `10⁶/s`, where 0.7.1 gave `106/s`. No flag is set: the file says which text is lowered.
+- **Word, HTML, Markdown, PowerPoint and Excel files are read again once.** Their reading versions rise (`READING_VERSIONS`: `docx`, `html`, `md` and `pptx` from 3 to 4, and `xlsx` from 2 to 3), so the first run of 0.7.2 on a folder of 0.7.1 or of 0.7.0 reads them again, without OCR but for the pictures in them, and reuses every PDF, CSV, JSON and XML file. `ragnaroq index FOLDER --dry-run` says so beforehand. Each file that is read again is in `changed` of `changes.json`, and each of its chunks in `chunks_changed` ([docs/upgrading.md](docs/upgrading.md#upgrading-from-071)).
+- **Files that need a person now, and files that no longer do.** A Word or PowerPoint file with text typed in Wingdings, or in another font with codes of its own that is not Symbol, goes from `ok` to `review`, so `ragnaroq index` can exit `2` on a folder where it exited `0`. A Word file whose only such symbols are of Symbol, and that the table reads, goes from `review` to `ok`.
+- **A run that was killed keeps the files that it had finished.** The next run takes them over, also in a first index of the folder and for new and changed files, and reports them as `reused`: 0.7.1 read them again. A file is read again all the same when its content or a setting changed after the kill, when something in it was left unread, and with `--fresh`. A `manifest.json` that is removed by hand, with `.ragnaroq/files/` left in place, no longer makes every file be read again: `--fresh` does ([docs/architecture.md](docs/architecture.md)).
+- **The package version is 0.7.2, and no format changes:** `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. Only the manifest's `ragnaroq` field, the version that wrote it, becomes `0.7.2`.
+
+### Fixed
+
+- **A picture link that names a folder,** in an HTML or a Markdown file, made the whole file `failed`. The file is read, and the picture is flagged `image.not-found`.
+- **A Word, Excel, PowerPoint or HTML file that there was no memory for** was called broken (`docx.invalid`, `xlsx.invalid`, `pptx.invalid` or `html.invalid`), so a run with a higher `--page-memory-mb` did not read it again. It says `file.memory` now, and the higher limit reads it.
+- **Three kinds of PDF page raised an error where the structure of the file is found:** a heading whose name runs into its number (`ARTICLEIV FEES`), so that its file was not cut; a side of a page that holds a drawn line alone, so that the page was `page.failed`; and a heading of two lines in a margin, whose lines start a hair apart. They are read. The version of the PDF reading stays `3`, so that no folder reads every PDF again for them: a PDF that one of them stopped is read again only with `--fresh`.
+- **Seven loops took the square of what they were given,** where small pieces are joined, where the columns of a CSV file are named, and where headings in a margin and page numbers in a header are found: one file made for it could hold a run for minutes. The finder of headings took 208 seconds over 32,000 lines made for it, and takes 2. What is written is the same.
+
+### Measured
+
+- **An upgrade.** A folder of 110 files that 0.7.1 had indexed (the 105 files of the measurement of 0.7.1, and the five of `references/signs`): the first run of 0.7.2 read its 79 Word, HTML, Markdown, PowerPoint and Excel files again and reused the 25 PDFs and the 4 CSV, JSON and XML files, in 3 seconds on 4 CPUs. `changes.json` listed the 79 files and their 972 chunks, none added and none removed. Six chunks differed, one in each of the five files of `references/signs` and one in a Word file with a `×` of Symbol, and the other 966 were the same to the byte. One Word file went from `review` to `ok`, and one deck from `ok` to `review`. No other file changed its verdict, and the run after it reads nothing and lists nothing.
+- **Answer keys.** [`references/signs`](references/signs) holds five files, one of each of the five formats, with answer keys written by hand for these readings. `ragnaroq evaluate references/signs` scores all five `ok`, and none of them under the code of 0.7.0 or of 0.7.1.
+- **The time of a reader.** A Word file of 20,000 paragraphs and a deck of 500 slides take the time that they took in 0.7.1, within what two runs differ by: 0.90 to 1.24 seconds against 0.89 to 1.47, and 0.40 seconds against 0.39 to 0.54.
+- **A file that there was no memory for.** A Word file of 60,000 paragraphs under a limit of 100 to 150 MB says `file.memory`, and a run with 2,048 MB then reads it.
+
+### Known limits
+
+What is still read wrongly in these files, and accepted ([docs/limits.md](docs/limits.md#other-files)), and what else is left:
+
+- **Excel and HTML are not read by the font:** a cell in Wingdings that holds `ü` reads `ü`, and `<font face="Symbol">m</font>` reads `m`.
+- **On a slide only the font that a run names for itself counts:** a letter that is in Symbol by its shape, the layout or the master reads as the letter. In Word the fonts of a table's style are not read.
+- **`®`, `©` and `™` of Symbol** are flagged and not read.
+- **The page of a PDF** still reads a lowered digit, the halves of a fraction and a power before a slash in place: `510`, `21⁄2`, and `106/s`.
+- **The hyphen that never breaks, typed as a character** (U+2011) and not as Word's `w:noBreakHyphen`, is kept as it is, and the finder of periods does not know it, as in 0.7.1.
+- **The pass over a whole PDF** that finds its headers and footers, its headings and its structure has no time limit, and one slow loop is left in it, for a header whose thousands of numbers all count the pages.
+- **After a kill,** a file whose name tells another format than its content, such as a workbook named `.docx`, is read again.
+- **A workbook under a very low memory limit** can end as `file.crashed` when its reader dies, and a higher limit does not read it again: `--fresh` does.
+
 ## 0.7.1 — 25 December 2026
 
 Fixes for text of Word, PowerPoint, Excel, HTML and Markdown files that 0.7.0 read wrongly and accepted. A raised number, such as a footnote mark, ran into the number before it (`5,0001`), and Word's hyphen that never breaks was left out (`FY 202425`), with no flag on the line. The first run of 0.7.1 reads the files of those five formats again, once, and reuses every other file, PDFs included. No format changes.

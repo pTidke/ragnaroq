@@ -1,7 +1,7 @@
 """ragnaroq: turn a folder of PDF, Office, HTML, Markdown, JSON, XML and CSV files into chunks for search,
 with every line anchored to its place in its file and a verdict from fixed rules on whether to trust it."""
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 from .config import Config, Policy  # noqa: E402
 from .model import Document  # noqa: E402
