@@ -95,6 +95,7 @@ def made_of(root, monkeypatch):
             "embed-model": seen["embed"],
             "chunk-chars": config.chunk_chars,
             "jobs": config.jobs,
+            "exclude": list(config.exclude),
         }
 
     return made
@@ -110,6 +111,7 @@ PLAIN = {
     "embed-model": None,
     "chunk-chars": 1200,
     "jobs": 0,
+    "exclude": [],
 }
 # Each key: what the table says, what that makes of the options, and the option that says otherwise.
 KEYS = {
@@ -127,6 +129,12 @@ KEYS = {
     ),
     "chunk-chars": ("chunk-chars = 800", {"chunk-chars": 800}, ["--chunk-chars", "1200"], {}),
     "jobs": ("jobs = 2", {"jobs": 2}, ["--jobs", "1"], {"jobs": 1}),
+    "exclude": (  # the one that adds: to leave out less, a person edits the file
+        'exclude = ["drafts/"]',
+        {"exclude": ["drafts/"]},
+        ["--exclude", "*.tmp"],
+        {"exclude": ["drafts/", "*.tmp"]},
+    ),
 }
 
 

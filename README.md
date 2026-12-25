@@ -206,9 +206,14 @@ lang = "eng+hin"
 trust-native = true
 semantic = true
 embed = true
+exclude = ["drafts/", "*.tmp"]     # files to leave out
 ```
 
-What the command line gives wins over the file. A run without `--trust-native` or `--lang` reads the files they affect again without them, and a run without `--semantic` takes the names off the chunks: when a setting is not what it was in the last run, the run says which one, and how many files that reads again, before it reads any. Without `--embed`, new and changed chunks stay out of the vector index and rank by keyword only until the next `--embed` run. Only files whose content or settings changed are read again, and `.ragnaroq/changes.json` lists the chunks added, changed and removed. `--fresh` reads every file again. [docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#ragnaroq-index) has every option.
+What the command line gives wins over the file. A run without `--trust-native` or `--lang` reads the files they affect again without them, and a run without `--semantic` takes the names off the chunks: when a setting is not what it was in the last run, the run says which one, and how many files that reads again, before it reads any. Without `--embed`, new and changed chunks stay out of the vector index and rank by keyword only until the next `--embed` run. Only files whose content or settings changed are read again, and `.ragnaroq/changes.json` lists the chunks added, changed and removed. `--fresh` reads every file again.
+
+**A folder that cannot be written to**, such as a read-only share, keeps its index elsewhere: add `--state-dir DIR` to `index`, and the same to `search`, `serve` and `status`.
+
+[docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#ragnaroq-index) has every option.
 
 ### Search
 
@@ -431,7 +436,7 @@ Every command also exits `2` when its command line is wrong (an unknown option, 
 
 **`ragnaroq search` is slow with vectors.** Each `ragnaroq search` command loads the embedding model again, which takes a few seconds. For many searches, use Python (`ServedFolder` and `LocalEmbedder`, as above) or the MCP server, which load it once; or add `--retriever bm25` for keyword search alone.
 
-**"no .ragnaroq/manifest.json; run: ragnaroq index …".** The folder is not indexed yet. Run `ragnaroq index` on it first.
+**"no .ragnaroq/manifest.json; run: ragnaroq index …".** The folder is not indexed yet. Run `ragnaroq index` on it first. If it was indexed with `--state-dir`, give this command the same one.
 
 **The AI assistant does not see the server.** Use full paths for the `ragnaroq` command and the folder, install `ragnaroq[serve]` in the same environment ("ragnaroq serve needs the MCP SDK" means it is missing), and index the folder first. With Claude Code, `claude mcp list` should say `Connected`.
 

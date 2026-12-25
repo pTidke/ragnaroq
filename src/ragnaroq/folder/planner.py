@@ -2,7 +2,8 @@
 
 import hashlib
 import os
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -12,7 +13,7 @@ from ..model import Model
 from ..semantic import overrides
 from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import Override, Settings, matches, nfc
-from .files import OVERRIDES, Found, Read, _read_file
+from .files import OVERRIDES, Found, Read, _leaves_out, _read_file
 from .keys import _chunking_key, _hash, _tries, _try_again
 from .reading import _Task
 from .state import (
@@ -209,16 +210,43 @@ def _why_unmatched(one: Override, chosen: Settings, read: Sequence[str], steps: 
     skipped = next((s for s in steps if s.action == "skipped" and matches(pattern, s.path)), None)
     if skipped is not None:
         return f"{said} It matches {skipped.path}, which is skipped ({skipped.why})."
+    return " ".join(filter(None, [said, _hint(pattern, read, matches)]))
+
+
+def _hint(pattern: str, paths: Sequence[str], match: Callable[[str, str], bool]) -> str:
+    """What may be wrong with a pattern that matches none of `paths`, by `match`; "" when nothing shows it."""
     literal = pattern.replace("[", "[[]")
-    if literal != pattern and any(matches(literal, path) for path in read):
-        return (
-            f"{said} [ ] stands for one character of those inside: for the brackets of a name write "
-            f'"{literal}".'
-        )
+    if literal != pattern and any(match(literal, path) for path in paths):
+        return f'[ ] stands for one character of those inside: for the brackets of a name write "{literal}".'
     below = pattern.replace("**/", "")
-    if below != pattern and any(matches(below, path) for path in read):
-        return f'{said} **/ stands for at least one folder: without one write "{below}".'
-    folded = next((path for path in read if matches(pattern.casefold(), path.casefold())), None)
-    if folded is not None:
-        return f"{said} Case counts: {folded} would match in another case."
-    return said
+    if below != pattern and any(match(below, path) for path in paths):
+        return f'**/ stands for at least one folder: without one write "{below}".'
+    folded = next((path for path in paths if match(pattern.casefold(), path.casefold())), None)
+    return f"Case counts: {folded} would match in another case." if folded is not None else ""
+
+
+def _exclude_notes(chosen: Settings, exclude: Sequence[str], steps: Sequence[Step]) -> list[str]:
+    """A note for each pattern of `--exclude` that leaves nothing out, with what may be wrong. And one for a caller
+    from Python who did not give a pattern that `[index]` holds: the command would have left those files out."""
+    notes = []
+    if not_given := [one for one in chosen.index.get("exclude", ()) if one not in exclude]:
+        notes.append(
+            f"{OVERRIDES} line {chosen.line_of('index', 'exclude')}: exclude is for the command, and this run did "
+            f"not leave out {' and '.join(not_given)}. Give it Config(exclude={(*exclude, *not_given)!r})."
+        )
+    paths = [nfc(step.path) for step in steps]
+    skipped = [nfc(step.path) for step in steps if step.action == "skipped"]
+    for pattern in dict.fromkeys(exclude):
+        start = nfc(re.split(r"[*?[]", pattern)[0])  # below a folder that was not entered, nobody looked
+        if any(
+            _leaves_out(pattern, path) or _leaves_out(pattern, f"{path}/") or start.startswith(f"{path}/")
+            for path in skipped
+        ):
+            continue
+        if any(path.startswith(f"{nfc(pattern)}/") for path in paths):
+            why = f'{pattern} is a folder: write "{pattern}/".'
+        else:
+            why = _hint(pattern, paths, _leaves_out)
+        why = why or "A pattern is matched against the path from the folder's root."
+        notes.append(f'--exclude "{pattern}" leaves nothing out. {why}')
+    return notes

@@ -72,7 +72,7 @@ These decide every design choice below. The plan of action in `docs/superpowers/
         │              semantic/stage.py (optional): issuer and parties          │
         └─────────────────────────────────┬──────────────────────────────────────┘
                                           ▼
-                              FOLDER/.ragnaroq/  (the only place written)
+                              FOLDER/.ragnaroq/, or --state-dir  (the only place written)
                                           │
               ┌───────────────────────────┼───────────────────────────┐
               ▼                           ▼                           ▼
@@ -108,6 +108,7 @@ Four jobs are up to 17 processes with some 70 threads. The number of jobs change
 | --- | --- | --- |
 | Your folder | Your files, and an optional `ragnaroq.toml` at its root | You. RAGnaroq only reads them |
 | `FOLDER/.ragnaroq/` | Everything RAGnaroq makes of the folder ([layout](#the-ragnaroq-folder)) | `ragnaroq index` |
+| `DIR`, with `--state-dir DIR` | The same, in place of `FOLDER/.ragnaroq/`, for a folder that cannot be written to ([Commands](commands.md#an-index-outside-the-folder---state-dir)). Nothing is written in the folder then. Where this document says `.ragnaroq/`, it is `DIR` | `ragnaroq index --state-dir DIR` |
 | `FOLDER/.ragnaroq/index/<key>/` | The vector index of one embedding model | `ragnaroq index --embed` |
 | `TMPDIR` | A private `ragnaroq-*` folder for the file being worked on, removed when it is done | `ragnaroq index` |
 | The Hugging Face cache, or a folder you name | The files of each optional model, pinned by revision and SHA-256 | Only an explicit `--…-download` option |
@@ -130,6 +131,7 @@ ragnaroq index FOLDER [options]
  A2  settings    ragnaroq.toml: [index] [chunking] [names] [confirm]     ── wrong ▶ exit 1, nothing written
                  [reject]
  A3  lock        .ragnaroq/lock                                          ── held ─▶ exit 1
+                 with --state-dir: is DIR new, or the index of this folder? ── no ▶ exit 1, nothing changed
  A4  engines     which OCR engines, third reader, describer and names model can run
  A5  manifest    load the last manifest.json (an older format is upgraded in place)
  A5b changed     say which settings are not those of the last manifest
@@ -154,7 +156,7 @@ ragnaroq index FOLDER [options]
 
 | Question | Action | Reason shown |
 | --- | --- | --- |
-| Hidden, empty, of a type it does not read, or over 100 MiB? | skipped | by reason: `hidden`, `empty`, `unsupported`, `over the size limit` |
+| Hidden, left out by `--exclude`, empty, of a type it does not read, or over 100 MiB? | skipped | by reason: `hidden`, `excluded`, `empty`, `unsupported`, `over the size limit` |
 | Not in the last manifest? | read | `new` |
 | Did it fail last time without a content hash? | read | `it failed last time` |
 | Content hash differs? | read | `its content changed` |
@@ -553,7 +555,7 @@ Each flag's `message` says in a sentence what is wrong. `ragnaroq status FOLDER`
 
 ### Settings
 
-Everything that changes the output is a field of `Config` or of `Policy` (`config.py`). The command line sets them; a Python caller passes them. For `ragnaroq index` the table `[index]` of the folder's `ragnaroq.toml` gives the options that the command line leaves out ([Commands](commands.md#settings-that-stay-index)). The manifest records those of the last run (`folder/settings.py`), by the name of the option or, for a field without one, by the name of the field.
+Everything that changes the output is a field of `Config` or of `Policy` (`config.py`). The command line sets them; a Python caller passes them. For `ragnaroq index` the table `[index]` of the folder's `ragnaroq.toml` gives the options that the command line leaves out, and patterns of `--exclude` beside those of the command line ([Commands](commands.md#settings-that-stay-index)). The manifest records those of the last run (`folder/settings.py`), by the name of the option or, for a field without one, by the name of the field.
 
 | Field | Default | Option | What it does |
 | --- | --- | --- | --- |
@@ -566,6 +568,7 @@ Everything that changes the output is a field of `Config` or of `Policy` (`confi
 | `min_native_chars` | 20 | | The least text layer that makes a page `native` |
 | `native_crosscheck_engines` | 1 | | How many engines check a page with a text layer |
 | `exclude_scripts` | none | `--exclude-script Deva` | Lines only in these scripts stay in `document.json` and leave the chunks |
+| `exclude` | none | `--exclude 'drafts/'` (`index` only) | The files that these patterns match are not read |
 | `drop_furniture` | on | `--keep-furniture` turns it off | Headers, footers and page numbers of PDFs leave the chunks |
 | `chunk_chars` | 1,200 | `--chunk-chars` (200 to 4,000) | The longest chunk |
 | `isolate_pages` | on | `--no-isolation` (`convert` only) | Reading in a worker with limits |
@@ -606,7 +609,7 @@ Which setting enters which key is decided by the lists above `_settings` in `fol
 | `_OF_IMAGES` | `languages`, `max_render_pixels` | Every format that can hold pictures: all but CSV, JSON and XML |
 | `_OF_OCR` | `min_similarity`, `same_letters`, `accept_single_ocr_reading` | The same, when an engine runs |
 | `_OF_THIRD_READINGS` | `third_reader_letter_ratio`, `third_reader_neighbour_words` | PDFs, with `--third-reader` |
-| `_IN_NO_KEY` | `chunk_chars`, `file_timeout_seconds`, `ocr_timeout_seconds`, `isolate_pages`, `jobs`, `names`, `policy`, `third_reader`, `version` | No reading key |
+| `_IN_NO_KEY` | `chunk_chars`, `file_timeout_seconds`, `ocr_timeout_seconds`, `exclude`, `isolate_pages`, `jobs`, `names`, `policy`, `third_reader`, `version` | No reading key |
 | None of them | Any other field, and any field added later | Every format: every file is read again when it changes |
 
 The last row is a trap for the person who adds a setting: a new `Config` or `Policy` field that is in none of the lists makes every file be read again, even at its default.
@@ -645,6 +648,7 @@ FOLDER/.ragnaroq/
   chunking-plan.json       the kind and the strategy of every file, with the reason
   chunking-plan.md         the same, to read
   lock                     held by a run, and by an update of the vector index
+  folder.json              with --state-dir only: the path of the folder that this is the index of
   files/<file-id>/
     document.json          the full record: every line, box, reading and flag
     document.md            for a language model to read
@@ -781,7 +785,7 @@ Use it once for each machine or container image.
    ragnaroq index FOLDER --dry-run
    ```
 
-2. Check the count of `skipped` files and their reasons. A type that is `unsupported` will never be in the search.
+2. Check the count of `skipped` files and their reasons. A type that is `unsupported` will never be in the search. Leave out what should not be, with `--exclude` or `exclude` in the `[index]` table of `ragnaroq.toml` ([Commands](commands.md#files-left-out---exclude)). For a folder that cannot be written to, add `--state-dir DIR` to this and every later command.
 3. Run it, with the options you mean to keep:
 
    ```bash
@@ -984,6 +988,7 @@ To roll back, install the older version and run its `ragnaroq index`: it reads e
 | `manifest.json` cannot be read | No usable last run | Run again: `reset` is `true` |
 | The keyword index is stale or missing | Search works from memory | Run again |
 | The folder moved to another path or host | File ids hold, because they are made from the path inside the folder | Run `--dry-run`: with the same versions everything is reused |
+| The share that holds the folder was not mounted, with `--state-dir` | Untouched: a run on an empty folder stops when its index holds files | Mount it and run again |
 
 To back up, copy `.ragnaroq/` while no run is working on the folder. To restore, put it back and run: files whose content and keys still fit are reused.
 
@@ -1099,6 +1104,8 @@ For the person who changes a rule, a reader or a setting.
 | Word, Excel, PowerPoint, HTML or Markdown files are `failed` | The `formats` extra is missing | `pip install "ragnaroq[formats]"`; the next run reads them |
 | A run reads every file again and nothing changed in the folder | An option differs from the last run, or a library, an engine or its language data has another version | `--dry-run` names the reason; keep one script, and pin the environment |
 | "Another ragnaroq index is already running on this folder" | Two runs on one folder | Wait; give scheduled runs more time between them |
+| "Nothing can be written in FOLDER" | The folder is read-only for this user | Keep the index elsewhere: `--state-dir DIR` |
+| `search`, `status` or `serve` says "no .ragnaroq/manifest.json", and the folder was indexed | It was indexed with `--state-dir` | Give the command the same `--state-dir` |
 | "This process can open only N more files" | The limit on open files is low | `ulimit -n 1024` or more |
 | The run says it goes on with fewer jobs | The system had no process or memory for more | Nothing: the result is the same. Lower `--jobs` to make it quiet |
 | The same pages are left unread on every other run | The host is too busy for the time limits | Fewer `--jobs`, or a longer `--ocr-timeout` |

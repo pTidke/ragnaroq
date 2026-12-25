@@ -730,7 +730,7 @@ def test_importing_the_main_module_runs_no_command():
 def test_serve_gives_the_server_the_model_files_and_never_downloads(root, monkeypatch):
     served = []
 
-    def run_stdio(where, embedder_factory=None):
+    def run_stdio(where, embedder_factory=None, state_dir=None):
         served.append((where, embedder_factory))
 
     monkeypatch.setattr("ragnaroq.serve.mcp.run_stdio", run_stdio)

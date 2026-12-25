@@ -4,14 +4,14 @@ are only ever opened for reading, relative to the descriptor of the folder, and 
 import errno
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
 from ..readers import detect
 from ..semantic import overrides
-from ..semantic.overrides import OverrideError, Settings
+from ..semantic.overrides import IndexValue, OverrideError, Settings, matches
 from .state import _DIRECTORY, _NOFOLLOW, _NONBLOCK, STATE, FolderError, _open_file, _unless_full
 
 OVERRIDES = "ragnaroq.toml"
@@ -20,6 +20,7 @@ READ_TRIES = 3  # a file that keeps changing while it is read is given up on
 HEAD = 64 * 1024  # what is read to tell what a file is
 # Extensions whose files, when they are not what they say, fail instead of being "unsupported".
 CLAIMED = frozenset("pdf docx xlsx pptx html htm xhtml md markdown json xml csv tsv".split())
+EXCLUDED = "excluded"  # why a file is skipped that `--exclude` leaves out
 OFFICE = ("docx", "xlsx", "pptx")  # a file starting with PK is one of these by its name, or nothing
 
 
@@ -30,6 +31,20 @@ class Found:
     name: str = ""
     parts: tuple[str, ...] = ()  # its names below the folder
     skipped: str = ""
+
+
+def _leaves_out(pattern: str, path: str) -> bool:
+    """Whether a pattern of `--exclude` leaves out the file `path`, or, for a `path` that ends in "/", everything
+    that folder can hold. The pattern "drafts/" stands for all that is in the folder "drafts"."""
+    if pattern.endswith("/"):
+        pattern += "*"
+    if path.endswith("/") and not pattern.endswith("*"):
+        return False  # a "*" at the end crosses folders: what it says of a folder it says of all below
+    return matches(pattern, path)
+
+
+def _left_out(path: str, exclude: Sequence[str]) -> bool:
+    return any(_leaves_out(pattern, path) for pattern in exclude)
 
 
 def _bad_name(name: str) -> bool:
@@ -52,9 +67,10 @@ def _is_link(name: str, dirfd: int) -> bool:
         return False
 
 
-def walk(root: int) -> Iterator[Found]:
+def walk(root: int, exclude: Sequence[str] = ()) -> Iterator[Found]:
     """Every file under the folder `root` (a descriptor), or the reason it is left out. Links to
-    folders are not followed; hidden things and `.ragnaroq` are not entered."""
+    folders are not followed; hidden things, `.ragnaroq` and a folder that the patterns `exclude` leave out
+    whole are not entered."""
     ahead = ["."]  # the folders that the walk has still to come to, the next one last
 
     def passed_by(here: str | None) -> Iterator[Found]:
@@ -76,6 +92,8 @@ def walk(root: int) -> Iterator[Found]:
                 yield Found(_shown(prefix + name), skipped="unreadable name")
             elif name.startswith("."):
                 yield Found(prefix + name, skipped="hidden")
+            elif _left_out(f"{prefix}{name}/", exclude):
+                yield Found(prefix + name, skipped=EXCLUDED)
             elif _is_link(name, dirfd):
                 yield Found(prefix + name, skipped="symbolic link to a folder")
             else:
@@ -87,6 +105,8 @@ def walk(root: int) -> Iterator[Found]:
                 yield Found(_shown(prefix + name), skipped="unreadable name")
             elif name.startswith("."):
                 yield Found(prefix + name, skipped="hidden")
+            elif _left_out(prefix + name, exclude):
+                yield Found(prefix + name, skipped=EXCLUDED)
             else:
                 yield Found(prefix + name, dirfd, name, (*above, name))
     yield from passed_by(None)
@@ -99,11 +119,13 @@ def _checked(fd: int) -> tuple[int | None, str]:
     return fd, ""
 
 
-def _open_found(found: Found, root: int, real_root: str) -> tuple[int | None, str, tuple[str, ...]]:
+def _open_found(
+    found: Found, root: int, real_root: str, exclude: Sequence[str] = ()
+) -> tuple[int | None, str, tuple[str, ...]]:
     """A descriptor for the regular file `found` is, or the reason it is left out, and its
     names below the folder. A file is opened where it was listed, never through a link. A link
-    is resolved, must lead to a file inside the folder, and is then opened from the folder one
-    name at a time, never through a link."""
+    is resolved, must lead to a file inside the folder that `exclude` does not leave out, and is then opened
+    from the folder one name at a time, never through a link."""
     try:
         info = os.lstat(found.name, dir_fd=found.dirfd)
     except OSError:
@@ -132,6 +154,8 @@ def _open_found(found: Found, root: int, real_root: str) -> tuple[int | None, st
         return None, "symbolic link to a folder", ()
     if any(part.startswith(".") for part in below):
         return None, "link to a hidden or internal file", ()
+    if _left_out("/".join(below), exclude):
+        return None, EXCLUDED, ()
     held = [os.dup(root)]
     try:
         for name in below[:-1]:
@@ -181,7 +205,7 @@ def _read_file(found: Found, root: int, real_root: str, config: Config) -> Read:
     64 KiB are read to tell what it is; a file that is not a format we read is not read further."""
     limit = config.max_bytes
     for _ in range(READ_TRIES):
-        fd, skip, parts = _open_found(found, root, real_root)
+        fd, skip, parts = _open_found(found, root, real_root, config.exclude)
         if skip:
             return Read(skip=skip)
         with os.fdopen(fd, "rb") as handle:
@@ -243,7 +267,7 @@ def _load_overrides(root: int, config: Config) -> Settings:
         raise FolderError(f"{OVERRIDES}: {error}") from None
 
 
-def _load_options(root: int) -> dict[str, str | int | bool]:
+def _load_options(root: int) -> dict[str, IndexValue]:
     """Its table `[index]`, which `ragnaroq index` applies before it makes the settings of the run."""
     try:
         return overrides.load_index(_settings_text(root) or "")

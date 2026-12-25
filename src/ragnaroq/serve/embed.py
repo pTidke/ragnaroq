@@ -308,7 +308,7 @@ class LocalEmbedder(Embedder):
 
     `serving` is the folder a server serves with this embedder. A server never downloads, so the message
     for missing or changed files then gives the `ragnaroq index` command that fetches them for that folder,
-    not `--embed-download` alone."""
+    not `--embed-download` alone. `state_dir` is where that folder's index is, when that is not in it."""
 
     def __init__(
         self,
@@ -316,12 +316,14 @@ class LocalEmbedder(Embedder):
         download: bool = False,
         pin: str = DEFAULT,
         serving: str | os.PathLike | None = None,
+        state_dir: str | os.PathLike | None = None,
     ):
         if pin not in CANDIDATES:
             raise ValueError(
                 f"Unknown embedding model {pin!r}; the models are {', '.join(sorted(CANDIDATES))}."
             )
         self.model_dir, self.download, self.serving = model_dir, download, serving
+        self.state_dir = state_dir
         self.name = pin
         self._pin = p = CANDIDATES[pin]
         # The prefixes and the token cap change the vectors too: a short digest of them ends the key.
@@ -356,7 +358,8 @@ class LocalEmbedder(Embedder):
         """For a server's embedder, the `ragnaroq index` command that fetches the files for its folder."""
         if self.serving is None:
             return None
-        return index_command(self.serving, "--embed", *embed_flags(self), "--embed-download")
+        flags = ("--embed", *embed_flags(self), "--embed-download")
+        return index_command(self.serving, *flags, state_dir=self.state_dir)
 
     def _locate(self) -> Path:
         """The folder holding the files: `model_dir` or the cache, after a download when it is asked for and

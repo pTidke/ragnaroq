@@ -119,4 +119,4 @@ A hostile file must not hang or crash a run, or run anything.
 - A file with more cells or lines than `--max-cells` (200,000) is read up to the limit and flagged (`xlsx.cell-limit`, `csv.line-limit`, `json.line-limit`, `xml.line-limit`, `docx.line-limit` and the rest), never refused for its size. JSON or XML nested deeper than 200 levels is refused (`json.too-deep`, `xml.too-deep`).
 - HTML scripts, styles and templates are not run or read. Nothing reaches the network: a remote image is kept with its URL and flagged `image.remote-not-fetched`.
 - Image paths cannot leave the file's folder.
-- `ragnaroq index` never writes into your folder outside `.ragnaroq/`. While it works on a file it uses a private folder in `TMPDIR`, and removes it.
+- `ragnaroq index` never writes into your folder outside `.ragnaroq/`, and with `--state-dir` it writes nothing there. While it works on a file it uses a private folder in `TMPDIR`, and removes it.

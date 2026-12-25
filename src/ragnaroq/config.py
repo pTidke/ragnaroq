@@ -154,6 +154,10 @@ class Config:
     # Most OCR lines copied onto the figures of one document; past it a figure keeps its
     # description and loses its lines (each figure holds its own copy of an image's lines).
     max_figure_ocr_lines: int = 20_000
+    # The files of a folder that `ragnaroq index` leaves out: patterns as `[chunking]` in `ragnaroq.toml` takes
+    # them, matched against the path from the folder's root, or a folder's path with a "/" at its end. It decides
+    # which files are read, not how, so it is in no hash and in no key.
+    exclude: tuple[str, ...] = ()
     # How many pages of a PDF, and files of a folder, are read at once: 0 is what suits the machine, up to 4
     # (see jobs.py). It changes nothing that is written, so it is in no hash and in no key.
     jobs: int = 0
@@ -161,10 +165,16 @@ class Config:
     third_reader: ThirdReaderSettings = field(default_factory=ThirdReaderSettings)
     names: NamesSettings = field(default_factory=NamesSettings)
 
+    def __post_init__(self):
+        # A single string would be taken letter by letter, and its "*" would leave every file out.
+        if isinstance(self.exclude, str) or not all(isinstance(one, str) and one for one in self.exclude):
+            raise ValueError(f'exclude must be patterns, such as ("drafts/", "*.tmp"), not {self.exclude!r}')
+
     def sha256(self) -> str:
         # The names stage reads document.json and never changes it, so its settings are not part of it, and
-        # neither is how much is read at once.
-        settings = {key: value for key, value in asdict(self).items() if key not in ("names", "jobs")}
+        # neither is how much is read at once, nor which files of a folder are not read.
+        ignored = ("names", "jobs", "exclude")
+        settings = {key: value for key, value in asdict(self).items() if key not in ignored}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
 
     def reading_sha256(self) -> str:
@@ -188,8 +198,8 @@ class Config:
         ignored |= {"max_depth", "max_cells", "max_unzipped_bytes", "max_zip_entries", "max_image_bytes"}
         ignored |= {"max_figure_ocr_lines"}
         # Names are taken from document.json afterwards; they never decide how a file is read. Nor does how
-        # much is read at once.
-        ignored |= {"names", "jobs"}
+        # much is read at once, or which other files are left out.
+        ignored |= {"names", "jobs", "exclude"}
         ignored |= set(also_ignored)
         settings = {key: value for key, value in asdict(self).items() if key not in ignored}
         return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()

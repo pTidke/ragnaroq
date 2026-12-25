@@ -20,6 +20,10 @@ TABLES = ("index", "chunking", *NAME_TABLES)
 ROLE_KEYS = ("issuer", "parties")
 
 
+# The value of a key of [index].
+IndexValue = str | int | bool | list[str]
+
+
 class OverrideError(ValueError):
     pass
 
@@ -59,7 +63,7 @@ class Settings:
     confirm: dict[str, RoleValues] = field(default_factory=dict)
     reject: dict[str, RoleValues] = field(default_factory=dict)
     text: str = ""
-    index: dict[str, str | int | bool] = field(default_factory=dict)
+    index: dict[str, IndexValue] = field(default_factory=dict)
     _index: tuple | None = field(default=None, init=False, repr=False, compare=False)
 
     def line_of(self, table: str, path: str) -> int:
@@ -244,8 +248,14 @@ def _embed_model(value: object) -> str:
     return value
 
 
+def _patterns(value: object) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(one, str) and one for one in value):
+        raise ValueError('exclude must be a list of patterns, such as ["drafts/"]')
+    return value
+
+
 # The keys of [index]: options of `ragnaroq index`, by their long names, and what checks the value of each.
-INDEX_KEYS: dict[str, Callable[[object], str | int | bool]] = {
+INDEX_KEYS: dict[str, Callable[[object], IndexValue]] = {
     "lang": _languages,
     "dpi": _count("dpi", 1),
     "ocr": _ocr,
@@ -255,10 +265,11 @@ INDEX_KEYS: dict[str, Callable[[object], str | int | bool]] = {
     "embed-model": _embed_model,
     "chunk-chars": lambda value: _integer(value, "chunk-chars", *MAX_CHARS_LIMITS),
     "jobs": _count("jobs", 0),
+    "exclude": _patterns,
 }
 
 
-def _options(data: dict, text: str) -> dict[str, str | int | bool]:
+def _options(data: dict, text: str) -> dict[str, IndexValue]:
     """`[index]`."""
     found = {}
     for name, value in _table(data, text, "index").items():
@@ -486,7 +497,7 @@ def _parsed(text: str) -> dict:
     return data
 
 
-def load_index(text: str) -> dict[str, str | int | bool]:
+def load_index(text: str) -> dict[str, IndexValue]:
     """`[index]` alone. The command reads it first: the other tables are checked with the options that the run
     has in the end (`min_chars` with its `--chunk-chars`)."""
     return _options(_parsed(text), text)

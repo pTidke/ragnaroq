@@ -3,10 +3,12 @@ many files that makes a run read or cut again."""
 
 import math
 import os
+import shlex
 from collections.abc import Iterable
 from dataclasses import asdict, replace
 
 from ..config import Config
+from .files import _left_out
 from .keys import _allows_more, _hash
 from .state import FileEntry, Manifest, Setting, _kept, _State
 
@@ -16,6 +18,7 @@ _OPTIONS = {
     "languages": "lang",
     "dpi": "dpi",
     "exclude_scripts": "exclude-script",
+    "exclude": "exclude",
     "drop_furniture": "keep-furniture",  # its opposite
     "chunk_chars": "chunk-chars",
     "max_cells": "max-cells",
@@ -56,6 +59,8 @@ def _as_option(name: str, value) -> Setting:
         return "+".join(value)
     if name == "drop_furniture":
         return not value
+    if name == "exclude":
+        return sorted(set(value))  # neither their order nor a repeat leaves out another file
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)  # JSON has no infinity
     return list(value) if isinstance(value, tuple) else value
@@ -126,14 +131,16 @@ def _changed(
     config: Config,
 ) -> list[str]:
     """A line for each setting that is not what it was in the last run: which, and how many of the files that the
-    last run read (`before`) it makes this one read again, or cut again. A run of an older version, which recorded
-    no settings, is compared with nothing, and so is a setting that only one of the two runs knows. `settings` is
-    what the reading keys of this run are made from."""
+    last run read (`before`) it makes this one read again, cut again or leave out. A run of an older version, which
+    recorded no settings, is compared with nothing, and so is a setting that only one of the two runs knows.
+    `settings` is what the reading keys of this run are made from."""
     was = last.settings if last is not None else {}
     names = [name for name in now if name in was and was[name] != now[name]]
     if not names:
         return []
-    there = [(entry, _as_stored(held, entry)) for entry in before if _is_there(held, entry.path)]
+    last_read = [entry for entry in before if _is_there(held, entry.path)]
+    stay = [entry for entry in last_read if not _left_out(entry.path, config.exclude)]
+    there = [(entry, _as_stored(held, entry)) for entry in stay]
     fields = {_OPTIONS.get(name, name): name for name in settings["given"]}
 
     def again(name: str) -> set[str]:
@@ -165,6 +172,9 @@ def _changed(
         line = _change(name, was[name], now[name])
         if name == "chunk-chars":
             line += f": {_count(len(cut))} cut again for it"
+        elif name == "exclude":
+            if gone := len(last_read) - len(stay):
+                line += f": {_count(gone)} left out for it"
         elif not name.startswith("semantic"):
             line += f": {_count(len(read[name]))} read again for it"
         lines.append(f"{line}.")
@@ -202,7 +212,8 @@ def options_line(settings: dict[str, Setting]) -> str:
         else:
             values = value if isinstance(value, list) else [value]
             options += [
-                f"--{name} {one:g}" if isinstance(one, float) else f"--{name} {one}" for one in values
+                f"--{name} {one:g}" if isinstance(one, float) else f"--{name} {shlex.quote(str(one))}"
+                for one in values
             ]
     said = ", ".join(filter(None, [" ".join(options), *others])) or "the defaults"
     return f"{said}; OCR {_in_words('ocr', settings.get('ocr', []))}"

@@ -59,6 +59,24 @@ def _chunk_chars(text: str) -> int:
     return value
 
 
+def _place(text: str) -> str:
+    """`--state-dir`: a folder. An empty one, as of a shell variable that is not set, would be the current folder."""
+    if not text:
+        raise argparse.ArgumentTypeError("must not be empty")
+    return text
+
+
+def _pattern(text: str) -> str:
+    """`--exclude`: a pattern. A name that is not UTF-8 is never read, so no pattern is needed for one."""
+    if not text:
+        raise argparse.ArgumentTypeError("must not be empty")
+    try:
+        text.encode("utf8")
+    except UnicodeEncodeError:
+        raise argparse.ArgumentTypeError("must be UTF-8 text") from None
+    return text
+
+
 def _jobs(text: str) -> int:
     """`--jobs`: a whole number, 0 for one a processor."""
     if not (text.isascii() and text.isdigit()):
@@ -150,6 +168,15 @@ def main(argv: list[str] | None = None) -> int:
     idx.add_argument("--lang", default="eng", help="OCR languages joined by +, for example eng+hin")
     idx.add_argument("--dpi", type=int, default=200)
     idx.add_argument("--exclude-script", action="append", default=[], help="For example Deva")
+    idx.add_argument(
+        "--exclude",
+        action="append",
+        type=_pattern,
+        default=[],
+        metavar="GLOB",
+        help='Leave out the files whose path from the root of the folder matches, such as "*.tmp", or all of a '
+        'folder, such as "drafts/". Repeat it for several; those of exclude in ragnaroq.toml are left out too',
+    )
     for command in (run, idx):
         command.add_argument(
             "--file-timeout",
@@ -217,6 +244,16 @@ def main(argv: list[str] | None = None) -> int:
         "serve", help="Serve an indexed folder, read-only, to a local MCP host over stdio (ragnaroq[serve])"
     )
     serving.add_argument("folder")
+    for command in (idx, state, seek, serving):
+        command.add_argument(
+            "--state-dir",
+            type=_place,
+            metavar="DIR",
+            help="Keep the index in DIR, a folder of its own outside FOLDER, instead of in FOLDER/.ragnaroq: for a "
+            "folder that cannot be written to. Give it to status, search and serve too"
+            if command is idx
+            else "The folder that holds the index, when index was given one (--state-dir)",
+        )
     schema = sub.add_parser("schema", help="Print the JSON schema of document.json")
     schema.add_argument("--metadata", action="store_true", help="Print the schema of metadata.json instead")
     listing = sub.add_parser("engines", help="List the OCR engines that can run here")
@@ -716,7 +753,10 @@ def _say(line: str) -> None:
 
 def _index(args, with_budget, readers, third_reader, describer=None, namer=None, embedder=None) -> int:
     config = Config(
-        dpi=args.dpi, languages=tuple(args.lang.split("+")), exclude_scripts=tuple(args.exclude_script)
+        dpi=args.dpi,
+        languages=tuple(args.lang.split("+")),
+        exclude_scripts=tuple(args.exclude_script),
+        exclude=tuple(args.exclude),
     )
     config = _output_options(args, config)
     if args.max_cells is not None:
@@ -731,11 +771,12 @@ def _index(args, with_budget, readers, third_reader, describer=None, namer=None,
             "fresh": args.fresh,
         }
         if args.dry_run:
-            return _planned(folder.plan(args.folder, config, **reading), args)
+            return _planned(folder.plan(args.folder, config, state_dir=args.state_dir, **reading), args)
         report = folder.index(
             args.folder,
             config,
             **reading,
+            state_dir=args.state_dir,
             each=lambda entry, step: _file_done(entry, step, args),
             notice=_say,
         )
@@ -750,11 +791,12 @@ def _index(args, with_budget, readers, third_reader, describer=None, namer=None,
     update, failure = None, None
     if embedder is not None:  # the chunks are written: their vectors now
         try:
-            update = update_index(Path(args.folder), embedder, progress=None if args.quiet else _say)
+            said = None if args.quiet else _say
+            update = update_index(Path(args.folder), embedder, progress=said, state_dir=args.state_dir)
         except (folder.FolderError, FolderNotIndexed, EngineUnavailable, OSError, ValueError) as error:
             failure = str(error)
     changed = report.changes.chunks_added or report.changes.chunks_changed
-    behind = _vector_indexes_behind(Path(args.folder)) if embedder is None and changed else []
+    behind = _vector_indexes_behind(args.folder, args.state_dir) if embedder is None and changed else []
     # The same hint for many files is said once.
     hints = {e.error.rsplit(": ", 1)[-1] for e in report.manifest.files if e.rule == "reader.unavailable"}
     for note in report.notes:
@@ -771,10 +813,10 @@ def _index(args, with_budget, readers, third_reader, describer=None, namer=None,
             f"in {update.seconds:.1f} s"
         )
     if not args.quiet:
-        for line in _run_lines(report, args.folder):
+        for line in _run_lines(report, args.folder, args.state_dir):
             _say(line)
     with contextlib.suppress(OSError):  # the work is done, whoever reads of it
-        _summary(report, args.folder, update)
+        _summary(report, folder.state_of(args.folder, args.state_dir), update)
     return 1 if report.failed or failure is not None else 2 if report.needs_review else 0
 
 
@@ -792,7 +834,7 @@ def _may_close(stream):
 
 def _status(args) -> int:
     try:
-        found = status.look(args.folder)
+        found = status.look(args.folder, args.state_dir)
     except (FolderNotIndexed, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
@@ -838,7 +880,7 @@ def _skipped(steps) -> str:
     return f"{why.total():,} skipped ({reasons})"
 
 
-def _run_lines(report, root) -> list[str]:
+def _run_lines(report, root, state_dir=None) -> list[str]:
     """What a run did, in a few lines."""
     did = Counter(step.action for step in report.steps)
     parts = [
@@ -856,7 +898,7 @@ def _run_lines(report, root) -> list[str]:
     if review := states["review"]:
         parts.append(f"{review:,} need{'s' if review == 1 else ''} review")
     if parts:
-        lines.append(f"{' and '.join(parts)}: {status.status_command(root)} says why.")
+        lines.append(f"{' and '.join(parts)}: {status.status_command(root, state_dir)} says why.")
     if unchecked := sum(step.unchecked_pages for step in report.steps):
         verb, them = ("was", "it") if unchecked == 1 else ("were", "them")
         lines.append(f"{_pages(unchecked)} read {verb} not cross-checked: no second reader read {them}.")
@@ -897,37 +939,37 @@ def _planned(plan, args) -> int:
     return 0
 
 
-def _vector_indexes_behind(root: Path) -> list[str]:
+def _vector_indexes_behind(root: str, state_dir: str | None) -> list[str]:
     """A line for each vector index in the folder, after an index run without --embed that added or changed
     chunks: they rank by BM25 only until the index is brought up to date, and the line says how."""
     from .serve.embed import candidate_keys
     from .serve.folder import index_command
     from .serve.index import INDEX
 
-    names = candidate_keys()
+    names, indexes = candidate_keys(), folder.state_of(root, state_dir) / INDEX
     try:
-        keys = sorted(
-            path.name for path in (root / folder.STATE / INDEX).iterdir() if (path / "index.json").is_file()
-        )
+        keys = sorted(path.name for path in indexes.iterdir() if (path / "index.json").is_file())
     except OSError:
         return []
     lines = []
     for key in keys:
         name = names.get(key)
         where = (
-            f"in {folder.STATE}/{INDEX}/ was not brought up to date: new and changed chunks rank by BM25 only"
+            f"in {state_dir or folder.STATE}/{INDEX}/ was not brought up to date: new and changed chunks rank by "
+            "BM25 only"
         )
         if name is None:
             lines.append(f"the vector index {key} {where} until it is updated")
         else:
             flags = ["--embed-model", name] if name != EMBED_DEFAULT else []
             lines.append(
-                f"the vector index of {name} {where} until: {index_command(root, '--embed', *flags)}"
+                f"the vector index of {name} {where} until: "
+                f"{index_command(root, '--embed', *flags, state_dir=state_dir)}"
             )
     return lines
 
 
-def _summary(report, root, update=None) -> None:
+def _summary(report, out: Path, update=None) -> None:
     """One JSON line: the files by status, the changes, where they are, and with --embed what the update of
     the vector index did."""
     changes = report.changes
@@ -946,7 +988,7 @@ def _summary(report, root, update=None) -> None:
                     "chunks_changed": len(changes.chunks_changed),
                     "chunks_removed": len(changes.chunks_removed),
                 },
-                "out": str(Path(root) / folder.STATE),
+                "out": str(out),
                 **({"embed": {**asdict(update), "seconds": round(update.seconds, 1)}} if update else {}),
             }
         )
@@ -1062,6 +1104,7 @@ def _search(args) -> int:
             filters=parse_filters(args.filter),
             retriever=args.retriever,
             embedder=embedder,
+            state_dir=args.state_dir,
         )
     except (FolderNotIndexed, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
@@ -1095,6 +1138,7 @@ def _serve(args) -> int:
             download=False,
             pin=args.embed_model or EMBED_DEFAULT,
             serving=args.folder,  # its messages name `ragnaroq index` to fetch the files, not serve
+            state_dir=args.state_dir,
         )
 
     # Ctrl-C ends the server at once, with no traceback: it writes nothing, and the system releases what it
@@ -1104,7 +1148,7 @@ def _serve(args) -> int:
     except ValueError:  # not the main thread: the handler stays the caller's
         previous = None
     try:
-        run_stdio(Path(args.folder), embedder_factory=embedder)
+        run_stdio(Path(args.folder), embedder_factory=embedder, state_dir=args.state_dir)
     except (EngineUnavailable, FolderNotIndexed) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1

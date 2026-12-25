@@ -588,7 +588,7 @@ def test_the_index_table_holds_options_of_the_command():
             "trust_native = true",
             "unknown key 'trust_native' (did you mean trust-native?); the keys are lang, ",
         ),
-        ('exclude = ["a"]', "unknown key 'exclude'; the keys are lang, dpi, ocr, trust-native, semantic, "),
+        ("max-cells = 3", "unknown key 'max-cells'; the keys are lang, dpi, ocr, trust-native, semantic, "),
         ("fresh = true", "unknown key 'fresh'; the keys are "),
     ],
 )
