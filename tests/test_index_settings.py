@@ -20,7 +20,7 @@ from test_folder_retry import Late, a_root, register
 from ragnaroq import cli, folder, status
 from ragnaroq.cli import main
 from ragnaroq.config import Config, NamesSettings, Policy, ThirdReaderSettings
-from ragnaroq.folder import OTHER_SETTINGS, RECUT, STATE, FolderError, Manifest
+from ragnaroq.folder import OTHER_SETTINGS, RECUT, REJUDGED, STATE, FolderError, Manifest
 from ragnaroq.serve.embed import CANDIDATES, DEFAULT
 
 TRUSTED = Config(policy=Policy(accept_native_without_crosscheck=True))
@@ -264,7 +264,7 @@ def test_a_changed_setting_is_named_before_any_file_is_read(root, capsys):
     capsys.readouterr()
     main(["index", str(root), "--ocr", "none"])
     lines = capsys.readouterr().err.splitlines()
-    assert lines[0] == "--trust-native was on in the last run and is off now: 1 file is read again for it."
+    assert lines[0] == "--trust-native was on in the last run and is off now: 1 file is judged again for it."
     assert [line.split()[1] for line in lines[1:3]] == ["note.md", "register.pdf"]
     main(["index", str(root), "--ocr", "none", "--quiet"])  # nothing changed, so nothing is said
     assert capsys.readouterr().err == ""
@@ -276,8 +276,8 @@ def test_dry_run_names_the_changed_setting(root, capsys):
     assert main(["index", str(root), "--ocr", "none", "--dry-run"]) == 0
     lines = capsys.readouterr().err.splitlines()
     assert lines[:2] == [
-        "--trust-native was on in the last run and is off now: 1 file is read again for it.",
-        f"read     register.pdf ({OTHER_SETTINGS})",
+        "--trust-native was on in the last run and is off now: 1 file is judged again for it.",
+        f"judged   register.pdf ({REJUDGED})",
     ]
 
 
@@ -321,9 +321,22 @@ def test_each_changed_setting_has_its_line(root):
     report = run(root, Config(chunk_chars=800))
     assert report.changed_settings == [
         "--chunk-chars was 1,200 in the last run and is 800 now: 1 file is cut again for it.",
-        "--trust-native was on in the last run and is off now: 1 file is read again for it.",
+        "--trust-native was on in the last run and is off now: 1 file is judged again for it.",
     ]
-    assert [step.action for step in report.steps] == ["cut", "read"]
+    assert [step.action for step in report.steps] == ["cut", "judged"]
+
+
+def test_a_file_that_is_read_or_has_failed_is_not_judged_for_a_setting(root):
+    small(root, **{"broken.pdf": "%PDF-1.4 and no more"})
+    assert run(root).failed == 1
+    said = "--trust-native was off in the last run and is on now"
+    (line,) = folder.plan(root, TRUSTED, engines=[]).changed_settings
+    assert line == f"{said}: 1 file is judged again for it."
+    larger = folder.plan(root, replace(TRUSTED, dpi=300), engines=[])
+    assert larger.changed_settings == [
+        "--dpi was 200 in the last run and is 300 now: 2 files are read again for it.",
+        f"{said}: no file is judged again for it.",
+    ]
 
 
 def test_ocr_that_is_gone_or_another_is_named(root):
@@ -338,11 +351,14 @@ def test_ocr_that_is_gone_or_another_is_named(root):
     ]
 
 
-def test_a_rule_for_ocr_reads_nothing_again_where_there_is_no_ocr(root):
+def test_a_rule_for_ocr_judges_nothing_again_where_there_is_no_ocr(root):
     run(root)
     strict = Config(policy=Policy(same_letters=True))
     (line,) = folder.plan(root, strict, engines=[]).changed_settings
-    assert line == "--same-letters was off in the last run and is on now: no file is read again for it."
+    assert line == "--same-letters was off in the last run and is on now: no file is judged again for it."
+    run(root, engines=[Late()])
+    (line,) = folder.plan(root, strict, engines=[Late()]).changed_settings
+    assert line == "--same-letters was off in the last run and is on now: 2 files are judged again for it."
 
 
 def test_more_time_reads_again_the_files_that_had_run_out_of_it(root):
@@ -381,11 +397,25 @@ def test_what_a_run_did_before_it_was_killed_is_not_counted(root, monkeypatch, c
     assert line.startswith(done) and line.endswith(left)
 
 
+def test_what_a_run_judged_before_it_was_killed_is_not_counted(root, monkeypatch):
+    (root / "second.pdf").write_bytes((root / "register.pdf").read_bytes())
+    run(root)
+    real = an_interrupt_after_installing(monkeypatch, {"register.pdf"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, replace(TRUSTED, jobs=1))
+    patch_inside(monkeypatch, "_install", real)
+    report = run(root, TRUSTED)
+    assert [step.action for step in report.steps] == ["reused", "reused", "judged"]
+    assert report.changed_settings == [
+        "--trust-native was off in the last run and is on now: 1 file is judged again for it."
+    ]
+
+
 def test_a_file_that_is_gone_is_not_counted(root):
     run(root, TRUSTED)
     (root / "register.pdf").unlink()
     (line,) = run(root).changed_settings
-    assert line.endswith("no file is read again for it.")
+    assert line.endswith("no file is judged again for it.")
 
 
 def test_the_names_model_that_is_left_out_is_named_with_what_it_takes_off(root, capsys):
@@ -409,7 +439,7 @@ def test_a_manifest_of_an_older_version_says_no_setting_changed(root):
     del old["settings"]
     (root / STATE / "manifest.json").write_text(json.dumps(old), encoding="utf8")
     report = run(root)
-    assert report.changed_settings == [] and [step.action for step in report.steps] == ["reused", "read"]
+    assert report.changed_settings == [] and [step.action for step in report.steps] == ["reused", "judged"]
     assert "settings" in manifest(root)
 
 

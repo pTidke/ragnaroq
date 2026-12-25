@@ -32,7 +32,7 @@ from .names import (
 )
 from .outputs import Changes, _says_otherwise, _write_chunks, _write_folder_files, compare
 from .planner import LOST, Plan, Step, _exclude_notes, _Planner, _Todo, _unmatched_notes
-from .reading import _Context, _Contexts, _cut_one, _Done, _Private, _read_again, _read_one, _Task
+from .reading import _Context, _Contexts, _Done, _make_again, _Private, _read_again, _read_one, _Task
 from .settings import _changed, _is_there, _recorded
 from .state import (
     _DIRECTORY,
@@ -342,7 +342,7 @@ def _run(
     entries: list[FileEntry] = []
     steps: list[Step] = []
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
-    kept: set[str] = set()  # files carried from the last run, neither read again nor re-chunked
+    kept: set[str] = set()  # files carried from the last run, neither read, judged nor cut again
     altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
     said: dict[str, list[str]] = {}  # by file id, what to note of a file
     crowded: list[tuple[int, str]] = []  # how many jobs the system had no room for, and what it said
@@ -359,7 +359,7 @@ def _run(
 
     def settled(entry: FileEntry, *, required: bool) -> FileEntry:
         """Keep the metadata of an ok or review file that was just made for the folder's files. One that was
-        only cut again and cannot be read back (`required`) is read by the caller; one that was read is left
+        only judged or cut again and cannot be read back (`required`) is read by the caller; one that was read is left
         out of them, with a note."""
         if entry.status in ("ok", "review"):
             loaded = _load_outputs(held, entry)
@@ -446,26 +446,29 @@ def _run(
 
             return timed(step, work), lambda made: install_read(step, made, out)
 
-        def cutting(
+        def made_again(
             task: _Task, step: Step, carried: FileEntry, data: bytes, out: Path
         ) -> tuple[Callable[[], _Done], Callable]:
             def finish(made: _Done) -> tuple[FileEntry, Step]:
-                if made.cut:
+                if made.stored:
                     try:
                         return install(made.entry, out, required=True), step
                     except Exception as error:
                         _unless_short(error)
                         # what was just written cannot be used: read the file, here and now
-                        again = private.new()
-                        made = timed(step, lambda context: _read_one(context, task, again))()
+                        fresh = private.new()
+                        made = timed(step, lambda context: _read_one(context, task, fresh))()
                         if made.entry is None:  # nor is there room for that
                             raise MemoryError(made.crowded) from None
-                else:  # the stored document was not valid
-                    again = out
-                step.action, step.why = "read", LOST
-                return install_read(step, made, again)
+                        made.damaged = True
+                else:  # it was read
+                    fresh = out
+                step.action = "read"
+                if made.damaged:
+                    step.why = LOST
+                return install_read(step, made, fresh)
 
-            return timed(step, lambda context: _cut_one(context, task, carried, data, out)), finish
+            return timed(step, lambda context: _make_again(context, task, carried, data, out)), finish
 
         def begun(path: str, todo: _Todo) -> tuple[Callable[[], _Done] | None, object]:
             """Or None and the result, when the file needs no work."""
@@ -479,7 +482,7 @@ def _run(
             if todo.action == "read":
                 return reading(task, step)
             try:
-                if todo.action == "cut":
+                if todo.action != "reused":
                     out = private.new()
                     data = _copy_stored(held, carried, out)
                 else:
@@ -492,8 +495,8 @@ def _run(
                 _unless_short(error)
                 step.action, step.why = "read", LOST
                 return reading(task, step)
-            if todo.action == "cut":
-                return cutting(task, step, carried, data, out)
+            if todo.action != "reused":
+                return made_again(task, step, carried, data, out)
             return None, (carried, step)
 
         def begin(path: str, todo: _Todo) -> tuple[Callable[[], _Done] | None, object]:

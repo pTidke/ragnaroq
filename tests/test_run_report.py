@@ -21,7 +21,7 @@ from test_folder_steps import everything
 from ragnaroq import cli, folder
 from ragnaroq.cli import main
 from ragnaroq.config import Config
-from ragnaroq.folder import CHANGED, NEW, OTHER_SETTINGS, RECUT, STATE
+from ragnaroq.folder import CHANGED, NEW, OTHER_SETTINGS, RECUT, REJUDGED, STATE
 from ragnaroq.ocr import EngineUnavailable
 
 
@@ -143,6 +143,26 @@ def test_verbose_gives_seconds_a_file(demo, capsys):
     assert lines["bomb.xml"].startswith("failed   bomb.xml (reused): bomb.xml declares entities")
 
 
+def test_a_file_that_is_only_judged_again_is_named_so(tmp_path, capsys):
+    root = a_root(tmp_path, register_pdf=register(1))
+    index(root, code=2)
+    capsys.readouterr()
+    index(root, "--trust-native", "--dry-run", code=0)
+    lines, counts = said(capsys)
+    assert lines[1:] == [
+        f"judged   register.pdf ({REJUDGED})",
+        "2 files: 1 would be judged again, 1 would be reused. Nothing was written.",
+    ]
+    assert counts == {
+        "dry_run": {"read": 0, "judged": 1, "cut": 0, "reused": 1, "skipped": 0, "removed": 0},
+        "why": {REJUDGED: 1},
+    }
+    index(root, "--trust-native", "--verbose", code=0)
+    lines, _ = said(capsys)
+    assert re.fullmatch(rf"ok       register\.pdf \(judged again in \d+\.\d s: {REJUDGED}\)", lines[2])
+    assert re.fullmatch(r"2 files in \d+\.\d s: 1 judged again, 1 reused\.", lines[-1])
+
+
 def test_quiet_and_verbose_do_not_go_together(demo, capsys):
     with pytest.raises(SystemExit) as stop:
         index(demo, "--quiet", "--verbose")
@@ -171,7 +191,7 @@ def test_a_dry_run_says_what_and_why_and_writes_nothing(demo, capsys):
     lines, counts = said(capsys)
     assert not (demo / STATE).exists() and f"read     deck.pptx ({NEW})" in lines
     assert counts == {
-        "dry_run": {"read": 10, "cut": 0, "reused": 0, "skipped": 14, "removed": 0},
+        "dry_run": {"read": 10, "judged": 0, "cut": 0, "reused": 0, "skipped": 14, "removed": 0},
         "why": {NEW: 10},
     }
     index(demo)
@@ -191,7 +211,7 @@ def test_a_dry_run_says_what_and_why_and_writes_nothing(demo, capsys):
         "1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.",
     ]
     assert counts == {
-        "dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1},
+        "dry_run": {"read": 1, "judged": 0, "cut": 1, "reused": 7, "skipped": 15, "removed": 1},
         "why": {RECUT: 1, CHANGED: 1},
     }
     index(demo, "--dry-run", "--quiet", code=0)
@@ -250,7 +270,14 @@ def test_a_dry_run_loads_and_fetches_no_model(tmp_path, monkeypatch, capsys):
         "--semantic was off in the last run and is on now.",
         *[f"read     {name} ({OTHER_SETTINGS})" for name in ("note.md", "register.pdf")],
     ]
-    assert counts["dry_run"] == {"read": 2, "cut": 0, "reused": 0, "skipped": 0, "removed": 0}
+    assert counts["dry_run"] == {
+        "read": 2,
+        "judged": 0,
+        "cut": 0,
+        "reused": 0,
+        "skipped": 0,
+        "removed": 0,
+    }
     assert lines[-1] == "What --semantic and --embed would do afterwards is not in this plan."
     # EasyOCR's models are not here: the run would fetch them, then read again what has pages or images.
     assert main([*index_it, "--easyocr-download"]) == 0
@@ -331,7 +358,7 @@ def test_a_run_that_finds_no_memory_says_so_in_one_line(tmp_path, monkeypatch, c
         raise MemoryError
 
     (tmp_path / "note.md").write_text("# Note\n\nThe harbour.\n", encoding="utf8")
-    patch_inside(monkeypatch, "_rechunk", no_memory)
+    patch_inside(monkeypatch, "_from_stored", no_memory)
     assert main(["index", str(tmp_path), "--ocr", "none", "--jobs", "1"]) == 0
     capsys.readouterr()
     assert main(["index", str(tmp_path), "--ocr", "none", "--jobs", "1", "--chunk-chars", "500"]) == 1

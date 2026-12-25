@@ -27,7 +27,7 @@ These decide every design choice below. The plan of action in `docs/superpowers/
 | Models are optional and explicit | Each model stage has its own extra to install and its own switch, and fetches files only with its own `--…-download` option |
 | Rules give the verdicts | No engine's confidence decides anything. A repair is kept as a reading or as a flag that names its rule |
 | Nothing loses its place | A line that is moved, joined or left out of the chunks stays in `document.json` with its anchor |
-| Versions are keys | What changes the output is hashed into a key. A changed key reads or cuts again only the files it concerns |
+| Versions are keys | What changes the output is hashed into a key. A changed key reads, judges or cuts again only the files it concerns |
 | One file never stops a run | A page or a file that fails, fails alone, with a rule that says why |
 | 4 CPUs, no GPU | Every stage, the model stages included, must run on that |
 
@@ -135,9 +135,10 @@ ragnaroq index FOLDER [options]
  A4  engines     which OCR engines, third reader, describer and names model can run
  A5  manifest    load the last manifest.json (an older format is upgraded in place)
  A5b changed     say which settings are not those of the last manifest
- A6  plan        every file: skipped | read | cut | reused               (--dry-run stops here)
+ A6  plan        every file: skipped | read | judged | cut | reused      (--dry-run stops here)
  A7  jobs        up to --jobs files at once
                    read   ─▶ Graph B or C ─▶ Graph D ─▶ Graph E ─▶ a private temp folder
+                   judged ─▶ the stored document.json ─▶ Graph D ─▶ Graph E
                    cut    ─▶ the stored document.json ─▶ Graph E
                    reused ─▶ nothing
                  the main thread installs each result as .ragnaroq/files/<file-id>/
@@ -160,12 +161,15 @@ ragnaroq index FOLDER [options]
 | Not in the last manifest? | read | `new` |
 | Did it fail last time without a content hash? | read | `it failed last time` |
 | Content hash differs? | read | `its content changed` |
-| [Reading key](#the-two-keys) differs? | read | `an option, an OCR engine or a reader changed` |
+| [Reading key](#the-three-keys) differs? | read | `an option, an OCR engine or a reader changed` |
 | `--fresh`? | read | `--fresh` |
 | Stored output missing or damaged? | read | `its stored output is missing or damaged` |
 | Failed for a passing reason, or [something was left unread](#when-something-was-left-unread)? | read | `it failed last time`, or `something in it was left unread last time` |
-| [Chunking key](#the-two-keys) differs? | cut | `the chunking settings or rules changed` |
+| [Judging key](#the-three-keys) differs, of a file that did not fail? | judged | `the trust rules or their settings changed` |
+| [Chunking key](#the-three-keys) differs? | cut | `the chunking settings or rules changed` |
 | None of these | reused | |
+
+A file that is judged is cut too, so it is in one count only. Two things make a run read a file that the plan would only judge or cut: its stored document cannot be used, or the new rules leave a line of a scan to the third reader, which reads only what two readers disagree on and so has not seen it.
 
 **Failure handling.**
 
@@ -319,7 +323,7 @@ Document
 
 ### Graph E: describing, cutting and exporting
 
-**Trigger:** after Graph D for a file that was read, or node A7 `cut` for a stored `document.json`. **Code:** `pipeline.write` for one file, the `_write_…` functions of `folder/reading.py` in a run. **Input:** a judged `Document`, `chunk_chars`, the file's override. **Output:** `document.json`, `document.md`, `chunks.jsonl`, `metadata.json`, `mentions.json` and `images/`.
+**Trigger:** after Graph D for a file that was read or judged again, or node A7 `cut` for a stored `document.json`. **Code:** `pipeline.write` for one file, the `_write_…` functions of `folder/reading.py` in a run. **Input:** a judged `Document`, `chunk_chars`, the file's override. **Output:** `document.json`, `document.md`, `chunks.jsonl`, `metadata.json`, `mentions.json` and `images/`.
 
 ```
 judged Document
@@ -589,30 +593,43 @@ Everything that changes the output is a field of `Config` or of `Policy` (`confi
 | `ThirdReaderSettings` | `dpi` 300, `line_seconds` 120 | `--third-reader-budget` | How disputed lines are cropped and read |
 | `NamesSettings.seconds`, `budget_seconds` | 31, none | `--semantic-seconds`, `--semantic-budget` | The time of the names model |
 
-**Keep the options of a folder the same from run to run.** A changed option that is part of a reading key reads the files of its formats again. Put the command line in one script under version control, and use that script for the run and for `--dry-run`.
+**Keep the options of a folder the same from run to run.** A changed option that is part of a reading key reads the files of its formats again. One of the trust rules, such as `--trust-native`, only judges them again. Put the command line in one script under version control, and use that script for the run and for `--dry-run`.
 
-### The two keys
+### The three keys
 
-Each file has two keys in its manifest entry. They are what makes a run incremental.
+Each file has three keys in its manifest entry. They are what makes a run incremental.
 
 | Key | Entry field | Made of | When it changes |
 | --- | --- | --- | --- |
-| Reading key | `settings` | The format; the library that reads it, with its version; `READING_VERSIONS[format]`; the settings that change what is read from that format; for a format with pictures, each OCR engine with its version and language data, and the rule version of text read from images; for a PDF, the third reader | The file is read again, OCR included |
+| Reading key | `settings` | The format; the library that reads it, with its version; `READING_VERSIONS[format]`; the settings that change what is read from that format; for a format with pictures, each OCR engine with its version and language data; for a PDF, the third reader | The file is read again, OCR included |
+| Judging key | `judging` | `RULE_VERSIONS` for the kinds of text that the format may hold, and the settings of those rules | The file is judged again from its stored `document.json`, and cut. Nothing is read |
 | Chunking key | `chunking` | `chunk_chars`, the file's override, `CHUNKING_VERSION` | The file is cut again from its stored `document.json`. Nothing is read |
 
-Which setting enters which key is decided by the lists above `_settings` in `folder/keys.py`:
+A document that is judged again is what a fresh reading would give, but for `created_at`: `policy.decide` clears every earlier verdict and works from the stored readings.
 
-| List | Settings | In the key of |
+Which setting of `Config` enters a reading key is decided by the lists above `_settings` in `folder/keys.py`:
+
+| List | Settings | In the reading key of |
 | --- | --- | --- |
-| `_OF_PDFS` | `dpi`, `max_pages`, `min_native_chars`, `blank_dark_fraction`, `native_crosscheck_engines`, `low_res_source_dpi`, `low_res_render_dpi`, `min_render_dpi`, `drop_furniture`, `max_page_chars`, `page_timeout_seconds`, `page_memory_mb`, `accept_native_without_crosscheck` | PDFs |
+| `_OF_PDFS` | `dpi`, `max_pages`, `min_native_chars`, `blank_dark_fraction`, `native_crosscheck_engines`, `low_res_source_dpi`, `low_res_render_dpi`, `min_render_dpi`, `drop_furniture`, `max_page_chars`, `page_timeout_seconds`, `page_memory_mb` | PDFs |
 | `_OF_OTHER_FILES` | `max_depth`, `max_cells`, `max_unzipped_bytes`, `max_zip_entries`, `max_image_bytes`, `max_figure_ocr_lines` | Every format but PDF |
 | `_OF_IMAGES` | `languages`, `max_render_pixels` | Every format that can hold pictures: all but CSV, JSON and XML |
-| `_OF_OCR` | `min_similarity`, `same_letters`, `accept_single_ocr_reading` | The same, when an engine runs |
-| `_OF_THIRD_READINGS` | `third_reader_letter_ratio`, `third_reader_neighbour_words` | PDFs, with `--third-reader` |
-| `_IN_NO_KEY` | `chunk_chars`, `file_timeout_seconds`, `ocr_timeout_seconds`, `exclude`, `isolate_pages`, `jobs`, `names`, `policy`, `third_reader`, `version` | No reading key |
+| `_IN_NO_KEY` | `chunk_chars`, `file_timeout_seconds`, `ocr_timeout_seconds`, `exclude`, `isolate_pages`, `jobs`, `names`, `policy`, `third_reader` | No reading key |
 | None of them | Any other field, and any field added later | Every format: every file is read again when it changes |
 
-The last row is a trap for the person who adds a setting: a new `Config` or `Policy` field that is in none of the lists makes every file be read again, even at its default.
+The settings of the trust rules are the fields of `Policy`, and `_JUDGES` there says which kind of text each belongs to:
+
+| Kind | Settings | In the judging key of |
+| --- | --- | --- |
+| `text layer` | `accept_native_without_crosscheck` | PDFs |
+| `image` | `min_similarity`, `same_letters`, `accept_single_ocr_reading` | Every format that can hold pictures, when an engine runs |
+| `third reader` | `third_reader_letter_ratio`, `third_reader_neighbour_words` | PDFs, with `--third-reader` |
+| `exact` | | Every format but PDF |
+| None of them | Any field of `Policy` added later | Every format: every file is judged again when it changes |
+
+The last row of each table is a trap for the person who adds a setting: a new field of `Config` that is in none of the lists makes every file be read again, even at its default, and a new field of `Policy` makes every file be judged again.
+
+Up to 0.7.2 the reading key held the rules too. Their versions of 0.7 and their defaults stay in it for good (`_FIRST_RULES`), so the keys of an index of 0.7.2 still hold. An entry whose judging key is that of these rules has no `judging`, as in 0.7.2. An index that 0.7.2 made with `--trust-native` or `--same-letters`, and that a run with the same switch upgrades, is judged once and not read. Without the switch those files are read again, once.
 
 ### Versions
 
@@ -623,7 +640,7 @@ A version constant is raised by the change that it describes, in the same commit
 | `__version__`, and `version` of `pyproject.toml` | `__init__.py` | `0.7.2` | Names the release. It is stamped in `document.json` and in the manifest, and is in no key |
 | `SCHEMA_VERSION` | `model.py` | `0.7.0` | The format of `document.json`. A stored older document still loads, and is restamped |
 | `READING_VERSIONS` | `readers/__init__.py` | docx, html, md, pptx `4`; pdf, xlsx `3`; json, xml `2`; csv `1` | Every file of that format is read again, once |
-| `RULE_VERSIONS` | `config.py` | `text layer`, `image`, `third reader`, `exact`: all `0.7` | Every file whose key holds that kind is read and judged again: `text layer` is in the key of PDFs, `exact` of every other format, `image` of every format with pictures when an engine runs, `third reader` of PDFs with the third reader |
+| `RULE_VERSIONS` | `config.py` | `text layer`, `image`, `third reader`, `exact`: all `0.7` | Every file whose judging key holds that kind is judged again from its stored `document.json`, and none is read: `text layer` is in the key of PDFs, `exact` of every other format, `image` of every format with pictures when an engine runs, `third reader` of PDFs with the third reader |
 | `Policy.version` | `config.py` | `0.7` | The stamp of the trust rules in `document.json` (`engine.policy_version`). Raise it together with `RULE_VERSIONS` |
 | `CHUNKING_VERSION` | `semantic/rules.py` | `4` | Every file is cut again from its stored `document.json` |
 | `CHUNK_VERSION` | `export/chunks.py` | `0.4.2` | The stamp of the form of a chunk (`schema_version` in its metadata). It is in no key: raise `CHUNKING_VERSION` with it when the cut changes too |
@@ -635,7 +652,7 @@ A version constant is raised by the change that it describes, in the same commit
 | `TOKENS_VERSION` | `chunkeval/bm25.py` | `2` | The same: the words of a text are cut in another way |
 | `INDEX_VERSION` of the vector index | `serve/index.py` | `1` | The vector index is made again by the next `--embed` |
 
-A check in `validators.DEFAULT` judges every kind of text, so a change to it raises all four parts of `RULE_VERSIONS`, and every file of every format is read again. A check in `validators.READING` judges only text read from an image, so it raises `image` alone.
+A check in `validators.DEFAULT` judges every kind of text, so a change to it raises all four parts of `RULE_VERSIONS`, and every file of every format is judged again. A check in `validators.READING` judges only text read from an image, so it raises `image` alone.
 
 ### The `.ragnaroq/` folder
 
@@ -677,6 +694,7 @@ FOLDER/.ragnaroq/
 | `sha256`, `bytes` | The content the entry was made from |
 | `format`, `reader` | What it was read as, and by which library and version |
 | `settings` | The reading key |
+| `judging` | The judging key. Left out under the trust rules of 0.7 with their defaults |
 | `chunking`, `strategy` | The chunking key, and the strategy that cut it |
 | `status` | `ok`, `review`, `failed` or `skipped` |
 | `counts` | The document's summary (its pages, and its lines by verdict) and the number of its chunks |
@@ -845,8 +863,8 @@ Use it before any change that could read files again: a new option, a new versio
    ragnaroq index FOLDER --dry-run
    ```
 
-3. Read the last two lines. The first counts what would be read, cut again, reused, skipped and removed. The JSON `why` counts each reason.
-4. Judge the cost. `read` costs reading time, with OCR for PDFs. `cut` costs seconds. Both list chunks in `changes.json` that your vector database must then take.
+3. Read the last two lines. The first counts what would be read, judged again, cut again, reused, skipped and removed. The JSON `why` counts each reason.
+4. Judge the cost. `read` costs reading time, with OCR for PDFs. `judged` and `cut` cost seconds. Each can list chunks in `changes.json` that your vector database must then take: of a file that is judged, only when its status or something in its chunks is not what it was.
 5. If the count is not what you expected, find the reason before you run: `an option, an OCR engine or a reader changed` on every file of one format means that the reading key of that format changed.
 
 `--dry-run` exits `0` whatever it finds, and `1` when the folder cannot be indexed. It does not plan what `--semantic` and `--embed` do after the files are read.
@@ -1079,14 +1097,14 @@ For the person who changes a rule, a reader or a setting.
    | You change | Raise | An indexed folder then |
    | --- | --- | --- |
    | How a format is read | `READING_VERSIONS[format]` | Reads the files of that format again |
-   | A trust rule | `RULE_VERSIONS` for the kinds it judges, and `Policy.version` | Reads and judges those files again |
+   | A trust rule | `RULE_VERSIONS` for the kinds it judges, and `Policy.version` | Judges those files again, without reading |
    | How documents are described or cut | `CHUNKING_VERSION` | Cuts every file again, without reading |
    | The form of `document.json` | `SCHEMA_VERSION`, and `ragnaroq schema > schemas/document.schema.json` | Loads older documents and restamps them |
    | The form of `metadata.json` | `METADATA_VERSION`, and `ragnaroq schema --metadata > schemas/metadata.schema.json` | |
    | What the names model is asked | `NAMES_VERSION` | Asks the model again |
    | Which names count | `BACKING_VERSION` | Backs the stored answers again |
 
-3. For a new `Config` or `Policy` field, put it in one of the lists above `_settings` in `folder/keys.py` ([The two keys](#the-two-keys)). A field in none of them reads every file again, even at its default. If an option sets it, name the option in `_OPTIONS` of `folder/settings.py`, so that a run that changes it says so by that name.
+3. For a new `Config` or `Policy` field, put it in one of the lists above `_settings` in `folder/keys.py` ([The three keys](#the-three-keys)). A field of `Config` in none of them reads every file again, even at its default, and one of `Policy` judges every file again. If an option sets it, name the option in `_OPTIONS` of `folder/settings.py`, so that a run that changes it says so by that name.
 4. Keep the rule about output: nothing that is written may depend on the number of jobs.
 5. Do not change `chunkeval/baseline.py`: it is the chunker of 0.3, frozen for comparison. The code that finds names (`semantic/places.py`, `names.py`, `namer.py`, `stage.py`) is tied to published scores and changes only with a new held-out set.
 6. Tune on tuning sets only.

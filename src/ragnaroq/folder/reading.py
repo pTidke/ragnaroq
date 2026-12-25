@@ -1,4 +1,4 @@
-"""One file, in a job: read, or only cut again, and written to a private folder of its own."""
+"""One file, in a job: read, or only judged or cut again, and written to a private folder of its own."""
 
 import contextlib
 import errno
@@ -13,7 +13,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from .. import figures, isolation
+from .. import figures, isolation, policy, structure
 from ..config import Config
 from ..isolation import (
     KILLED,
@@ -35,8 +35,9 @@ from ..readers import ReaderRefused, ReaderUnavailable, refused_document
 from ..semantic.describe import mentions as describe_mentions
 from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import Override
+from ..third import candidates
 from .files import Found, Read
-from .keys import TIMEOUT_TRIES, _chunking_key, _hash, _reader_name, _waits
+from .keys import TIMEOUT_TRIES, _chunking_key, _hash, _judging_key, _reader_name, _waits
 from .state import FileEntry, _copy_stored, _ids_in, _State, _unless_short, file_id
 
 # The flags of a page or an image that another try may read, and what they say stopped this one. A page that
@@ -147,6 +148,9 @@ class _Made:
     unchecked: int  # pages that no second reader read
     crowded: str = ""  # the first flag that says that the system had no room to read something of it
     undescribed: int = 0  # images the describer failed on
+    # Of a document that was judged again: the lines that only these rules leave to a third reader, which it has
+    # not seen.
+    unsettled: int = 0
 
 
 def _crowded_out(document: Document) -> str:
@@ -247,15 +251,35 @@ def _write_packed(
     return _write_document(result.document, out, config, override, path)
 
 
+def _judge(document: Document, config: Config) -> int:
+    """Judge a stored document again, so that it is what a fresh reading under the rules of now would give. Returns
+    how many of its lines only these rules leave to a third reader: it reads what two readers disagree on, so it
+    has not seen them."""
+
+    def for_a_third() -> set[str]:
+        return {line.id for lines in candidates(document).values() for line in lines}
+
+    before = for_a_third()
+    policy.decide(document, config.policy)
+    if document.source.format == "pdf":  # a line that a third reading settles may now carry other text
+        document.title = structure.title(document)
+    document.engine.policy_version, document.engine.config_sha256 = config.policy.version, config.sha256()
+    return len(for_a_third() - before)
+
+
 def _write_stored(
-    data: bytes, out: Path, config: Config, override: Override | None, path: str, failed: bool
+    data: bytes, out: Path, config: Config, override: Override | None, path: str, failed: bool, judge: bool
 ) -> _Made:
-    """The same from a stored `document.json`. Raises if it is not valid."""
+    """The same from a stored `document.json`, which is judged again first if `judge` says so. Raises if it is not
+    valid."""
     document = Document.model_validate_json(data)
     empty = [table for page in document.pages for table in page.tables if not table.cells]
     if any(max(table.rows, table.columns) > _MOST_ROWS for table in empty):
         raise ValueError("a table is larger than a file can hold")  # to lay it out would take all the memory
-    return _write_document(document, out, config, override, path, failed)
+    unsettled = _judge(document, config) if judge else 0
+    made = _write_document(document, out, config, override, path, failed)
+    made.unsettled = unsettled
+    return made
 
 
 def _read_images(context: _Context, result, out: Path, started: float) -> int:
@@ -380,14 +404,15 @@ def _fail_output(
 
 @dataclass
 class _Task:
-    """A file that is read, or cut again, by a job."""
+    """A file that is read, or judged or cut again, by a job."""
 
     found: Found
     read: Read
     hashed: str  # its reading key, for the format that its first bytes and its name tell
     tries: int  # how many times in a row it was read already (see `_tries`)
     override: Override | None
-    # Of a file that is only read once more for what was left unread: its entry, with this run's reading key.
+    # Of a file that is only read once more for what was left unread: its entry, whose reading this run's settings
+    # would give.
     last: FileEntry | None = None
 
 
@@ -396,7 +421,8 @@ class _Done:
     """What a job made of a file."""
 
     entry: FileEntry | None  # None: nothing, as there was no room
-    cut: bool = False  # whether it was only cut again
+    stored: bool = False  # whether it was made from the stored document: only judged or cut again
+    damaged: bool = False  # whether it was read because that could not be used
     note: str = ""  # what the run says of it
     unchecked: int = 0  # pages that no second reader read
     undescribed: int = 0  # images the describer failed on
@@ -428,6 +454,7 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     if made is not None:  # what the reader that read it says it was, not its name
         used = made.format
         entry.format, entry.reader, entry.settings = used, _reader_name(used), _hash(settings, used)
+        entry.judging = _judging_key(settings, used)
     limits = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
     if entry.rule in limits:
         entry.limit = float(limits[entry.rule])
@@ -442,13 +469,13 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     note = _partly_read(entry, unread, config, context.slots.jobs) if unread else ""
     if made is None:
         return _Done(entry, note=note, crowded=crowded)
-    return _Done(entry, False, note, made.unchecked, made.undescribed, crowded)
+    return _Done(entry, note=note, unchecked=made.unchecked, undescribed=made.undescribed, crowded=crowded)
 
 
 def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Done:
     """Read a file once more, of which the last run left something unread. A second try, perhaps on a machine
     that is busier now, must not take away what the first one read: when it has less of any page or image, or
-    none of the file, the last reading stays, cut as this run cuts it, and counts as tried once more."""
+    none of the file, the last reading stays, judged and cut as this run does it, and counts as tried once more."""
     config, last = context.config, task.last
     done, aside = _read_one(context, task, out), out.with_name("last")
     if done.crowded and context.slots.jobs > 1:
@@ -463,7 +490,7 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
             why = f"read less of {_places(lost)}" if lost else ""
         if not why:
             return done
-        entry = _rechunk(context, last, data, aside, task.override)
+        entry, _ = _from_stored(context, last, data, aside, task.override)
     except Exception as error:
         context.slots.check()
         if no_room(error) or getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
@@ -480,15 +507,22 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
     return _Done(entry, note=note, unchecked=unchecked_pages(document))
 
 
-def _cut_one(context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path) -> _Done:
-    """Cut a file again from its stored document (`data`), or read it when that fails."""
+def _make_again(context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path) -> _Done:
+    """Judge a file again, if need be, and cut it, from its stored document (`data`). It is read when that fails, and
+    when the rules now leave a line to the third reader that it has not seen."""
+    damaged = False
     try:
-        return _Done(_rechunk(context, carried, data, out, task.override), cut=True)
+        entry, unsettled = _from_stored(context, carried, data, out, task.override)
+        if not unsettled or context.third_reader is None:
+            return _Done(entry, stored=True)
     except Exception as error:
         context.slots.check()
         _unless_short(error)
-        shutil.rmtree(out, ignore_errors=True)
-        return _read_one(context, task, out)
+        damaged = True
+    shutil.rmtree(out, ignore_errors=True)
+    done = _read_one(context, task, out)
+    done.damaged = damaged
+    return done
 
 
 class _Private:
@@ -600,19 +634,25 @@ def _partly_read(
     return f"{what} The next run tries again{can_help}."
 
 
-def _rechunk(
+def _from_stored(
     context: _Context, entry: FileEntry, data: bytes, out: Path, override: Override | None
-) -> FileEntry:
-    """Make a file's metadata and chunks again in `out` from its stored `document.json` (`data`), without
-    reading the file. Raises if that is not valid: the file is then read again. Returns the entry with its new
-    chunking key, strategy, chunk ids and counts."""
+) -> tuple[FileEntry, int]:
+    """Make a file's metadata and chunks again in `out` from its stored `document.json` (`data`), without reading
+    the file, and first its verdicts, when it was judged under other rules than those of now. Raises if that is not
+    valid: the file is then read again. Returns the entry with its new keys, status, strategy, chunk ids and counts,
+    and how many lines the rules leave to a third reader that has not seen them."""
     failed, lines = entry.status == "failed", entry.counts.get("lines", 0)
-    made = context.write(_write_stored, data, out, override, entry.path, failed, lines=lines)
+    judging = _judging_key(context.settings, entry.format)
+    judge = entry.judging != judging and not failed  # a file that was not read has nothing to judge
+    made = context.write(_write_stored, data, out, override, entry.path, failed, judge, lines=lines)
     renewed = entry.model_copy(deep=True)
     renewed.names = renewed.labels = ""  # the new metadata has no names: the pass runs again
+    renewed.settings = _hash(context.settings, entry.format)  # 0.7.2 had the rules in it
     renewed.chunking = _chunking_key(context.config, override)
     renewed.chunk_ids = made.chunk_ids
     if not failed:
+        renewed.judging = judging
+        renewed.status = "review" if made.review else "ok"
         renewed.strategy = made.strategy
         renewed.counts = {**made.counts, "chunks": len(made.chunk_ids)}
-    return renewed
+    return renewed, made.unsettled

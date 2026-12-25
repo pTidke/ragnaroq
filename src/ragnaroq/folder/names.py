@@ -208,8 +208,8 @@ def _relabel(
     confirmed values has the `issuer` and `parties` keys of its `chunks.jsonl` set (nothing else in
     a chunk changes, and no file is read), then its `labels` stamped in `entry.json`. Returns the
     ids of the chunks to list as changed: every chunk of a file whose labels in the last manifest
-    (`""` for a file new to it) differ from its labels now, and, for a file in `carried` (neither read
-    again nor re-chunked this run, so its chunk bytes are a run's output, possibly an interrupted one),
+    (`""` for a file new to it) differ from its labels now, and, for a file in `carried` (neither read,
+    judged nor cut again by this run, so its chunk bytes are a run's output, possibly an interrupted one),
     every chunk whose bytes this pass changed. For any other file the chunks start fresh, and only the
     comparison with the last manifest says what consumers hold.
     The writes: `labels` `RETRY` in `entry.json`, then `chunks.jsonl` (only if its bytes change), then

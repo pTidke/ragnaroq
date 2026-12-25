@@ -209,7 +209,7 @@ embed = true
 exclude = ["drafts/", "*.tmp"]     # files to leave out
 ```
 
-What the command line gives wins over the file. A run without `--trust-native` or `--lang` reads the files they affect again without them, and a run without `--semantic` takes the names off the chunks: when a setting is not what it was in the last run, the run says which one, and how many files that reads again, before it reads any. Without `--embed`, new and changed chunks stay out of the vector index and rank by keyword only until the next `--embed` run. Only files whose content or settings changed are read again, and `.ragnaroq/changes.json` lists the chunks added, changed and removed. `--fresh` reads every file again.
+What the command line gives wins over the file. A run without `--lang` reads the files it affects again without it, a run without `--trust-native` judges the PDFs again, which takes seconds, and a run without `--semantic` takes the names off the chunks: when a setting is not what it was in the last run, the run says which one, and how many files that reads or judges again, before it reads any. Without `--embed`, new and changed chunks stay out of the vector index and rank by keyword only until the next `--embed` run. Only files whose content or settings changed are read again, and `.ragnaroq/changes.json` lists the chunks added, changed and removed. `--fresh` reads every file again.
 
 **A folder that cannot be written to**, such as a read-only share, keeps its index elsewhere: add `--state-dir DIR` to `index`, and the same to `search`, `serve` and `status`.
 

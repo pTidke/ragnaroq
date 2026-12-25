@@ -9,9 +9,9 @@ document's entry, the links between documents and the glossary), `chunking-plan.
 reading). `index/keyword.sqlite` is made from `chunks.jsonl`, for search (keyword.py).
 
 One file's failure never stops the run. A file that is unchanged since the last run, read with the same
-reading key, is not read again; when only its chunking key changed (the chunk size, the override that
-applies to it, a new chunking rule) its metadata and chunks are made again from the `document.json` it
-already has. A file that `Config.exclude` leaves out is not read. `ragnaroq.toml` at the folder's root may
+reading key, is not read again; when its judging key changed (a trust rule, or a setting of one) it is judged
+again from the `document.json` it already has, and cut, and when only its chunking key changed (the chunk size,
+the override that applies to it, a new chunking rule) its metadata and chunks are made again from that. A file that `Config.exclude` leaves out is not read. `ragnaroq.toml` at the folder's root may
 name a strategy for files, and hold options of the command (`[index]`). The manifest records the settings of
 the run, so the next one can say which of them changed.
 
@@ -25,7 +25,7 @@ reply is kept in the file's `names.json`; `names` in the file's entry says what 
 (the file, its reading, the model, the backing rules (`BACKING_VERSION`), and the file's `[confirm]` and
 `[reject]`).
 
-Up to `jobs` files are read or cut again at once (jobs.py), each in a private folder. Only the main thread
+Up to `jobs` files are read, judged or cut again at once (jobs.py), each in a private folder. Only the main thread
 touches `.ragnaroq`: it puts a file's output in place as soon as the job is done, and records the files in the
 order of the walk. What is written does not depend on the number of jobs.
 
@@ -39,7 +39,7 @@ The parts, each of which imports only from those above it:
 
     state.py     what is kept: `.ragnaroq`, by descriptor, and the entry of each file
     files.py     the files of the folder: the walk, their bytes, and `ragnaroq.toml`
-    keys.py      when a file is read or cut again: its two keys, and the limits it reached
+    keys.py      when a file is read, judged or cut again: its three keys, and the limits it reached
     settings.py  the settings of a run as the manifest records them, and which of them changed
     reading.py   one file, read or cut again in a job
     planner.py   what is to be done with each file, and why
@@ -59,6 +59,7 @@ from .planner import (  # noqa: F401
     OTHER_SETTINGS,
     PARTLY,
     RECUT,
+    REJUDGED,
     Plan,
     Step,
 )

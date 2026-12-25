@@ -1599,8 +1599,8 @@ def test_upgrading_a_0_4_0_index_reads_every_file_again_and_lists_every_chunk(st
 
 
 def test_new_rules_name_every_file_again_from_what_the_model_said(tmp_path, monkeypatch):
-    """A release raises the versions of its readers and rules, and with them the reading key of every file. Each is
-    read again, and named again, but the model is asked only when what it would be shown has changed."""
+    """A release raises the versions of its readers and rules, and with them a key of every file. Each is read or
+    judged again, and named again, but the model is asked only when what it would be shown has changed."""
     from ragnaroq import config
     from ragnaroq.semantic import stage
 
@@ -1628,7 +1628,8 @@ def test_new_rules_name_every_file_again_from_what_the_model_said(tmp_path, monk
 
     patch_inside(monkeypatch, "_name_one", counting)
     report = run(root, namer=namer)
-    assert sorted(reads.paths) == sorted(named) == sorted(files) and namer.calls == first
+    assert [step.action for step in report.steps] == ["read", "judged", "judged", "judged"]
+    assert reads.paths == ["circular.pdf"] and sorted(named) == sorted(files) and namer.calls == first
     for entry in report.manifest.files:  # under the backing rules of this release
         key = stage.names_key(entry.sha256, entry.settings, stage.reader_identity(namer))
         assert entry.names == stage.result_key(key, None, None)

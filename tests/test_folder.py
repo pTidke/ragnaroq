@@ -1525,9 +1525,11 @@ def test_an_index_cut_by_chunking_rules_2_is_cut_again_with_its_markdown_cites_a
         text = path.read_text(encoding="utf8")
         path.write_text(text.replace("notes.md, lines 1–6", "notes.md, lines 1–1–lines 5–6"), encoding="utf8")
     assert "lines 1–1–lines 5–6" in (state / "chunks.jsonl").read_text(encoding="utf8")
-    calls, cuts, rechunk = count_reads(monkeypatch), [], inside._rechunk
+    calls, cuts, rechunk = count_reads(monkeypatch), [], inside._from_stored
     patch_inside(
-        monkeypatch, "_rechunk", lambda *args, **kwargs: cuts.append(args[1].path) or rechunk(*args, **kwargs)
+        monkeypatch,
+        "_from_stored",
+        lambda *args, **kwargs: cuts.append(args[1].path) or rechunk(*args, **kwargs),
     )
     second = run(root)
     assert calls() == 0 and sorted(cuts) == ["notes.md", "rates.csv"]
@@ -1844,7 +1846,8 @@ def test_a_file_cut_again_gets_an_entry_with_its_new_chunking(tmp_path):
         held, out = inside._State(*descriptors), tmp_path / "out"
         data = inside._copy_stored(held, entry, out)
         with isolation.FileReader(config) as worker:
-            new = inside._rechunk(inside._Context(config, [], None, worker), entry, data, out, None)
+            context = inside._Context(config, [], None, worker, inside._settings(config, [], None))
+            new, _ = inside._from_stored(context, entry, data, out, None)
         inside._install(held, out, new)
     finally:
         for descriptor in descriptors:
