@@ -114,7 +114,7 @@ Turning the stage on or off, or changing its model or its settings, never reads 
 
 ## `ragnaroq.toml`: `[names]`, `[confirm]` and `[reject]`
 
-Three tables join `[chunking]` ([Overrides](chunking.md#overrides-ragnaroqtoml)):
+Three tables join `[chunking]` ([Overrides](chunking.md#overrides-ragnaroqtoml)) and `[index]` ([Commands](commands.md#settings-that-stay-index)):
 
 ```toml
 [names]

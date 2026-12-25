@@ -11,6 +11,7 @@ from datetime import date
 from fnmatch import fnmatchcase
 
 from ..semantic.find import references as found_references
+from ..semantic.overrides import nfc
 
 STATUSES = ("accepted", "flagged", "blocked")
 LIST_KEYS = ("issuer", "parties", "references", "terms")  # lists in a chunk, [""] when it has none
@@ -23,6 +24,7 @@ _DAY = re.compile(r"\d{4}-\d{2}-\d{2}|\d{8}")
 
 
 def _path_matches(wanted: str, path: str) -> bool:
+    wanted, path = nfc(wanted), nfc(path)
     if _GLOB.search(wanted):
         return fnmatchcase(path, wanted)  # as ragnaroq.toml matches paths: `*` crosses folders
     if wanted.endswith("/"):

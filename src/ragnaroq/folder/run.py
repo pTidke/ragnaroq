@@ -18,13 +18,22 @@ from ..ocr import LineReader, OcrEngine, available
 from ..semantic.groups import group
 from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import Settings
-from ..semantic.stage import NameReader
-from .files import Found, _load_overrides, walk
+from ..semantic.stage import NameReader, reader_identity
+from .files import Found, _load_options, _load_overrides, walk
 from .keys import _as_the_engines_allow, _settings
-from .names import _kept_answer, _name_files, _relabel, _stage_off_note, _unapplied_notes, _under_its_key
+from .names import (
+    _kept_answer,
+    _name_files,
+    _names_go_note,
+    _relabel,
+    _stage_off_note,
+    _unapplied_notes,
+    _under_its_key,
+)
 from .outputs import Changes, _says_otherwise, _write_chunks, _write_folder_files, compare
-from .planner import LOST, Plan, Step, _Planner, _Todo
+from .planner import LOST, Plan, Step, _Planner, _Todo, _unmatched_notes
 from .reading import _Context, _Contexts, _cut_one, _Done, _Private, _read_again, _read_one, _Task
+from .settings import _changed, _is_there, _recorded
 from .state import (
     _DIRECTORY,
     MANIFEST_VERSION,
@@ -59,6 +68,7 @@ class IndexReport(Model):
     changes: Changes
     failed: int = 0
     needs_review: bool = False
+    changed_settings: list[str] = []  # a line for each setting that is not what it was in the last run
     notes: list[str] = []
     steps: list[Step] = []  # one for each file of the manifest, in its order
     seconds: float = 0  # that the run took
@@ -80,6 +90,28 @@ def supported() -> bool:
     return os.name == "posix" and hasattr(os, "fwalk")
 
 
+def options(root: Path | str) -> dict[str, str | int | bool]:
+    """The table `[index]` of the folder's `ragnaroq.toml`: options of `ragnaroq index`, by their long names. The
+    command takes them for its own; `index` and `plan` only check them, and go by their arguments."""
+    if not supported():
+        raise FolderError(UNSUPPORTED)
+    _check_room()
+    with _opened(Path(root)) as root_fd:
+        return _load_options(root_fd)
+
+
+@contextlib.contextmanager
+def _opened(root: Path) -> Iterator[int]:
+    try:
+        root_fd = os.open(root, os.O_RDONLY | _DIRECTORY)
+    except OSError:
+        raise FolderError(f"{root} is not a folder.") from None
+    try:
+        yield root_fd
+    finally:
+        os.close(root_fd)
+
+
 def index(
     root: Path | str,
     config: Config | None = None,
@@ -91,6 +123,7 @@ def index(
     fresh: bool = False,
     progress: Callable[[str, str], None] | None = None,
     each: Callable[[FileEntry, Step], None] | None = None,
+    notice: Callable[[str], None] | None = None,
 ) -> IndexReport:
     """Index the folder `root` as `ragnaroq index` does: what it writes is in `.ragnaroq/`, and the report says
     how the run went (`failed` files, and whether something `needs_review`). Raises `FolderError` when the folder
@@ -98,7 +131,10 @@ def index(
     engines installed here; `[]` reads text layers only. `describer` (off by default) writes a
     sentence for each image, kept as a label. `namer` (off by default) names each document's issuer
     and parties from its stored reading. `fresh` reads every file again. When a file is done, `each` is
-    called with its entry and its step, and `progress` with its path and its status."""
+    called with its entry and its step, and `progress` with its path and its status. Before any file is read,
+    `notice` is called with a line for each setting that is not what it was in the last run
+    (`changed_settings`). The options in the table `[index]` of the folder's `ragnaroq.toml` are those of the
+    command: they are not used here."""
 
     def tell(entry: FileEntry, step: Step) -> None:
         if progress:
@@ -112,11 +148,7 @@ def index(
     config = config or Config()
     root = Path(root)
     with contextlib.ExitStack() as stack:
-        try:
-            root_fd = os.open(root, os.O_RDONLY | _DIRECTORY)
-        except OSError:
-            raise FolderError(f"{root} is not a folder.") from None
-        stack.callback(os.close, root_fd)
+        root_fd = stack.enter_context(_opened(root))
         chosen = _load_overrides(root_fd, config)  # a mistake stops the run before anything is written
         state = _open_state(root_fd)
         stack.callback(os.close, state)
@@ -138,6 +170,7 @@ def index(
             tell,
             chosen,
             namer,
+            notice,
         )
 
 
@@ -160,11 +193,7 @@ def plan(
     _check_room()
     root, notes = Path(root), []
     with contextlib.ExitStack() as stack:
-        try:
-            root_fd = os.open(root, os.O_RDONLY | _DIRECTORY)
-        except OSError:
-            raise FolderError(f"{root} is not a folder.") from None
-        stack.callback(os.close, root_fd)
+        root_fd = stack.enter_context(_opened(root))
         chosen = _load_overrides(root_fd, config)
         held, old, noted = _State(root_fd, -1, -1, -1), None, len(notes)
         state = _open_state(root_fd, make=False)
@@ -183,6 +212,8 @@ def plan(
         config = _as_the_engines_allow(config, engines)
         settings = _settings(config, engines, third_reader, describer)
         before = _present(old)
+        recorded = _recorded(config, settings, reader_identity(namer) if namer is not None else None)
+        changed = _changed(held, old, recorded, settings, before.values(), config)
         planner = _Planner(held, os.path.realpath(root), config, settings, chosen, before, fresh, resumes)
         steps = []
         for found in walk(root_fd):
@@ -191,17 +222,21 @@ def plan(
         steps.sort(key=lambda step: step.path)
         indexed = {step.path for step in steps if step.action != "skipped"}
         was = sorted(entry.path for entry in before.values())
+        notes += _unmatched_notes(chosen, steps)
         if namer is not None:
             _unapplied_notes(chosen, indexed, notes)
         else:
             _stage_off_note(chosen, notes)
-            named = sum(bool(entry.labels) for entry in before.values() if entry.path in indexed)
-            if named:
-                have = "1 file has an issuer or parties on its chunks"
-                if named > 1:
-                    have = f"{named:,} files have an issuer or parties on their chunks"
-                notes.append(f"{have}, which a run without --semantic takes off.")
-    return Plan(steps=steps, removed=[path for path in was if path not in indexed], notes=notes)
+            if go := _names_go_note(entry for entry in before.values() if entry.path in indexed):
+                notes.append(go)
+    removed = [path for path in was if path not in indexed]
+    return Plan(steps=steps, removed=removed, changed_settings=changed, notes=notes)
+
+
+def _tell(notice: Callable[[str], None] | None, line: str) -> None:
+    if notice:
+        with contextlib.suppress(OSError):  # a closed pipe, a full disk: reporting is not the work
+            notice(line)
 
 
 def _run(
@@ -215,6 +250,7 @@ def _run(
     each,
     chosen: Settings,
     namer: NameReader | None = None,
+    notice: Callable[[str], None] | None = None,
 ) -> IndexReport:
     started, notes = time.monotonic(), []
     if engines is None:
@@ -229,6 +265,13 @@ def _run(
     readers = [reader for reader in (*engines, third_reader, describer) if reader is not None]
     slots = Slots(jobs_for(config, readers))
     settings = _settings(config, engines, third_reader, describer, slots.data)
+    identity = reader_identity(namer) if namer is not None else None
+    recorded = _recorded(config, settings, identity)
+    changed = _changed(held, old, recorded, settings, before.values(), config)
+    for line in changed:
+        _tell(notice, line)
+    if namer is None and (go := _names_go_note(e for e in before.values() if _is_there(held, e.path))):
+        _tell(notice, go)
     planner = _Planner(held, real_root, config, settings, chosen, before, fresh, resumes)
     entries: list[FileEntry] = []
     steps: list[Step] = []
@@ -466,7 +509,8 @@ def _run(
         notes.append(f"{undescribed} images could not be described by the model.")
     entries.sort(key=lambda entry: entry.path)
     steps.sort(key=lambda step: step.path)
-    _name_files(held, entries, outputs, chosen, namer, config, notes)
+    notes += _unmatched_notes(chosen, steps)
+    _name_files(held, entries, outputs, chosen, namer, identity, config, notes)
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
     ordered = [outputs[entry.file_id][0] for entry in entries if entry.file_id in outputs]
     groups = group(ordered, chosen.names if namer is not None else {})
@@ -476,7 +520,7 @@ def _run(
         # interrupted upgrade still finds the old version here, and lists every chunk again, those it had
         # already relabelled too (their bytes no longer change). Listing a chunk twice is safe.
         relabelled |= {chunk_id for entry in entries for chunk_id in entry.chunk_ids}
-    manifest = Manifest(files=entries)
+    manifest = Manifest(settings=recorded, files=entries)
     changes = compare(old, manifest, leftover, relabelled, altered)
     _write_chunks(held, entries, notes)
     _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
@@ -491,6 +535,7 @@ def _run(
         changes=changes,
         failed=failed,
         needs_review=review,
+        changed_settings=changed,
         notes=notes,
         steps=steps,
         seconds=time.monotonic() - started,

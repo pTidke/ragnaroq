@@ -2166,7 +2166,7 @@ def test_the_changelog_added_names_every_new_thing_of_0_4_1():
     pin = namer.CANDIDATES[namer.DEFAULT]
     for word in (
         *map(_code, NAME_KEYS),
-        *(_code(f"[{table}]") for table in overrides.TABLES[1:]),
+        *(_code(f"[{table}]") for table in overrides.NAME_TABLES),
         "`--semantic`",
         "`ragnaroq[semantic]`",
         "`ragnaroq evaluate --names`",
@@ -2196,7 +2196,7 @@ def test_the_changelog_added_names_every_new_thing_of_0_4_1():
 
 def test_the_changelog_changed_of_0_4_1_says_what_moved():
     changed = " ".join(section(entry(NAMES_RELEASE), "Changed").split())
-    tables = [_code(f"[{table}]") for table in overrides.TABLES]
+    tables = [_code(f"[{table}]") for table in ("chunking", *overrides.NAME_TABLES)]
     for phrase in (
         f"Format versions are `{NAMES_RELEASE}`",
         f"restamped `{NAMES_RELEASE}`",
@@ -2347,7 +2347,7 @@ def _names_problems(text: str) -> list[str]:
     """What docs/names.md does not state as the code has it."""
     flat = " ".join(text.split())
     pin = namer.CANDIDATES[namer.DEFAULT]
-    tables = [_code(f"[{table}]") for table in overrides.TABLES]
+    tables = [_code(f"[{table}]") for table in overrides.NAME_TABLES]
     phrases = [
         f"at most {places.MODEL_INPUT_CHARS:,} characters a document",
         f"A list holds at most {rules.CHUNK_LIST_LIMIT} values",
@@ -2356,11 +2356,11 @@ def _names_problems(text: str) -> list[str]:
         f"shorter than {names.MIN_NAME_CHARS} characters or longer than {names.MAX_NAME_CHARS}",
         f"(default {NamesSettings().seconds:g})",
         f"(`{pin.repo}`, Apache-2.0), loaded in {pin.dtype}: about {pin.size} of files",
-        f"## `ragnaroq.toml`: {_listed(tables[1:])}",
-        f"{_WORDS[len(tables) - 1].capitalize()} tables join {tables[0]}",
+        f"## `ragnaroq.toml`: {_listed(tables)}",
+        f"{_WORDS[len(tables)].capitalize()} tables join `[chunking]`",
     ]
     problems = [phrase for phrase in phrases if phrase not in flat]
-    problems += [f"no [{table}] example" for table in overrides.TABLES[1:] if f"\n[{table}]\n" not in text]
+    problems += [f"no [{table}] example" for table in overrides.NAME_TABLES if f"\n[{table}]\n" not in text]
     caps = {
         "opening": f"{places.OPENING_LINES} lines, {places.OPENING_CHARS:,} characters",
         "issued-by": f"{places.ISSUED_BY_SENTENCES} sentences",
@@ -2421,7 +2421,7 @@ _NAMES_CONSTANTS = [
     (places, "SIGNATURE_CHARS", 800),
     (places, "ISSUING_CUES", (*places.ISSUING_CUES, "signed by")),
     (names, "BACKING", (*names.BACKING, "party.cover")),
-    (overrides, "TABLES", (*overrides.TABLES, "aliases")),
+    (overrides, "NAME_TABLES", (*overrides.NAME_TABLES, "aliases")),
 ]
 
 
@@ -2680,7 +2680,7 @@ def test_the_docs_say_how_to_upgrade_from_0_4_0():
         f"the manifest becomes `{FORMAT}`",
         'Every chunk gains the two keys `issuer` and `parties`, which hold `[""]` without `--semantic`',
         "Add `--semantic` to that run or a later one",
-        _listed([_code(f"[{table}]") for table in overrides.TABLES[1:]]),
+        _listed([_code(f"[{table}]") for table in overrides.NAME_TABLES]),
     ):
         assert phrase in block, phrase
 

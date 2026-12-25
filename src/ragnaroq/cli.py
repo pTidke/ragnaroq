@@ -164,7 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     idx.add_argument(
         "--embed",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=False,
         help="Then bring the vector index in .ragnaroq/index/ up to date: a local embedding model "
         "(ragnaroq[embed]) embeds only the chunk texts it has not embedded before",
     )
@@ -281,6 +282,14 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         help="Exit 3 when the share of accepted lines wrong on a critical token is above this, e.g. 0.001",
     )
+
+    def switch(command) -> dict:
+        """An option that is on or off. For `index` the folder's `ragnaroq.toml` may switch it on, so there is a
+        --no- to switch it off."""
+        if command is idx:
+            return {"action": argparse.BooleanOptionalAction, "default": False}
+        return {"action": "store_true"}
+
     for command in (run, check, idx):
         command.add_argument(
             "--jobs",
@@ -314,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         command.add_argument(
             "--semantic",
-            action="store_true",
+            **switch(command),
             help="Let a small local model name each document's issuer and parties; only names the text "
             "gives, on accepted lines, reach the chunks",
         )
@@ -346,7 +355,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         command.add_argument(
             "--trust-native",
-            action="store_true",
+            **switch(command),
             help="Accept the clean text-layer lines that no OCR has read: with no engine installed, with --ocr none, "
             "and on a page that the engine could not read. An engine that is installed still checks every page, so "
             "this saves no time",
@@ -412,6 +421,15 @@ def main(argv: list[str] | None = None) -> int:
             help="Fetch missing EasyOCR model files into --easyocr-models",
         )
     args = parser.parse_args(argv)
+    table = {}
+    if args.command == "index" and folder.supported():
+        try:
+            table = folder.options(args.folder)
+        except (folder.FolderError, OSError) as error:
+            print(json.dumps({"error": str(error)}), file=sys.stderr)
+            return 1
+        idx.set_defaults(**{name.replace("-", "_"): value for name, value in table.items()})
+        args = parser.parse_args(argv)  # again: what the command line gives wins
     if args.command == "evaluate":
         if (args.folder is None) == (args.layout is None):
             check.error("give one of the two: FOLDER or --layout SET")
@@ -529,7 +547,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not ready(embedder.check, lambda: embedder._libraries(), args.embed_download):
             return 1
-    elif args.command == "index" and (args.embed_model or args.embed_models or args.embed_download):
+    elif args.command == "index" and (
+        args.embed_model != table.get("embed-model") or args.embed_models or args.embed_download
+    ):
         _say("--embed-model, --embed-models and --embed-download have no effect without --embed.")
 
     def with_budget(config):
@@ -713,7 +733,11 @@ def _index(args, with_budget, readers, third_reader, describer=None, namer=None,
         if args.dry_run:
             return _planned(folder.plan(args.folder, config, **reading), args)
         report = folder.index(
-            args.folder, config, **reading, each=lambda entry, step: _file_done(entry, step, args)
+            args.folder,
+            config,
+            **reading,
+            each=lambda entry, step: _file_done(entry, step, args),
+            notice=_say,
         )
     except (folder.FolderError, EngineUnavailable, OSError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
@@ -844,7 +868,7 @@ def _planned(plan, args) -> int:
     removed, then how many there are, as JSON on stdout too."""
     did = Counter(step.action for step in plan.steps)
     why = Counter(step.why for step in plan.steps if step.action in ("read", "cut"))
-    lines = [*plan.notes]
+    lines = [*plan.changed_settings, *plan.notes]
     if not args.quiet:
         for step in plan.steps:
             if step.action in ("read", "cut") or args.verbose:

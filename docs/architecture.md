@@ -127,10 +127,12 @@ ragnaroq index FOLDER [options]
      │
      ▼
  A1  check       POSIX? room for 20 open files? is FOLDER a folder?      ── no ───▶ exit 1, nothing written
- A2  settings    ragnaroq.toml: [chunking] [names] [confirm] [reject]    ── wrong ▶ exit 1, nothing written
+ A2  settings    ragnaroq.toml: [index] [chunking] [names] [confirm]     ── wrong ▶ exit 1, nothing written
+                 [reject]
  A3  lock        .ragnaroq/lock                                          ── held ─▶ exit 1
  A4  engines     which OCR engines, third reader, describer and names model can run
  A5  manifest    load the last manifest.json (an older format is upgraded in place)
+ A5b changed     say which settings are not those of the last manifest
  A6  plan        every file: skipped | read | cut | reused               (--dry-run stops here)
  A7  jobs        up to --jobs files at once
                    read   ─▶ Graph B or C ─▶ Graph D ─▶ Graph E ─▶ a private temp folder
@@ -551,7 +553,7 @@ Each flag's `message` says in a sentence what is wrong. `ragnaroq status FOLDER`
 
 ### Settings
 
-Everything that changes the output is a field of `Config` or of `Policy` (`config.py`). The command line sets them; a Python caller passes them. There is no settings file for them: `ragnaroq.toml` holds only chunking overrides and names.
+Everything that changes the output is a field of `Config` or of `Policy` (`config.py`). The command line sets them; a Python caller passes them. For `ragnaroq index` the table `[index]` of the folder's `ragnaroq.toml` gives the options that the command line leaves out ([Commands](commands.md#settings-that-stay-index)). The manifest records those of the last run (`folder/settings.py`), by the name of the option or, for a field without one, by the name of the field.
 
 | Field | Default | Option | What it does |
 | --- | --- | --- | --- |
@@ -663,7 +665,7 @@ FOLDER/.ragnaroq/
 
 ### The manifest entry
 
-One `FileEntry` for each file, in `manifest.json`.
+`manifest.json` holds its format, the version of RAGnaroq that wrote it, `settings` (those of the run, see [Settings](#settings)) and one `FileEntry` for each file.
 
 | Field | Meaning |
 | --- | --- |
@@ -833,7 +835,7 @@ A file that is `review` is still searched: its flagged chunks are found, each ma
 Use it before any change that could read files again: a new option, a new version of RAGnaroq, of Tesseract or of a reading library, a new language data file, an edit of `ragnaroq.toml`.
 
 1. Make the change on the host.
-2. Run the planned command with `--dry-run` added, and with the same options otherwise:
+2. Run the planned command with `--dry-run` added, and with the same options otherwise. Its first lines name each setting that is not what it was in the last run:
 
    ```bash
    ragnaroq index FOLDER --dry-run
@@ -1079,7 +1081,7 @@ For the person who changes a rule, a reader or a setting.
    | What the names model is asked | `NAMES_VERSION` | Asks the model again |
    | Which names count | `BACKING_VERSION` | Backs the stored answers again |
 
-3. For a new `Config` or `Policy` field, put it in one of the lists above `_settings` in `folder/keys.py` ([The two keys](#the-two-keys)). A field in none of them reads every file again, even at its default.
+3. For a new `Config` or `Policy` field, put it in one of the lists above `_settings` in `folder/keys.py` ([The two keys](#the-two-keys)). A field in none of them reads every file again, even at its default. If an option sets it, name the option in `_OPTIONS` of `folder/settings.py`, so that a run that changes it says so by that name.
 4. Keep the rule about output: nothing that is written may depend on the number of jobs.
 5. Do not change `chunkeval/baseline.py`: it is the chunker of 0.3, frozen for comparison. The code that finds names (`semantic/places.py`, `names.py`, `namer.py`, `stage.py`) is tied to published scores and changes only with a new held-out set.
 6. Tune on tuning sets only.
@@ -1102,6 +1104,6 @@ For the person who changes a rule, a reader or a setting.
 | The same pages are left unread on every other run | The host is too busy for the time limits | Fewer `--jobs`, or a longer `--ocr-timeout` |
 | `ragnaroq search` is slow with vectors | Each command loads the embedding model again | Use the server or the Python API, which load it once |
 | `ragnaroq status` exits `1` after a downgrade | The folder was indexed by a newer format | Run `ragnaroq index` with the version you now have |
-| The names are gone from the chunks | A run without `--semantic` | Add `--semantic` again; the stored answers are used, and the model is not asked |
+| The names are gone from the chunks | A run without `--semantic` | Add `--semantic` again, or `semantic = true` in `[index]` for every run; the stored answers are used, and the model is not asked |
 | The assistant does not see the server | Relative paths, or `ragnaroq[serve]` in another environment | Full paths in the host's settings; install the extra beside the indexer |
 | A vector database holds chunks that the folder no longer has | A `changes.json` was missed | Treat the next run as a reset: delete every id that is not in `chunks.jsonl` |

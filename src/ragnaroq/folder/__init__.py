@@ -12,7 +12,8 @@ One file's failure never stops the run. A file that is unchanged since the last 
 with the same reading key, is not read again; when only its chunking key changed (the chunk
 size, the override that applies to it, a new chunking rule) its metadata and chunks are made again
 from the `document.json` it already has. `ragnaroq.toml` at the folder's root may name a strategy for
-files.
+files, and hold options of the command (`[index]`). The manifest records the settings of the run, so the next
+one can say which of them changed.
 
 A file of which a time or memory limit, or OCR that failed, left a page or an image unread is read
 once more by the next run (`FileEntry.retry`), and then left alone until its bytes, its settings or
@@ -39,6 +40,7 @@ The parts, each of which imports only from those above it:
     state.py     what is kept: `.ragnaroq`, by descriptor, and the entry of each file
     files.py     the files of the folder: the walk, their bytes, and `ragnaroq.toml`
     keys.py      when a file is read or cut again: its two keys, and the limits it reached
+    settings.py  the settings of a run as the manifest records them, and which of them changed
     reading.py   one file, read or cut again in a job
     planner.py   what is to be done with each file, and why
     outputs.py   what a run writes for the whole folder
@@ -60,7 +62,8 @@ from .planner import (  # noqa: F401
     Plan,
     Step,
 )
-from .run import UNSUPPORTED, IndexReport, index, plan, supported  # noqa: F401
+from .run import UNSUPPORTED, IndexReport, index, options, plan, supported  # noqa: F401
+from .settings import options_line  # noqa: F401
 from .state import (  # noqa: F401
     MANIFEST_VERSION,
     READABLE_MANIFESTS,
@@ -68,6 +71,7 @@ from .state import (  # noqa: F401
     FileEntry,
     FolderError,
     Manifest,
+    Setting,
     file_id,
 )
 
