@@ -109,6 +109,12 @@ A folder with `*.expected.jsonl` files is scored in this mode. Each expected lin
 
 A file is `ok` when nothing is wrong, missing or unflagged. The command prints the counts (`"exact": {"files": 10, "ok": 10, "failed": []}`) and exits with code `1` when any file is not `ok`, so a CI job can fail on it. The bar for 0.3.0 is `ok` on every exact-format file in the demo folder, and it holds. The PDF scoring above is unchanged: a folder with `*.truth.json` files is scored as before.
 
+[`references/signs/`](../references/signs) holds five more files with answer keys, for what the demo folder has none of: numbers set above and below the line, Word's hyphen that never breaks, and text in fonts with codes of their own. Its tick of Wingdings has a key with no text, only the flag that the line must carry. The demo folder itself is left as it was made.
+
+```bash
+ragnaroq evaluate references/signs --out results/signs
+```
+
 ## Evaluating the chunking
 
 The chunks have a number too: where the passage that answers a question lands when the chunks are searched. `ragnaroq evaluate --chunking` measures it.

@@ -4,6 +4,7 @@ row's lines. Raw HTML is read as its visible text and flagged. Images are figure
 fetched, and none leaves the file's folder."""
 
 import html
+import itertools
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,7 +14,7 @@ from ..anchors import MdAnchor
 from ..config import Config
 from ..model import Cell, Figure, Flag, Table
 from . import READER_VERSIONS, ReaderRefused, ReaderUnavailable, ReadResult, _build, _images
-from .html_reader import HIDDEN_MESSAGE, HIDDEN_STYLE, collapse, fragment
+from .html_reader import HIDDEN_MESSAGE, HIDDEN_STYLE, SET, collapse, fragment
 
 MAX_NESTING = 100  # markdown-it's own is 20 for CommonMark
 _NEWLINE = re.compile(r"\r\n?|\n")
@@ -208,21 +209,25 @@ class _Reader:
     def inline(self, token, lines, role="body", table_id=None, level=0) -> str:
         """The block's text from its inline children, and its images and hidden words; makes
         the line, then the figures. Returns the text."""
-        out: list[tuple[str, bool]] = []  # a text, and whether it stands in a `<sup>` of this block
+        out: list[tuple[str, bool | int]] = []  # a text, and how a `<sup>` or `<sub>` of this block sets it
         images: list[tuple] = []
         hidden = self.tags.hidden
         raw = False
         children = token.children or []
         unclosed: set[str] = set()
         spaced = True  # the text so far ends in a space, or is empty
-        raised = 0  # how many `<sup>` are open
+        # For `<sup>` and for `<sub>`, the place in the order of opening of each one that is open. The nearest
+        # is the one that was opened last. Two lists, so that a tag costs the same however many are open.
+        opened: dict[str, list[int]] = {tag: [] for tag in SET}
+        order = itertools.count()
 
         def add(piece):
             nonlocal spaced
             if spaced:
                 piece = piece.lstrip(" ")
             if piece:
-                out.append((piece, raised > 0))
+                nearest = max(opened, key=lambda tag: opened[tag][-1:])
+                out.append((piece, SET[nearest] if opened[nearest] else False))
                 spaced = piece.endswith(" ")
 
         index = 0
@@ -233,8 +238,11 @@ class _Reader:
             if kind == "html_inline":
                 start = _NAME.match(child.content)
                 name = start.group(2).lower() if start and not start.group(1) else ""
-                if start and start.group(2).lower() == "sup":
-                    raised = max(0, raised + (-1 if start.group(1) else 1))
+                tag = start.group(2).lower() if start else ""
+                if tag in SET and not start.group(1):
+                    opened[tag].append(next(order))
+                elif opened.get(tag):  # a closing tag ends the nearest one of its name
+                    opened[tag].pop()
                 if name in _CODE:
                     raw = True  # code inside the tag is not text, if the tag is closed in this block
                     if name not in unclosed:

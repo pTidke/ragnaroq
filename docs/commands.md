@@ -40,7 +40,7 @@ review   generated/consultancy-rao.pdf
 
 - **read**: it is new, or it changed, or a setting did.
 - **cut again**: only its chunks were made again, from its stored `document.json`.
-- **reused**: neither, because what the last run made of it still holds.
+- **reused**: neither, because what the last run made of it still holds. That run may be one that was killed: the files it finished are not read again.
 - **skipped**, by reason, such as `hidden`, `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
 
 The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. With no OCR engine installed that is every page with a text layer; a scanned page has no text then, and `ragnaroq status` lists it as `ocr.unavailable`. With one engine it is each scanned page, and each other page that the engine could not read.

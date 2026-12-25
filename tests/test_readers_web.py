@@ -184,6 +184,26 @@ def test_a_local_image_is_read_from_beside_the_file(tmp_path):
     assert list(md.images.values()) == [png(), png() + b"x"]
 
 
+@pytest.mark.parametrize("below", [False, True], ids=["a path", "a folder and the names below it"])
+def test_an_image_link_that_names_a_folder_is_no_image_and_the_file_is_read(tmp_path, below):
+    """Fault E3: the whole file failed with `IsADirectoryError`, where a run over a folder says the place of the
+    file as the folder and the names below it."""
+    (tmp_path / "pictures" / "more").mkdir(parents=True)
+    (tmp_path / "pictures" / "logo.png").write_bytes(png())
+    (tmp_path / "to-pictures").symlink_to(tmp_path / "pictures")
+    base = (str(tmp_path), ()) if below else tmp_path
+    sources = ["pictures", "pictures/", "pictures/more", "./pictures/more/..", "to-pictures"]
+    result = body("<p>Read on.</p>" + "".join(f'<img src="{src}">' for src in sources), base=base)
+    assert texts(result) == ["Read on."]
+    assert [own(f) for f in figures(result)] == [["image.not-found"]] * len(sources)
+    assert result.images == {}
+    md = read_md("Read on.\n\n" + "\n\n".join(f"![x]({src})" for src in sources), base=base)
+    assert texts(md) == ["Read on."]
+    assert [own(f) for f in figures(md)] == [["image.not-found"]] * len(sources)
+    # the picture inside the folder is read as before
+    assert body('<img src="pictures/logo.png">', base=base).images == {"p1-f1": png()}
+
+
 def test_an_image_path_leaving_the_folder_is_refused(tmp_path):
     site = tmp_path / "site"
     site.mkdir()
@@ -872,6 +892,17 @@ def test_n_an_empty_file_is_an_empty_document_and_a_parse_error_is_a_refusal(mon
         read_html("<p>x</p>")
     assert refused.value.rule == "html.invalid"
 
+    def hungry(
+        *args, **kwargs
+    ):  # libxml2 found no memory, and says it as a syntax error with a code of its own
+        raise etree.XMLSyntaxError("unknown error", etree.ErrorTypes.ERR_NO_MEMORY, 0, 0)
+
+    monkeypatch.setattr(lxml.html, "document_fromstring", hungry)
+    with pytest.raises(
+        MemoryError
+    ):  # the fault of the moment: the run says `file.memory`, and a higher limit reads it
+        read_html("<p>x</p>")
+
     def bug(*args, **kwargs):
         raise KeyError("a bug in our code")
 
@@ -1481,6 +1512,25 @@ def test_a_raised_number_in_html_is_not_run_into_the_number_before_it():
     assert all(line.raw == line.text and not line.flags for line in result.document.lines())
 
 
+def test_a_lowered_number_in_html_is_not_run_into_the_number_beside_it():
+    result = body(
+        "<p>Add 2<sup>1</sup>&frasl;<sub>2</sub> cups to 5<sub>10</sub> of H<sub>2</sub>O, log<sub>2</sub>8 times.</p>"
+        # what is nearest to a text says how it is set
+        "<p>Base 7<sub><b>8</b></sub>, and 7<sup>2<sub>3</sub></sup> and 7<sub>2<sup>3</sup></sub>.</p>"
+        "<pre>1010<sub>2</sub>\n</pre>"
+        "<table><tr><td>12<sup>3</sup>/<sub>16</sub> in</td></tr></table>"
+    )
+    assert texts(result) == [
+        "Add 2¹⁄₂ cups to 5₁₀ of H2O, log₂8 times.",
+        "Base 7₈, and 7²₃ and 7₂³.",
+        "1010₂",
+        "12³/₁₆ in",
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "12³/₁₆ in"
+    assert {line.status for line in result.document.lines()} == {"accepted"} and page_flags(result) == []
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
 def test_a_block_inside_raised_text_ends_what_is_raised_before_it():
     result = body("<div>Tax 80<sup>1<p>A note of 2024</p>2</sup> paid</div>")
     assert texts(result) == ["Tax 80¹", "A note of 2024", "2 paid"]
@@ -1504,6 +1554,26 @@ def test_a_raised_number_in_markdown_is_not_run_into_the_number_before_it():
     assert lines_flags(result) == [[], [], [], ["md.raw-html"], [], []]
 
 
+def test_a_lowered_number_in_markdown_is_not_run_into_the_number_beside_it():
+    result = read_md(
+        "Add 2<sup>1</sup>⁄<sub>2</sub> cups to 5<sub>10</sub> of H<sub>2</sub>O, log<sub>2</sub>8 times.\n\n"
+        "| Base |\n| --- |\n| 1010<sub>2</sub> |\n\n"
+        "<p>Base 7<sub>8</sub> of 2024.</p>\n\n"
+        "Never closed: 40<sub>4\n\nThe next block of 2024 is as it was.\n\n"
+        # the nearest that is open says it, whichever was closed in between
+        "Up 4<sup>1<sub>2</sup>3<sup>5</sup>6</sub>7 and down 4<sub>1<sup>2</sub>3<sub>5</sub>6</sup>7.\n"
+    )
+    assert texts(result) == [
+        "Add 2¹⁄₂ cups to 5₁₀ of H2O, log₂8 times.",
+        "Base",
+        "1010₂",
+        "Base 7₈ of 2024.",
+        "Never closed: 40₄",
+        "The next block of 2024 is as it was.",
+        "Up 4¹₂₃⁵₆7 and down 4₁²³₅⁶7.",
+    ]
+
+
 def test_the_caption_of_a_figure_says_a_raised_number_as_its_line_does():
     result = body(
         '<figure><img src="x.png" alt="A"><figcaption>Net 80<sup>1</sup> a year</figcaption></figure>'
@@ -1511,3 +1581,18 @@ def test_the_caption_of_a_figure_says_a_raised_number_as_its_line_does():
     (figure,) = figures(result)
     assert (figure.description, figure.description_source) == ("Net 80¹ a year", "caption")
     assert "Net 80¹ a year" in texts(result)
+
+
+def test_raised_parts_inside_each_other_take_time_in_line_with_their_number():
+    """A file is not chosen by us: tags that are opened and never closed, and closed and never opened."""
+
+    def seconds(count: int) -> float:
+        text = "x" + "<sub>" * count + "<sup>" * count + "1" + "</sub>" * count + "</b>" * count + "\n"
+        times = []
+        for _ in range(3):  # the fastest of three, in the time that this process itself worked
+            start = time.process_time()
+            assert texts(read_md(text)) == ["x\u00b9"]
+            times.append(time.process_time() - start)
+        return min(times)
+
+    assert seconds(16_000) < 24 * max(seconds(2_000), 0.01)

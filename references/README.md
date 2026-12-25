@@ -180,6 +180,23 @@ ragnaroq evaluate references/demo --out results/demo
 
 Every exact-format file scores `ok`: every expected anchor is present with the right text, and each case that must be flagged is flagged. The cases are listed in [docs/evaluating.md](../docs/evaluating.md#exact-formats-the-demo-folder). To see an index of the folder, run `ragnaroq index` on a copy. It exits `1`, because `bomb.xml`, an XML entity bomb, is refused on purpose (`xml.entities`).
 
+## The signs folder
+
+[`signs/`](signs) holds five small files, for the formats that can set a number above or below the line: Word, PowerPoint, Excel, HTML and Markdown, each with a hand-written `<file>.expected.jsonl`. They hold what 0.7.1 and the work after it read otherwise than before:
+
+- a raised number after a number (`5,000¹`) and a power (`10⁶`);
+- a lowered number beside a digit (`log₂8`), and a fraction with its halves raised and lowered (`2¹⁄₂`);
+- in the Word file, Word's hyphen that never breaks (`FY 2024-25`) and a `×` that Word takes from the font Symbol by its code;
+- in the Word file and on the slide, a `£` that is set in Symbol, which the page shows as `≤`, and a tick of Wingdings. The key of the tick has no text: its line must carry `docx.symbol` or `pptx.symbol`, because the reader does not know that font.
+
+`references/make_signs_folder.py` records how they were made, and fixes every date in them. They are beside the demo folder and not in it, because tests count the files of the demo folder and compare them with what earlier versions read.
+
+```bash
+ragnaroq evaluate references/signs --out results/signs
+```
+
+Every file scores `ok`. Under the code of 0.7.0 none of the five does, and none under 0.7.1 either, which reads the raised numbers and the hyphen but not the rest.
+
 ## Results
 
 Each run below used Tesseract 5.3.4 and EasyOCR 1.7.2 (English) on a CPU, with the default policy (agreement threshold 0.90), on the four profiles: clean, low-res, blurred and tilted.

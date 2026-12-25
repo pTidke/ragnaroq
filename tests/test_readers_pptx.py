@@ -628,6 +628,20 @@ def test_m2_alternate_content_with_no_choice_is_flagged():
     assert "lost" not in texts(result)
 
 
+def test_no_memory_that_the_parser_calls_a_syntax_error_is_not_the_fault_of_a_deck(monkeypatch):
+    """libxml2 says that it found no memory as a syntax error with a code of its own. `pptx.invalid` is the fault
+    of the file, and a higher limit does not read it again."""
+    import pptx
+    from lxml import etree
+
+    def hungry(*args, **kwargs):
+        raise etree.XMLSyntaxError("unknown error", etree.ErrorTypes.ERR_NO_MEMORY, 0, 0)
+
+    monkeypatch.setattr(pptx, "Presentation", hungry)
+    with pytest.raises(MemoryError):
+        read_pptx(save(new_deck("One")))
+
+
 def test_m3_a_bad_extent_is_zero_and_a_walk_error_is_not_an_invalid_file(monkeypatch):
     from ragnaroq.readers import pptx_reader
 
@@ -670,7 +684,7 @@ def test_a_raised_number_on_a_slide_is_not_run_into_the_number_before_it():
         "<a:p>" + run("Pays 5,000") + run("1", 30000) + run(" rupees on 100 m") + run("2", "30%")
         + run(" in the 21") + run("st", 30000) + run(" year, or 10") + run("6", 30000) + run(" paise.") + "</a:p>"
     )  # fmt: skip
-    # lowered text, text on the line and a setting that is no number are as they were
+    # a lowered number that touches no digit, text on the line and a setting that is no number are as they were
     second = (
         "<a:p>" + run("H") + run("2", -25000) + run("O is 18") + run("3", 0) + run(" and 40") + run("4", "high")
         + "</a:p>"
@@ -692,8 +706,161 @@ def test_a_raised_number_on_a_slide_is_not_run_into_the_number_before_it():
     assert all(line.raw == line.text and not line.flags for line in result.document.lines())
 
 
+def test_a_lowered_number_on_a_slide_is_not_run_into_the_number_beside_it():
+    deck = new_deck("Bases")
+    first = (
+        "<a:p>" + run("Add 2") + run("1", 30000) + run("\u2044") + run("2", -25000) + run(" cups to 5")
+        + run("10", "-25%") + run(" of H") + run("2", -25000) + run("O, log") + run("2", -25000) + run("8 times")
+        + "</a:p>"
+    )  # fmt: skip
+    cell = cell_xml("<a:p>" + run("1010") + run("2", -25000) + "</a:p>")
+    add(deck.slides[0], sp("Body", first), table("Grid", [[cell]]))
+    result = read_pptx(save(deck))
+    assert texts(result)[1:] == [
+        "Add 2\u00b9\u2044\u2082 cups to 5\u2081\u2080 of H2O, log\u20828 times",
+        "1010\u2082",
+    ]
+    assert {line.status for line in result.document.lines()} == {"accepted"} and page_flags(result) == set()
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
 def test_a_field_on_a_slide_can_be_raised_as_a_run_can():
     deck = new_deck("Rates")
     field = '<a:fld id="{0}" type="slidenum"><a:rPr baseline="30000"/><a:t>7</a:t></a:fld>'
     add(deck.slides[0], sp("Body", "<a:p>" + run("Note") + field + run(" of 2024") + "</a:p>"))
     assert texts(read_pptx(save(deck)))[1:] == ["Note\u2077 of 2024"]
+
+
+# --- text in a font with codes of its own ------------------------------------------------------------
+
+
+def set_in(text, latin=None, sym=None, charset=None):
+    """A run that names its own font: the one for its Latin text, or the one for its symbols."""
+    more = f' pitchFamily="18" charset="{charset}"' if charset else ""
+    fonts = (f'<a:latin typeface="{latin}"{more}/>' if latin else "") + (
+        f'<a:sym typeface="{sym}"{more}/>' if sym else ""
+    )
+    return f'<a:r><a:rPr lang="en-US">{fonts}</a:rPr><a:t>{text}</a:t></a:r>'
+
+
+def line_rules(result):
+    return [[flag.rule for flag in line.flags] for line in result.document.lines()]
+
+
+def test_a_letter_set_in_the_font_symbol_on_a_slide_is_read_as_the_sign_that_it_shows():
+    deck = new_deck("Doses")
+    slide = deck.slides[0]
+    first = (
+        "<a:p>" + run("5 ") + set_in("m", "Symbol") + run("g in 2 ") + set_in("\u00b4", "Symbol", charset=2)
+        + run(" 3 doses") + "</a:p>"
+    )  # fmt: skip
+    # as PowerPoint keeps a symbol that is put in by its code: with F000 on it, in the font for symbols
+    second = (
+        "<a:p>" + run("At 20 ") + set_in("\uf0b0", sym="Symbol") + run("C, ") + set_in("\uf0b1", "SYMBOL")
+        + run("2") + "</a:p>"
+    )  # fmt: skip
+    field = '<a:fld id="{0}" type="slidenum"><a:rPr><a:latin typeface="Symbol"/></a:rPr><a:t>p</a:t></a:fld>'
+    cell = cell_xml("<a:p>" + set_in("D", "Symbol") + run("T is 2") + field + "</a:p>")
+    add(slide, sp("Body", first, second), table("Grid", [[cell]]))
+    notes = slide.notes_slide.notes_text_frame
+    notes.text = "Take 5 "
+    notes.paragraphs[0]._p.append(parse_xml(set_in("m", "Symbol").replace("<a:r>", f"<a:r {NS}>", 1)))
+    result = read_pptx(save(deck))
+    assert texts(result)[1:] == [
+        "5 \u03bcg in 2 \u00d7 3 doses",
+        "At 20 \u00b0C, \u00b12",
+        "\u0394T is 2\u03c0",
+        "Take 5 \u03bc",
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "\u0394T is 2\u03c0"
+    assert {line.status for line in result.document.lines()} == {"accepted"} and page_flags(result) == set()
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
+def test_a_sign_on_a_slide_that_no_table_reads_is_marked_and_flagged():
+    deck = new_deck("Paid")
+    slide = deck.slides[0]
+    body = sp(
+        "Body",
+        "<a:p>" + run("Paid ") + set_in("\u00fc", "Wingdings") + "</a:p>",  # a tick in Wingdings
+        # two pieces of a tall bracket, one typed and one put in by its code
+        "<a:p>"
+        + run("Wide ")
+        + set_in("\u00e6", "Symbol")
+        + run(" x ")
+        + set_in("\uf0f6", sym="Symbol")
+        + "</a:p>",
+        # a font that the run says has the character set of symbols
+        "<a:p>" + run("Done ") + set_in("4", "Sorts", charset=2) + "</a:p>",
+        "<a:p>" + run("Plain \u00fc") + set_in(" 4", "Sorts") + "</a:p>",
+    )
+    cell = cell_xml("<a:p>" + run("Sent") + "</a:p>", "<a:p>" + set_in("\uf0fc", sym="Wingdings") + "</a:p>")
+    add(slide, body, table("Grid", [[cell]]))
+    result = read_pptx(save(deck))
+    assert texts(result)[1:] == [
+        "Paid \ufffd",
+        "Wide \ufffd x \ufffd",
+        "Done \ufffd",
+        "Plain \u00fc 4",
+        "Sent\n\ufffd",
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "Sent\n\ufffd"
+    marked = ["pptx.symbol", "encoding.unmapped"]
+    assert line_rules(result)[1:] == [marked, marked, marked, [], marked]
+    found = [line.flags[0] for line in result.document.lines() if line.flags]
+    assert all(flag.severity == "review" for flag in found)
+    assert "1 sign(s)" in found[0].message and "(Wingdings 00FC)" in found[0].message
+    assert "2 sign(s)" in found[1].message and "(Symbol 00E6, Symbol F0F6)" in found[1].message
+    assert "(Sorts 0034)" in found[2].message and "(Wingdings F0FC)" in found[3].message
+    assert [line.status for line in result.document.lines()][1:] == ["flagged"] * 3 + ["accepted", "flagged"]
+
+
+def test_what_such_a_font_has_no_code_for_is_read_as_it_is_on_a_slide():
+    """A blank and a digit of Symbol are themselves, and a character beyond its codes comes from another font."""
+    deck = new_deck("Fonts")
+    body = sp(
+        "Body",
+        "<a:p>" + set_in("5 \u03b1\u20ac 7", "Symbol") + set_in(" 5", "Arial", sym="Symbol") + "</a:p>",
+        # a font of the theme is named by a mark and not by its name, and is read as an ordinary font
+        "<a:p>" + set_in("m", "+mn-lt") + "</a:p>",
+        # a code of private use whose font the run does not name stays, and is flagged as before
+        "<a:p>" + run("5 \uf0b4 6") + "</a:p>",
+    )
+    add(deck.slides[0], body)
+    result = read_pptx(save(deck))
+    assert texts(result)[1:] == ["5 \u03b1\u20ac 7 5", "m", "5 \uf0b4 6"]
+    assert line_rules(result)[1:] == [[], [], ["encoding.unmapped"]]
+
+
+def test_a_run_that_names_a_font_for_its_symbols_is_read_by_that_font():
+    """As PowerPoint keeps its own arrow: `-->` becomes `à` in a run that names Wingdings for its symbols and
+    no font for its Latin text. The letter of such a run is no letter."""
+    deck = new_deck("Steps")
+    body = sp(
+        "Body",
+        "<a:p>" + run("Step 1 ") + set_in("\u00e0", sym="Wingdings", charset=2) + run(" Step 2") + "</a:p>",
+        "<a:p>" + run("5 ") + set_in("m", sym="Symbol") + run("g") + "</a:p>",
+        # two fonts that are not the same, one of them with codes of its own: which shows the letter is not known
+        "<a:p>" + run("5 ") + set_in("m", "Arial", sym="Symbol") + run("g") + "</a:p>",
+        "<a:p>" + run("5 ") + set_in("m", "Symbol", sym="Wingdings") + run("g") + "</a:p>",
+        "<a:p>"
+        + run("5 ")
+        + set_in("m", "Symbol", sym="Arial")
+        + run("g and ")
+        + set_in("m", sym="Arial")
+        + "</a:p>",
+    )
+    add(deck.slides[0], body)
+    result = read_pptx(save(deck))
+    assert texts(result)[1:] == [
+        "Step 1 \ufffd Step 2",
+        "5 \u03bcg",
+        "5 \ufffdg",
+        "5 \ufffdg",
+        "5 \ufffdg and m",
+    ]
+    marked = ["pptx.symbol", "encoding.unmapped"]
+    assert line_rules(result)[1:] == [marked, [], marked, marked, marked]
+    said = [line.flags[0].message for line in result.document.lines() if line.flags]
+    named = ("Wingdings 00E0", "Symbol or Arial 006D", "Wingdings or Symbol 006D", "Arial or Symbol 006D")
+    assert [names in message for names, message in zip(named, said, strict=True)] == [True] * 4

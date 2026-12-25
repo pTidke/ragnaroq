@@ -41,6 +41,10 @@ STYLES = (
     '<w:style w:type="character" w:styleId="Mark"><w:name w:val="Mark"/>'
     '<w:basedOn w:val="FootnoteReference"/><w:rPr><w:b/></w:rPr></w:style>'
     '<w:style w:type="character" w:styleId="Loop"><w:name w:val="Loop"/><w:basedOn w:val="Loop"/></w:style>'
+    '<w:style w:type="character" w:styleId="Base"><w:name w:val="Base"/>'
+    '<w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="BoldBase"><w:name w:val="Bold base"/>'
+    '<w:basedOn w:val="Base"/><w:rPr><w:b/></w:rPr></w:style>'
     "</w:styles>"
 )
 
@@ -68,6 +72,8 @@ def docx_bytes(
     media: bool = False,
     link: bool = False,
     fonts: str | None = None,
+    styles: str = STYLES,
+    theme: str | None = None,
 ):
     rels = [f'<Relationship Id="rId1" Type="{REL}/styles" Target="styles.xml"/>']
     parts = {
@@ -99,7 +105,7 @@ def docx_bytes(
             f'<Relationship Id="rId1" Type="{REL}/officeDocument" Target="word/document.xml"/>'
             "</Relationships>"
         ),
-        "word/styles.xml": STYLES,
+        "word/styles.xml": styles,
         "word/document.xml": f"<w:document {NS}><w:body>{body}</w:body></w:document>",
     }
     if footnotes is not None:
@@ -120,6 +126,9 @@ def docx_bytes(
     if fonts is not None:
         rels.append(f'<Relationship Id="rId6" Type="{REL}/fontTable" Target="fontTable.xml"/>')
         parts["word/fontTable.xml"] = f"<w:fonts {NS}>{fonts}</w:fonts>"
+    if theme is not None:
+        rels.append(f'<Relationship Id="rId7" Type="{REL}/theme" Target="theme/theme1.xml"/>')
+        parts["word/theme/theme1.xml"] = theme
     if media:
         rels.append(f'<Relationship Id="rId9" Type="{REL}/image" Target="media/image1.png"/>')
     if link:
@@ -697,6 +706,7 @@ def run(text, properties=""):
 
 
 RAISED = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
+LOWERED = '<w:rPr><w:vertAlign w:val="subscript"/></w:rPr>'
 
 
 def test_a_hyphen_that_never_breaks_is_read_as_one():
@@ -756,7 +766,38 @@ def test_a_character_style_can_say_that_a_number_is_raised():
     assert [text for _, text in anchors(read_docx(docx_bytes(body)))] == [
         "Income\u00b3 and tax\u2074",
         "Form 161",
-        "Form 2623",
+        "Form 262\u2083",
+    ]
+
+
+def test_a_lowered_number_and_a_fraction_are_not_run_into_the_number_beside_them():
+    paragraph = (
+        run("Add 2") + run("1", RAISED) + run("\u2044") + run("2", LOWERED) + run(" cups to 5") + run("10", LOWERED)
+        + run(" of H") + run("2", LOWERED) + run("O, log") + run("2", LOWERED) + run("8 times, or ")
+        + run("1", RAISED) + run("\u2044") + run("2", LOWERED) + run(".")
+    )  # fmt: skip
+    cell = tc("<w:p>" + run("1010") + run("2", LOWERED) + "</w:p>")
+    result = read_docx(docx_bytes(f"<w:p>{paragraph}</w:p>" + tbl(tr(cell))))
+    assert lines(result) == [
+        ("\u00b61", "Add 2\u00b9\u2044\u2082 cups to 5\u2081\u2080 of H2O, log\u20828 times, or 1\u20442."),
+        ("table 1, row 1, column 1", "1010\u2082"),
+    ]
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
+def test_a_character_style_can_say_that_a_number_is_lowered():
+    def styled(text, style, more=""):
+        return run(text, f'<w:rPr><w:rStyle w:val="{style}"/>{more}</w:rPr>')
+
+    body = (
+        "<w:p>" + run("Base 5") + styled("10", "Base") + run(" and 7") + styled("8", "BoldBase")
+        # the run's own setting goes before its style
+        + run(", not 7") + styled("8", "Base", '<w:vertAlign w:val="baseline"/>')
+        + run(" but 7") + styled("8", "Base", '<w:vertAlign w:val="superscript"/>') + "</w:p>"
+    )  # fmt: skip
+    assert [text for _, text in anchors(read_docx(docx_bytes(body)))] == [
+        "Base 5\u2081\u2080 and 7\u2088, not 78 but 7\u2078"
     ]
 
 
@@ -773,15 +814,15 @@ def line_rules(result):
 
 def test_a_symbol_of_a_symbol_font_is_marked_where_it_stands_and_flagged():
     body = (
-        "<w:p>" + run("5 ") + sym("Symbol", "F0B4") + run(" 6 boxes") + "</w:p>"
+        "<w:p>" + run("Paid ") + sym("Wingdings", "F0FC") + run(" in 2024") + "</w:p>"
         "<w:p>" + run("No symbol in 2024") + "</w:p>"
     )
     result = read_docx(docx_bytes(body))
-    assert [text for _, text in anchors(result)] == ["5 \ufffd 6 boxes", "No symbol in 2024"]
+    assert [text for _, text in anchors(result)] == ["Paid \ufffd in 2024", "No symbol in 2024"]
     # the reader says which symbol it is, and the rule for a character that is none sees the mark too
     assert line_rules(result) == [["docx.symbol", "encoding.unmapped"], []]
     first, second = result.document.lines()
-    assert "Symbol F0B4" in first.flags[0].message and first.flags[0].severity == "review"
+    assert "Wingdings F0FC" in first.flags[0].message and first.flags[0].severity == "review"
     assert (first.status, second.status) == ("flagged", "accepted")
     assert first.raw == first.text
 
@@ -803,7 +844,7 @@ def test_no_code_is_a_character_in_a_font_that_has_codes_of_its_own():
         '<w:font w:name="Arial"><w:charset w:val="00"/></w:font><w:font/>'
     )
     body = (
-        "<w:p>" + run("7 ") + sym("Symbol", "00B4") + run(" 8") + "</w:p>"  # a well-known name
+        "<w:p>" + run("7 ") + sym("Webdings", "00B4") + run(" 8") + "</w:p>"  # a well-known name
         "<w:p>" + run("Done ") + sym("sorts", "0034") + "</w:p>"  # the file's table of fonts says so
         "<w:p>" + run("Done ") + sym("Arial", "0034") + "</w:p>"
         "<w:p>" + run("Done ") + sym("WINGDINGS 2", "2713") + "</w:p>"
@@ -859,7 +900,7 @@ def test_a_symbol_is_flagged_on_the_line_that_holds_it_wherever_that_is():
     wingdings = sym("Wingdings", "F0FC")
     cell = tc("<w:p>" + run("Paid") + "</w:p><w:p>" + wingdings + "</w:p>")
     note = (
-        '<w:footnote w:id="1"><w:p>' + run("See ") + wingdings + sym("Symbol", "F0B4") + "</w:p></w:footnote>"
+        '<w:footnote w:id="1"><w:p>' + run("See ") + wingdings + sym("Symbol", "F0E6") + "</w:p></w:footnote>"
     )
     deleted = '<w:del w:id="1" w:author="A">' + wingdings + "</w:del>"
     body = tbl(tr(cell, tc(p("2024")))) + "<w:p>" + run("Struck out") + deleted + "</w:p>"
@@ -872,7 +913,7 @@ def test_a_symbol_is_flagged_on_the_line_that_holds_it_wherever_that_is():
     ]
     assert [rules[:1] for rules in line_rules(result)] == [["docx.symbol"], [], [], ["docx.symbol"]]
     message = list(result.document.lines())[3].flags[0].message
-    assert "Wingdings F0FC" in message and "Symbol F0B4" in message
+    assert "Wingdings F0FC" in message and "Symbol F0E6" in message
     assert result.document.pages[0].tables[0].cells[0].text == "Paid\n\ufffd"
 
 
@@ -882,3 +923,297 @@ def test_many_symbols_of_one_line_are_one_flag_of_a_fixed_length():
     assert line.text == "\ufffd" * 200
     assert [flag.rule for flag in line.flags] == ["docx.symbol", "encoding.unmapped"]
     assert len(line.flags[0].message) < 500 and "200" in line.flags[0].message
+
+
+# --- the font Symbol, and text that is set in a font with codes of its own ----------------------------
+
+
+def font(name, more=""):
+    return f'<w:rPr><w:rFonts w:ascii="{name}" w:hAnsi="{name}"/>{more}</w:rPr>'
+
+
+def test_a_symbol_of_the_font_symbol_is_read_by_its_table():
+    body = (
+        "<w:p>" + run("5 ") + sym("Symbol", "F0B4") + run(" 6 boxes of 5 ") + sym("symbol", "006D")
+        + run("g") + "</w:p>"
+    )  # fmt: skip
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["5 \u00d7 6 boxes of 5 \u03bcg"]
+    assert line_rules(result) == [[]]
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+
+
+def test_a_letter_set_in_the_font_symbol_is_read_as_the_sign_that_it_shows():
+    body = (
+        "<w:p>" + run("5 ") + run("m", font("Symbol")) + run("g in 2 ") + run("\u00b4", font("Symbol"))
+        + run(" 3 doses") + "</w:p>"
+        # as Word keeps what is typed in such a font: the code with F000 on it
+        "<w:p>" + run("At 20 ") + run("\uf0b0", font("Symbol")) + run("C, ") + run("\uf0b1", font("SYMBOL"))
+        + run("2") + "</w:p>"
+    )  # fmt: skip
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == [
+        "5 \u03bcg in 2 \u00d7 3 doses",
+        "At 20 \u00b0C, \u00b12",
+    ]
+    assert line_rules(result) == [[], []]
+    assert {line.status for line in result.document.lines()} == {"accepted"}
+    assert all(line.raw == line.text for line in result.document.lines())
+
+
+def test_a_sign_that_no_table_reads_is_marked_and_flagged():
+    body = (
+        "<w:p>" + run("Paid ") + run("\u00fc", font("Wingdings")) + "</w:p>"  # a tick in Wingdings
+        # two pieces of a tall bracket, one typed and one taken by its code
+        "<w:p>" + run("Wide ") + run("\u00e6", font("Symbol")) + run(" x ") + sym("Symbol", "F0F6") + "</w:p>"
+        "<w:p>" + run("Plain \u00fc") + "</w:p>"
+    )
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["Paid \ufffd", "Wide \ufffd x \ufffd", "Plain \u00fc"]
+    assert line_rules(result) == [["docx.symbol", "encoding.unmapped"]] * 2 + [[]]
+    first, second, third = result.document.lines()
+    assert "1 symbol(s)" in first.flags[0].message and "(Wingdings 00FC)" in first.flags[0].message
+    assert "(Symbol 00E6, Symbol F0F6)" in second.flags[0].message
+    assert [line.status for line in (first, second, third)] == ["flagged", "flagged", "accepted"]
+
+
+def test_what_such_a_font_has_no_code_for_is_read_as_it_is():
+    """A blank and a digit of Symbol are themselves, and a character beyond its codes comes from another font."""
+    body = (
+        "<w:p>" + run("5 \u03b1\u2011\u20ac 7", font("Symbol")) + run(" \u2713", font("Wingdings")) + "</w:p>"
+    )
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == ["5 \u03b1\u2011\u20ac 7 \u2713"]
+    assert line_rules(result) == [[]]
+
+
+FONT_STYLES = (
+    f'<w:styles xmlns:w="{W}">'
+    "<w:docDefaults><w:rPrDefault><w:rPr>"
+    '<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/></w:rPr></w:rPrDefault></w:docDefaults>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+    '<w:style w:type="paragraph" w:styleId="Greek"><w:name w:val="Greek"/><w:basedOn w:val="Normal"/>'
+    '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:style>'
+    '<w:style w:type="paragraph" w:styleId="GreekNote"><w:name w:val="Greek note"/>'
+    '<w:basedOn w:val="Greek"/><w:rPr><w:i/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Sign"><w:name w:val="Sign"/>'
+    '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Plain"><w:name w:val="Plain"/>'
+    '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="Loop"><w:name w:val="Loop"/><w:basedOn w:val="Loop"/></w:style>'
+    '<w:style w:type="character" w:styleId="There"><w:name w:val="There"/><w:basedOn w:val="Back"/></w:style>'
+    '<w:style w:type="character" w:styleId="Back"><w:name w:val="Back"/><w:basedOn w:val="There"/></w:style>'
+    "</w:styles>"
+)
+THEME_FONT = '<w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/></w:rPr>'
+
+
+def theme(minor, major="Arial"):
+    return (
+        '<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements>'
+        f'<a:fontScheme name="F"><a:majorFont><a:latin typeface="{major}"/></a:majorFont>'
+        f'<a:minorFont><a:latin typeface="{minor}"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>'
+    )
+
+
+def styled(text, style):
+    return run(text, f'<w:rPr><w:rStyle w:val="{style}"/></w:rPr>')
+
+
+def of_style(style, *runs):
+    return f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{"".join(runs)}</w:p>'
+
+
+def test_the_font_of_a_run_can_come_from_a_style():
+    body = (
+        "<w:p>" + run("5 ") + styled("m", "Sign") + run("g") + "</w:p>"  # the style of the run
+        + of_style("Greek", run("abg"))  # the style of the paragraph
+        + of_style("GreekNote", run("abg"))  # the style that it is based on
+        # what is nearer to the run goes first: its own setting, then its style, then the paragraph's
+        + of_style("Greek", run("d "), styled("m", "Plain"), run(" "), run("m", font("Arial")))
+        + of_style("Greek", run("d", THEME_FONT))  # the font of the theme, which the run names
+        # a style that is based on itself says nothing, nor do two that are based on each other, nor one that
+        # the file has not
+        + "<w:p>" + styled("m", "Loop") + styled("m", "There") + styled("m", "Back") + styled("m", "None") + "</w:p>"
+        + of_style("None", run("m"))
+    )  # fmt: skip
+    result = read_docx(docx_bytes(body, styles=FONT_STYLES, theme=theme("Calibri")))
+    assert [text for _, text in anchors(result)] == [
+        "5 \u03bcg",
+        "\u03b1\u03b2\u03b3",
+        "\u03b1\u03b2\u03b3",
+        "\u03b4 m m",
+        "d",
+        "mmmm",
+        "m",
+    ]
+    assert line_rules(result) == [[]] * 7
+
+
+def test_the_font_of_a_run_can_come_from_the_defaults_of_the_file_and_its_theme():
+    body = "<w:p>" + run("abg") + run(", 5 ") + run("m", font("Arial")) + "</w:p>"
+    # the defaults name the font of the theme, and the theme says which that is
+    by_theme = read_docx(docx_bytes(body, styles=FONT_STYLES, theme=theme("Symbol")))
+    assert [text for _, text in anchors(by_theme)] == ["\u03b1\u03b2\u03b3, 5 m"]
+    # the defaults name the font themselves
+    named = FONT_STYLES.replace('w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"', 'w:ascii="Symbol"', 1)
+    by_name = read_docx(docx_bytes(body, styles=named))
+    assert [text for _, text in anchors(by_name)] == ["\u03b1\u03b2\u03b3, 5 m"]
+    # a theme that cannot be read, or that names no font, says nothing
+    for broken in ("<a:theme", theme("Symbol").replace("minorFont", "otherFont")):
+        result = read_docx(docx_bytes(body, styles=FONT_STYLES, theme=broken))
+        assert [text for _, text in anchors(result)] == ["abg, 5 m"]
+
+
+def test_a_run_can_take_its_plain_letters_from_one_font_and_the_others_from_a_second():
+    body = (
+        "<w:p>" + run("m\u00b4m", '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Symbol"/></w:rPr>')
+        + run(" m\u00b4m", '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Arial"/></w:rPr>') + "</w:p>"
+    )  # fmt: skip
+    assert [text for _, text in anchors(read_docx(docx_bytes(body)))] == ["m\u00d7m \u03bc\u00b4\u03bc"]
+
+
+def test_text_in_a_font_that_the_file_says_has_codes_of_its_own_is_marked():
+    fonts = '<w:font w:name="Sorts"><w:charset w:val="02"/></w:font>'
+    cell = tc("<w:p>" + run("Done") + "</w:p><w:p>" + run("4", font("Sorts")) + "</w:p>")
+    result = read_docx(docx_bytes(tbl(tr(cell)), fonts=fonts))
+    assert lines(result) == [("table 1, row 1, column 1", "Done\n\ufffd")]
+    assert line_rules(result) == [["docx.symbol", "encoding.unmapped"]]
+    assert "(Sorts 0034)" in next(result.document.lines()).flags[0].message
+    # without the table of fonts the name is one like any other
+    assert lines(read_docx(docx_bytes(tbl(tr(cell))))) == [("table 1, row 1, column 1", "Done\n4")]
+
+
+# ---------------------------------------------------------------- what a review of the fonts found
+
+
+def test_a_style_without_an_id_is_the_style_of_no_text():
+    """A style may have no id. Nothing can name it then: it is not what a style with no base is based on, and
+    not the style of a paragraph that names none."""
+    styles = (
+        f'<w:styles xmlns:w="{W}">'
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+        '<w:style w:type="character"><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>'
+        '<w:vertAlign w:val="subscript"/></w:rPr></w:style>'
+        '<w:style w:type="character" w:styleId="Strong"><w:name w:val="Strong"/><w:rPr><w:b/></w:rPr></w:style>'
+        "</w:styles>"
+    )
+    body = (
+        "<w:p>"
+        + run("Take 5 mg of Form 16")
+        + run("5", '<w:rPr><w:rStyle w:val="Strong"/></w:rPr>')
+        + "</w:p>"
+    )
+    result = read_docx(docx_bytes(body, styles=styles))
+    assert [text for _, text in anchors(result)] == ["Take 5 mg of Form 165"]
+    assert line_rules(result) == [[]]
+
+
+def test_a_paragraph_that_names_no_style_has_the_default_style_of_paragraphs():
+    """Its fonts go before the defaults of the file, for a paragraph with no style and for one whose style the
+    file has not."""
+    arial = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>'
+    styles = (
+        f'<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault>{arial}</w:rPrDefault></w:docDefaults>'
+        '<w:style w:type="paragraph" w:styleId="Plain"><w:name w:val="Plain"/>' + arial + "</w:style>"
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Body"><w:name w:val="Body"/>'
+        '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:style>'
+        "</w:styles>"
+    )
+    body = p("abg") + p("abg", style="Plain") + p("abg", style="Gone")
+    result = read_docx(docx_bytes(body, styles=styles))
+    assert [text for _, text in anchors(result)] == ["\u03b1\u03b2\u03b3", "abg", "\u03b1\u03b2\u03b3"]
+
+
+def test_a_run_that_is_sent_to_a_third_font_is_not_read_by_the_table():
+    """A hint and the mark of a run from right to left send characters to the font for East Asian text or to
+    the one for complex scripts. Which font shows a letter is not known then, so it is marked and not read."""
+    fonts = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:eastAsia="MS Mincho" w:cs="Arial"'
+    hinted = fonts + ' w:hint="eastAsia"/>'
+    body = (
+        "<w:p>" + run("2 \u00d7 3 m", f"<w:rPr>{hinted}</w:rPr>") + "</w:p>"  # the hint moves no ASCII letter
+        "<w:p>" + run("5 ") + run("m", f"<w:rPr>{fonts}/><w:rtl/></w:rPr>") + run("g") + "</w:p>"
+        "<w:p>" + run("5 ") + run("m", f"<w:rPr>{fonts}/><w:cs/></w:rPr>") + run("g") + "</w:p>"
+        # switched off, and a hint that names no other font: as any run in Symbol
+        "<w:p>" + run("5 ") + run("m", f'<w:rPr>{fonts}/><w:rtl w:val="0"/><w:cs w:val="false"/></w:rPr>')
+        + run("g \u00b4 ") + run("\u00b4", f'<w:rPr>{fonts} w:hint="default"/></w:rPr>') + "</w:p>"
+    )  # fmt: skip
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == [
+        "2 \ufffd 3 \u03bc",
+        "5 \ufffdg",
+        "5 \ufffdg",
+        "5 \u03bcg \u00b4 \u00d7",
+    ]
+    marked = ["docx.symbol", "encoding.unmapped"]
+    assert line_rules(result) == [marked, marked, marked, []]
+    assert "(Symbol 00D7)" in result.document.pages[0].lines[0].flags[0].message
+
+
+def test_a_blank_that_never_breaks_in_the_font_symbol_is_a_blank():
+    result = read_docx(docx_bytes("<w:p>" + run("a\u00a0b\u00adg", font("Symbol")) + "</w:p>"))
+    (text,) = [text for _, text in anchors(result)]
+    assert (
+        "\u20ac" not in text
+        and "\u2191" not in text
+        and text.startswith("\u03b1")
+        and text.endswith("\u03b3")
+    )
+    assert line_rules(result) == [[]]
+
+
+def test_a_word_file_that_there_is_no_memory_for_is_not_called_broken(monkeypatch):
+    """Fault E8: `docx.invalid` is the fault of the file, and a higher limit does not read it again. No memory is
+    the fault of the moment, and the run says `file.memory`."""
+    import docx
+
+    data = docx_bytes(p("One"))
+
+    def hungry(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(docx, "Document", hungry)
+    with pytest.raises(MemoryError):
+        read_docx(data)
+
+
+def no_memory_in_the_parser():
+    """What lxml raises when libxml2 itself finds no memory: a syntax error with the code for it, as a Word file
+    of 60,000 paragraphs gave under a limit of 110 MB."""
+    from lxml import etree
+
+    return etree.XMLSyntaxError("unknown error", etree.ErrorTypes.ERR_NO_MEMORY, 0, 0)
+
+
+def test_no_memory_that_the_parser_calls_a_syntax_error_is_not_the_fault_of_a_word_file(monkeypatch):
+    import docx
+
+    data = docx_bytes(p("One"))
+
+    def hungry(*args, **kwargs):
+        raise no_memory_in_the_parser()
+
+    monkeypatch.setattr(docx, "Document", hungry)
+    with pytest.raises(MemoryError):
+        read_docx(data)
+
+
+@pytest.mark.parametrize("part", ["fonts", "theme"])
+def test_no_memory_for_the_fonts_or_the_theme_of_a_word_file_does_not_read_it_without_them(monkeypatch, part):
+    """A table of fonts that is broken names no font. One that there was no memory for is not broken: with a
+    higher limit the same file would be read with its fonts."""
+    from lxml import etree
+
+    fonts = '<w:font w:name="Odd"><w:charset w:val="02"/></w:font>'
+    data = docx_bytes(p("One"), fonts=fonts, theme=theme("Calibri"))
+    assert read_docx(data).document.lines()
+    real, tag = etree.fromstring, {"fonts": b"<w:fonts", "theme": b"<a:theme"}[part]
+
+    def hungry(text, *args, **kwargs):
+        if tag in bytes(text):
+            raise no_memory_in_the_parser()
+        return real(text, *args, **kwargs)
+
+    monkeypatch.setattr(etree, "fromstring", hungry)
+    with pytest.raises(MemoryError):
+        read_docx(data)

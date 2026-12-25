@@ -285,8 +285,8 @@ def test_after_an_interrupted_run(root, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         run(root, ONE, engines=[Late()])
     monkeypatch.setattr(folder, "_install", real)
-    # note.md was read by the run that was interrupted, but the manifest does not know it
-    assert steps_of(root) == AS_BEFORE | {"note.md": ("read", CHANGED), "other.md": ("read", CHANGED)}
+    # note.md was read by the run that was interrupted. The manifest does not know it, and its output is there.
+    assert steps_of(root) == AS_BEFORE | {"other.md": ("read", CHANGED)}
 
 
 def test_a_plan_makes_no_state_folder_and_takes_no_lock(tmp_path, root):

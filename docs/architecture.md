@@ -7,7 +7,7 @@ This page is for the person who runs RAGnaroq in production and for the person w
 - [Definitions](#definitions): the data and the settings, each with what it means and what a change of it costs.
 - [Operating procedures](#operating-procedures): what to type, in which order, and what to do with each outcome.
 
-It describes version 0.7.0. The other pages hold the detail of each part, and this page links to them. Where this page and the code differ, the code is right: say so in an issue.
+It describes version 0.7.1. The other pages hold the detail of each part, and this page links to them. Where this page and the code differ, the code is right: say so in an issue.
 
 **A word on "DAG".** RAGnaroq has no scheduler and no workflow engine: no Airflow, Dagster or Prefect file is in the repository, and none is needed. One command, `ragnaroq index`, walks a fixed graph of stages inside one run, and your own cron, CI or scheduler starts that command. So "the graphs" below are the stage graphs that the code implements, drawn as they run. Each one is directed and has no cycle, with one stated exception: a file with something left unread is read once more by the next run.
 
@@ -167,7 +167,7 @@ ragnaroq index FOLDER [options]
 
 - A file that fails, fails alone: its entry gets `status: failed`, an `error` and a `rule`, the other files are read and written, and the run exits `1`.
 - When the system has no process or memory left for a job, the run goes on with fewer jobs, says so, and gives the same result.
-- Each file is made whole in a private temp folder and then moved into place by the main thread. `manifest.json` is written last. So a run that is killed leaves the last manifest and whole file folders, never half of one. What the next run can take over from it depends on the last manifest ([interrupted runs](#backup-recovery-and-interrupted-runs)).
+- Each file is made whole in a private temp folder and then moved into place by the main thread. `manifest.json` is written last. So a run that is killed leaves the last manifest and whole file folders, never half of one. The next run takes over the files that it finished ([interrupted runs](#backup-recovery-and-interrupted-runs)).
 - A second run on the same folder stops at once with "Another ragnaroq index is already running on this folder; wait for it to finish."
 
 ### Graph B: reading a PDF
@@ -253,8 +253,10 @@ bytes and name
       under --file-timeout (120 s) and --page-memory-mb
       every line is the file's own text, with its anchor
       Word, PowerPoint, Excel, HTML, Markdown: a raised number right after a word
-      or a number is written in superscript digits, as in Graph B [footnotes.written]
-      Word: a symbol of a symbol font is written as U+FFFD and flagged docx.symbol
+      or a number is written in superscript digits, as in Graph B, and a lowered
+      number beside a digit in subscript digits [footnotes.written]
+      Word, PowerPoint: text in a font with codes of its own is read by the table of
+      Symbol [symbols.py], or written as U+FFFD and flagged docx.symbol, pptx.symbol
       over --max-cells lines or cells: read up to the limit and flagged, never refused
    ▼
  C4 finish [readers/_build.finish, figures.py]
@@ -535,7 +537,7 @@ A flag's `rule` is `family.name`. The family says which stage raised it and so w
 | `pdf.` | Preflight and structure | `pdf.active-content`, `pdf.embedded-files`, `pdf.form-fields`, `pdf.headers-footers`, `pdf.page-count-mismatch` |
 | `budget.`, `page.`, `reader.`, `render.` | `isolation.py`, the limits | `budget.page-time`, `budget.page-memory`, `page.crashed`, `reader.killed`, `render.reduced` |
 | `file.`, `format.` | `readers/`, the whole file | `file.timeout`, `file.too-large`, `file.zip-limits`, `format.unknown` |
-| `docx.`, `xlsx.`, `pptx.`, `html.`, `md.`, `json.`, `xml.`, `csv.` | The reader of that format | `docx.tracked-changes`, `docx.symbol`, `xlsx.hidden`, `html.hidden`, `csv.line-limit` |
+| `docx.`, `xlsx.`, `pptx.`, `html.`, `md.`, `json.`, `xml.`, `csv.` | The reader of that format | `docx.tracked-changes`, `docx.symbol`, `pptx.symbol`, `xlsx.hidden`, `html.hidden`, `csv.line-limit` |
 | `image.`, `chart.` | `figures.py` | `image.no-description`, `image.ocr-unverified`, `image.remote-not-fetched`, `chart.not-read` |
 | `chunk.` | Graph E | `chunk.long-sentence`, `chunk.joined-word`, `chunk.anchors-truncated` |
 | `names.` | Graph F | `names.timeout`, `names.budget`, `names.unquoted` |
@@ -607,11 +609,11 @@ The last row is a trap for the person who adds a setting: a new `Config` or `Pol
 
 A version constant is raised by the change that it describes, in the same commit. This table says where each lives and what raising it does to an indexed folder.
 
-| Constant | Where | Value in 0.7.0 | Raising it |
+| Constant | Where | Value in 0.7.1 | Raising it |
 | --- | --- | --- | --- |
-| `__version__`, and `version` of `pyproject.toml` | `__init__.py` | `0.7.0` | Names the release. It is stamped in `document.json` and in the manifest, and is in no key |
+| `__version__`, and `version` of `pyproject.toml` | `__init__.py` | `0.7.1` | Names the release. It is stamped in `document.json` and in the manifest, and is in no key |
 | `SCHEMA_VERSION` | `model.py` | `0.7.0` | The format of `document.json`. A stored older document still loads, and is restamped |
-| `READING_VERSIONS` | `readers/__init__.py` | pdf, docx, html, md, pptx `3`; xlsx, json, xml `2`; csv `1` | Every file of that format is read again, once |
+| `READING_VERSIONS` | `readers/__init__.py` | docx, html, md, pptx `4`; pdf, xlsx `3`; json, xml `2`; csv `1` | Every file of that format is read again, once |
 | `RULE_VERSIONS` | `config.py` | `text layer`, `image`, `third reader`, `exact`: all `0.7` | Every file whose key holds that kind is read and judged again: `text layer` is in the key of PDFs, `exact` of every other format, `image` of every format with pictures when an engine runs, `third reader` of PDFs with the third reader |
 | `Policy.version` | `config.py` | `0.7` | The stamp of the trust rules in `document.json` (`engine.policy_version`). Raise it together with `RULE_VERSIONS` |
 | `CHUNKING_VERSION` | `semantic/rules.py` | `4` | Every file is cut again from its stored `document.json` |
@@ -915,7 +917,7 @@ The index takes 1.67 MB for each 1,000 chunks. It changes nothing outside `.ragn
    ragnaroq index FOLDER --semantic --semantic-download
    ```
 
-   It needs about 4.5 GiB of memory, and took a median of 5.3 seconds a document. Do this on a folder that is already indexed: the names pass runs before the manifest is written, so a first index that is killed during it reads every file again.
+   It needs about 4.5 GiB of memory, and took a median of 5.3 seconds a document. The names pass runs before the manifest is written. A run that is killed during it costs no reading: the next run takes over the files as they were read, and names those that the killed run did not come to.
 3. Add `--semantic` to the script of the routine run. Leave it out once, and that run takes the names off the chunks.
 4. Open `.ragnaroq/metadata.json` and read `proposals`: names that the text gives and no rule backs. For each one that is right, copy its `confirm` line into `[confirm]` of `ragnaroq.toml`; for a wrong name that a rule did back, add it to `[reject]`. The next run backs the stored answers again and does not ask the model.
 5. Settle spellings in `[names]`: `"Internal Revenue Service" = ["IRS", "I.R.S."]`.
@@ -979,15 +981,19 @@ To roll back, install the older version and run its `ragnaroq index`: it reads e
 
 To back up, copy `.ragnaroq/` while no run is working on the folder. To restore, put it back and run: files whose content and keys still fit are reused.
 
-**What a killed run costs.** The next run takes over a file that the killed run finished only when the last manifest already lists that file with the same content. So:
+**What a killed run costs.** The files that it was reading when it was killed, and little more. The next run takes over each file that the killed run finished: its output is whole in `.ragnaroq/files/`, and says which content and which settings it was made from. So:
 
 | The killed run was | The next run |
 | --- | --- |
 | An upgrade, or a run after an option changed | Goes on with the files that the killed run did not come to |
-| A run after files were added or changed | Reads those new and changed files again, also the ones that the killed run finished |
-| The first index of the folder | Reads every file again: there is no manifest yet |
+| A run after files were added or changed | The same: the new and changed files that the killed run finished are not read again |
+| The first index of the folder | The same, though there is no manifest yet |
 
-For the first index of a very large folder, do not rely on one long run. Add the files in batches, and let a run end after each batch: every run that ends writes a manifest, and the next one builds on it. Start long runs so that a closed terminal does not end them (`nohup`, a service or the scheduler), on a host with memory to spare.
+It reports these files as `reused`, and `changes.json` lists them against the last manifest, or all as added when there is none. After a kill it can list more chunks as changed or removed than a run without the kill would. A file is read again all the same when its content or a setting changed after the kill, when something in it was left unread, with `--fresh`, beside a manifest that cannot be read, and when its name tells another format than its content, such as a workbook named `.docx`.
+
+A `manifest.json` that was removed by hand, with `.ragnaroq/files/` left in place, is the last row of the table: the files are taken over, and only `--fresh` reads them all again.
+
+Start long runs so that a closed terminal does not end them (`nohup`, a service or the scheduler), on a host with memory to spare.
 
 ### Sizing and watching
 

@@ -1,6 +1,7 @@
 """What the chunking strategies cut a document into: all eight, and what every strategy adds (tables'
 summaries, definitions, terms, one script to a chunk): spec sections 3 and 5."""
 
+import time
 import uuid
 from pathlib import Path
 
@@ -2617,3 +2618,28 @@ def test_an_anchor_is_repeated_only_where_its_room_holds_the_widest_word_of_the_
     )
     assert len(chunks) < 8
     assert not any(c["text"].startswith(short) for c in chunks[1:])
+
+
+def test_joining_small_pieces_takes_time_in_line_with_the_pieces():
+    """Fault E9: the text pieces that are kept were counted again for every piece, so 16,000 paragraphs took a
+    quarter of a minute. Eight times the pieces take 8 times as long."""
+    from ragnaroq.chunking.pieces import join_small
+
+    document = md("\n\n".join(f"Rule {n} of the harbour says who may berth. " * 6 for n in range(16_000)))
+    context = StrategyContext(document, [], None, None, plan(document, "sentences"), Config())
+    paras = paragraphs(document)
+
+    def seconds(count: int) -> float:
+        made = [
+            Piece("text", [(para, 0, len(para.text))], para.text, para.text, "", "", ())
+            for para in paras[:count]
+        ]
+        times = []
+        for _ in range(3):
+            start = time.process_time()
+            assert len(join_small(context, list(made))) == count
+            times.append(time.process_time() - start)
+        return min(times)
+
+    assert len(paras) == 16_000
+    assert seconds(16_000) < 24 * max(seconds(2_000), 0.01)

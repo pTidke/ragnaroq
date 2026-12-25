@@ -287,8 +287,9 @@ def _holds_parts(texts: dict[tuple[int, int], str], kinds: dict[tuple[int, int],
     for place, kind in kinds.items():
         if kind:
             is_between |= kind != headings.ANNEX
-        elif headings.depth(texts[place]) == 1:
-            number = int(re.match(r"\d+", texts[place].strip())[0])
+        # "ARTICLEIV" has the depth of a number and begins with none: it is no bare number, and no named part.
+        elif headings.depth(texts[place]) == 1 and (digits := re.match(r"\d+", texts[place].strip())):
+            number = int(digits[0])
             if is_between and last is not None and number == last + 1:
                 return True
             last, is_between = number, False

@@ -1,14 +1,17 @@
 """Word (.docx). One body page. Every body paragraph takes the next number, empty ones and
 paragraphs holding only a picture included, so a number never moves when text is added elsewhere.
 Tracked changes are read as accepted, comments, headers and footers are left out, and each is flagged.
-A raised number right after a word or a number is written in superscript digits, as on the page of a PDF.
-A symbol (`w:sym`) is read where its code is a character of Unicode, and else written as U+FFFD and flagged."""
+A raised number right after a word or a number is written in superscript digits, as on the page of a PDF, and a
+lowered number beside a digit in subscript digits.
+A symbol (`w:sym`), and text that is set in a font with codes of its own, is read as the sign that it shows where
+that is known: in an ordinary font by Unicode, and in the font Symbol by its table (`symbols.py`). Any other is
+written as U+FFFD and flagged."""
 
 import io
 import re
 import unicodedata
 
-from .. import footnotes
+from .. import footnotes, symbols
 from ..anchors import DocxAnchor, cite
 from ..config import Config
 from ..model import Cell, Figure, Flag, Table
@@ -34,27 +37,14 @@ _READ_AS = {
     _W + "noBreakHyphen": "-",
 }
 _RUN_PARTS = (_W + "t", _W + "sym", *_READ_AS)
-_UNREAD = "\ufffd"  # where a symbol stands that is no character of Unicode
-# Fonts whose codes are their own and not Unicode's, by their names in small letters. A file's table of fonts
-# names more of them. A name too many here costs a flag, and a name too few an accepted wrong character.
-_OWN_CODES = frozenset(
-    {
-        "symbol",
-        "wingdings",
-        "wingdings 2",
-        "wingdings 3",
-        "webdings",
-        "mt extra",
-        "marlett",
-        "monotype sorts",
-        "zapfdingbats",
-        "zapf dingbats",
-        "bookshelf symbol 7",
-        "ms outlook",
-        "ms reference specialty",
-    }
-)
-_SYMBOLS_NAMED = 5  # in a flag
+_UNREAD = symbols.UNREAD  # where a sign stands that is not read
+# A run has a font for its plain letters, to U+007F, and one for its other characters that are not of an East
+# Asian or a right-to-left script. These are the two that hold the codes of a font such as Symbol.
+_SLOTS = ("ascii", "hAnsi")
+_SET = {"superscript": True, "subscript": footnotes.LOWERED}  # `w:vertAlign`, for `footnotes.written`
+_BY_NAME = tuple(_W + slot for slot in _SLOTS)
+_BY_THEME = tuple(f"{_W}{slot}Theme" for slot in _SLOTS)
+_NO_FONTS = (None, None)
 # Text under these is not the paragraph's own: deleted or moved away, a text box, or a fallback copy.
 _NOT_OWN = (_W + "del", _W + "moveFrom", _W + "txbxContent", _MC + "Fallback")
 _CHANGES = (_W + "ins", _W + "del", _W + "moveFrom", _W + "moveTo")
@@ -119,23 +109,25 @@ def _math(paragraph):
     ]
 
 
-def _says_raised(properties) -> bool | None:
-    """What the properties of a run or of a style say: superscript, not, or nothing (None)."""
+def _says_set(properties) -> bool | int | None:
+    """What the properties of a run or of a style say of where the text stands: raised (True, a superscript),
+    lowered (`footnotes.LOWERED`, a subscript), on the line (False), or nothing (None)."""
     setting = properties.find(_W + "vertAlign") if properties is not None else None
-    return None if setting is None else setting.get(_W + "val") == "superscript"
+    return None if setting is None else _SET.get(setting.get(_W + "val"), False)
 
 
-def _raised_styles(document) -> frozenset[str]:
-    """The styles that raise their text, by themselves or by the style that they are based on. Each style is
-    looked at once, and a chain that comes back to itself says nothing."""
-    styles = {style.get(_W + "styleId"): style for style in document.styles.element.findall(_W + "style")}
-    known: dict[str | None, bool] = {}
+def _set_styles(document) -> dict[str | None, bool | int]:
+    """The styles that raise or lower their text, by themselves or by the style that they are based on, each
+    with which it does. Each style is looked at once, and a chain that comes back to itself says nothing. A
+    style without an id is one that nothing can name."""
+    styles = _by_id(document.styles.element)
+    known: dict[str | None, bool | int] = {}
     for name in styles:
         chain, style = [], name
         while style in styles and style not in known:
             known[style] = False  # until it is found out
             chain.append(style)
-            says = _says_raised(styles[style].find(_W + "rPr"))
+            says = _says_set(styles[style].find(_W + "rPr"))
             if says is not None:
                 known[style] = says
                 break
@@ -143,30 +135,45 @@ def _raised_styles(document) -> frozenset[str]:
             style = based.get(_W + "val") if based is not None else None
         for link in chain:
             known[link] = known.get(style, False)
-    return frozenset(name for name, is_raised in known.items() if is_raised)
+    return {name: how for name, how in known.items() if how}
 
 
-def _is_raised(run, styles: frozenset[str]) -> bool:
-    """Whether the file says that the run is superscript: by itself, else by its character style."""
-    properties = run.find(_W + "rPr")
-    says = _says_raised(properties)
+def _by_id(root) -> dict[str, object]:
+    """The styles of the file by their ids. One without an id is left out: no text and no style can name it,
+    and it is not the base of a style that names none."""
+    found = ((style.get(_W + "styleId"), style) for style in root.findall(_W + "style"))
+    return {name: style for name, style in found if name is not None}
+
+
+def _on(properties, name: str) -> bool:
+    """Whether the properties of a run switch `name` on: it is there, and does not say that it is off."""
+    node = properties.find(_W + name)
+    return node is not None and node.get(_W + "val") not in ("0", "false", "off")
+
+
+def _set(properties, styles: dict) -> bool | int:
+    """How the file sets a run, for `footnotes.written`: raised, lowered or on the line. Its own properties say
+    it, else its character style, one of `styles`."""
+    says = _says_set(properties)
     if says is None and properties is not None:
         style = properties.find(_W + "rStyle")
-        says = style is not None and style.get(_W + "val") in styles
-    return bool(says)
+        says = styles.get(style.get(_W + "val"), False) if style is not None else False
+    return says or False
 
 
-def _own_codes(document) -> frozenset[str]:
-    """The fonts whose codes are their own: the well-known ones, and those that the file's table of fonts says
-    have the character set of symbols (`w:charset` 02). A table that cannot be read names none."""
+def _declared(document) -> frozenset[str]:
+    """The fonts that the file's table of fonts says have the character set of symbols (`w:charset` 02), by
+    their names in small letters: their codes are their own, as those of the well-known such fonts are. A table
+    that cannot be read names none."""
     from lxml import etree
 
-    names = set(_OWN_CODES)
+    names = set()
     for rel in document.part.rels.values():
         if rel.reltype.endswith("/fontTable") and not rel.is_external:
             try:
                 fonts = etree.fromstring(rel.target_part.blob).iter(_W + "font")
-            except etree.XMLSyntaxError:
+            except etree.XMLSyntaxError as error:
+                _build.unless_no_memory(error)
                 continue
             for font in fonts:
                 charset = font.find(_W + "charset")
@@ -175,59 +182,209 @@ def _own_codes(document) -> frozenset[str]:
     return frozenset(names)
 
 
-def _symbol(node, fonts: frozenset[str] = _OWN_CODES) -> str:
-    """What a `w:sym` is read as: the character of its code where that code is Unicode's, else U+FFFD. It is
-    not Unicode's in one of `fonts`, whose codes are their own, nor where Unicode has no character and never
-    will: a control, half of a pair, private use (where Word keeps the codes of such a font, as F0B4 for the
-    B4 of Symbol) and the codes that Unicode sets aside. A table from each such font to Unicode would be needed
-    to read more, and none is here."""
+def _theme(document) -> dict[str, str]:
+    """The fonts of the file's theme, each under the names that a run or a style calls it by: the major font
+    and the minor one, for Latin text (`minorAscii`, `minorHAnsi`), East Asian text and other scripts. A theme
+    that cannot be read names none."""
+    from lxml import etree
+
+    fonts = {}
+    for rel in document.part.rels.values():
+        if rel.reltype.endswith("/theme") and not rel.is_external:
+            try:
+                scheme = etree.fromstring(rel.target_part.blob).find(f"{_A}themeElements/{_A}fontScheme")
+            except etree.XMLSyntaxError as error:
+                _build.unless_no_memory(error)
+                continue
+            for size in ("major", "minor") if scheme is not None else ():
+                for script, names in (
+                    ("latin", ("Ascii", "HAnsi")),
+                    ("ea", ("EastAsia",)),
+                    ("cs", ("Bidi",)),
+                ):
+                    font = scheme.find(f"{_A}{size}Font/{_A}{script}")
+                    if font is not None:
+                        fonts.update((size + name, font.get("typeface") or "") for name in names)
+    return fonts
+
+
+def _first(nearer, further):
+    """For each of `_SLOTS` the font that the nearer setting names, else the one that the further names."""
+    return tuple(further[slot] if font is None else font for slot, font in enumerate(nearer))
+
+
+class _Fonts:
+    """Which font the file sets a run in, to tell a font whose codes are its own. A run names its fonts itself,
+    or its style does, or the style of its paragraph, or the defaults of the file, and the nearest that names
+    one goes first. A style also says what the style that it is based on says. Each names a font by its name
+    or as a font of the theme.
+
+    A run can send characters to a third font: all of them when it runs from right to left or is of a complex
+    script (`w:rtl`, `w:cs`), and those beyond ASCII by a hint (`w:hint`). Which font shows a sign is not known
+    then, so a sign that the font found here would read otherwise is marked as unread.
+
+    Not read: the fonts of a table's style, and a `w:rtl` or `w:cs` that a style switches on."""
+
+    def __init__(self, document):
+        self.declared = _declared(document)
+        self.theme = _theme(document)
+        self.known: dict[str | None, bool] = {None: False}  # whether the codes of a font are its own
+        root = document.styles.element
+        styles = _by_id(root)
+        # Each style is looked at once, and a chain that comes back to itself says what it said until then.
+        self.styles: dict[str | None, tuple] = {}
+        for name in styles:
+            chain, style = [], name
+            while style in styles and style not in self.styles:
+                self.styles[style] = _NO_FONTS  # until it is found out
+                chain.append(style)
+                based = styles[style].find(_W + "basedOn")
+                style = based.get(_W + "val") if based is not None else None
+            fonts = self.styles.get(style, _NO_FONTS)
+            for link in reversed(chain):
+                fonts = self.styles[link] = _first(self.named(styles[link].find(_W + "rPr")), fonts)
+        defaults = self.named(root.find(f"{_W}docDefaults/{_W}rPrDefault/{_W}rPr"))
+        # A paragraph that names no style, or one that the file has not, has the default style of paragraphs.
+        default = next(
+            (
+                name
+                for name, style in styles.items()
+                if style.get(_W + "type") == "paragraph" and style.get(_W + "default") in ("1", "true", "on")
+            ),
+            None,
+        )
+        self.paragraphs = {
+            name: _first(fonts, defaults)
+            for name, fonts in self.styles.items()
+            if styles[name].get(_W + "type") in (None, "paragraph")
+        }
+        self.plain = self.paragraphs.get(default, defaults)
+        # In most files no style, default or theme names such a font. There only a run can, by a name of its own.
+        named = [*self.theme.values(), *defaults, *(font for fonts in self.styles.values() for font in fonts)]
+        self.only_runs = not any(map(self.own_codes, named))
+
+    def own_codes(self, font: str | None) -> bool:
+        """Whether the codes of the font are its own: a well-known such font, or one that the file says is."""
+        try:
+            return self.known[font]
+        except KeyError:
+            self.known[font] = symbols.own_codes(font, self.declared)
+            return self.known[font]
+
+    def named(self, properties) -> tuple:
+        """The fonts that the properties of a run or of a style name, one for each of `_SLOTS`, and None where
+        they name none. A font of the theme goes before a name, and one that the theme has not is no font
+        that is known (an empty name)."""
+        fonts = properties.find(_W + "rFonts") if properties is not None else None
+        if fonts is None:
+            return _NO_FONTS
+        get = fonts.get
+        plain, other = get(_BY_THEME[0]), get(_BY_THEME[1])
+        return (
+            get(_BY_NAME[0]) if plain is None else self.theme.get(plain, ""),
+            get(_BY_NAME[1]) if other is None else self.theme.get(other, ""),
+        )
+
+    def of(self, properties, paragraph) -> tuple:
+        """The fonts of a run with these properties, one for each of `_SLOTS`: None or an empty name where none
+        is known."""
+        fonts = self.named(properties)
+        if self.only_runs:
+            return fonts
+        if None in fonts and properties is not None:
+            style = properties.find(_W + "rStyle")
+            if style is not None:
+                fonts = _first(fonts, self.styles.get(style.get(_W + "val"), _NO_FONTS))
+        if None in fonts:
+            style = paragraph.find(f"{_W}pPr/{_W}pStyle")
+            name = style.get(_W + "val") if style is not None else None
+            fonts = _first(fonts, self.paragraphs.get(name, self.plain))
+        return fonts
+
+    def shown(self, text: str, properties, paragraph) -> tuple[str, list[str]]:
+        """What the text of a run with these properties is read as, and the signs in it that are read as
+        U+FFFD, each as its font and its code. A character is itself unless the font that the run sets it in
+        has codes of its own."""
+        if properties is None and self.only_runs:
+            return text, []
+        plain, other = self.of(properties, paragraph)
+        plain, other = plain if self.own_codes(plain) else None, other if self.own_codes(other) else None
+        if not (plain or other):
+            return text, []
+        every = properties is not None and (_on(properties, "rtl") or _on(properties, "cs"))
+        named = properties.find(_W + "rFonts") if properties is not None else None
+        beyond = named is not None and named.get(_W + "hint") not in (None, "default")
+        signs, unread = [], []
+        for char in text:
+            font = plain if ord(char) < 0x80 else other
+            sign = symbols.shown(font, char) if font else char
+            if sign != char and (every or (beyond and ord(char) >= 0x80)):
+                sign = _UNREAD  # sent to a third font, which may show the character as it is
+            if sign == _UNREAD != char:
+                unread.append(f"{_printable(font, 40)} {ord(char):04X}")
+            signs.append(sign)
+        return "".join(signs), unread
+
+
+def _printable(value: str | None, limit: int) -> str:
+    return "".join(char for char in value or "" if char.isprintable())[:limit]
+
+
+def _symbol(node, declared: frozenset[str] = frozenset()) -> str:
+    """What a `w:sym` is read as. In a font whose codes are its own (a well-known one, or one of `declared`)
+    it is the sign that the font's table gives, and U+FFFD where no table here does: only Symbol has one. In
+    any other font it is the character of its code where that code is Unicode's, and U+FFFD where Unicode has
+    no character and never will: a control, half of a pair, private use (where Word keeps the codes of a font
+    with codes of its own) and the codes that Unicode sets aside."""
+    font = node.get(_W + "font") or ""
     try:
         code = int(node.get(_W + "char") or "", 16)
         char = chr(code)
     except (ValueError, OverflowError):  # no number, or one beyond Unicode
         return _UNREAD
+    if symbols.own_codes(font, declared):
+        return symbols.coded(font, code)
     set_aside = code & 0xFFFE == 0xFFFE or 0xFDD0 <= code <= 0xFDEF
-    if (
-        set_aside
-        or unicodedata.category(char) in ("Cc", "Cs", "Co")
-        or (node.get(_W + "font") or "").lower() in fonts
-    ):
+    if set_aside or unicodedata.category(char) in ("Cc", "Cs", "Co"):
         return _UNREAD
     return char
 
 
-def _unread(paragraphs, fonts: frozenset[str]) -> list[str]:
-    """The symbols of the paragraphs' own text that are read as U+FFFD, each as its font and its code."""
-    return [
-        " ".join(
-            "".join(char for char in node.get(_W + name) or "" if char.isprintable())[:limit]
-            for name, limit in (("font", 40), ("char", 8))
-        ).strip()
-        for paragraph in paragraphs
-        for node in paragraph.iter(_W + "sym")
-        if node.getparent().tag == _W + "r"
-        and not _inside(node, paragraph, _NOT_OWN)
-        and _symbol(node, fonts) == _UNREAD
-    ]
-
-
-def _text(paragraph, raised: frozenset[str] = frozenset(), fonts: frozenset[str] = _OWN_CODES) -> str:
-    """The paragraph's own text, as if each tracked change were accepted: `w:delText` is not
-    `w:t`, and moved-away text and text boxes are not read here. An equation's symbols are
-    read in place, each followed by a space. `raised` are the styles that raise their text, and
-    `fonts` those whose codes are their own."""
-    parts = []
+def _parts(paragraph, styles: dict, fonts: _Fonts):
+    """The paragraph's own text in parts, in the order of the file: what each is read as, whether the file
+    raises or lowers it, and its signs that are read as U+FFFD, each as its font and its code. `w:delText` is
+    not `w:t`, and moved-away text and text boxes are not read here. `styles` are the styles that raise or
+    lower their text."""
     for node in paragraph.iter(*_RUN_PARTS, _M + "t"):
         run = node.getparent()
         if node.tag == _M + "t":
             if run.tag == _M + "r" and not _inside(node, paragraph, _NOT_OWN):
-                parts.append(((node.text or "").strip() + " ", False))
+                yield (node.text or "").strip() + " ", False, ()
         elif run.tag == _W + "r" and not _inside(node, paragraph, _NOT_OWN):
-            text = (
-                _symbol(node, fonts) if node.tag == _W + "sym" else _READ_AS.get(node.tag) or node.text or ""
-            )
-            parts.append((text, _is_raised(run, raised)))
-    return footnotes.written(parts).strip()
+            properties = run.find(_W + "rPr")
+            if node.tag == _W + "t":
+                text, unread = fonts.shown(node.text or "", properties, paragraph)
+            elif node.tag == _W + "sym":
+                text, unread = _symbol(node, fonts.declared), ()
+                if text == _UNREAD:
+                    name = f"{_printable(node.get(_W + 'font'), 40)} {_printable(node.get(_W + 'char'), 8)}"
+                    unread = (name.strip(),)
+            else:
+                text, unread = _READ_AS[node.tag], ()
+            yield text, _set(properties, styles), unread
+
+
+def _unread(paragraphs, fonts: _Fonts) -> list[str]:
+    """The signs of the paragraphs' own text that are read as U+FFFD, each as its font and its code."""
+    return [
+        name for paragraph in paragraphs for _, _, names in _parts(paragraph, {}, fonts) for name in names
+    ]
+
+
+def _text(paragraph, styles: dict, fonts: _Fonts) -> str:
+    """The paragraph's own text, as if each tracked change were accepted. An equation's symbols are read in
+    place, each followed by a space. A raised or lowered number is written as `footnotes.written` writes it."""
+    return footnotes.written([(text, how) for text, how, _ in _parts(paragraph, styles, fonts)]).strip()
 
 
 def _boxes(paragraph):
@@ -284,8 +441,8 @@ class _Reader:
         self.config = config
         self.page = page
         self.names = _style_names(document)
-        self.raised = _raised_styles(document)
-        self.fonts = _own_codes(document)
+        self.set = _set_styles(document)
+        self.fonts = _Fonts(document)
         self.images: dict[str, bytes] = {}
         self.limited = False
         self.part = document.part  # whose relationships name the pictures being read
@@ -396,24 +553,22 @@ class _Reader:
         self.page.figures.append(figure)
 
     def text(self, paragraph) -> str:
-        return _text(paragraph, self.raised, self.fonts)
+        return _text(paragraph, self.set, self.fonts)
 
     def line(self, text, anchor, role="body", table_id=None, equation=False, level=0, held=()):
         """A line of `text`; `held` are the paragraphs that it is the text of."""
         if text and not self.full():
             line = _build.add_line(self.page, text, "docx", anchor, role=role, table_id=table_id, level=level)
-            symbols = _unread(held, self.fonts) if _UNREAD in text else []
-            if symbols:
-                names = list(dict.fromkeys(symbols))
-                more = f" and {len(names) - _SYMBOLS_NAMED} more" if len(names) > _SYMBOLS_NAMED else ""
+            unread = _unread(held, self.fonts) if _UNREAD in text else []
+            if unread:
                 line.flags.append(
                     Flag(
                         rule="docx.symbol",
                         severity="review",
                         message=(
-                            f"{len(symbols)} symbol(s) of a font with codes of its own, or with a code that is "
-                            f"no character ({', '.join(names[:_SYMBOLS_NAMED])}{more}), are each written as "
-                            f"{_UNREAD}; compare with the file."
+                            f"{len(unread)} symbol(s) of a font with codes of its own, or with a code that is "
+                            f"no character ({symbols.listed(unread)}), are each written as {_UNREAD}; compare "
+                            "with the file."
                         ),
                     )
                 )
@@ -606,6 +761,9 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         reader.notes("footnote")
         reader.notes("endnote")
         document.flags.extend(_flags(reader))
+    except MemoryError:  # of the moment and not of the file: the run says so, and a higher limit reads it
+        raise
     except Exception as error:  # python-docx and lxml raise many kinds for a broken file
+        _build.unless_no_memory(error)  # which lxml can call a syntax error
         raise ReaderRefused("docx.invalid", f"{name} could not be read as a document: {error}") from error
     return ReadResult(document, reader.images)

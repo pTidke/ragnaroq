@@ -79,7 +79,7 @@ def test_the_default_keys_are_pinned(monkeypatch):
         "rules": "0.7",
     }
     versions = {fmt: "1" if fmt == "csv" else "2" for fmt in ALL}
-    versions |= dict.fromkeys(("pdf", "docx", "html", "md", "pptx"), "3")
+    versions |= {"pdf": "3", "xlsx": "3"} | dict.fromkeys(("docx", "html", "md", "pptx"), "4")
     for fmt in ALL:
         expected = {
             "format": fmt,
@@ -319,7 +319,7 @@ def test_an_upgrade_reads_and_lists_every_file_and_asks_the_model_of_none(upgrad
     assert sorted(before) == FILES and sorted(said) == READ and any(named.values())
     reads = count_reads(monkeypatch)
     report = run(root, namer=namer)
-    assert reads.paths == FILES and not report.notes
+    assert sorted(reads.paths) == FILES and not report.notes  # read in jobs, so in no fixed order
     listed = changes(root)
     assert sorted(listed["changed"]) == sorted(before[path].file_id for path in FILES)
     ids = [one for entry in report.manifest.files for one in entry.chunk_ids]
@@ -415,7 +415,7 @@ def test_the_model_is_asked_again_only_of_a_file_whose_text_is_read_otherwise(up
     reads = count_reads(monkeypatch)
     trusted = replace(Config(), policy=Policy(accept_native_without_crosscheck=True), chunk_chars=700)
     run(root, trusted, namer=upgraded.namer)
-    assert reads.paths == ["circular.pdf", "late.xlsx"] and not upgraded.namer.calls
+    assert sorted(reads.paths) == ["circular.pdf", "late.xlsx"] and not upgraded.namer.calls
     real, namer = native.read_page, FakeNamer(reply())
 
     def another_text(*args, **kwargs):
@@ -427,7 +427,7 @@ def test_the_model_is_asked_again_only_of_a_file_whose_text_is_read_otherwise(up
     monkeypatch.setattr(native, "read_page", another_text)
     run(root, replace(trusted, dpi=150, isolate_pages=False), namer=namer)
     assert len(namer.calls) == 1 and "Bureau" in namer.calls[0]
-    assert reads.paths[2:] == ["circular.pdf", "late.xlsx"]
+    assert sorted(reads.paths[2:]) == ["circular.pdf", "late.xlsx"]
 
 
 def test_the_rules_are_those_of_0_7_0():

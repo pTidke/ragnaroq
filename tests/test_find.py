@@ -55,6 +55,18 @@ def test_periods(text, value):
     assert [m.value for m in periods(text)] == [value]
 
 
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="fault E21, held for the release that cuts again"
+)
+@pytest.mark.parametrize(
+    "text, value", [("FY 2024\u201125", "2024-04-01/2025-03-31"), ("for 2026\u201127", "2026/2027")]
+)
+def test_periods_know_the_hyphen_that_never_breaks(text, value):
+    """Typed as the character U+2011, where Word's own such hyphen is read as a plain one. The periods of a
+    text are a part of each chunk, so the finder learns this in a release that raises `CHUNKING_VERSION`."""
+    assert [m.value for m in periods(text)] == [value]
+
+
 @pytest.mark.parametrize(
     "text", ["pages 12-27", "see 2026-01-05", "ref 2026-28", "codes 1850-51", "pages 2026/27 only"]
 )

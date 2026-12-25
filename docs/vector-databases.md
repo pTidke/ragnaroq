@@ -42,7 +42,7 @@
 
 A chunk's list holds at most 50 values. A scalar key is `""` or `0` when it has nothing to say. `scripts` is the scripts of the whole lines the chunk touches, so it can name a script the chunk's own text lacks.
 
-**Upgrading to 0.7.0.** The first run of 0.7.0 on a folder of any older release reads every file again, so every file is in `changed` and every chunk in `chunks_added`, `chunks_changed` or `chunks_removed`. From 0.6.2 and 0.6.1, only the chunks of PDFs differ, and those of the few files with a raised digit in their text, such as a footnote mark. [Payload-only updates](#payload-only-updates) has the lines that find the chunks to embed again. What else changes depends on the release you come from: [0.6.2](upgrading.md#upgrading-from-062), [0.6.1](upgrading.md#upgrading-from-061), [0.6.0](upgrading.md#upgrading-from-060-or-060post1), [0.4.2](upgrading.md#upgrading-from-042), [0.4.1](upgrading.md#upgrading-from-041), [0.4.0](upgrading.md#upgrading-from-040) or [0.3](upgrading.md#upgrading-from-03).
+**Upgrading to 0.7.1.** The first run of 0.7.1 on a folder of 0.7.0 reads the Word, HTML, Markdown, PowerPoint and Excel files again: each of them is in `changed`, and each of its chunks in `chunks_changed`, `chunks_added` or `chunks_removed`, though few of them differ. On a folder of any older release it reads every file again, so every file is in `changed` and every chunk in one of those three lists. From 0.6.2 and 0.6.1, the chunks of PDFs differ, and of other files only the few that hold a raised number, such as a footnote mark, or what else 0.7.1 reads in another way. [Payload-only updates](#payload-only-updates) has the lines that find the chunks to embed again. What else changes depends on the release you come from: [0.7.0](upgrading.md#upgrading-from-070), [0.6.2](upgrading.md#upgrading-from-062), [0.6.1](upgrading.md#upgrading-from-061), [0.6.0](upgrading.md#upgrading-from-060-or-060post1), [0.4.2](upgrading.md#upgrading-from-042), [0.4.1](upgrading.md#upgrading-from-041), [0.4.0](upgrading.md#upgrading-from-040) or [0.3](upgrading.md#upgrading-from-03).
 
 ### Filtering on the lists
 
@@ -180,14 +180,14 @@ changed_files = set(changes["changed"])
 relabelled = [i for i in changes["chunks_changed"] if by_id[i]["metadata"]["file_id"] not in changed_files]
 ```
 
-On the first run of 0.7.0 on a folder of an older release, every file is read again and so is in `changed`, and that line picks no chunk. Take every chunk of `chunks_changed` whose `embedding_text` is the one you embedded (`embedded` here: what your store holds, by id), then embed and upsert the rest of `chunks_changed` with `chunks_added`, and delete `chunks_removed`:
+On the first run of 0.7.1 on a folder of an older release, each file that is read again is in `changed`, and that line picks none of its chunks: from 0.7.0 those are the Word, HTML, Markdown, PowerPoint and Excel files, and from an older release every file. Take every chunk of `chunks_changed` whose `embedding_text` is the one you embedded (`embedded` here: what your store holds, by id), then embed and upsert the rest of `chunks_changed` with `chunks_added`, and delete `chunks_removed`:
 
 ```python
-# the first run of 0.7.0 on a folder of an older release only
+# the first run of 0.7.1 on a folder of an older release only
 relabelled = [i for i in changes["chunks_changed"] if by_id[i]["embedding_text"] == embedded.get(i)]
 ```
 
-A store that does not keep what it embedded can embed and upsert the chunks of PDF files (`file_type` `pdf`), coming from 0.6.0 or older those of Markdown files (`md`) too, and take the rest of `changes["chunks_changed"]` as `relabelled`, at the risk of an outdated vector where a file that is not a PDF holds a raised digit.
+A store that does not keep what it embedded embeds and upserts every chunk of `changes["chunks_changed"]` when it comes from 0.7.0: they are the chunks of the files that were read again. Coming from 0.6.2 or older, it can embed and upsert the chunks of PDF files (`file_type` `pdf`), coming from 0.6.0 or older those of Markdown files (`md`) too, and take the rest of `changes["chunks_changed"]` as `relabelled`, at the risk of an outdated vector where a file that is not a PDF holds a raised number, or Word's hyphen that never breaks, its tab to a fixed place or one of its symbols.
 
 Qdrant replaces each point's payload:
 

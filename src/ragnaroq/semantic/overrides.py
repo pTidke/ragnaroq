@@ -181,10 +181,6 @@ def _table_at(text: str, line: int) -> str | None:
     return inside
 
 
-def _inside_table(text: str, line: int, table: str) -> bool:
-    return _table_at(text, line) == table
-
-
 def _integer(value: object, name: str, low: int, high: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"{name} must be a whole number")

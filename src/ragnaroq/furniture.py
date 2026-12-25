@@ -19,7 +19,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from functools import cached_property
+from functools import cached_property, lru_cache
 from itertools import pairwise
 
 from . import forms, headings
@@ -44,7 +44,8 @@ ON_EVERY_PAGE = 0.8  # ... this share of the pages has it
 WIDE = 1.5  # a line that takes this much more room than its words do holds wide white space
 
 _DIGITS = re.compile(r"\d+")
-_NUMBER = re.compile(r"\d+(?:[.,:/‐‑–-]\d+)*")
+_JOINS = ".,:/‐‑–-"  # what joins the parts of one number
+_NUMBER = re.compile(rf"\d+(?:[{_JOINS}]\d+)*")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 _COUNTED = re.compile(r"0\d{3,}")  # "Frm 00082", "ABC-000123"
 _SECTION = re.compile(r"(?=(?:\D*\d){3})\d+(?:[.‐‑–-]\d+)+")  # the number of a section: "200.307"
@@ -57,7 +58,8 @@ _PAGE_NUMBER = re.compile(
     rf"(?P<part>[a-z]{{1,3}}[-‐‑–])?(?:(?P<digits>\d{{1,4}})|(?P<roman>[ivxlcdm]{{1,15}}))"
     rf"(?:{_OF}(?P<total>\d{{1,4}}))?{_EDGE}(?P<after>{_PAGE})?{_EDGE}"
 )
-_AFTER_A_WORD = re.compile(rf"(?<![^\W\d_]){_PAGE}\W*$")
+_AFTER_A_WORD = re.compile(rf"(?<![^\W\d_]){_PAGE}$")  # asked where the last word before a number ends
+_PAGE_LETTERS = 8  # no word for a page is longer
 _TOTAL = re.compile(rf"\s*{_OF}\s*\d+")
 _SIGNS = "|-‐‑–—•·"  # what stands between a header and the number of the page
 _PAGE_WORD = re.compile(_PAGE)
@@ -343,20 +345,31 @@ class _Marker:
         zeros before it, as a printer or a stamp counts, or at an end of the line and apart from the words, by a sign
         or by wide white space."""
         text, (start, end) = number.string, number.span()
-        if _AFTER_A_WORD.search(text, 0, start):
+        # A line may hold thousands of numbers. Each is asked for what stands right beside it, and never for the
+        # line from its start, which would take the square of their number.
+        word = start
+        while word and not (text[word - 1].isalnum() or text[word - 1] == "_"):
+            word -= 1
+        if _AFTER_A_WORD.search(text, max(0, word - _PAGE_LETTERS), word):
             return True
         if edge.side == "footer" and _COUNTED.fullmatch(number.group()):
             return True
         if total := _TOTAL.match(text, end):
             end = total.end()
-        left, right = text[:start].rstrip(), text[end:].lstrip()
+        # What stands on the left without the blanks at its end, and on the right without those at its start.
+        while start and text[start - 1].isspace():
+            start -= 1
+        while end < len(text) and text[end].isspace():
+            end += 1
+        left, right = text[max(0, start - 2) : start], text[end : end + 2]
         signs = (
             left[-1:] in _SIGNS and not left[-2:-1].strip(),
             right[:1] in _SIGNS and not right[1:2].strip(),
         )
-        if left.strip(_SIGNS + " ") and right.strip(_SIGNS + " "):
-            return bool(left and right) and all(signs)
-        apart = signs[0] and bool(left) if left.strip(_SIGNS + " ") else signs[1] and bool(right)
+        first, last = _word_ends(text)
+        if first < start and last >= end:  # words on both sides
+            return all(signs)
+        apart = signs[0] if first < start else signs[1] and bool(right)
         return apart or _width(edge.line) > WIDE * self.em
 
     def what_changes(self, run: list[_Edge]) -> list[tuple[str, ...]]:
@@ -365,6 +378,7 @@ class _Marker:
         always = set.intersection(
             *([said for edge, said in zip(run, numbers, strict=True) if not edge.misread] or numbers)
         )
+        values = _values(numbers)
         changing = []
         for k, edge in enumerate(run):
             found = []
@@ -375,7 +389,7 @@ class _Marker:
                 if (
                     len(parts) < 3
                     and not _YEAR.fullmatch(whole)
-                    and all(_counts(run, numbers, k, digits) for digits in parts if digits not in always)
+                    and all(_counts(run, values, k, digits) for digits in parts if digits not in always)
                     and self.shows_the_page(edge, number)
                 ):
                     self.counting[id(edge.line)].add(whole)
@@ -387,9 +401,14 @@ class _Marker:
     def says(self, edge: _Edge, skip: slice = slice(None)) -> tuple[str, ...]:
         """The words of a line, or of a part of them, without the number of the page."""
         text = " ".join(_folded(edge.line.text).split()[skip])
-        for number in self.counting.get(id(edge.line), ()):
-            shown = rf"(?:(?<![^\W\d_]){_PAGE}\W*)?(?<!\d){re.escape(number)}(?!\d)(?:{_TOTAL.pattern})?"
-            text = re.sub(shown, " ", text)
+        counting = self.counting.get(id(edge.line), ())
+        # A line may hold thousands of such numbers, and these may be a few of its words: only those that stand
+        # in them are looked for. Taking one out puts none in that was not there.
+        there = _numbers_in(text) if counting else ()
+        for number in counting:
+            if number in there:
+                shown = rf"(?:(?<![^\W\d_]){_PAGE}\W*)?(?<!\d){re.escape(number)}(?!\d)(?:{_TOTAL.pattern})?"
+                text = re.sub(shown, " ", text)
         return _tokens(text)
 
     def without_news(self, run: list[_Edge], changing: list[tuple[str, ...]]) -> list[_Edge]:
@@ -652,17 +671,42 @@ def _steps(before: _Edge, after: _Edge) -> set[int]:
     return {after.page.number - before.page.number, after.at - before.at}
 
 
-def _counts(run: list[_Edge], numbers: list[set[str]], k: int, number: str) -> bool:
+def _numbers_in(text: str) -> set[str]:
+    """Every number of one part or of two that stands in a text with no digit before or after it: in "3-4 of 12"
+    these are 3, 4, 12 and 3-4."""
+    runs = list(_DIGITS.finditer(text))
+    found = {run.group() for run in runs}
+    for one, other in pairwise(runs):
+        if other.start() - one.end() == 1 and text[one.end()] in _JOINS:
+            found.add(text[one.start() : other.end()])
+    return found
+
+
+def _values(numbers: list[set[str]]) -> list[set[int]]:
+    """The numbers of each line of a run that can count pages, as numbers: one of more than nine digits counts
+    none."""
+    return [{int(number) for number in said if len(number) <= 9} for said in numbers]
+
+
+def _counts(run: list[_Edge], values: list[set[int]], k: int, number: str) -> bool:
     """Whether a number of line `k` of a run counts the pages: the line of the page before holds one that is less
-    by the pages between them, or that of the page after one that is more."""
+    by the pages between them, or that of the page after one that is more. `values` are the numbers of each line
+    (`_values`): a line may hold thousands, so the one that is looked for is looked up."""
     if len(number) > 9:
         return False
     for other in (k - 1, k + 1):
         if 0 <= other < len(run) and run[other].at != run[k].at:
             steps = _steps(run[other], run[k])  # below 0 for the page after
-            if any(len(theirs) <= 9 and int(number) - int(theirs) in steps for theirs in numbers[other]):
+            if any(int(number) - step in values[other] for step in steps):
                 return True
     return False
+
+
+@lru_cache(maxsize=2)
+def _word_ends(text: str) -> tuple[int, int]:
+    """Where the first and the last character of a line stand that are no sign between a header and its number
+    and no blank: its length and -1 when it has none. It is asked for each number of a line, and found once."""
+    return len(text) - len(text.lstrip(_SIGNS + " ")), len(text.rstrip(_SIGNS + " ")) - 1
 
 
 def _shared(lines: list[list[str]]) -> int:

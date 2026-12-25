@@ -1,7 +1,8 @@
 """Excel (.xlsx). One page per visible sheet and one line per non-empty, visible cell, whose
 text is the value as Excel shows it ("5%", "₹1,50,000"). The stored value, the formula and
 the number format are kept in `line.value`. A merged range is one line anchored to the range.
-A raised number right after a word or a number, in a text with runs, is written in superscript digits."""
+A raised number right after a word or a number, in a text with runs, is written in superscript digits, and a
+lowered number beside a digit in subscript digits."""
 
 import contextlib
 import io
@@ -19,6 +20,8 @@ from ..config import Config
 from ..model import Cell, CellValue, Figure, Flag, Page, Table
 from . import READER_VERSIONS, ReaderRefused, ReaderUnavailable, ReadResult, _build, _zip, numformat
 
+_SET = {"superscript": True, "subscript": footnotes.LOWERED}  # a run's `vertAlign`, for `footnotes.written`
+
 
 def _stored(value):
     if isinstance(value, (datetime, date, time)):
@@ -31,7 +34,7 @@ def _stored(value):
 def _string(value, plain) -> str:
     """The text of a cell that holds one. `plain` is the same cell of the workbook that is loaded without the
     formatting of its texts: its value is the text as it was always read, and every letter of it stays. `value`
-    is the text with its runs, which say what in it is raised: they are heeded only when they hold the same
+    is the text with its runs, which say what in it is raised or lowered: they are heeded only when they hold the same
     letters, because openpyxl reads some texts otherwise as runs (it leaves out the runs beside a `t`)."""
     text = getattr(plain, "value", None)
     if not isinstance(text, str):  # never so: the two workbooks are one file
@@ -39,7 +42,7 @@ def _string(value, plain) -> str:
     if isinstance(value, str):
         return text
     parts = [
-        (str(run), getattr(getattr(run, "font", None), "vertAlign", None) == "superscript") for run in value
+        (str(run), _SET.get(getattr(getattr(run, "font", None), "vertAlign", None), False)) for run in value
     ]
     return footnotes.written(parts) if "".join(piece for piece, _ in parts) == text else text
 
@@ -297,7 +300,10 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
             # with the runs of its texts, which say what is raised; `cached` has each text without them
             formulas = openpyxl.load_workbook(io.BytesIO(data), data_only=False, rich_text=True)
             cached = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    except MemoryError:  # of the moment and not of the file: the run says so, and a higher limit reads it
+        raise
     except Exception as error:  # openpyxl raises many kinds for a broken file
+        _build.unless_no_memory(error)  # which lxml can call a syntax error
         raise ReaderRefused("xlsx.invalid", f"{name} could not be opened as a workbook: {error}") from error
     document = _build.start(data, name, "xlsx", config, {"reader:xlsx": READER_VERSIONS["xlsx"]})
     unread, comments = _package(data)

@@ -404,6 +404,7 @@ PACKAGE = {
     ),
 }
 UP = '<rPr><vertAlign val="superscript"/><sz val="11"/></rPr>'
+DOWN = '<rPr><vertAlign val="subscript"/><sz val="11"/></rPr>'
 
 
 def part(text, properties=""):
@@ -431,12 +432,16 @@ RICH = (
     part("80") + part("3", UP),
     part("H") + part("2", '<rPr><vertAlign val="subscript"/></rPr>') + part("O of ") + part("2024", "<rPr><b/></rPr>"),
     "<t>Net 80</t>",
+    # a lowered number beside a digit, and a fraction after a whole number
+    part("Add 2") + part("1", UP) + part("\u2044") + part("2", DOWN) + part(" cups to 5") + part("10", DOWN)
+    + part(", log") + part("2", DOWN) + part("8 times"),
 )  # fmt: skip
 READ = [
     "Pays 5,000\u00b9 rupees on 100 m\u00b2 in the 21st year, or 10\u2076 paise.",
     "80\u00b3",
     "H2O of 2024",
     "Net 80",
+    "Add 2\u00b9\u2044\u2082 cups to 5\u2081\u2080, log\u20828 times",
 ]
 
 
@@ -488,3 +493,21 @@ def test_a_raised_number_in_a_cell_keeps_its_place_beside_a_formula_and_a_format
     )
     assert (line_at(result, "B1").text, line_at(result, "B1").value.stored) == ("5000", 5000)
     assert line_at(result, "C1").value.formula == "=B1*2"
+
+
+def test_a_workbook_that_there_is_no_memory_for_is_not_called_broken(monkeypatch):
+    """Fault E8: `xlsx.invalid` is the fault of the file, and a higher limit does not read it again. No memory
+    is the fault of the moment, and the run says `file.memory`."""
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    book.active["A1"] = "One"
+    held = io.BytesIO()
+    book.save(held)
+
+    def hungry(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr(openpyxl, "load_workbook", hungry)
+    with pytest.raises(MemoryError):
+        read_bytes(held.getvalue(), "t.xlsx", Config())

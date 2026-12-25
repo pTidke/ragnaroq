@@ -1001,6 +1001,39 @@ def test_justified_columns_under_a_justified_paragraph_stay_columns():
     assert parts(column(50, 100, [wide] * 2) + columns) == [[wide] * 2, *[[LEFT[0]] * 4] * 3]
 
 
+def test_a_heading_of_two_lines_that_start_a_hair_apart_is_one_heading():
+    """Fault E15: the page has two margins a hair apart. By one of them the second line goes on the heading, by
+    the other it begins one, so the line was in two regions, and the page failed with a `KeyError`."""
+    lines = ["Nine years at sea, four on the quay"] * 3
+
+    def headed(y, x, *names):
+        return [
+            c
+            for n, name in enumerate(names)
+            for c in put(x, y + 44 * n, name) + column(150, y + 44 * n, lines)
+        ]
+
+    kim = ["Referee:", "Captain Kim Heron, Norrvale", "01632 960 418"]
+    alex = ["Referee:", "Captain Alex Marsh", "01632 960 419"]
+    page = put(49.4, 100, "SCHOOLS") + put(50.6, 112, "AND COURSES") + column(150, 100, lines)
+    page += headed(144, 50.4, "PROFILE", "WORK") + column(50, 244, kim) + column(300, 244, alex)
+    page += headed(304, 50.6, "SKILLS", "TONGUES")
+    assert parts(page) == [
+        *[["SCHOOLS", "AND COURSES"], lines, ["PROFILE"], lines, ["WORK"], lines, kim, alex],
+        *[["SKILLS"], lines, ["TONGUES"], lines],
+    ]
+
+
+def test_a_side_that_holds_only_a_drawn_line_has_no_lines_to_stand_above_the_other():
+    """Fault E15: where the rows of labels and values are taken out of two blocks, one of them can be left with
+    a drawn line alone. It has no group of lines then, not an empty one, and the page failed with a `ValueError`."""
+    text = layout.pieces(put(50, 100, "Name of the owner", 12))
+    drawn = [layout.Piece(300, 110, 400, 111)]
+    assert layout._Side(drawn).groups() == []
+    for is_text in (False, True):
+        assert layout._higher([], text, drawn, is_text) == ([], drawn)
+
+
 def test_headings_in_two_margins_a_hair_apart():
     """The two parts of the page start a fraction of a point apart, on both sides of a half."""
     lines = ["Nine years at sea, four on the quay"] * 3

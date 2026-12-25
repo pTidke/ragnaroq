@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.7.1 — 25 December 2026
+
+Fixes for text of Word, PowerPoint, Excel, HTML and Markdown files that 0.7.0 read wrongly and accepted. A raised number, such as a footnote mark, ran into the number before it (`5,0001`), and Word's hyphen that never breaks was left out (`FY 202425`), with no flag on the line. The first run of 0.7.1 reads the files of those five formats again, once, and reuses every other file, PDFs included. No format changes.
+
+### Changed
+
+- **A raised number in Word, PowerPoint, Excel, HTML and Markdown,** right after a word or a number, is written in superscript digits, as in a PDF since 0.7.0: `5,000¹` and `10⁶`, not `5,0001` and `106`. Dates, amounts, references and a keyword search take it as they take a raised digit of a PDF, so a price written as `$5<sup>99</sup>` is 5.99 and no longer 599. No flag is set: the file says which text is raised, and nothing is guessed. Other raised text stays as the file has it, such as the letters of `2024a` and `21st`, a number in brackets and a number after a blank.
+- **Word, HTML, Markdown, PowerPoint and Excel files are read again once.** Their reading versions rise (`READING_VERSIONS`: `docx`, `html`, `md` and `pptx` from 2 to 3, and `xlsx` from 1 to 2), so the first run of 0.7.1 on a folder of 0.7.0 reads them again, without OCR but for the pictures in them, and reuses every PDF, CSV, JSON and XML file. `ragnaroq index FOLDER --dry-run` says so beforehand. Each file that is read again is in `changed` of `changes.json`, and its chunks are in `chunks_changed`, though few of them differ. [docs/upgrading.md](docs/upgrading.md#upgrading-from-070) says what to do in a vector database.
+- **A Word file with a symbol of a symbol font goes from `ok` to `review`:** the line with the symbol is no longer accepted (see Fixed), so `ragnaroq index` can exit `2` on a folder where it exited `0`.
+- **Excel is loaded with the formatting of its texts,** which says what is raised. Each such text is checked against the text as it was always read, so only raised digits can differ. Reading a sheet takes about as long as it did (see Measured).
+- **The package version is 0.7.1, and no format changes:** `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. Only the manifest's `ragnaroq` field, the version that wrote it, becomes `0.7.1`.
+
+### Fixed
+
+- **Word's hyphen that never breaks** (`w:noBreakHyphen`) was left out, so `FY 2024‑25 rate` read `FY 202425 rate`, accepted. It is read as a plain hyphen, `FY 2024-25 rate`, which every finder of dates, periods and references knows.
+- **Word's tab to a fixed place** (`w:ptab`) was left out too, and ran the words on its two sides together: `Total 2024` and `5,000` read `Total 20245,000`. It parts them as a tab does, `Total 2024 5,000`.
+- **A symbol that Word takes from a font by its code** (`w:sym`) was left out as well, so `5×6 boxes` read `56 boxes`, accepted. It is read where its code is a character of Unicode. A symbol of a font with codes of its own, such as Symbol or Wingdings, is written as `�`, and its line carries the new flag `docx.symbol`, which names the font and the code, and `encoding.unmapped`, and is not accepted.
+- **An answer of the public chunking set** ended in a footnote mark that had run into the word, `Mexico.1`. It ends in `Mexico.¹` now, as the page has it ([references/chunking/README.md](references/chunking/README.md)).
+
+### Measured
+
+- **An upgrade.** A folder of 105 files that 0.7.0 had indexed (the demo folder, the names tuning folder, 40 files like those of the speed set, and five made with a raised number, the hyphen and symbols in them): the first run of 0.7.1 read its 74 Word, HTML, Markdown, PowerPoint and Excel files again and reused the 25 PDFs and the 4 CSV, JSON and XML files, in 3 seconds on 4 CPUs. `changes.json` listed the 74 files and their 966 chunks, none added and none removed. Five chunks differed, one in each of the five files made for it, and the other 961 were the same to the byte. The index is the one that a new run of 0.7.1 gives, to the byte but for `changes.json` and the time (`created_at`) in each `document.json`, and the run after it reads nothing and lists nothing.
+- **The time of a sheet.** Sheets of 25,000 and of 100,000 cells, with plain text and with formatted text in every cell, took between 0.90 and 1.13 times what 0.7.0 took for them (1 to 11 seconds, each the best of three readings). When the change was made, a sheet with formatted text in every cell had taken up to a fifth longer.
+
+### Known limits
+
+What is still read wrongly in these files, and accepted ([docs/limits.md](docs/limits.md#other-files)):
+
+- **A letter in a symbol font.** A letter that is typed as text and then set in a font such as Symbol is read as the letter, in Word and in PowerPoint: an `m` in Symbol shows as `μ` and reads `m`, so `5 μg` reads `5 mg`. Only a symbol that Word takes by its code (`w:sym`) is seen.
+- **No table from the codes of Symbol or Wingdings to Unicode is here,** so a `w:sym` of such a font is flagged and not read.
+- **Lowered digits and fractions.** A lowered digit is read in place (`H2O`), and so are the halves of a fraction: 2½ set with a raised 1 and a lowered 2 reads `21⁄2`.
+- **The hyphen that never breaks, typed as a character** (U+2011) and not as Word's `w:noBreakHyphen`, is kept as it is, and the finder of periods does not know it: `FY 2024‑25` typed so gives no period.
+
 ## 0.7.0 — 24 December 2026
 
 The text of a PDF now comes out nearly always in the order in which a person reads it, and without what only the layout added. Columns, sidebars and blocks that stand side by side are read one after the other. Running headers, footers and page numbers, hyphens at the ends of lines and the marks of footnotes no longer stand in the middle of a chunk's text. Tables are found without ruled lines and over several pages, headings by how they look and where they stand, and what was typed into a form is read. The first run of 0.7.0 on a folder of any older release reads every file again, once, and most chunks of PDFs change (`docs/upgrading.md`).

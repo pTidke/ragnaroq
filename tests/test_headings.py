@@ -920,6 +920,20 @@ def test_a_list_inside_one_article_is_not_above_the_articles():
     assert [name for level, name in found if level == 2] == [*before, *after]
 
 
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["ARTICLEIV FEES", "ARTICLEV RULES"],
+        ["SECTIONII", "1. Fees", "2. Rules"],
+        ["1. Fees", "ARTICLEIV", "2. Rules"],
+    ],
+)
+def test_the_name_of_a_part_that_is_run_into_its_number_stops_no_file(names):
+    """Fault E15: such a heading has the depth of a number and begins with none. A `TypeError` kept the file
+    from being cut."""
+    assert [name for _, name in outline([TITLE, *names])] == [TITLE["text"], *names]
+
+
 def test_the_label_of_a_contract_that_is_an_exhibit_moves_no_level():
     names = ["Exhibit 10.1", "RECITALS", "1. Fees", "2. Rules"]
     after = [(1, "EXHIBIT A"), (2, "1. Hours"), (2, "2. Credits")]
@@ -1341,21 +1355,60 @@ SLOW = {
 }
 
 
+def seconds(rows: list[dict]) -> float:
+    """The fastest of three passes over a page, in the time of the processor: it does not matter what else runs."""
+    document = document_of(rows)
+    times = []
+    for _ in range(3):
+        for one in document.lines():
+            one.role = "body"
+        start = time.process_time()
+        structure.apply(document, Config())
+        structure.levels(document)
+        times.append(time.process_time() - start)
+    return min(times)
+
+
 @pytest.mark.parametrize("shape", SLOW)
 def test_the_time_grows_with_the_text(shape):
     """Nothing limits the time of this step, so no file may be made to take hours. Eight times the text takes
-    8 to 11 times as long. The time is the processor's, so that it does not matter what else runs."""
+    8 to 11 times as long."""
+    assert seconds(SLOW[shape](4_000)) < 24 * max(seconds(SLOW[shape](500)), 0.01)
 
-    def seconds(count: int) -> float:
-        document = document_of(SLOW[shape](count))
-        times = []
-        for _ in range(3):
-            for one in document.lines():
-                one.role = "body"
-            start = time.process_time()
-            structure.apply(document, Config())
-            structure.levels(document)
-            times.append(time.process_time() - start)
-        return min(times)
 
-    assert seconds(4_000) < 24 * max(seconds(500), 0.01)
+def beside(count: int) -> list[dict]:
+    """Headings in a margin, each beside its text and each at a place of its own."""
+    rows = []
+    for n in range(count // 2):
+        x, y = 50.0 + 3 * n, 60.0 + 30 * n
+        rows += [line(f"PART {n}", x=x, y=y, bold=True), line("It is kept in the office.", x=x + 120, y=y)]
+    return rows
+
+
+def sized(count: int, *rows: dict, step: float = 0.6) -> list[dict]:
+    """The rows again and again, those in large or bold type in a size of their own each time."""
+    return [
+        row | {"size": row["size"] + step * n} if row["size"] > 10 or row.get("bold") else dict(row)
+        for n in range(count // len(rows))
+        for row in rows
+    ]
+
+
+BY = line("By Alex Marsh", bold=True)
+LOOKS = {
+    "margins at many places": beside,
+    "bylines of many sizes": lambda n: sized(n, BY, line("It is kept.")),
+    "titles of many sizes": lambda n: sized(
+        n, line("The register of all berths", **LARGE), line("It is kept.")
+    ),
+    "bylines under titles": lambda n: sized(n, line("The register", size=9000.0), BY, line("It is kept.")),
+}
+
+
+@pytest.mark.parametrize("shape", LOOKS)
+def test_the_time_grows_with_the_looks(shape):
+    """Fault E16: a file may give every line a look or a place of its own. Each was compared with every other, so
+    32,000 of them took three minutes. Eight times the lines take 8 times as long."""
+    # Eight times the lines took 9 to 17 times as long in 24 runs, and takes 64 times as long when each line is
+    # held against every other.
+    assert seconds(LOOKS[shape](16_000)) < 32 * max(seconds(LOOKS[shape](2_000)), 0.01)

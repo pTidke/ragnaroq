@@ -3,7 +3,8 @@
 them, and a nested block is a line of its own after it. Scripts, styles, templates, comments and
 the head are not read, except the title, which names the page. Text a visitor never sees is
 read and flagged. Images are figures; none is fetched, and none leaves the file's folder.
-A raised number (`sup`) right after a word or a number is written in superscript digits, as on
+A lowered number (`sub`) beside a digit is written in subscript digits, and
+a raised number (`sup`) right after a word or a number is written in superscript digits, as on
 the page of a PDF."""
 
 import codecs
@@ -27,6 +28,7 @@ _INLINE = frozenset(
     " sub sup time u var big tt strike nobr ruby wbr acronym output meter progress picture".split()
 )
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+SET = {"sup": True, "sub": footnotes.LOWERED}  # how an element sets its text, for `footnotes.written`
 _ANNOTATIONS = frozenset({"rt", "rp"})  # a reading aid, not the text
 _MATH_SKIP = frozenset({"annotation", "annotation-xml"})  # other encodings of the same formula
 _WS = re.compile(r"[ \t\n\r\f]+")
@@ -135,36 +137,36 @@ def collapse(text: str) -> str:
 
 
 def _texts(element, skip, inline):
-    """The text of `element` in order, without the subtrees named in `skip`, each part with whether
-    it stands in a `sup`. A child not in `inline` is set off by spaces. Iterative, so depth is not
-    limited by Python's stack."""
+    """The text of `element` in order, without the subtrees named in `skip`, each part with how it is
+    set: raised in a `sup`, lowered in a `sub`, and the nearest of them says. A child not in `inline` is
+    set off by spaces. Iterative, so depth is not limited by Python's stack."""
     if element.text:
         yield element.text, False
     stack = [iter(element)]
     owners = [element]
-    raised = 0  # how many of the owners are a `sup`
+    how = [False]  # how each owner sets its text
     while stack:
         child = next(stack[-1], None)
         if child is None:
             stack.pop()
             owner = owners.pop()
             if stack:
-                raised -= owner.tag == "sup"
+                how.pop()
                 if owner.tag not in inline:
                     yield " ", False
                 if owner.tail:
-                    yield owner.tail, raised > 0
+                    yield owner.tail, how[-1]
             continue
         tag = child.tag
         if not isinstance(tag, str) or tag in skip:
             if child.tail:
-                yield child.tail, raised > 0
+                yield child.tail, how[-1]
             continue
         if tag not in inline:
             yield " ", False
-        raised += tag == "sup"
+        how.append(SET.get(tag, how[-1]))
         if child.text:
-            yield child.text, raised > 0
+            yield child.text, how[-1]
         stack.append(iter(child))
         owners.append(child)
 
@@ -313,12 +315,13 @@ class Reader:
     def scan(self, element, path, depth, hidden, pre):
         """What `element` holds itself, in document order: each run of its own text (inline
         elements read in place) as a ("text", ...) item, then the images in it, with each
-        nested block as a ("block", ...) item between the runs. What stands in a `sup` is raised."""
+        nested block as a ("block", ...) item between the runs. What stands in a `sup` is raised, and
+        what stands in a `sub` is lowered."""
         if not len(element):  # nothing nested: the common case, and cheap
             text = element.text or ""
             text = text[:-1] if pre and text.endswith("\n") else text if pre else collapse(text)
             return [("text", text, False, False)] if text.strip() else []
-        parts: list[tuple[str, bool]] = []  # a text, and whether it is raised
+        parts: list[tuple[str, bool | int]] = []  # a text, and whether it is raised or lowered
         items: list[tuple] = []
         pending: list[tuple] = []  # images in the run, which follow its line
         state = {"covert": False, "equation": False}
@@ -386,7 +389,7 @@ class Reader:
                     add(f" {text} ", child_hidden)
                     state["equation"] = True
             elif tag in _INLINE:
-                raised = top[6] or tag == "sup"
+                raised = SET.get(tag, top[6])
                 add(child.text, child_hidden, raised)
                 stack.append(level(child, child_path, child_hidden, raised))
                 continue
@@ -650,6 +653,9 @@ def read(data: bytes, name: str, config: Config, base: Path | None = None) -> Re
             return ReadResult(document)
         raise ReaderRefused("html.invalid", f"{name} could not be read as a page: {error}") from error
     except (etree.LxmlError, ValueError) as error:
+        _build.unless_no_memory(
+            error
+        )  # of the moment and not of the file, though lxml calls it a syntax error
         raise ReaderRefused("html.invalid", f"{name} could not be read as a page: {error}") from error
     head = root.find("head")
     title = head.find("title") if head is not None else None

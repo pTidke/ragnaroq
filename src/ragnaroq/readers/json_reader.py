@@ -67,7 +67,7 @@ def _is_table(value) -> bool:
 
 def read(data: bytes, name: str, config: Config) -> ReadResult:
     try:
-        text = data.decode(json.detect_encoding(data)).lstrip("﻿")
+        text = data.decode(json.detect_encoding(data)).lstrip("\ufeff")
     except UnicodeDecodeError as error:
         raise ReaderRefused("json.invalid", f"{name} is not valid text: {error}") from error
     _check_depth(text, config.max_depth)

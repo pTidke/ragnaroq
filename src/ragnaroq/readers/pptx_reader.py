@@ -2,13 +2,15 @@
 slide's shape tree, groups and `mc:AlternateContent` choices included; each text paragraph is a
 line. Notes are read, and footers, comments, layouts and masters are left out. Charts, SmartArt and
 other embedded objects are not read, and each is flagged. A raised number right after a word or a
-number is written in superscript digits."""
+number is written in superscript digits, and a lowered number beside a digit in subscript digits. Text that a run sets in a font with codes of its own is read as
+the sign that it shows where that is known, by the table of the font Symbol (`symbols.py`), and else
+written as U+FFFD and flagged."""
 
 import io
 import math
 import zipfile
 
-from .. import footnotes
+from .. import footnotes, symbols
 from ..anchors import PptxAnchor, cite
 from ..config import Config
 from ..model import Cell, Figure, Flag, Page, Table
@@ -31,31 +33,99 @@ _NOT_READ = {
 
 
 class _Text(str):
-    """A paragraph's text; `equation` says whether some of it came from an equation."""
+    """A paragraph's text; `equation` says whether some of it came from an equation, and `unread` names its
+    signs that are written as U+FFFD, each as its font and its code."""
 
     equation = False
+    unread: tuple[str, ...] = ()
 
 
-def _is_raised(run) -> bool:
-    """Whether the run or the field says that its text is raised: a `baseline` above the line, in thousandths of
-    a percent ("30000") or as a percentage ("30%"). One below it is lowered text."""
-    properties = run.find(_A + "rPr")
+def _own_codes(font) -> str | None:
+    """The name of the font that a run names, where its codes are its own: a well-known such font, or one that
+    the run says has the character set of symbols (`charset` 2). A font of the theme is named by a mark
+    (`+mn-lt`) and not by its name, and is read as an ordinary font."""
+    name = (font.get("typeface") or "") if font is not None else ""
+    if name.startswith("+"):
+        return None
+    declared = (font.get("charset") or "").strip().lstrip("0") == "2" if font is not None else False
+    return name if name and (declared or symbols.own_codes(name)) else None
+
+
+def _fonts(properties) -> tuple[tuple, str | None]:
+    """The fonts that the properties of a run or of a field name for its text: those that may show a character
+    up to FF, each as its name and whether its codes are its own, and the font with codes of its own for the
+    codes of private use, F020 to F0FF, where PowerPoint keeps a symbol that is put in by its code.
+
+    A run names a font for its Latin text (`a:latin`), one for its symbols (`a:sym`), or both. One that names
+    only a font for its symbols is a run of symbols, whatever its characters are: PowerPoint keeps its own
+    arrow as `à` in a run that names Wingdings so. One that names only a font for its Latin text takes its
+    symbols from that. Where a run names two fonts that are not the same, which of them shows a character is
+    not known, so both may.
+
+    Only what the run says of itself is read. The font that it has from its shape, the layout, the master or
+    the theme is not, so a letter that is in Symbol by one of those is read as the letter."""
+    if properties is None:
+        return (), None
+    nodes = properties.find(_A + "sym"), properties.find(_A + "latin")
+    named = [((node.get("typeface") or ""), _own_codes(node)) for node in nodes if node is not None]
+    named = [(name, bool(own)) for name, own in named if name]
+    if len(named) == 2 and named[0][0].lower() == named[1][0].lower():
+        named = [(named[0][0], named[0][1] or named[1][1])]
+    if not any(own for _, own in named):
+        return (), None
+    name, own = named[0]  # the font for symbols, where the run names one
+    return tuple(named), name if own else None
+
+
+def _signs(text: str, fonts: tuple, symbol: str | None) -> tuple[str, list[str]]:
+    """What the text of a run is read as, and its signs that are read as U+FFFD, each as its font and its
+    code. `fonts` and `symbol` are as `_fonts` gives them. A character is itself unless a font that may show it
+    has codes of its own. Where two fonts may show it and they do not show the same, it is not read, and the
+    flag names both."""
+    if not fonts:
+        return text, []
+    signs, unread = [], []
+    for char in text:
+        may = ((symbol, True),) if 0xF000 <= ord(char) <= 0xF0FF else fonts
+        readings = {symbols.shown(name, char) if own and name else char for name, own in may}
+        sign = readings.pop() if len(readings) == 1 else symbols.UNREAD
+        if sign == symbols.UNREAD != char:
+            names = " or ".join("".join(c for c in name if c.isprintable())[:40] for name, _ in may)
+            unread.append(f"{names} {ord(char):04X}")
+        signs.append(sign)
+    return "".join(signs), unread
+
+
+def _set(properties) -> bool | int:
+    """How the properties of a run or of a field set its text, for `footnotes.written`: raised (True) by a
+    `baseline` above the line, in thousandths of a percent ("30000") or as a percentage ("30%"), lowered
+    (`footnotes.LOWERED`) by one below it, and else on the line (False)."""
     baseline = (properties.get("baseline") or "") if properties is not None else ""
     try:
-        return 0 < float(baseline.rstrip("%")) < math.inf
+        height = float(baseline.rstrip("%"))
     except ValueError:  # nothing, or no number
         return False
+    if 0 < height < math.inf:
+        return True
+    return footnotes.LOWERED if -math.inf < height < 0 else False
 
 
 def _paragraph_text(paragraph) -> _Text:
     """The paragraph's text; a line break or a tab element is a space. An equation is read in
-    place from the `m:t` symbols of the first `mc:Choice`, never the fallback copy. A raised number is
-    written as `footnotes.written` writes it."""
-    parts, equation = [], False
+    place from the `m:t` symbols of the first `mc:Choice`, never the fallback copy. A raised or lowered number
+    is written as `footnotes.written` writes it, and text in a font with codes of its own as `_signs` reads it."""
+    parts, equation, unread = [], False, []
     for child in paragraph:
         if child.tag in (_A + "r", _A + "fld"):
-            raised = _is_raised(child)
-            parts.extend((t.text or "", raised) for t in child.findall(_A + "t"))
+            properties = child.find(_A + "rPr")
+            how = _set(properties)
+            fonts, symbol = _fonts(properties)
+            for held in child.findall(_A + "t"):
+                text = held.text or ""
+                if fonts:
+                    text, names = _signs(text, fonts, symbol)
+                    unread += names
+                parts.append((text, how))
         elif child.tag in (_A + "br", _A + "tab"):
             parts.append((" ", False))
         elif child.tag == _MC + "AlternateContent":
@@ -70,6 +140,7 @@ def _paragraph_text(paragraph) -> _Text:
                 equation = True
     text = _Text(footnotes.written(parts).strip())
     text.equation = equation
+    text.unread = tuple(unread)
     return text
 
 
@@ -130,10 +201,23 @@ class _Reader:
             )
         return True
 
-    def line(self, text, anchor, role="body", table_id=None, equation=False, level=0):
+    def line(self, text, anchor, role="body", table_id=None, equation=False, level=0, unread=()):
+        """A line of `text`; `unread` names its signs that are written as U+FFFD."""
         if text and not self.full():
             self.count += 1
             line = _build.add_line(self.page, text, "pptx", anchor, role=role, table_id=table_id, level=level)
+            if unread:
+                line.flags.append(
+                    Flag(
+                        rule="pptx.symbol",
+                        severity="review",
+                        message=(
+                            f"{len(unread)} sign(s) of a font with codes of its own "
+                            f"({symbols.listed(list(unread))}) are each written as {symbols.UNREAD}; compare "
+                            "with the slide."
+                        ),
+                    )
+                )
             if equation:
                 line.flags.append(
                     Flag(
@@ -204,6 +288,7 @@ class _Reader:
                 "heading" if title else "body",
                 equation=text.equation,
                 level=1 if title else 0,
+                unread=text.unread,
             )
         if title and self.title is None and any(paragraphs):
             self.title = " ".join(text for text in paragraphs if text)
@@ -272,7 +357,8 @@ class _Reader:
                 if text:
                     where = anchor.model_copy(update={"cell": (r, c)})
                     equation = any(t.equation for t in own)
-                    self.line(text, where, "table", table_id, equation=equation)
+                    unread = [name for t in own for name in t.unread]
+                    self.line(text, where, "table", table_id, equation=equation, unread=unread)
                     cells.append(Cell(row=r - 1, column=c - 1, text=text, anchor=where))
         if cells:
             self.page.tables.append(
@@ -298,7 +384,7 @@ class _Reader:
             frame = slide.notes_slide.notes_text_frame
             for index, text in enumerate(_paragraphs(frame._txBody) if frame is not None else []):
                 anchor = PptxAnchor(slide=number, shape="Notes", paragraph=index, notes=True)
-                self.line(text, anchor, equation=text.equation)
+                self.line(text, anchor, equation=text.equation, unread=text.unread)
         self.page.name = self.title or ""
 
 
@@ -345,6 +431,9 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = archive.namelist()
     except (zipfile.BadZipFile, KeyError, etree.XMLSyntaxError, PackageNotFoundError, ValueError) as error:
+        _build.unless_no_memory(
+            error
+        )  # of the moment and not of the file, though lxml calls it a syntax error
         raise ReaderRefused("pptx.invalid", f"{name} could not be read as a presentation: {error}") from error
     for number, slide in enumerate(slides, 1):
         reader.slide(number, slide)
