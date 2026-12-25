@@ -20,6 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from folder_parts import inside, patch_inside
 from PIL import Image, ImageDraw
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
@@ -222,7 +223,7 @@ def test_jobs_changes_neither_hash():
         assert other.sha256() == Config().sha256()
         assert other.reading_sha256() == Config().reading_sha256()
         assert other.folder_reading_sha256() == Config().folder_reading_sha256()
-        assert folder._settings(other, [], None) == folder._settings(Config(), [], None)
+        assert inside._settings(other, [], None) == inside._settings(Config(), [], None)
 
 
 @pytest.mark.parametrize(
@@ -888,13 +889,13 @@ def test_four_jobs_write_the_same_state_as_one(tmp_path, temporary):
 
 def test_progress_lines_keep_the_walk_order(tmp_path, monkeypatch):
     root, installed, lines = a_folder(tmp_path / "root"), [], []
-    real = folder._install
+    real = inside._install
 
     def install(held, out, entry):
         installed.append(entry.path)
         real(held, out, entry)
 
-    monkeypatch.setattr(folder, "_install", install)
+    patch_inside(monkeypatch, "_install", install)
     slow = Bars(lambda number: time.sleep(1.5 if number == 3 else 0), parallel=True)
     index(root, ONE, [], progress=lambda path, status: lines.append(path))
     walked = lines[:]
@@ -935,7 +936,7 @@ def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
     root.mkdir()
     for number in range(12):
         (root / f"{number}.md").write_text(f"# Note {number}\n\nWords.\n", encoding="utf8")
-    real = folder._read_file
+    real = inside._read_file
 
     def reading(*args):
         read = real(*args)
@@ -944,8 +945,8 @@ def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
         most.append(len(held))
         return read
 
-    monkeypatch.setattr(folder, "_read_file", reading)
-    monkeypatch.setattr(folder.Read, "__hash__", object.__hash__)
+    patch_inside(monkeypatch, "_read_file", reading)
+    monkeypatch.setattr(inside.Read, "__hash__", object.__hash__)
     index(root, FOUR)
     assert len(most) == 12 and max(most) <= 4
 
@@ -973,17 +974,17 @@ def test_a_file_that_waits_for_a_turn_keeps_its_images(tmp_path, monkeypatch):
 
 
 def test_without_isolation_files_are_read_one_at_a_time(tmp_path, monkeypatch):
-    root, inside, most, real = a_folder(tmp_path / "root"), [], [], folder._make
+    root, open_, most, real = a_folder(tmp_path / "root"), [], [], inside._make
 
     def making(context, found, *args):
-        inside.append(found.path)
-        most.append(len(inside))
+        open_.append(found.path)
+        most.append(len(open_))
         try:
             return real(context, found, *args)
         finally:
-            inside.remove(found.path)
+            open_.remove(found.path)
 
-    monkeypatch.setattr(folder, "_make", making)
+    patch_inside(monkeypatch, "_make", making)
     engine = Meeting()
     index(root, replace(FOUR, isolate_pages=False), [engine])  # PDFium, in this process, is not for threads
     assert max(most) == 1 and engine.most > 1  # the pages of a PDF are still read at once
@@ -992,7 +993,7 @@ def test_without_isolation_files_are_read_one_at_a_time(tmp_path, monkeypatch):
 def test_one_job_starts_no_thread_and_no_writer(tmp_path, monkeypatch):
     root = a_folder(tmp_path / "root")
     monkeypatch.setattr(jobs, "Pool", None)  # both would fail
-    monkeypatch.setattr(folder, "Writer", None)
+    patch_inside(monkeypatch, "Writer", None)
     assert index(root, ONE).failed == 1  # bomb.xml
 
 
@@ -1028,7 +1029,7 @@ def test_a_writer_that_fails_costs_nothing(program, tmp_path, monkeypatch):
 
 def test_a_file_that_cannot_be_written_fails_alone_with_the_error_it_gives_here(tmp_path, monkeypatch):
     monkeypatch.setattr(isolation, "_CALLS_BOOTSTRAP", "")  # so every document is written in this process
-    root, real = a_folder(tmp_path / "root"), folder.write
+    root, real = a_folder(tmp_path / "root"), inside.write
 
     def write(document, *args, **kwargs):
         if kwargs["path"] == "generated/rates.xlsx" and list(
@@ -1037,7 +1038,7 @@ def test_a_file_that_cannot_be_written_fails_alone_with_the_error_it_gives_here(
             raise RuntimeError("no")
         return real(document, *args, **kwargs)
 
-    monkeypatch.setattr(folder, "write", write)
+    patch_inside(monkeypatch, "write", write)
     failed = {
         entry.path: entry.error for entry in index(root, FOUR).manifest.files if entry.status == "failed"
     }
@@ -1054,7 +1055,7 @@ def test_a_document_of_many_lines_is_written_in_a_process_even_if_it_is_the_firs
     )
     index(root, FOUR)
     assert called == []
-    (root / "long.csv").write_text("a,b\n" + "1,2\n" * folder.WRITER_LINES, encoding="utf8")
+    (root / "long.csv").write_text("a,b\n" + "1,2\n" * inside.WRITER_LINES, encoding="utf8")
     index(root, FOUR)
     assert len(called) == 1
 
@@ -1062,8 +1063,9 @@ def test_a_document_of_many_lines_is_written_in_a_process_even_if_it_is_the_firs
 KILLED = """
 import os, signal, sys
 from ragnaroq import Config, folder
+from ragnaroq.folder import run
 
-real, left = folder._install, [4]
+real, left = run._install, [4]
 
 
 def install(held, out, entry):
@@ -1073,7 +1075,7 @@ def install(held, out, entry):
         os.kill(os.getpid(), signal.SIGKILL)
 
 
-folder._install = install
+run._install = install
 folder.index(sys.argv[1], Config(jobs=4, chunk_chars=int(sys.argv[2])), engines=[])
 """
 
@@ -1096,8 +1098,8 @@ def test_a_run_killed_with_four_jobs_resumes(change, tmp_path, monkeypatch):
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     killed = subprocess.run([sys.executable, "-c", KILLED, roots[0], "300"], capture_output=True, timeout=60)
     assert killed.returncode == -signal.SIGKILL
-    reads, real = [], folder._make
-    monkeypatch.setattr(folder, "_make", lambda *args: reads.append(args[1].path) or real(*args))
+    reads, real = [], inside._make
+    patch_inside(monkeypatch, "_make", lambda *args: reads.append(args[1].path) or real(*args))
     for root in roots:
         index(root, config, [])
     assert state(roots[0]) == state(roots[1])
@@ -1147,7 +1149,7 @@ def all_ended(seconds: float) -> bool:
 @pytest.mark.parametrize("gap", [0.05, 0.3])
 def test_a_second_interrupt_leaves_no_document_behind(gap, tmp_path, temporary, monkeypatch):
     """The jobs are writing when it comes. What they write is private, and is removed with the run."""
-    root, writing, real = tmp_path / "root", threading.Event(), folder.write
+    root, writing, real = tmp_path / "root", threading.Event(), inside.write
     root.mkdir()
     for number in range(8):
         (root / f"{number}.pdf").write_bytes(bars(2))
@@ -1159,7 +1161,7 @@ def test_a_second_interrupt_leaves_no_document_behind(gap, tmp_path, temporary, 
         time.sleep(0.6)
         return real(*args, **named)
 
-    monkeypatch.setattr(folder, "write", write)
+    patch_inside(monkeypatch, "write", write)
     started = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         index(root, FOUR)
@@ -1171,7 +1173,7 @@ def test_a_second_interrupt_leaves_no_document_behind(gap, tmp_path, temporary, 
 def test_a_job_that_outlives_its_run_writes_nothing(tmp_path, temporary, monkeypatch):
     """One that is still writing when the run no longer waits, and one that comes back from a slow page."""
     monkeypatch.setattr(jobs, "PATIENCE", 0.2)
-    root, writing, real, wrote = tmp_path / "root", threading.Event(), folder.write, []
+    root, writing, real, wrote = tmp_path / "root", threading.Event(), inside.write, []
     root.mkdir()
     for number in range(8):
         (root / f"{number}.pdf").write_bytes(bars(2))
@@ -1184,7 +1186,7 @@ def test_a_job_that_outlives_its_run_writes_nothing(tmp_path, temporary, monkeyp
         wrote.append(out)
         return real(document, out, *args, **named)
 
-    monkeypatch.setattr(folder, "write", write)
+    patch_inside(monkeypatch, "write", write)
     with pytest.raises(KeyboardInterrupt):
         index(root, FOUR, [Bars(lambda number: writing.is_set() and time.sleep(1), parallel=True)])
     assert ours() and not list(temporary.iterdir())

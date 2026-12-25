@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pypdf
 import pytest
+from folder_parts import inside, patch_inside
 from PIL import Image, ImageFile
 from pypdf.errors import PdfReadError
 from reportlab.pdfgen import canvas
@@ -1214,15 +1215,15 @@ def test_what_is_stored_is_not_lost_for_want_of_descriptors(name, tmp_path, monk
 
 
 def short_of(patched, name: str, error: Exception) -> list:
-    """Have the function `name` of folder.py find no room when it is called next. What it returns is then empty."""
-    real, left = getattr(folder, name), [error]
+    """Have the function `name` of the folder package find no room when it is called next. What it returns is then empty."""
+    real, left = getattr(inside, name), [error]
 
     def call(*args, **named):
         if left:
             raise left.pop()
         return real(*args, **named)
 
-    patched.setattr(folder, name, call)
+    patch_inside(patched, name, call)
     return left
 
 
@@ -1267,7 +1268,7 @@ def test_a_file_that_is_read_for_what_was_just_cut_may_find_no_room(tmp_path, mo
     again = replace(FOUR, chunk_chars=500)
     for one, config in ((whole, ONE), (whole, replace(ONE, chunk_chars=500)), (root, ONE)):
         index(one, config)
-    load, cut, lost = folder._load_outputs, folder._cut_one, []
+    load, cut, lost = inside._load_outputs, inside._cut_one, []
 
     def cut_one(*args):
         lost.append(1)
@@ -1276,10 +1277,10 @@ def test_a_file_that_is_read_for_what_was_just_cut_may_find_no_room(tmp_path, mo
     def load_outputs(*args):
         return None if lost and lost.pop() and not short else load(*args)
 
-    monkeypatch.setattr(folder, "_cut_one", cut_one)
-    monkeypatch.setattr(folder, "_load_outputs", load_outputs)
+    patch_inside(monkeypatch, "_cut_one", cut_one)
+    patch_inside(monkeypatch, "_load_outputs", load_outputs)
     short = []
-    real = folder._make
+    real = inside._make
 
     def make(*args, **named):
         if not short:
@@ -1287,7 +1288,7 @@ def test_a_file_that_is_read_for_what_was_just_cut_may_find_no_room(tmp_path, mo
             raise MemoryError
         return real(*args, **named)
 
-    monkeypatch.setattr(folder, "_make", make)
+    patch_inside(monkeypatch, "_make", make)
     report = index(root, again)
     assert short and report.failed == 0 and "The system had no room for 4 jobs" in report.notes[0]
     assert state(root) == state(whole)
@@ -1338,7 +1339,7 @@ class no_more_files:
 
 def test_a_private_folder_that_cannot_be_removed_at_once_is_removed_at_the_end():
     """To remove it takes an open file. It holds what a document says."""
-    with folder._Private() as private:
+    with inside._Private() as private:
         out = private.new()
         out.mkdir()
         (out / "document.md").write_text("The harbour.")
@@ -1350,7 +1351,7 @@ def test_a_private_folder_that_cannot_be_removed_at_once_is_removed_at_the_end()
 
 def test_private_folders_are_removed_when_the_rest_of_the_program_lets_go_of_a_file():
     limit = no_more_files()
-    with folder._Private() as private:
+    with inside._Private() as private:
         out = private.new()
         out.mkdir()
         limit.__enter__()
@@ -1538,7 +1539,7 @@ def test_a_file_takes_the_memory_of_its_size_and_not_of_the_largest_that_is_read
     root = os.open(tmp_path, os.O_RDONLY)
     tracemalloc.start()
     try:
-        [read] = [folder._read_file(found, root, str(tmp_path), Config()) for found in folder.walk(root)]
+        [read] = [inside._read_file(found, root, str(tmp_path), Config()) for found in inside.walk(root)]
         _, most = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()

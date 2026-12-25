@@ -67,7 +67,7 @@ These decide every design choice below. The plan of action in `docs/superpowers/
         └─────────────────────────────────┬──────────────────────────────────────┘
                                           ▼
         ┌─────────────────────────────────┼──────────────────────────────────────┐
-        │ INDEX        folder.py: plan, run jobs, install, compare, write        │
+        │ INDEX        folder/: plan, run jobs, install, compare, write          │
         │              keyword.py: index/keyword.sqlite                          │
         │              semantic/stage.py (optional): issuer and parties          │
         └─────────────────────────────────┬──────────────────────────────────────┘
@@ -148,7 +148,7 @@ ragnaroq index FOLDER [options]
  exit 0 (every file ok) | 2 (written, something needs a person) | 1 (a file failed, or the run could not start)
 ```
 
-**The plan (A6)** is one planner for a run and for `--dry-run` (`_Planner.todo` in `folder.py`). It asks these questions of each file, in this order, and the first that applies decides:
+**The plan (A6)** is one planner for a run and for `--dry-run` (`_Planner.todo` in `folder/planner.py`). It asks these questions of each file, in this order, and the first that applies decides:
 
 | Question | Action | Reason shown |
 | --- | --- | --- |
@@ -315,7 +315,7 @@ Document
 
 ### Graph E: describing, cutting and exporting
 
-**Trigger:** after Graph D for a file that was read, or node A7 `cut` for a stored `document.json`. **Code:** `pipeline.write` for one file, the `_write_…` functions of `folder.py` in a run. **Input:** a judged `Document`, `chunk_chars`, the file's override. **Output:** `document.json`, `document.md`, `chunks.jsonl`, `metadata.json`, `mentions.json` and `images/`.
+**Trigger:** after Graph D for a file that was read, or node A7 `cut` for a stored `document.json`. **Code:** `pipeline.write` for one file, the `_write_…` functions of `folder/reading.py` in a run. **Input:** a judged `Document`, `chunk_chars`, the file's override. **Output:** `document.json`, `document.md`, `chunks.jsonl`, `metadata.json`, `mentions.json` and `images/`.
 
 ```
 judged Document
@@ -345,7 +345,7 @@ judged Document
 
 ### Graph F: the names pass
 
-**Trigger:** node A8, only with `--semantic`. **Code:** `folder._name_files`, `semantic/stage.py`, `semantic/places.py`, `namer.py`, `names.py`, `groups.py`. **Input:** each stored `document.json`, `[names]`, `[confirm]` and `[reject]`. **Output:** `issuer` and `parties` on the chunks, names and proposals in `metadata.json`, the model's answers in each file's `names.json`.
+**Trigger:** node A8, only with `--semantic`. **Code:** `_name_files` in `folder/names.py`, `semantic/stage.py`, `semantic/places.py`, `namer.py`, `names.py`, `groups.py`. **Input:** each stored `document.json`, `[names]`, `[confirm]` and `[reject]`. **Output:** `issuer` and `parties` on the chunks, names and proposals in `metadata.json`, the model's answers in each file's `names.json`.
 
 ```
 each file that is ok or review, from its stored document.json (never from the original)
@@ -595,7 +595,7 @@ Each file has two keys in its manifest entry. They are what makes a run incremen
 | Reading key | `settings` | The format; the library that reads it, with its version; `READING_VERSIONS[format]`; the settings that change what is read from that format; for a format with pictures, each OCR engine with its version and language data, and the rule version of text read from images; for a PDF, the third reader | The file is read again, OCR included |
 | Chunking key | `chunking` | `chunk_chars`, the file's override, `CHUNKING_VERSION` | The file is cut again from its stored `document.json`. Nothing is read |
 
-Which setting enters which key is decided by the lists above `_settings` in `folder.py`:
+Which setting enters which key is decided by the lists above `_settings` in `folder/keys.py`:
 
 | List | Settings | In the key of |
 | --- | --- | --- |
@@ -623,7 +623,7 @@ A version constant is raised by the change that it describes, in the same commit
 | `CHUNKING_VERSION` | `semantic/rules.py` | `4` | Every file is cut again from its stored `document.json` |
 | `CHUNK_VERSION` | `export/chunks.py` | `0.4.2` | The stamp of the form of a chunk (`schema_version` in its metadata). It is in no key: raise `CHUNKING_VERSION` with it when the cut changes too |
 | `METADATA_VERSION` | `semantic/model.py` | `0.4.2` | The stamp of the form of `metadata.json`. It is in no key either |
-| `MANIFEST_VERSION`, `READABLE_MANIFESTS` | `folder.py` | `0.4.2`; reads `0.3.0` to `0.4.2` | The form of the manifest. An older one in the list is upgraded in place; one that is not in the list stops the run |
+| `MANIFEST_VERSION`, `READABLE_MANIFESTS` | `folder/state.py` | `0.4.2`; reads `0.3.0` to `0.4.2` | The form of the manifest. An older one in the list is upgraded in place; one that is not in the list stops the run |
 | `NAMES_VERSION` | `semantic/stage.py` | `1` | The names model is asked again about every file |
 | `BACKING_VERSION` | `semantic/stage.py` | `2` | Every name is backed again from the stored answer. The model is not asked |
 | `FORMAT` of the keyword index | `keyword.py` | `1` | The keyword index is made again by the next run |
@@ -1079,7 +1079,7 @@ For the person who changes a rule, a reader or a setting.
    | What the names model is asked | `NAMES_VERSION` | Asks the model again |
    | Which names count | `BACKING_VERSION` | Backs the stored answers again |
 
-3. For a new `Config` or `Policy` field, put it in one of the lists above `_settings` in `folder.py` ([The two keys](#the-two-keys)). A field in none of them reads every file again, even at its default.
+3. For a new `Config` or `Policy` field, put it in one of the lists above `_settings` in `folder/keys.py` ([The two keys](#the-two-keys)). A field in none of them reads every file again, even at its default.
 4. Keep the rule about output: nothing that is written may depend on the number of jobs.
 5. Do not change `chunkeval/baseline.py`: it is the chunker of 0.3, frozen for comparison. The code that finds names (`semantic/places.py`, `names.py`, `namer.py`, `stage.py`) is tied to published scores and changes only with a new held-out set.
 6. Tune on tuning sets only.

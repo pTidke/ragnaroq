@@ -13,10 +13,11 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
 
+from folder_parts import inside, patch_inside
 from test_folder import an_interrupt_after_installing, count_reads, entries, file_folder, run
 from test_folder_retry import Late, a_root, register
 
-from ragnaroq import Config, folder, isolation
+from ragnaroq import Config, isolation
 from ragnaroq.config import Policy
 from ragnaroq.folder import (
     CHANGED,
@@ -284,7 +285,7 @@ def test_after_an_interrupted_run(root, monkeypatch):
     real = an_interrupt_after_installing(monkeypatch, {"note.md"})
     with pytest.raises(KeyboardInterrupt):
         run(root, ONE, engines=[Late()])
-    monkeypatch.setattr(folder, "_install", real)
+    patch_inside(monkeypatch, "_install", real)
     # note.md was read by the run that was interrupted. The manifest does not know it, and its output is there.
     assert steps_of(root) == AS_BEFORE | {"other.md": ("read", CHANGED)}
 
@@ -296,7 +297,7 @@ def test_a_plan_makes_no_state_folder_and_takes_no_lock(tmp_path, root):
     assert told(plan(bare, ONE, engines=[]).steps) == {"a.md": ("read", NEW)}
     assert os.listdir(bare) == ["a.md"]
     state = os.open(root / STATE, os.O_RDONLY)
-    lock = folder._lock(state)
+    lock = inside._lock(state)
     try:
         with pytest.raises(FolderError, match="already running"):
             run(root, ONE, engines=[Late()])

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeNamer, reply
+from folder_parts import inside, patch_inside
 from PIL import Image
 from reportlab.pdfgen import canvas
 from test_folder import an_interrupt_after_installing, changes, count_reads, entries, file_folder, run
@@ -301,7 +302,7 @@ def test_a_try_that_loses_a_page_is_not_kept(scan, first, second, installed, tmp
     entry = entries(report)["it.pdf"]
     assert tried(entry) == ("review", "ocr", 2, 120)
     assert set(rules(root, entry)) == (second if installed else first) == {3}
-    less = f"This try read less of {folder._places(second - first)}, so the earlier reading is kept. "
+    less = f"This try read less of {inside._places(second - first)}, so the earlier reading is kept. "
     assert report.notes == [
         "it.pdf: OCR ran out of time on page 3 (--ocr-timeout is 120 seconds). "
         f"{'' if installed else less}After 2 tries it is left as it is; only a longer --ocr-timeout or --fresh "
@@ -396,8 +397,8 @@ def test_what_a_reading_has_less_of(where, edit, lost):
             figure["model_description"] = "A map of a harbour."
     less = json.loads(json.dumps(whole))
     edit(less["pages"])
-    whole, less = folder.Document.model_validate(whole), folder.Document.model_validate(less)
-    assert folder._lost(whole, less) == lost and folder._lost(less, whole) == []
+    whole, less = inside.Document.model_validate(whole), inside.Document.model_validate(less)
+    assert inside._lost(whole, less) == lost and inside._lost(less, whole) == []
 
 
 def test_a_kept_reading_is_cut_again_when_the_chunk_size_changed(tmp_path):
@@ -426,7 +427,7 @@ def test_a_kept_reading_that_is_gone_is_replaced(tmp_path, monkeypatch):
     """What an earlier run read is lost while this one reads: then what this one read is all there is."""
     root, engine = a_root(tmp_path, scan_pdf=bars(4)), Late(3)
     first = entries(run(root, ONE, engines=[engine]))["scan.pdf"]
-    engine.late, real = {2, 3}, folder._read_one
+    engine.late, real = {2, 3}, inside._read_one
 
     def read_one(context, task, out):
         done = real(context, task, out)
@@ -434,7 +435,7 @@ def test_a_kept_reading_that_is_gone_is_replaced(tmp_path, monkeypatch):
             (file_folder(root, first) / "document.json").unlink()
         return done
 
-    monkeypatch.setattr(folder, "_read_one", read_one)
+    patch_inside(monkeypatch, "_read_one", read_one)
     entry = entries(run(root, ONE, engines=[engine]))["scan.pdf"]
     assert set(rules(root, entry)) == {2, 3} and entry.counts["lines"] == 2
 
@@ -570,7 +571,7 @@ def test_a_file_with_several_causes_gets_one_note(tmp_path, monkeypatch):
     ],
 )
 def test_pages_are_named_shortly(pages, said):
-    assert folder._places(pages) == said
+    assert inside._places(pages) == said
 
 
 # ---- what the changes say
@@ -613,7 +614,7 @@ def test_a_retry_that_an_interruption_ended_is_kept_and_listed(tmp_path, monkeyp
     real = an_interrupt_after_installing(monkeypatch, {"register.pdf"})
     with pytest.raises(KeyboardInterrupt):
         run(root, ONE, engines=[engine])
-    monkeypatch.setattr(folder, "_install", real)
+    patch_inside(monkeypatch, "_install", real)
     engine.late.update({1, 2, 3, 4})  # a second reading now would be a worse one
     reads = count_reads(monkeypatch)
     entry = entries(run(root, ONE, engines=[engine]))["register.pdf"]
@@ -631,7 +632,7 @@ def test_a_fresh_run_after_an_interrupted_retry_says_what_changed(tmp_path, monk
     real = an_interrupt_after_installing(monkeypatch, {"register.pdf"})
     with pytest.raises(KeyboardInterrupt):
         run(root, ONE, engines=[engine])
-    monkeypatch.setattr(folder, "_install", real)
+    patch_inside(monkeypatch, "_install", real)
     entry = entries(run(root, ONE, engines=[engine], fresh=True))["register.pdf"]
     assert entry.retry == "" and changes(root)["changed"] == [entry.file_id]
 
@@ -694,7 +695,7 @@ def test_a_file_whose_stored_output_turns_out_unusable_is_in_no_list_of_those_ke
     def crashed(*args):
         raise BudgetExceeded("file.crashed", "The reader for md files crashed.")
 
-    monkeypatch.setattr(folder, "_copy_stored", broken)
+    patch_inside(monkeypatch, "_copy_stored", broken)
     monkeypatch.setattr(isolation.FileReader, "read", crashed)
     report = run(root, replace(ONE, chunk_chars=500), engines=[Late()])
     assert [(step.action, step.why) for step in report.steps] == [
@@ -713,7 +714,7 @@ def test_a_run_stopped_after_its_extra_try_says_what_changed(wrong, tmp_path, mo
     real = an_interrupt_after_installing(monkeypatch, {"register.pdf"})
     with pytest.raises(KeyboardInterrupt):
         run(root, ONE, engines=[engine])
-    monkeypatch.setattr(folder, "_install", real)
+    patch_inside(monkeypatch, "_install", real)
     reads = count_reads(monkeypatch)
     entry = entries(run(root, ONE, engines=[engine]))["register.pdf"]
     assert reads.paths == [] and changes(root)["changed"] == [entry.file_id]
