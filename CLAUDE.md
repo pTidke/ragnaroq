@@ -58,7 +58,7 @@ The plan of action, `docs/superpowers/plans/2026-12-10-audit-plan-of-action.md`,
 2. Fixed rules give the verdicts, never an engine's confidence. No repair is silent: keep it as a reading, or as a flag that names its rule.
 3. Nothing loses its place. A step that moves, joins or leaves out a line keeps the line and its anchor in `document.json`.
 4. Raise the version of what you change: `READING_VERSIONS` for a reader, `CHUNKING_VERSION` for the cut, `RULE_VERSIONS` and `Policy.version` for a trust rule, `SCHEMA_VERSION` for the output format, `NAMES_VERSION` or `BACKING_VERSION` for the names.
-5. Decide which key a new setting enters, in the lists above `_settings` in `folder/keys.py`. A new `Config` or `Policy` field that is in none of them makes every file be read again, even at its default.
+5. Decide which key a new setting enters, in the lists above `_settings` in `folder/keys.py`. A new `Config` or `Policy` field that is in none of them makes every file be read again, even at its default. If an option sets it, name the option in `_OPTIONS` in `folder/settings.py`.
 6. Every release says what an upgrade does, in `docs/upgrading.md` and `CHANGELOG.md`.
 7. Start from a failing test. The full suite and `ruff check .` stay green.
 8. Tune on tuning sets only. The release gate scores a held-out set once, after the rules are frozen.

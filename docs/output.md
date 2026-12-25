@@ -8,7 +8,8 @@
 my-folder/
   ...your files, untouched...
   .ragnaroq/
-    manifest.json     every file: path, sha256, reader, status, counts, strategy, chunk ids, error
+    manifest.json     the settings of the run, and every file: path, sha256, reader, status, counts, strategy,
+                      chunk ids, error
     changes.json      this run against the last: files and chunk ids added, changed, removed
     chunks.jsonl      every chunk of the folder, ready for a vector database
     metadata.json     the folder's master file: catalogue, documents, links, glossary, names, proposals, confirm

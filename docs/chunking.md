@@ -106,7 +106,7 @@ The thresholds were tuned on the generated reference documents only, then fixed 
 
 ## Overrides: `ragnaroq.toml`
 
-A `ragnaroq.toml` at the folder's root can name a strategy for a file or a pattern. The pattern is matched with `fnmatch` against the path from the root, and the first match, in the order of the file, wins.
+A `ragnaroq.toml` at the folder's root can name a strategy for a file or a pattern. The pattern is matched with `fnmatch` against the path from the root, and the first match, in the order of the file, wins. Case counts, `*` crosses folders, and a name with accents matches however they are stored (both sides are compared in Unicode's form NFC).
 
 ```toml
 [chunking]
@@ -114,7 +114,15 @@ A `ragnaroq.toml` at the folder's root can name a strategy for a file or a patte
 "notes/*.md" = { strategy = "sentences", max_chars = 800, min_chars = 100 }
 ```
 
-An override sets `strategy` (one of the eight names: `single`, `question-answer`, `numbered-paragraphs`, `sections`, `table-rows`, `slides`, `records` and `sentences`), and may set `max_chars` (200 to 4,000; default `--chunk-chars`) and `min_chars` (0 to half of `max_chars`; default 200, or half of `max_chars` when that is less). Nothing else can be set: what each strategy keeps together is fixed, and shown in the plan. A mistake stops the run before any file is read, with a message that names the line: an unknown strategy, an unknown key, a number outside its limits, invalid TOML, or any table or top-level key other than `[chunking]` and the three names tables, `[names]`, `[confirm]` and `[reject]` ([Names](names.md#ragnaroqtoml-names-confirm-and-reject)). A misspelt `[chunkin]` is caught this way, with a hint, and an unquoted pattern with a dot or a slash is told to be quoted. The file may therefore not hold another tool's settings. An empty file, or one of comments, has no overrides. Changing an override makes the chunks of the files it matches again, from their stored `document.json`, and no others.
+An override sets `strategy` (one of the eight names: `single`, `question-answer`, `numbered-paragraphs`, `sections`, `table-rows`, `slides`, `records` and `sentences`), and may set `max_chars` (200 to 4,000; default `--chunk-chars`) and `min_chars` (0 to half of `max_chars`; default 200, or half of `max_chars` when that is less). Nothing else can be set: what each strategy keeps together is fixed, and shown in the plan. A mistake stops the run before any file is read, with a message that names the line: an unknown strategy, an unknown key, a number outside its limits, invalid TOML, or any table or top-level key other than `[chunking]`, the options of the command in `[index]` ([Commands](commands.md#settings-that-stay-index)) and the three names tables, `[names]`, `[confirm]` and `[reject]` ([Names](names.md#ragnaroqtoml-names-confirm-and-reject)). A misspelt `[chunkin]` is caught this way, with a hint, and an unquoted pattern with a dot or a slash is told to be quoted. The file may therefore not hold another tool's settings. An empty file, or one of comments, has no overrides. Changing an override makes the chunks of the files it matches again, from their stored `document.json`, and no others.
+
+A pattern that matched no file gets a note at the end of the run, and in `--dry-run`, that names its line and says what may be wrong:
+
+- **Another case:** `"FAQ/*.pdf"` does not match `faq/a.pdf`.
+- **An earlier pattern** matches every file that this one does. The first wins, so put the narrower one above it.
+- **`**/` before a file at the root:** `**/` stands for at least one folder, so `"**/notes.md"` does not match `notes.md`.
+- **Brackets in a name:** `[signed]` stands for one of the letters inside. For the name itself write `"Supply [[]signed].pdf"`.
+- **A file that is skipped,** such as one of a type that is not read.
 
 For one file, `ragnaroq convert notes.md --out out/ --strategy sentences` does the same without a file; the plan's reason then reads `override: --strategy NAME`.
 

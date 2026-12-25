@@ -854,7 +854,7 @@ def test_index_takes_a_namer_and_the_names_pass_gets_it():
     assert "namer" in inspect.signature(folder.index).parameters
     assert inspect.signature(folder.index).parameters["namer"].default is None
     assert list(inspect.signature(inside._name_files).parameters) == [
-        "held", "entries", "outputs", "chosen", "namer", "config", "notes"
+        "held", "entries", "outputs", "chosen", "namer", "identity", "config", "notes"
     ]  # fmt: skip
 
 

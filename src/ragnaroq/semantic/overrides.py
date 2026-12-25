@@ -1,9 +1,12 @@
-"""`ragnaroq.toml`: the strategy a file or pattern is cut with (spec section 3), and the three name
-tables `[names]`, `[confirm]` and `[reject]` (0.4.1). A mistake raises `OverrideError` naming the line."""
+"""`ragnaroq.toml`: the options of `ragnaroq index` (`[index]`), the strategy a file or pattern is cut with
+(`[chunking]`), and the three name tables `[names]`, `[confirm]` and `[reject]`. A mistake raises `OverrideError`
+naming the line."""
 
 import json
 import re
 import tomllib
+import unicodedata
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from difflib import get_close_matches
 from fnmatch import fnmatchcase
@@ -12,12 +15,19 @@ from pathlib import Path
 from .rules import MAX_CHARS_LIMITS, STRATEGIES
 
 KEYS = ("strategy", "max_chars", "min_chars")
-TABLES = ("chunking", "names", "confirm", "reject")
+NAME_TABLES = ("names", "confirm", "reject")
+TABLES = ("index", "chunking", *NAME_TABLES)
 ROLE_KEYS = ("issuer", "parties")
 
 
 class OverrideError(ValueError):
     pass
+
+
+def nfc(path: str) -> str:
+    """A path in the one form that paths are compared in. "é" is one character or two (an "e" and its accent):
+    a Mac may name a file in one way, and a person write it in the other."""
+    return unicodedata.normalize("NFC", path)
 
 
 @dataclass(frozen=True)
@@ -40,13 +50,16 @@ class RoleValues:
 @dataclass(frozen=True)
 class Settings:
     """Everything `ragnaroq.toml` holds. `text` is the file's TOML, kept so `line_of` can name the
-    line of an entry in a note. `Settings()` is what a folder without the file gets."""
+    line of an entry in a note. The paths of `confirm` and `reject` are in the form of `nfc`. `index` holds the
+    options of `ragnaroq index`, which that command has applied: nothing else reads them. `Settings()` is what
+    a folder without the file gets."""
 
     chunking: list[Override] = field(default_factory=list)
     names: dict[str, tuple[str, ...]] = field(default_factory=dict)
     confirm: dict[str, RoleValues] = field(default_factory=dict)
     reject: dict[str, RoleValues] = field(default_factory=dict)
     text: str = ""
+    index: dict[str, str | int | bool] = field(default_factory=dict)
     _index: tuple | None = field(default=None, init=False, repr=False, compare=False)
 
     def line_of(self, table: str, path: str) -> int:
@@ -55,6 +68,7 @@ class Settings:
         if self._index is None:
             object.__setattr__(self, "_index", _line_index(self.text))
         lines, headers = self._index
+        path = nfc(path)
         forms = (json.dumps(path, ensure_ascii=False), f"'{path}'", path)
         found = [lines[(table, form)] for form in forms if (table, form) in lines]
         return min(found) if found else headers.get(table, 1)
@@ -100,12 +114,12 @@ _HEADER = re.compile(r"\s*\[\s*(\w+)\s*\]")
 
 
 def _line_index(text: str) -> tuple[dict[tuple[str, str], int], dict[str, int]]:
-    """One pass over the TOML: the first line of each key as written (`(table, key as written)`), by
-    the rules of `_line_of`, and the last header line of each table."""
+    """One pass over the TOML: the first line of each key as written (`(table, key as written)`, in the form of
+    `nfc`), by the rules of `_line_of`, and the last header line of each table."""
     lines: dict[tuple[str, str], int] = {}
     headers: dict[str, int] = {}
     inside = None
-    for number, line in enumerate(_lines(text), 1):
+    for number, line in enumerate(_lines(nfc(text)), 1):
         sub = _SUB.match(line)
         if sub:
             lines.setdefault((sub.group(1), sub.group(2)), number)
@@ -137,7 +151,7 @@ def _quote_hint(table: str) -> str:
     return f"({what} with a dot or a slash must be quoted, as {_HINTS[table]})"
 
 
-_ONLY_TABLES = "ragnaroq.toml holds only the tables [chunking], [names], [confirm] and [reject]"
+_ONLY_TABLES = "ragnaroq.toml holds only the tables [index], [chunking], [names], [confirm] and [reject]"
 
 
 def _top_level_line(text: str, name: str) -> int:
@@ -171,7 +185,7 @@ def _check_top_level(text: str, data: dict) -> None:
 
 
 def _table_at(text: str, line: int) -> str | None:
-    """The one of the four tables the text is inside at the end of `line`, if any."""
+    """The one of the tables the text is inside at the end of `line`, if any."""
     inside = None
     for current in _lines(text)[:line]:
         stripped = current.lstrip()
@@ -187,6 +201,76 @@ def _integer(value: object, name: str, low: int, high: int) -> int:
     if not low <= value <= high:
         raise ValueError(f"{name} = {value} is outside {low} to {high}")
     return value
+
+
+def _count(name: str, low: int) -> Callable[[object], int]:
+    def count(value: object) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{name} must be a whole number")
+        if value < low:
+            raise ValueError(f"{name} must be {low} or more")
+        return value
+
+    return count
+
+
+def _switch(name: str) -> Callable[[object], bool]:
+    def switch(value: object) -> bool:
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be true or false")
+        return value
+
+    return switch
+
+
+def _languages(value: object) -> str:
+    if not isinstance(value, str) or not all(part.strip() for part in value.split("+")):
+        raise ValueError('lang must be languages joined by +, such as "eng+hin"')
+    return value
+
+
+def _ocr(value: object) -> str:
+    if value not in ("auto", "none"):
+        raise ValueError('ocr must be "auto" or "none"')
+    return value
+
+
+def _embed_model(value: object) -> str:
+    # kept local, so importing overrides does not load the search
+    from ..serve.embed import CANDIDATES
+
+    if not isinstance(value, str) or value not in CANDIDATES:
+        raise ValueError(f"embed-model must be one of {', '.join(sorted(CANDIDATES))}")
+    return value
+
+
+# The keys of [index]: options of `ragnaroq index`, by their long names, and what checks the value of each.
+INDEX_KEYS: dict[str, Callable[[object], str | int | bool]] = {
+    "lang": _languages,
+    "dpi": _count("dpi", 1),
+    "ocr": _ocr,
+    "trust-native": _switch("trust-native"),
+    "semantic": _switch("semantic"),
+    "embed": _switch("embed"),
+    "embed-model": _embed_model,
+    "chunk-chars": lambda value: _integer(value, "chunk-chars", *MAX_CHARS_LIMITS),
+    "jobs": _count("jobs", 0),
+}
+
+
+def _options(data: dict, text: str) -> dict[str, str | int | bool]:
+    """`[index]`."""
+    found = {}
+    for name, value in _table(data, text, "index").items():
+        try:
+            if name not in INDEX_KEYS:
+                near = get_close_matches(name, list(INDEX_KEYS), n=1, cutoff=0.6)
+                hint = f" (did you mean {near[0]}?)" if near else ""
+                raise ValueError(f"unknown key {name!r}{hint}; the keys are {', '.join(INDEX_KEYS)}")
+            found[name] = INDEX_KEYS[name](value)
+        except ValueError as error:
+            raise _entry_error(text, "index", name, error, False) from error
+    return found
 
 
 def _one(pattern: str, value: object, chunk_chars: int) -> Override:
@@ -294,9 +378,14 @@ def _roles(data: dict, text: str, table: str) -> dict[str, RoleValues]:
     """`[confirm]` or `[reject]`. Each key is the literal path it is, looked up exactly: `*`, `?` and
     `[` are characters of a file's name (`contracts/Supply [signed].pdf`), never a pattern."""
     found = {}
+    first: dict[str, str] = {}  # a path, and how its entry writes it
     for path, value in _table(data, text, table).items():
+        if nfc(path) in first:  # one path, written in two Unicode forms
+            lines = [_line_of(text, written, table) for written in (first[nfc(path)], path)]
+            raise OverrideError(_repeat_message(table, path, *lines))
+        first[nfc(path)] = path
         try:
-            found[path] = _role_values(value)
+            found[nfc(path)] = _role_values(value)
         except ValueError as error:
             raise _entry_error(text, table, path, error, str(error).startswith("unknown key")) from error
     return found
@@ -373,7 +462,8 @@ def _repeat_message(table: str, path: str, first: int, line: int) -> str:
     return message
 
 
-def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
+def _parsed(text: str) -> dict:
+    """The TOML, when it is valid and holds only the tables that there are."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -389,10 +479,22 @@ def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
         bare_glob = re.match(r"\s*[^\s\"'#\[=]*[/*?]", shown)
         table = _table_at(text, line)
         bare_dot = table in _PER_FILE and re.match(r"\s*[\w-]+\s*\.", shown) and _stray_dot(shown)
-        if table is not None and ("Invalid statement" in str(error) or bare_glob or bare_dot):
+        if table in _HINTS and ("Invalid statement" in str(error) or bare_glob or bare_dot):
             message += f" {_quote_hint(table)}"
         raise OverrideError(message) from error
     _check_top_level(text, data)
+    return data
+
+
+def load_index(text: str) -> dict[str, str | int | bool]:
+    """`[index]` alone. The command reads it first: the other tables are checked with the options that the run
+    has in the end (`min_chars` with its `--chunk-chars`)."""
+    return _options(_parsed(text), text)
+
+
+def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
+    data = _parsed(text)
+    options = _options(data, text)
     found_overrides = []
     for pattern, value in _table(data, text, "chunking").items():
         try:
@@ -407,6 +509,7 @@ def load_settings(text: str, *, chunk_chars: int = 1200) -> Settings:
         _roles(data, text, "confirm"),
         _roles(data, text, "reject"),
         text,
+        options,
     )
 
 
@@ -420,5 +523,10 @@ def load_file(path: Path, *, chunk_chars: int = 1200) -> list[Override]:
     return load(path.read_text(encoding="utf-8-sig"), chunk_chars=chunk_chars)
 
 
+def matches(pattern: str, path: str) -> bool:
+    """Whether a path is one that a pattern stands for: `*` crosses folders, and case counts."""
+    return fnmatchcase(nfc(path), nfc(pattern))
+
+
 def match(overrides: list[Override], path: str) -> Override | None:
-    return next((o for o in overrides if fnmatchcase(path, o.pattern)), None)
+    return next((o for o in overrides if matches(o.pattern, path)), None)

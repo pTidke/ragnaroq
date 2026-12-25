@@ -244,7 +244,12 @@ def test_a_dry_run_loads_and_fetches_no_model(tmp_path, monkeypatch, capsys):
     assert main([*index_it, *models]) == 0
     lines, counts = said(capsys)
     # a Markdown file may show images, which the describer would describe
-    assert lines[:2] == [f"read     {name} ({OTHER_SETTINGS})" for name in ("note.md", "register.pdf")]
+    assert lines[:5] == [
+        "--third-reader was off in the last run and is on now: 1 file is read again for it.",
+        "--describe-images was off in the last run and is on now: 1 file is read again for it.",
+        "--semantic was off in the last run and is on now.",
+        *[f"read     {name} ({OTHER_SETTINGS})" for name in ("note.md", "register.pdf")],
+    ]
     assert counts["dry_run"] == {"read": 2, "cut": 0, "reused": 0, "skipped": 0, "removed": 0}
     assert lines[-1] == "What --semantic and --embed would do afterwards is not in this plan."
     # EasyOCR's models are not here: the run would fetch them, then read again what has pages or images.

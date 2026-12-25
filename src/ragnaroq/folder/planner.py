@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -10,7 +11,7 @@ from ..config import Config
 from ..model import Model
 from ..semantic import overrides
 from ..semantic.model import DocumentMetadata, Grounded
-from ..semantic.overrides import Override, Settings
+from ..semantic.overrides import Override, Settings, matches, nfc
 from .files import OVERRIDES, Found, Read, _read_file
 from .keys import _chunking_key, _hash, _tries, _try_again
 from .reading import _Task
@@ -56,6 +57,7 @@ class Plan(Model):
 
     steps: list[Step]
     removed: list[str] = []
+    changed_settings: list[str] = []  # a line for each setting that is not what it was in the last run
     notes: list[str] = []
 
 
@@ -179,3 +181,44 @@ def _stored(held: _State, found: Found, sha: str, settings: str) -> FileEntry | 
     finally:
         os.close(folder)
     return entry
+
+
+def _unmatched_notes(chosen: Settings, steps: Sequence[Step]) -> list[str]:
+    """A note for each pattern of `[chunking]` that no file of the run was cut by, with what may be wrong."""
+    read = [nfc(step.path) for step in steps if step.action != "skipped"]
+    patterns = chosen.chunking
+    used = {one.pattern for one in (overrides.match(patterns, path) for path in read) if one is not None}
+    return [
+        f"{OVERRIDES} line {chosen.line_of('chunking', one.pattern)}: {_why_unmatched(one, chosen, read, steps)}"
+        for one in patterns
+        if one.pattern not in used
+    ]
+
+
+def _why_unmatched(one: Override, chosen: Settings, read: Sequence[str], steps: Sequence[Step]) -> str:
+    pattern = one.pattern
+    taken = next((path for path in read if matches(pattern, path)), None)
+    if taken is not None:  # as all that it matches, else it would have been used
+        first = overrides.match(chosen.chunking, taken).pattern
+        line = chosen.line_of("chunking", first)
+        return (
+            f'"{pattern}" is never used: "{first}" in line {line} comes first for every file that it matches. '
+            "Put it above that line."
+        )
+    said = f'"{pattern}" matches no file that was read.'
+    skipped = next((s for s in steps if s.action == "skipped" and matches(pattern, s.path)), None)
+    if skipped is not None:
+        return f"{said} It matches {skipped.path}, which is skipped ({skipped.why})."
+    literal = pattern.replace("[", "[[]")
+    if literal != pattern and any(matches(literal, path) for path in read):
+        return (
+            f"{said} [ ] stands for one character of those inside: for the brackets of a name write "
+            f'"{literal}".'
+        )
+    below = pattern.replace("**/", "")
+    if below != pattern and any(matches(below, path) for path in read):
+        return f'{said} **/ stands for at least one folder: without one write "{below}".'
+    folded = next((path for path in read if matches(pattern.casefold(), path.casefold())), None)
+    if folded is not None:
+        return f"{said} Case counts: {folded} would match in another case."
+    return said

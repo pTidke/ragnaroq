@@ -207,14 +207,14 @@ def _read_file(found: Found, root: int, real_root: str, config: Config) -> Read:
     return Read(failure=("file.changed", message))
 
 
-def _load_overrides(root: int, config: Config) -> Settings:
-    """The overrides in `ragnaroq.toml` at the folder's root, opened from the folder's descriptor
-    and never through a link. No file means no overrides; a link, anything that is not a plain
-    file, text that is not UTF-8 or TOML, or a bad override stops the run, naming the line."""
+def _settings_text(root: int) -> str | None:
+    """The text of `ragnaroq.toml` at the folder's root, opened from the folder's descriptor and never through a
+    link. None when there is no such file; a link, anything that is not a plain file, or text that is not UTF-8
+    stops the run."""
     try:
         fd = _open_file(OVERRIDES, root)
     except FileNotFoundError:
-        return Settings()
+        return None
     except OSError as error:
         if error.errno in (errno.ELOOP, errno.EMLINK):
             raise FolderError(
@@ -226,10 +226,26 @@ def _load_overrides(root: int, config: Config) -> Settings:
     if len(data) > OVERRIDES_LIMIT:
         raise FolderError(f"{OVERRIDES} is larger than {OVERRIDES_LIMIT} bytes.")
     try:
-        text = data.decode("utf-8-sig")  # a byte-order mark, as some editors write, is not text
+        return data.decode("utf-8-sig")  # a byte-order mark, as some editors write, is not text
     except UnicodeDecodeError:
         raise FolderError(f"{OVERRIDES} is not UTF-8 text.") from None
+
+
+def _load_overrides(root: int, config: Config) -> Settings:
+    """What `ragnaroq.toml` holds; no file means nothing. Text that is not TOML, or a mistake in it, stops the
+    run, naming the line."""
+    text = _settings_text(root)
+    if text is None:
+        return Settings()
     try:
         return overrides.load_settings(text, chunk_chars=config.chunk_chars)
+    except OverrideError as error:
+        raise FolderError(f"{OVERRIDES}: {error}") from None
+
+
+def _load_options(root: int) -> dict[str, str | int | bool]:
+    """Its table `[index]`, which `ragnaroq index` applies before it makes the settings of the run."""
+    try:
+        return overrides.load_index(_settings_text(root) or "")
     except OverrideError as error:
         raise FolderError(f"{OVERRIDES}: {error}") from None

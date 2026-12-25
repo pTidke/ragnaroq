@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from .folder import STATE, FileEntry
+from .folder import STATE, FileEntry, Setting, options_line
 from .keyword import INDEX, NAME
 from .model import Document, Model
 from .policy import review_reasons
@@ -28,6 +28,9 @@ class Status(Model):
     folder: str
     indexed_at: str  # when the last run ended, in ISO 8601 and UTC
     ragnaroq: str  # the version that made the index
+    # The settings of the last run, by the names of the options; those that only Python can set by the names of
+    # their fields. Empty for an index of a version that did not record them.
+    settings: dict[str, Setting] = {}
     files: dict[str, int]  # by status
     skipped: dict[str, int]  # by reason
     chunks: dict[str, int]  # by status
@@ -61,6 +64,7 @@ def look(root: Path | str) -> Status:
         folder=str(root),
         indexed_at=ended.isoformat(timespec="seconds").replace("+00:00", "Z"),
         ragnaroq=manifest.ragnaroq,
+        settings=manifest.settings,
         files={status: states[status] for status in ("ok", "review", "failed", "skipped")},
         skipped=dict(Counter(entry.skipped for entry in manifest.files if entry.skipped).most_common()),
         chunks={status: chunks[status] for status in ("accepted", "flagged", "blocked")},
@@ -111,10 +115,14 @@ def lines(status: Status, now: float | None = None) -> list[str]:
         "stale": f"damaged, or not of these chunks, so each search reads them all; run: {again}",
         "missing": f"none, so each search reads every chunk; run: {again}",
     }
+    settings = (
+        options_line(status.settings) if status.settings else f"not recorded by ragnaroq {status.ragnaroq}"
+    )
     said = [
         f"{root}: indexed {age} ({ended:%Y-%m-%d %H:%M} UTC) by ragnaroq {status.ragnaroq}",
         f"files: {_counted(status.files)}{skipped}",
         f"chunks: {_counted(status.chunks)}",
+        f"settings: {settings}",
         f"keyword index: {keyword[status.keyword_index]}",
     ]
     said += [_vectors_said(status, index) for index in status.vector_indexes] or ["vector index: none"]

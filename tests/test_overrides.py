@@ -3,6 +3,7 @@ import re
 import pytest
 
 from ragnaroq.semantic.overrides import (
+    NAME_TABLES,
     TABLES,
     Override,
     OverrideError,
@@ -10,6 +11,7 @@ from ragnaroq.semantic.overrides import (
     Settings,
     load,
     load_file,
+    load_index,
     load_settings,
     match,
 )
@@ -74,7 +76,7 @@ def test_an_empty_file_or_one_of_comments_has_no_overrides(text):
 def test_a_table_or_key_other_than_chunking_is_an_error_naming_its_line(text, line, what):
     with pytest.raises(OverrideError, match=f"^line {line}: {re.escape(what)}") as caught:
         load(text)
-    assert "holds only the tables [chunking], [names], [confirm] and [reject]" in str(caught.value)
+    assert "holds only the tables [index], [chunking], [names], [confirm] and [reject]" in str(caught.value)
 
 
 def test_a_near_miss_of_the_table_name_says_so():
@@ -194,7 +196,8 @@ NAMES = (
 
 def test_the_three_name_tables_load():
     s = load_settings(NAMES)
-    assert TABLES == ("chunking", "names", "confirm", "reject")
+    assert TABLES == ("index", "chunking", *NAME_TABLES)
+    assert NAME_TABLES == ("names", "confirm", "reject")
     assert s.names == {"Central Board of Direct Taxes": ("CBDT", "C.B.D.T.")}
     assert s.confirm["circulars/c-7.pdf"] == RoleValues(issuer=("CBDT",))
     assert s.reject["contracts/acme.docx"].parties == ("Gamma plc",)
@@ -552,3 +555,60 @@ def test_a_nel_ls_or_ps_in_an_earlier_key_moves_no_line_an_entry_error_names(sep
     assert s.line_of("confirm", "a\u0085b.md".replace("\u0085", separator)) == 2
     with pytest.raises(OverrideError, match=r"^line 2: unknown table \[other\]"):
         load_settings(f"# a{separator}b\n[other]\nx = 1\n")
+
+
+# ---------------------------------------------------------------- [index]
+
+
+def test_the_index_table_holds_options_of_the_command():
+    text = '[index]\nlang = "eng+hin"\ntrust-native = true\nembed = false\n[chunking]\n"a.md" = "single"\n'
+    assert load_settings(text).index == {"lang": "eng+hin", "trust-native": True, "embed": False}
+    assert load_index(text) == load_settings(text).index
+    assert load_index("") == load_settings("").index == {}
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ("lang = 3", 'lang must be languages joined by +, such as "eng+hin"'),
+        ('lang = "eng+"', 'lang must be languages joined by +, such as "eng+hin"'),
+        ('dpi = "300"', "dpi must be a whole number"),
+        ("dpi = 0", "dpi must be 1 or more"),
+        ('ocr = "tesseract"', 'ocr must be "auto" or "none"'),
+        ("ocr = false", 'ocr must be "auto" or "none"'),
+        ('trust-native = "yes"', "trust-native must be true or false"),
+        ("semantic = 1", "semantic must be true or false"),
+        ("embed = []", "embed must be true or false"),
+        ('embed-model = "gpt"', "embed-model must be one of "),
+        ("chunk-chars = 100", "chunk-chars = 100 is outside 200 to 4000"),
+        ("chunk-chars = 800.0", "chunk-chars must be a whole number"),
+        ("jobs = -1", "jobs must be 0 or more"),
+        ("jobs = true", "jobs must be a whole number"),
+        (
+            "trust_native = true",
+            "unknown key 'trust_native' (did you mean trust-native?); the keys are lang, ",
+        ),
+        ('exclude = ["a"]', "unknown key 'exclude'; the keys are lang, dpi, ocr, trust-native, semantic, "),
+        ("fresh = true", "unknown key 'fresh'; the keys are "),
+    ],
+)
+def test_a_mistake_in_the_index_table_names_its_line(entry, message):
+    text = f'[chunking]\n"a.md" = "single"\n\n[index]\n# a comment\n{entry}\n'
+    for load_it in (load_settings, load_index):
+        with pytest.raises(OverrideError, match=f"^line 6: {re.escape(message)}"):
+            load_it(text)
+
+
+def test_an_index_that_is_no_table_and_toml_that_is_not_valid_name_their_line():
+    with pytest.raises(OverrideError, match=r"^line 2: \[index\] must be a table"):
+        load_index("# x\nindex = 1\n")
+    for load_it in (load_settings, load_index):
+        with pytest.raises(OverrideError, match=r"^line 2: "):
+            load_it("[index]\nlang = eng+hin\n")
+
+
+def test_two_ways_to_write_one_path_are_an_error():
+    """The two are one name (NFC), so the second entry would be left out without a word."""
+    text = '[confirm]\n"caf\u00e9.md" = { issuer = ["X"] }\n"cafe\u0301.md" = { parties = ["Y"] }\n'
+    with pytest.raises(OverrideError, match=r"^line 3: .* is already in \[confirm\], at line 2"):
+        load_settings(text)

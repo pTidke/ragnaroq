@@ -57,6 +57,7 @@ def test_status_of_an_indexed_folder(demo):
         "folder": str(demo),
         "indexed_at": "2026-12-22T19:46:40Z",
         "ragnaroq": __version__,
+        "settings": json.loads((demo / STATE / "manifest.json").read_text(encoding="utf8"))["settings"],
         "files": {"ok": 2, "review": 7, "failed": 1, "skipped": 13},
         "skipped": {"unsupported": 12, "empty": 1},
         "chunks": {"accepted": 16, "flagged": 4, "blocked": 0},
@@ -69,15 +70,16 @@ def test_status_of_an_indexed_folder(demo):
 
 def test_status_in_words(demo):
     lines = status.lines(status.look(demo), now=WHEN + 3 * DAY + 5)
-    assert lines[:6] == [
+    assert lines[:7] == [
         f"{demo}: indexed 3 days ago (2026-12-22 19:46 UTC) by ragnaroq {__version__}",
         "files: 2 ok, 7 review, 1 failed, 13 skipped (12 unsupported, 1 empty)",
         "chunks: 16 accepted, 4 flagged, 0 blocked",
+        "settings: the defaults; OCR off",
         "keyword index: covers every chunk",
         "vector index: none",
         f"failed   bomb.xml: {BOMB}",
     ]
-    assert lines[6:] == [
+    assert lines[7:] == [
         f"review   {path}: {', '.join(f'{rule} {count}' for rule, count in rules.items())}"
         for path, rules in REVIEW.items()
     ]

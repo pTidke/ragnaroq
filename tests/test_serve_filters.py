@@ -1,5 +1,7 @@
 """Filters on the chunks' metadata, and `KEY=VALUE` pairs parsed into them."""
 
+import unicodedata
+
 import pytest
 
 from ragnaroq.serve import Filters, parse_filters
@@ -48,6 +50,16 @@ def test_path_exact_prefix_and_glob():
     assert Filters(path="notes/?.md").matches(meta(path="notes/b.md"))
     assert Filters(path="notes/[ab].md").matches(meta(path="notes/b.md"))
     assert not Filters(path="notes/[ab].md").matches(meta(path="notes/c.md"))
+
+
+@pytest.mark.parametrize(("stored", "wanted"), [("NFC", "NFD"), ("NFD", "NFC")])
+def test_a_path_in_another_unicode_form_is_the_same_path(stored, wanted):
+    def written(form, text):
+        return unicodedata.normalize(form, text)
+
+    chunk = meta(path=written(stored, "caf\u00e9s/r\u00e9sum\u00e9.md"))
+    for path in ("caf\u00e9s/r\u00e9sum\u00e9.md", "caf\u00e9s/", "*r\u00e9sum\u00e9.*"):
+        assert Filters(path=written(wanted, path)).matches(chunk), path
 
 
 def test_any_of_on_list_keys():

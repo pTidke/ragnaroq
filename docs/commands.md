@@ -64,7 +64,7 @@ remove   rates.csv
 {"dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
 ```
 
-Give it the options that the run will get: a changed option can be the reason. It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
+When a setting is not what it was in the last run, the first lines say which, and how many files that makes the run read or cut again ([below](#settings-that-stay-index)). It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
 
 A file is read for one of these reasons:
 
@@ -100,9 +100,45 @@ More options, each with its own page:
 - `--describe-images`, with `--describe-models` and `--describe-download`: a model's one-sentence description of each image ([output.md](output.md#images)).
 - `--third-reader`, with `--vlm-models`, `--vlm-download` and `--third-reader-budget`, and `--easyocr-models` with `--easyocr-download`: more OCR readers for scanned pages ([ocr.md](ocr.md)).
 
-A `ragnaroq.toml` at the folder's root can choose the chunking of a file or a pattern ([chunking.md](chunking.md#overrides-ragnaroqtoml)) and settle names ([names.md](names.md#ragnaroqtoml-names-confirm-and-reject)).
+A `ragnaroq.toml` at the folder's root can hold the options of every run ([below](#settings-that-stay-index)), choose the chunking of a file or a pattern ([chunking.md](chunking.md#overrides-ragnaroqtoml)) and settle names ([names.md](names.md#ragnaroqtoml-names-confirm-and-reject)).
 
-From Python, `index("my-folder")` does the same, with the same defaults, and returns a report: `failed` counts the files that failed, and `needs_review` says whether something needs a person (the exit codes `1` and `2` of the command). It takes other settings as a `Config`, and the OCR engines as `engines` (`[]` reads text layers only). It raises `FolderError` when the folder cannot be indexed.
+From Python, `index("my-folder")` does the same, with the same defaults, and returns a report: `failed` counts the files that failed, and `needs_review` says whether something needs a person (the exit codes `1` and `2` of the command). It takes other settings as a `Config`, and the OCR engines as `engines` (`[]` reads text layers only). It raises `FolderError` when the folder cannot be indexed. It checks the table `[index]` and does not use it: the settings are its arguments. `report.changed_settings` holds the lines on settings that are not those of the last run, and `notice=print` prints each before any file is read.
+
+### Settings that stay: `[index]`
+
+Every run needs the same options, or it does other work. The table `[index]` of the folder's `ragnaroq.toml` gives them to every run:
+
+```toml
+[index]
+lang = "eng+hin"
+trust-native = true
+chunk-chars = 800
+```
+
+| Key | Value |
+| --- | --- |
+| `lang` | The OCR languages, joined by `+` |
+| `dpi` | A whole number |
+| `ocr` | `"auto"` or `"none"` |
+| `trust-native`, `semantic`, `embed` | `true` or `false` |
+| `embed-model` | The name of an embedding model, as `--embed-model` takes it |
+| `chunk-chars` | A whole number from 200 to 4,000 |
+| `jobs` | A whole number, 0 for one a processor |
+
+Each key is the long name of the option. What the command line gives wins: `--lang eng` over `lang`, and `--no-trust-native`, `--no-semantic` and `--no-embed` over a `true`. The other options are for the command line only. A mistake stops the run before any file is read, with a message that names the line. `ragnaroq convert` reads no `ragnaroq.toml`.
+
+The manifest records the settings of each run, whether they came from the file or the command line. When one is not what it was in the last run, the run says so before it reads a file, with `--quiet` too, and so does `--dry-run`:
+
+```
+--lang was eng+hin in the last run and is eng now: 6 files are read again for it.
+--chunk-chars was 800 in the last run and is 1,200 now: 4 files are cut again for it.
+```
+
+- Every setting that changes what is written is recorded, and the OCR engines and models that ran, with their versions. `--jobs` is not, because it changes nothing.
+- Each line counts by itself: a file that two settings make the run read again is in the count of both.
+- A file can be read again for other reasons, such as a new version of the library that reads its format. `--dry-run` gives the reason for each file.
+- `--embed` is not recorded: `ragnaroq status` shows each vector index and what it covers, and a run without `--embed` that added or changed chunks says which index it left behind.
+- After a run of a version that recorded no settings, there is nothing to compare with, and no such line.
 
 ### What was left unread
 
@@ -160,6 +196,7 @@ It says how the last run left the folder. It reads what `index` wrote, not your 
 my-folder: indexed 3 days ago (2026-12-22 19:46 UTC) by ragnaroq 0.6.2
 files: 2 ok, 7 review, 1 failed, 13 skipped (12 unsupported, 1 empty)
 chunks: 16 accepted, 4 flagged, 0 blocked
+settings: --lang eng+hin --trust-native; OCR by tesseract 5.3.4
 keyword index: covers every chunk
 vector index of bge-small-en-v1.5: covers 17 of 20 chunks; run: ragnaroq index my-folder --embed
 failed   bomb.xml: bomb.xml declares entities or a DTD, which are not read.
@@ -168,10 +205,11 @@ review   guide.docx: docx.comments 1, docx.tracked-changes 1
 ```
 
 - **Every file that failed**, with the error, and **every file that needs a person**, with the rules that hold it back and how many of its lines, tables, images and flags each one concerns. The file's `document.json` has every flag with a message that says what is wrong, beside its line ([how it decides](how-it-works.md#how-it-decides)).
+- **The settings of the last run** that are not the defaults, as options, and the OCR engines that read. A setting that only Python can set is shown by the name of its field.
 - **The keyword index.** Without one that fits the chunks, search still works, but each search reads every chunk first ([serving.md](serving.md#limits)).
 - **Each vector index**, with how many of the chunks have a vector. The others rank by keyword only.
 
-`--json` prints one JSON object with the same: `folder`, `indexed_at`, `ragnaroq`, `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error) and `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read).
+`--json` prints one JSON object with the same: `folder`, `indexed_at`, `ragnaroq`, `settings` (all of them, the defaults too; empty after a run of a version that recorded none), `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error) and `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read).
 
 It cannot tell whether files changed since the last run: `ragnaroq index ./my-folder --dry-run` can.
 

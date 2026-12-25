@@ -4,6 +4,7 @@ puts the names on the chunks. Both work from what is stored: no file is read her
 import errno
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import replace
 
 from ..config import Config
@@ -11,7 +12,7 @@ from ..export.chunks import relabel_jsonl
 from ..model import Document, Flag
 from ..semantic.groups import Groups
 from ..semantic.model import DocumentMetadata, Grounded
-from ..semantic.overrides import Settings
+from ..semantic.overrides import Settings, nfc
 from ..semantic.rules import CHUNK_LIST_LIMIT
 from ..semantic.stage import (
     Budget,
@@ -19,7 +20,6 @@ from ..semantic.stage import (
     NameReader,
     labels_key,
     names_key,
-    reader_identity,
     result_key,
     run_stage,
 )
@@ -65,6 +65,17 @@ _TABLES_OFF = "ragnaroq.toml: {tables} not applied, because the names stage is o
 _NAMES_FAILURES = ("names.timeout", "names.failed", "names.budget")
 
 
+def _names_go_note(before: Iterable[FileEntry]) -> str:
+    """What a run with no names model takes off the chunks of the files `before`, or ""."""
+    named = sum(bool(entry.labels) for entry in before)
+    if not named:
+        return ""
+    have = "1 file has an issuer or parties on its chunks"
+    if named > 1:
+        have = f"{named:,} files have an issuer or parties on their chunks"
+    return f"{have}, which a run without --semantic takes off."
+
+
 def _stage_off_note(chosen: Settings, notes: list[str]) -> None:
     tables = [f"[{name}]" for name in ("names", "confirm", "reject") if getattr(chosen, name)]
     if not tables:
@@ -76,6 +87,7 @@ def _stage_off_note(chosen: Settings, notes: list[str]) -> None:
 def _unapplied_notes(chosen: Settings, named: set[str], notes: list[str]) -> None:
     """A `[confirm]` or `[reject]` for a path that is not an ok or review file of this run. A key
     holding `*`, `?` or `[` is still the one path it spells, so its note says a key is not a pattern."""
+    named = {nfc(path) for path in named}
     for table in ("confirm", "reject"):
         for path in getattr(chosen, table):
             if path not in named:
@@ -100,6 +112,7 @@ def _name_files(
     outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
     chosen: Settings,
     namer: NameReader | None,
+    identity: list[str] | None,
     config: Config,
     notes: list[str],
 ) -> None:
@@ -112,13 +125,13 @@ def _name_files(
     made, an interrupted run) leaves `RETRY`, so the next run acts on the file with or without a namer.
     Three tiers, path order within each: files not RETRY; RETRY files the budget skipped (their
     metadata holds only `names.budget`); every other RETRY file. A document that fails every run then
-    alternates between the last two tiers and cannot spend the budget before the rest have been tried."""
+    alternates between the last two tiers and cannot spend the budget before the rest have been tried.
+    `identity` is the name and the version of `namer` (`reader_identity`)."""
     named = {entry.path for entry in entries if entry.status in ("ok", "review")}
     if namer is None:
         _stage_off_note(chosen, notes)
     else:
         _unapplied_notes(chosen, named, notes)
-    identity = reader_identity(namer) if namer is not None else None
 
     def turn(entry: FileEntry) -> int:
         """Tier 1: not RETRY. Tier 2: RETRY whose metadata holds only `names.budget` (skipped, never
@@ -136,7 +149,8 @@ def _name_files(
         expected = ""
         if namer is not None:
             key = names_key(entry.sha256, entry.settings, identity)
-            expected = result_key(key, chosen.confirm.get(entry.path), chosen.reject.get(entry.path))
+            path = nfc(entry.path)
+            expected = result_key(key, chosen.confirm.get(path), chosen.reject.get(path))
         if entry.names == expected:
             continue
         try:
@@ -276,7 +290,7 @@ def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, b
     """Name one file (see `_name_files`); returns the flags its metadata now carries. The writes go in
     this order: `entry.json` with `RETRY`, then `names.json` and `metadata.json` (each only if it
     changed), then `entry.json` with the final value, so an interruption anywhere leaves `RETRY`."""
-    confirm, reject = chosen.confirm.get(entry.path), chosen.reject.get(entry.path)
+    confirm, reject = chosen.confirm.get(nfc(entry.path)), chosen.reject.get(nfc(entry.path))
     meta, found = outputs[entry.file_id]
     keep = [flag for flag in meta.flags if not flag.rule.startswith("names.")]
     _stamp(held, entry, RETRY)

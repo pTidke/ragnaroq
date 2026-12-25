@@ -31,6 +31,10 @@ _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _PRIVATE_FILE, _PRIVATE_DIR = 0o600, 0o700
 
 
+# A setting of a run, as its option takes it (see settings.py).
+Setting = bool | int | float | str | list[str] | None
+
+
 class FolderError(Exception):
     """The folder cannot be indexed at all (not a folder, locked, or a `.ragnaroq` that is not ours)."""
 
@@ -75,7 +79,15 @@ class FileEntry(Model):
 class Manifest(Model):
     schema_version: str = MANIFEST_VERSION
     ragnaroq: str = __version__
+    settings: dict[str, Setting] = {}  # of the run that wrote it; empty in one of a version before this key
     files: list[FileEntry] = []
+
+    @model_serializer(mode="wrap")
+    def _leave_out_no_settings(self, handler):
+        data = handler(self)
+        if not data.get("settings"):
+            data.pop("settings", None)
+        return data
 
 
 def file_id(path: str) -> str:

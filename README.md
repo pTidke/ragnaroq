@@ -198,7 +198,17 @@ pip install "ragnaroq[embed]"
 
 ### Keep a folder up to date
 
-Run `ragnaroq index ./my-docs` again whenever the folder changes, with the same options each time (`--embed`, `--trust-native`, `--lang`, `--semantic` and the rest): they are not remembered. A run without `--trust-native` or `--lang` reads the files they affect again without them, and a run without `--semantic` takes the names off the chunks. Without `--embed`, new and changed chunks stay out of the vector index and rank by keyword only until the next `--embed` run. Only files whose content or settings changed are read again, and `.ragnaroq/changes.json` lists the chunks added, changed and removed. `--fresh` reads every file again. [docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#ragnaroq-index) has every option.
+Run `ragnaroq index ./my-docs` again whenever the folder changes, with the same options each time. Put them in a `ragnaroq.toml` at the folder's root, and every run has them ([which options it takes](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#settings-that-stay-index)):
+
+```toml
+[index]
+lang = "eng+hin"
+trust-native = true
+semantic = true
+embed = true
+```
+
+What the command line gives wins over the file. A run without `--trust-native` or `--lang` reads the files they affect again without them, and a run without `--semantic` takes the names off the chunks: when a setting is not what it was in the last run, the run says which one, and how many files that reads again, before it reads any. Without `--embed`, new and changed chunks stay out of the vector index and rank by keyword only until the next `--embed` run. Only files whose content or settings changed are read again, and `.ragnaroq/changes.json` lists the chunks added, changed and removed. `--fresh` reads every file again. [docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#ragnaroq-index) has every option.
 
 ### Search
 
@@ -316,7 +326,7 @@ for hit in result.hits:
     print(hit.cite, hit.status, hit.text)
 ```
 
-`index` takes other settings as a `Config`, for example `index("my-docs", Config(languages=("eng", "hin")))`, and raises `FolderError` when the folder cannot be indexed. `report.manifest.files` holds every file with its status, and why it failed or was skipped. The vectors come from the command: `ragnaroq index my-docs --embed`.
+`index` takes other settings as a `Config`, for example `index("my-docs", Config(languages=("eng", "hin")))`, and raises `FolderError` when the folder cannot be indexed. The table `[index]` of a `ragnaroq.toml` is for the command: `index` goes by its arguments. `report.manifest.files` holds every file with its status, and why it failed or was skipped. The vectors come from the command: `ragnaroq index my-docs --embed`.
 
 Each call given a path opens the folder again. For many searches, open the folder and load the embedding model once and pass them in:
 
