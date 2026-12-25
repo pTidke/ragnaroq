@@ -1,7 +1,7 @@
-"""Release 0.7.2, more fixes to what is read from Word, PowerPoint, Excel, HTML and Markdown files, and to runs
-that went wrong: the version, and the documents that describe the release, checked against the code and the stored
-reports they quote. The changelog keeps the entries of 0.7.1, 0.7.0, 0.6.2, 0.6.1, 0.6.0.post1, 0.6.0, 0.4.2, 0.4.1
-and 0.4.0, and their tests stay below."""
+"""Release 0.7.3, a folder that is indexed again and again: settings that stay, files left out, an index outside the
+folder, rules that judge a stored document, and lists that a store can check. The version, and the documents that
+describe the release, checked against the code and the stored reports they quote. The changelog keeps the entries of
+0.7.2, 0.7.1, 0.7.0, 0.6.2, 0.6.1, 0.6.0.post1, 0.6.0, 0.4.2, 0.4.1 and 0.4.0, and their tests stay below."""
 
 import ast
 import dataclasses
@@ -24,7 +24,7 @@ import test_readers_pptx
 from reportlab.pdfgen import canvas
 
 import ragnaroq
-from ragnaroq import Config, folder, footnotes, furniture, jobs, keyword, native, pipeline
+from ragnaroq import Config, Policy, folder, footnotes, furniture, jobs, keyword, native, pipeline
 from ragnaroq.chunkeval import bm25 as serve_bm25
 from ragnaroq.cli import main
 from ragnaroq.config import RULE_VERSIONS, NamesSettings
@@ -42,7 +42,8 @@ from ragnaroq.serve import mcp as serve_mcp
 from ragnaroq.serve import search as serve_search
 from ragnaroq.validators import check_dates
 
-VERSION = "0.7.2"  # the package version, and the version the README and the status page give
+VERSION = "0.7.3"  # the package version, and the version the README and the status page give
+LOWERED = "0.7.2"  # the font Symbol and lowered numbers, not in PDFs; its entry is kept as history
 RAISED = "0.7.1"  # raised numbers and Word's hyphen, in files that are no PDFs; its entry is kept as history
 LAYOUT = "0.7.0"  # the text of a PDF in the order it is read; its entry is kept as history
 FASTER = "0.6.2"  # the same output, read faster; its entry is kept as history
@@ -105,7 +106,7 @@ def flat(text: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_7_2_everywhere_the_package_version_appears():
+def test_the_version_is_0_7_3_everywhere_the_package_version_appears():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == ragnaroq.__version__ == VERSION
     # what records the version that wrote it: a document's engine, the manifest, a vector index and the server
@@ -118,7 +119,7 @@ def test_the_version_is_0_7_2_everywhere_the_package_version_appears():
     )
     assert Manifest().ragnaroq == VERSION
     assert f"Version {VERSION}:" in README
-    for version in (VERSION, RAISED, LAYOUT, FASTER, FIXES, POST, RELEASE):
+    for version in (VERSION, LOWERED, RAISED, LAYOUT, FASTER, FIXES, POST, RELEASE):
         assert entry(version).startswith(f"## {version} — ")
 
 
@@ -136,12 +137,18 @@ def test_a_format_is_stamped_anew_only_when_it_changes():
     # the vector index is a format of its own, with its own stamp
     assert serve_index.INDEX_VERSION == "1"
     # 0.7.1 and 0.7.2 changed what is read from five formats, and no format: every stamp stays
-    for version in (VERSION, RAISED):
+    for version in (LOWERED, RAISED):
         changed = flat(section(entry(version), "Changed"))
         assert (
             f"**The package version is {version}, and no format changes:** `document.json` stays "
             f"`{DOCUMENT_FORMAT}`, and the chunks, the metadata and the manifest `{FORMAT}`." in changed
         )
+    # 0.7.3 added keys to the manifest and kept the stamp, as 0.6.2 did
+    changed = flat(section(entry(VERSION), "Changed"))
+    assert (
+        f"**The package version is {VERSION}, and the format stamps stay:** `document.json` `{DOCUMENT_FORMAT}`, "
+        f"and the chunks, the metadata and the manifest `{FORMAT}`." in changed
+    )
     changed = flat(section(entry(LAYOUT), "Changed"))
     for phrase in (
         f"The versions of the PDF reading ({READING_VERSIONS['pdf']}), of the chunking rules "
@@ -470,11 +477,85 @@ def test_the_changelog_of_0_7_1_gives_the_upgrade_as_it_was_measured():
     )
 
 
+def test_the_changelog_of_0_7_3_says_what_it_added_and_changed(capsys):
+    added, changed, fixed, limits = (
+        flat(section(entry(VERSION), title)) for title in ("Added", "Changed", "Fixed", "Known limits")
+    )
+    # the settings that stay: every key of the table, and the switches that turn one off
+    keys = [f"`{key}`" for key in overrides.INDEX_KEYS]
+    assert f"{', '.join(keys[:-1])} and {keys[-1]}" in added
+    with pytest.raises(SystemExit):
+        main(["index", "--help"])
+    options = capsys.readouterr().out
+    for option in ("--no-trust-native", "--no-semantic", "--no-embed", "--exclude GLOB", "--state-dir DIR"):
+        assert option in options and f"`{option}`" in added, option
+    # Python: what the package gives, and that type checkers may use its hints
+    for name in ("index", "IndexReport", "FolderError"):
+        assert name in ragnaroq.__all__ and f"`{name}`" in added
+    assert (Path(ragnaroq.__file__).parent / "py.typed").is_file() and "`py.typed`" in added
+    assert "changed_settings" in folder.IndexReport.model_fields
+    # what a store compares, and where it is
+    new = {"run", "before", "after"}
+    assert new <= folder.Changes.model_fields.keys() and "chunks_sha256" in Manifest.model_fields
+    for phrase in (
+        "`report.changed_settings`",
+        "with the reason `excluded`",
+        "`folder.json`",
+        "`changes.json` has three new keys, `run`, `before` and `after`",
+        "`chunks_sha256`",
+        "(docs/commands.md#settings-that-stay-index)",
+        "(docs/commands.md#files-left-out---exclude)",
+        "(docs/commands.md#an-index-outside-the-folder---state-dir)",
+        "(docs/vector-databases.md#seeing-that-a-run-was-missed)",
+    ):
+        assert phrase in added, phrase
+    # no version that makes a file be read, judged or cut again is raised: they are those of the test below
+    for phrase in (
+        "No version of the reading, of the trust rules or of the chunking is raised",
+        f"the first run of {VERSION} on a folder of {LOWERED} reads no file again",
+        "`judged again`",
+        "the count `judged`",
+        "only when its status or its chunks say something else",
+        "`convert()` read PDFs only, and raised `ConversionError` for every other file",
+        "`--exclude` was accepted as short for `--exclude-script`",
+        f"{LOWERED} and older cannot read an index that {VERSION} has written",
+        "(docs/upgrading.md#upgrading-from-072)",
+    ):
+        assert phrase in changed, phrase
+    assert "in the form NFC" in fixed
+    assert "keeps the last index that it could read, and does not say so" in limits
+
+
+def test_the_changelog_of_0_7_3_gives_the_upgrade_as_it_was_measured():
+    measured, block = flat(section(entry(VERSION), "Measured")), flat(_upgrade(LOWERED))
+    pdfs, others, pictures = 25, 83, 2
+    files, chunks, of_pdfs = pdfs + others + pictures, "1,791", 814
+    for phrase in (
+        f"The folder of {files} files of the measurement of {LOWERED}",
+        f"reused all {pdfs + others} files that it had read, in 0.3 seconds on 4 CPUs",
+        f"listed nothing, and left the {chunks} chunks and the metadata the same to the byte",
+        f"judged the {pdfs} PDFs again and reused the other {others} files, in 1.3 seconds",
+        f"listed the {pdfs} files and their {of_pdfs} chunks, none of which differed",
+        f"{LOWERED} read those {pdfs} PDFs again for the same switch, in 79 seconds",
+        f"read all {pdfs + others} files again, in 77 seconds",
+        f"reused all {pdfs + others}, in 0.2 seconds",
+    ):
+        assert phrase in measured, phrase
+    for phrase in (
+        f"A folder of {files} files took 0.3 seconds",
+        f"the {pdfs} PDFs of that folder took 1.3 seconds",
+        f"none of the {of_pdfs} chunks that were listed differed",
+        "In that folder it took 77 seconds",
+        "it read nothing, in 0.2 seconds",
+    ):
+        assert phrase in block, phrase
+
+
 def test_the_changelog_of_0_7_2_says_what_it_changed_and_fixed():
     from ragnaroq import symbols
 
     changed, fixed, limits = (
-        flat(section(entry(VERSION), title)) for title in ("Changed", "Fixed", "Known limits")
+        flat(section(entry(LOWERED), title)) for title in ("Changed", "Fixed", "Known limits")
     )
     # a lowered number, a fraction and a power before a slash, as the rule that the five readers share writes them
     low = footnotes.LOWERED
@@ -529,7 +610,7 @@ def test_the_changelog_of_0_7_2_says_what_it_changed_and_fixed():
     }
     for phrase in (
         "`docx`, `html`, `md` and `pptx` from 3 to 4, and `xlsx` from 2 to 3",
-        f"the first run of {VERSION} on a folder of {RAISED} or of {LAYOUT} reads them again",
+        f"the first run of {LOWERED} on a folder of {RAISED} or of {LAYOUT} reads them again",
         "reuses every PDF, CSV, JSON and XML file",
         "`ragnaroq index FOLDER --dry-run` says so beforehand",
         "(docs/upgrading.md#upgrading-from-071)",
@@ -564,11 +645,11 @@ def test_the_changelog_of_0_7_2_says_what_it_changed_and_fixed():
         "`file.crashed`",
     ):
         assert phrase in limits, phrase
-    assert "(docs/limits.md#other-files)" in section(entry(VERSION), "Known limits")
+    assert "(docs/limits.md#other-files)" in section(entry(LOWERED), "Known limits")
 
 
 def test_the_changelog_of_0_7_2_gives_the_upgrade_as_it_was_measured():
-    measured = flat(section(entry(VERSION), "Measured"))
+    measured = flat(section(entry(LOWERED), "Measured"))
     # the folder: that of the measurement of 0.7.1, and the files of the answer keys without the keys
     signs = [path for path in (ROOT / "references" / "signs").iterdir() if not path.name.endswith(".jsonl")]
     before, of_the_formats = 105, 74
@@ -1218,15 +1299,64 @@ def test_a_release_runs_every_command_of_the_ci_test_jobs():
     assert limit >= ci_limit
 
 
+def test_the_docs_say_how_to_upgrade_from_0_7_2_and_what_going_back_costs():
+    block = flat(_upgrade(LOWERED))
+    for phrase in (
+        "That run reads no file again",
+        f"`document.json` stays `{DOCUMENT_FORMAT}`, and the chunks, the metadata and the manifest `{FORMAT}`",
+        "`ragnaroq index FOLDER --dry-run` says beforehand",
+        # an index that 0.7.2 made with one of the two switches
+        "with `--trust-native` or `--same-letters`",
+        "are judged again, once, from their stored `document.json`",
+        "Without the switch those files are read again",
+        # a store
+        'Its `before` is `""`',
+        "apply the lists of this run as they are, and save its `after`",
+        "(vector-databases.md#seeing-that-a-run-was-missed)",
+        # what an older release makes of the index: it stops, but a server that is running does not
+        f"{LOWERED} and older cannot read the manifest that {VERSION} writes",
+        "goes on answering from the chunks that it had, and does not say so",
+        "`--exclude` was accepted as short for `--exclude-script`",
+        "`convert()` raised `ConversionError` for a file that is not a PDF",
+        # going back
+        "which it refuses",
+        "reads every file again and lists every chunk in `chunks_added`, with `reset` `true`",
+        "Remove `.ragnaroq/manifest.json` before that run",
+        "takes over what is stored in `.ragnaroq/files/`",
+    ):
+        assert phrase in block, phrase
+
+
+def test_an_entry_of_a_run_with_the_default_rules_holds_no_key_that_0_7_2_does_not_know(tmp_path):
+    """So 0.7.2 takes over what is stored when the manifest is removed, as the upgrade page says of going back. It
+    refuses a key that it does not know, and `judging` came after it."""
+    root = tmp_path / "folder"
+    root.mkdir()
+    (root / "harbours.pdf").write_bytes(harbours())
+    known = set(
+        "attempts bytes chunk_ids chunking counts error file_id format labels limit names ocr_limit path reader "
+        "retry rule settings sha256 skipped status strategy".split()
+    )
+    assert folder.FileEntry.model_fields.keys() - known == {"judging"}
+    for config, new in (
+        (Config(), set()),
+        (Config(policy=Policy(accept_native_without_crosscheck=True)), {"judging"}),
+    ):
+        folder.index(root, config, engines=[])
+        [stored] = (root / ".ragnaroq" / "files").glob("*/entry.json")
+        assert json.loads(stored.read_bytes()).keys() - known == new
+
+
 def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():
-    older = (RAISED, LAYOUT, FASTER, FIXES, f"{RELEASE} or {POST}", PREVIOUS, NAMES_RELEASE, "0.4.0", "0.3")
+    older = (
+        *(LOWERED, RAISED, LAYOUT, FASTER, FIXES, f"{RELEASE} or {POST}", PREVIOUS, NAMES_RELEASE),
+        *("0.4.0", "0.3"),
+    )
     assert re.findall(r"^## Upgrading from (.*)$", UPGRADING, re.M) == [*older]
     block = flat(_upgrade(RAISED))
     for phrase in (
-        "That run reads the Word, HTML, Markdown, PowerPoint and Excel files again, once, and reuses every other "
+        "that run reads the Word, HTML, Markdown, PowerPoint and Excel files again, once, and reuses every other "
         "file",
-        f"no format changes: `document.json` stays `{DOCUMENT_FORMAT}`, and the chunks, the metadata and the "
-        f"manifest `{FORMAT}`",
         "`ragnaroq index FOLDER --dry-run` says beforehand which files the run would read",
         "If it is interrupted, the next run goes on with the files that it did not come to",
         "Each file that is read again is in `changed`, and each of its chunks in `chunks_changed`, or in "
@@ -1240,7 +1370,7 @@ def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():
         "the names model is asked again only about a file whose text it would now read otherwise",
         "is read again only with `--fresh`",
         "The next run takes over the files that a killed run finished",
-        f"{RAISED} reads those files again, once, and lists their chunks",
+        f"{RAISED} reads every file again, once, and lists every chunk as added",
     ):
         assert phrase in block, phrase
     # from 0.7.0 the same files are read again, once, and what 0.7.1 changed comes with it
@@ -1250,7 +1380,7 @@ def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():
         f"(`FY 2024-25`, where {LAYOUT} gave `FY 202425`)",
         "goes from `ok` to `review`",
         "on a line that is flagged `docx.symbol`",
-        f"{LAYOUT} reads those files again, once, and lists their chunks",
+        f"{LAYOUT} reads every file again, once, and lists every chunk as added",
     ):
         assert phrase in block, phrase
     # from 0.6.2 every file is read again, as 0.7.0 did it
@@ -1274,11 +1404,17 @@ def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():
         anchor = f"upgrading-from-{release.replace('.', '').replace(' ', '-')}"
         assert f"(upgrading.md#{anchor})" in guide, release
     assert f"# the first run of {VERSION} on a folder of an older release only\n" in guide
+    assert f"The first run of {VERSION} on a folder of {LOWERED} reads no file again" in guide
 
 
 def test_the_docs_say_what_an_older_release_adds_to_the_upgrade():
     """Each section says from which one the reader goes on, and only what is new since its own release."""
     for release, after, phrases in (
+        (
+            RAISED,
+            LOWERED,
+            (f"{LOWERED} brought these changes, too:", "takes over the files that a killed run"),
+        ),
         (LAYOUT, RAISED, (f"{RAISED} brought these changes, too:", "Word's hyphen that never breaks")),
         (FASTER, LAYOUT, (f"{LAYOUT} brought these changes, too:", "[Options](commands.md#options)")),
         (
@@ -2108,10 +2244,11 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_7_2_and_keeps_the_entries_before_it():
+def test_the_changelog_opens_with_0_7_3_and_keeps_the_entries_before_it():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:10] == [
+    assert headings[:11] == [
         f"{VERSION} — 25 December 2026",
+        f"{LOWERED} — 25 December 2026",
         f"{RAISED} — 25 December 2026",
         f"{LAYOUT} — 24 December 2026",
         f"{FASTER} — 23 December 2026",
@@ -2122,7 +2259,14 @@ def test_the_changelog_opens_with_0_7_2_and_keeps_the_entries_before_it():
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    for version in (VERSION, RAISED):
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == [
+        "Added",
+        "Changed",
+        "Fixed",
+        "Measured",
+        "Known limits",
+    ]
+    for version in (LOWERED, RAISED):
         assert re.findall(r"^### (.*)$", entry(version), re.M) == [
             "Changed",
             "Fixed",
@@ -2700,11 +2844,11 @@ def test_the_upgrade_from_0_3_lands_on_the_0_4_2_format():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_and_the_status_page_are_about_0_7_2():
+def test_the_readme_and_the_status_page_are_about_0_7_3():
     for text in (README, STATUS):
         assert f"Version {VERSION}:" in text
-        assert f"Version {RAISED}:" not in text and f"Version {LAYOUT}:" not in text
-        assert f"Version {FASTER}:" not in text
+        for version in (LOWERED, RAISED, LAYOUT, FASTER):
+            assert f"Version {version}:" not in text
         assert "versioned `0.4.0`" not in text and f"versioned `{NAMES_RELEASE}`" not in text
     assert f"versioned `{DOCUMENT_FORMAT}`; a 0.1 to {FASTER} `document.json` still loads" in STATUS
     assert f"The chunks and the metadata are versioned `{FORMAT}`" in STATUS

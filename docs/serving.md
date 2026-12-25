@@ -175,6 +175,7 @@ ragnaroq evaluate references/names/tuning --chunking references/retrieval/tuning
 
 ## Limits
 
+- **A server older than the index.** A server that meets an index it cannot read, because a later version wrote it, goes on answering from the last one it could read, and does not say so. Upgrade and restart the server together with the runs that index its folder.
 - **Local only.** The server speaks stdio to a host on the same machine and serves one folder. There is no HTTP transport, login or container recipe yet.
 - **Keyword search splits Devanagari and similar scripts at their combining marks.** A word is a run of letters and digits (`\w+`), and the vowel signs and the virama are neither, so `किताब` is searched as `क`, `त` and `ब`, and BM25 ranks such text on fragments. Use the vectors of `multilingual-e5-small` for it.
 - **Opening a folder reads `chunks.jsonl` and the [keyword index](#the-keyword-index) once,** to check that they are whole and belong together, and any change to the chunks makes the whole keyword index again. A folder without a keyword index is held in memory: 337 MiB for the BM25 of 50,000 chunks of 649 characters, beside 544 MiB for the loaded chunks. Its first search takes about 3 s, and a query 85 ms ([measured](../references/results/2026-12-08-serve-scale.md)).
