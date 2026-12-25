@@ -1,6 +1,6 @@
 # Status
 
-Version 0.7.1: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
+Version 0.7.2: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
 
 The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [roadmap.md](roadmap.md) sets out the stages, the principles and the milestones. [chunking.md](chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later. 0.6.0 searches the folder and serves it over MCP on your machine ([serving.md](serving.md)); the review UI, 0.5 on the roadmap, is still to come.
 

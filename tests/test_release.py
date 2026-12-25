@@ -1,6 +1,7 @@
-"""Release 0.7.1, fixes to what is read from Word, PowerPoint, Excel, HTML and Markdown files: the version, and
-the documents that describe the release, checked against the code and the stored reports they quote. The changelog
-keeps the entries of 0.7.0, 0.6.2, 0.6.1, 0.6.0.post1, 0.6.0, 0.4.2, 0.4.1 and 0.4.0, and their tests stay below."""
+"""Release 0.7.2, more fixes to what is read from Word, PowerPoint, Excel, HTML and Markdown files, and to runs
+that went wrong: the version, and the documents that describe the release, checked against the code and the stored
+reports they quote. The changelog keeps the entries of 0.7.1, 0.7.0, 0.6.2, 0.6.1, 0.6.0.post1, 0.6.0, 0.4.2, 0.4.1
+and 0.4.0, and their tests stay below."""
 
 import ast
 import dataclasses
@@ -41,7 +42,8 @@ from ragnaroq.serve import mcp as serve_mcp
 from ragnaroq.serve import search as serve_search
 from ragnaroq.validators import check_dates
 
-VERSION = "0.7.1"  # the package version, and the version the README and the status page give
+VERSION = "0.7.2"  # the package version, and the version the README and the status page give
+RAISED = "0.7.1"  # raised numbers and Word's hyphen, in files that are no PDFs; its entry is kept as history
 LAYOUT = "0.7.0"  # the text of a PDF in the order it is read; its entry is kept as history
 FASTER = "0.6.2"  # the same output, read faster; its entry is kept as history
 FIXES = "0.6.1"  # four fixes and the chunking rules version 3; its entry is kept as history
@@ -103,7 +105,7 @@ def flat(text: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_7_1_everywhere_the_package_version_appears():
+def test_the_version_is_0_7_2_everywhere_the_package_version_appears():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == ragnaroq.__version__ == VERSION
     # what records the version that wrote it: a document's engine, the manifest, a vector index and the server
@@ -116,7 +118,7 @@ def test_the_version_is_0_7_1_everywhere_the_package_version_appears():
     )
     assert Manifest().ragnaroq == VERSION
     assert f"Version {VERSION}:" in README
-    for version in (VERSION, LAYOUT, FASTER, FIXES, POST, RELEASE):
+    for version in (VERSION, RAISED, LAYOUT, FASTER, FIXES, POST, RELEASE):
         assert entry(version).startswith(f"## {version} — ")
 
 
@@ -133,12 +135,13 @@ def test_a_format_is_stamped_anew_only_when_it_changes():
     assert set(RULE_VERSIONS.values()) == {"0.7"} and Config().policy.version == "0.7"
     # the vector index is a format of its own, with its own stamp
     assert serve_index.INDEX_VERSION == "1"
-    # 0.7.1 changed what is read from five formats, and no format: every stamp stays
-    changed = flat(section(entry(VERSION), "Changed"))
-    assert (
-        f"**The package version is {VERSION}, and no format changes:** `document.json` stays "
-        f"`{DOCUMENT_FORMAT}`, and the chunks, the metadata and the manifest `{FORMAT}`." in changed
-    )
+    # 0.7.1 and 0.7.2 changed what is read from five formats, and no format: every stamp stays
+    for version in (VERSION, RAISED):
+        changed = flat(section(entry(version), "Changed"))
+        assert (
+            f"**The package version is {version}, and no format changes:** `document.json` stays "
+            f"`{DOCUMENT_FORMAT}`, and the chunks, the metadata and the manifest `{FORMAT}`." in changed
+        )
     changed = flat(section(entry(LAYOUT), "Changed"))
     for phrase in (
         f"The versions of the PDF reading ({READING_VERSIONS['pdf']}), of the chunking rules "
@@ -249,7 +252,7 @@ def test_the_pypi_page_summary_is_the_readmes_opening_and_its_links_lead_somewhe
 
 def test_the_changelog_of_0_7_1_says_what_it_changed_and_fixed():
     changed, fixed, limits = (
-        flat(section(entry(VERSION), title)) for title in ("Changed", "Fixed", "Known limits")
+        flat(section(entry(RAISED), title)) for title in ("Changed", "Fixed", "Known limits")
     )
     # a raised number, as the rule that the five readers share writes it, and as an amount is found in it
     for before, raised, written in (("5,000", "1", "5,000¹"), ("10", "6", "10⁶"), ("$5", "99", "$5⁹⁹")):
@@ -304,12 +307,12 @@ def test_the_changelog_of_0_7_1_says_what_it_changed_and_fixed():
     # what is still read wrongly, and accepted, is said beside the fixes
     for phrase in ("so `5 μg` reads `5 mg`", "is flagged and not read", "reads `21⁄2`", "(U+2011)"):
         assert phrase in limits, phrase
-    assert "(docs/limits.md#other-files)" in section(entry(VERSION), "Known limits")
+    assert "(docs/limits.md#other-files)" in section(entry(RAISED), "Known limits")
     assert "\n## Other files\n" in DOCS["limits.md"]
 
 
 def test_the_documents_say_how_text_in_a_font_with_codes_of_its_own_is_read():
-    """Word and PowerPoint are read by the font since 0.7.1, and Excel and HTML are not: both are said."""
+    """Word and PowerPoint are read by the font since 0.7.2, and Excel and HTML are not: both are said."""
     from ragnaroq import symbols
     from ragnaroq.readers import read_bytes
 
@@ -386,7 +389,7 @@ def test_the_documents_say_how_text_in_a_font_with_codes_of_its_own_is_read():
 
 
 def test_the_documents_say_how_a_lowered_number_and_a_fraction_are_written():
-    """Since 0.7.1 the readers of files write them as the file sets them. The page of a PDF is as it was."""
+    """Since 0.7.2 the readers of files write them as the file sets them. The page of a PDF is as it was."""
     import test_footnotes
 
     limits, works = flat(DOCS["limits.md"]), flat(DOCS["how-it-works.md"])
@@ -440,7 +443,7 @@ def test_the_documents_say_how_a_lowered_number_and_a_fraction_are_written():
 
 
 def test_the_changelog_of_0_7_1_gives_the_upgrade_as_it_was_measured():
-    measured = flat(section(entry(VERSION), "Measured"))
+    measured = flat(section(entry(RAISED), "Measured"))
     # the folder: the demo files without their answer keys, the names tuning folder, and files made for it
     demo = [path for path in (ROOT / "references" / "demo").iterdir() if not path.name.endswith(".jsonl")]
     tuning = [path for path in (ROOT / "references" / "names" / "tuning").rglob("*") if path.is_file()]
@@ -461,6 +464,131 @@ def test_the_changelog_of_0_7_1_gives_the_upgrade_as_it_was_measured():
     ):
         assert phrase in measured, phrase
     block = flat(_upgrade(LAYOUT))
+    assert (
+        f"A folder of {files} files that {RAISED} upgraded listed the {listed} chunks of its {read_again} files "
+        f"of those formats: none was added or removed, and {differed} differed" in block
+    )
+
+
+def test_the_changelog_of_0_7_2_says_what_it_changed_and_fixed():
+    from ragnaroq import symbols
+
+    changed, fixed, limits = (
+        flat(section(entry(VERSION), title)) for title in ("Changed", "Fixed", "Known limits")
+    )
+    # a lowered number, a fraction and a power before a slash, as the rule that the five readers share writes them
+    low = footnotes.LOWERED
+    for parts, written in (
+        ([("5", False), ("10", low)], "5\u2081\u2080"),
+        ([("log", False), ("2", low), ("8", False)], "log\u20828"),
+        ([("2", False), ("1", True), ("\u2044", False), ("2", low)], "2\u00b9\u2044\u2082"),
+        ([("10", False), ("6", True), ("/s", False)], "10\u2076/s"),
+        ([("H", False), ("2", low), ("O", False)], "H2O"),
+    ):
+        assert footnotes.written(parts) == written
+        assert f"`{written}`" in changed, written
+    assert (
+        "not `510` and `log28`" in changed
+        and "not `21\u20442`" in changed
+        and "where 0.7.1 gave `106/s`" in changed
+    )
+    # text in Symbol and in another font with codes of its own, read from a file as the entry says it is
+    run, sym, font = test_readers_docx.run, test_readers_docx.sym, test_readers_docx.font
+    body = (
+        "<w:p>" + run("5 ") + run("m", font("Symbol")) + run("g") + "</w:p>"
+        "<w:p>" + run("5 ") + sym("Symbol", "F0B4") + run(" 6") + "</w:p>"
+        "<w:p>" + run("Paid ") + run("\u00fc", font("Wingdings")) + "</w:p>"
+        "<w:p>" + sym("Symbol", "F0D2") + run(" and ") + sym("Symbol", "F0E6") + "</w:p>"
+    )
+    lines = list(test_readers_docx.read_docx(test_readers_docx.docx_bytes(body)).document.lines())
+    assert [line.text for line in lines] == ["5 \u03bcg", "5 \u00d7 6", "Paid \ufffd", "\ufffd and \ufffd"]
+    assert [line.status for line in lines] == ["accepted", "accepted", "flagged", "flagged"]
+    assert [flag.rule for flag in lines[2].flags] == ["docx.symbol", "encoding.unmapped"]
+    assert len(symbols.SYMBOL) == 160
+    for phrase in (
+        "`5 mg` with its `m` in Symbol reads `5 \u03bcg`",
+        "a `\u00d7` that Word takes from Symbol by its code (`w:sym`) reads `\u00d7` and is accepted, where "
+        f"{RAISED} gave `\ufffd` and a flag",
+        "gives a character for 160 of the font's codes",
+        "a test compares it with the copies that pypdf, reportlab and pdfminer carry",
+        "A tick of Wingdings, typed as `\u00fc`, reads `\ufffd`",
+        "flagged `docx.symbol` or the new `pptx.symbol`, which names the font and the code, and "
+        "`encoding.unmapped`, and is not accepted",
+        "the pieces of tall brackets, and `\u00ae`, `\u00a9` and `\u2122`",
+        "goes from `ok` to `review`",
+        "goes from `review` to `ok`",
+    ):
+        assert phrase in changed, phrase
+    # the versions that make a file be read again: the five that 0.7.1 raised rise once more
+    assert READING_VERSIONS == {
+        "pdf": "3",
+        **dict.fromkeys(("docx", "html", "md", "pptx"), "4"),
+        "xlsx": "3",
+        **dict.fromkeys(("json", "xml"), "2"),
+        "csv": "1",
+    }
+    for phrase in (
+        "`docx`, `html`, `md` and `pptx` from 3 to 4, and `xlsx` from 2 to 3",
+        f"the first run of {VERSION} on a folder of {RAISED} or of {LAYOUT} reads them again",
+        "reuses every PDF, CSV, JSON and XML file",
+        "`ragnaroq index FOLDER --dry-run` says so beforehand",
+        "(docs/upgrading.md#upgrading-from-071)",
+    ):
+        assert phrase in changed, phrase
+    # a run that was killed: what the next one does, as the planner gives it
+    assert folder.FRESH == "--fresh"
+    for phrase in (
+        "The next run takes them over, also in a first index of the folder and for new and changed files, and "
+        "reports them as `reused`",
+        "when its content or a setting changed after the kill, when something in it was left unread, and with "
+        "`--fresh`",
+        "no longer makes every file be read again: `--fresh` does",
+    ):
+        assert phrase in changed, phrase
+    # the fixes name the rules that the code gives
+    for phrase in (
+        "The file is read, and the picture is flagged `image.not-found`",
+        "(`docx.invalid`, `xlsx.invalid`, `pptx.invalid` or `html.invalid`)",
+        "It says `file.memory` now, and the higher limit reads it",
+        f"The version of the PDF reading stays `{READING_VERSIONS['pdf']}`",
+        "is read again only with `--fresh`",
+        "What is written is the same",
+    ):
+        assert phrase in fixed, phrase
+    # what is still read wrongly, and accepted, is said beside the fixes
+    for phrase in (
+        "a cell in Wingdings that holds `\u00fc` reads `\u00fc`",
+        '`<font face="Symbol">m</font>` reads `m`',
+        "`510`, `21\u20442`, and `106/s`",
+        "(U+2011)",
+        "`file.crashed`",
+    ):
+        assert phrase in limits, phrase
+    assert "(docs/limits.md#other-files)" in section(entry(VERSION), "Known limits")
+
+
+def test_the_changelog_of_0_7_2_gives_the_upgrade_as_it_was_measured():
+    measured = flat(section(entry(VERSION), "Measured"))
+    # the folder: that of the measurement of 0.7.1, and the files of the answer keys without the keys
+    signs = [path for path in (ROOT / "references" / "signs").iterdir() if not path.name.endswith(".jsonl")]
+    before, of_the_formats = 105, 74
+    files, read_again, pdfs, exact, pictures = before + len(signs), of_the_formats + len(signs), 25, 4, 2
+    assert len(signs) == 5 and files == read_again + pdfs + exact + pictures == 110
+    listed, differed = 972, 6
+    for phrase in (
+        f"A folder of {files} files that {RAISED} had indexed",
+        f"the {before} files of the measurement of {RAISED}, and the five of `references/signs`",
+        f"read its {read_again} Word, HTML, Markdown, PowerPoint and Excel files again and reused the {pdfs} "
+        f"PDFs and the {exact} CSV, JSON and XML files, in 3 seconds on 4 CPUs",
+        f"listed the {read_again} files and their {listed} chunks, none added and none removed",
+        f"Six chunks differed, one in each of the five files of `references/signs` and one in a Word file with a "
+        f"`\u00d7` of Symbol, and the other {listed - differed} were the same to the byte",
+        "One Word file went from `review` to `ok`, and one deck from `ok` to `review`",
+        "the run after it reads nothing and lists nothing",
+        "`ragnaroq evaluate references/signs` scores all five `ok`",
+    ):
+        assert phrase in measured, phrase
+    block = flat(_upgrade(RAISED))
     assert f"A folder of {files} files, {read_again} of them of those formats, took 3 seconds" in block
     assert (
         f"In that folder {listed} chunks were listed, none was added or removed, and {differed} differed"
@@ -1090,10 +1218,10 @@ def test_a_release_runs_every_command_of_the_ci_test_jobs():
     assert limit >= ci_limit
 
 
-def test_the_docs_say_how_to_upgrade_from_0_7_0():
-    older = (LAYOUT, FASTER, FIXES, f"{RELEASE} or {POST}", PREVIOUS, NAMES_RELEASE, "0.4.0", "0.3")
+def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():
+    older = (RAISED, LAYOUT, FASTER, FIXES, f"{RELEASE} or {POST}", PREVIOUS, NAMES_RELEASE, "0.4.0", "0.3")
     assert re.findall(r"^## Upgrading from (.*)$", UPGRADING, re.M) == [*older]
-    block = flat(_upgrade(LAYOUT))
+    block = flat(_upgrade(RAISED))
     for phrase in (
         "That run reads the Word, HTML, Markdown, PowerPoint and Excel files again, once, and reuses every other "
         "file",
@@ -1103,12 +1231,25 @@ def test_the_docs_say_how_to_upgrade_from_0_7_0():
         "If it is interrupted, the next run goes on with the files that it did not come to",
         "Each file that is read again is in `changed`, and each of its chunks in `chunks_changed`, or in "
         "`chunks_added` or `chunks_removed` where the cut moved",
-        f"(`5,000¹`, where {LAYOUT} gave `5,0001`)",
-        f"(`FY 2024-25`, where {LAYOUT} gave `FY 202425`)",
+        f"(`5 \u03bcg`, where {RAISED} gave `5 mg`)",
+        f"(`log\u20828`, where {RAISED} gave `log28`)",
         "embed again only those of `chunks_changed` whose `embedding_text` is not the one you embedded",
         "goes from `ok` to `review`",
-        "on a line that is flagged `docx.symbol`",
+        "on a line that is flagged `docx.symbol` or `pptx.symbol`",
+        "goes from `review` to `ok`",
         "the names model is asked again only about a file whose text it would now read otherwise",
+        "is read again only with `--fresh`",
+        "The next run takes over the files that a killed run finished",
+        f"{RAISED} reads those files again, once, and lists their chunks",
+    ):
+        assert phrase in block, phrase
+    # from 0.7.0 the same files are read again, once, and what 0.7.1 changed comes with it
+    block = flat(_upgrade(LAYOUT))
+    for phrase in (
+        f"(`5,000¹`, where {LAYOUT} gave `5,0001`)",
+        f"(`FY 2024-25`, where {LAYOUT} gave `FY 202425`)",
+        "goes from `ok` to `review`",
+        "on a line that is flagged `docx.symbol`",
         f"{LAYOUT} reads those files again, once, and lists their chunks",
     ):
         assert phrase in block, phrase
@@ -1138,6 +1279,7 @@ def test_the_docs_say_how_to_upgrade_from_0_7_0():
 def test_the_docs_say_what_an_older_release_adds_to_the_upgrade():
     """Each section says from which one the reader goes on, and only what is new since its own release."""
     for release, after, phrases in (
+        (LAYOUT, RAISED, (f"{RAISED} brought these changes, too:", "Word's hyphen that never breaks")),
         (FASTER, LAYOUT, (f"{LAYOUT} brought these changes, too:", "[Options](commands.md#options)")),
         (
             FIXES,
@@ -1237,28 +1379,46 @@ def test_a_store_that_follows_the_upgrade_notes_holds_what_the_folder_holds(tmp_
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="ragnaroq index works on Linux and macOS only")
-def test_a_store_that_follows_the_upgrade_notes_from_0_7_0_holds_what_the_folder_holds(tmp_path, monkeypatch):
-    """The same lines on a folder as 0.7.0 left it, with a raised number run into the number before it. The web
-    page and the Markdown file are read again and the CSV file is not. One chunk has another text to embed, and
-    the others of the two files want only their payload set."""
+@pytest.mark.parametrize("release", [LAYOUT, RAISED])
+def test_a_store_that_follows_the_upgrade_notes_from_0_7_holds_what_the_folder_holds(
+    release, tmp_path, monkeypatch
+):
+    """The same lines on a folder as 0.7.0 left it, with a raised number run into the number before it, and as
+    0.7.1 left it, with a lowered one run into the number after it. The web page and the Markdown file are read
+    again and the CSV file is not. One chunk has another text to embed, and the others of the two files want only
+    their payload set."""
     root = tmp_path / "folder"
     root.mkdir()
     # long enough to be cut: a document of under 1,500 characters is one chunk
     rent = "is let to the owner of the ship that lies there, and the rent of it is due to the harbour each spring. "
     berths = "".join(f"<h2>Berth {n}</h2><p>Berth {n} {rent * 3}</p>" for n in range(1, 9))
-    page = f"<h1>Fees</h1><p>The fee is 5,000<sup>1</sup> for each licence.</p>{berths}"
+    page = f"<h1>Fees</h1><p>The fee is 5,000<sup>1</sup> for each licence, as log<sub>2</sub>8 is 3.</p>{berths}"
     (root / "fees.html").write_text(f"<html><body>{page}</body></html>", encoding="utf8")
     (root / "notes.md").write_text("# Returns\n\nReturns are due by the end of July.\n", encoding="utf8")
     (root / "rates.csv").write_text("item,rate\nfood,5%\nfuel,18%\n", encoding="utf8")
     state, config = root / ".ragnaroq", Config(chunk_chars=300)
-    with monkeypatch.context() as as_in_0_7_0:
-        as_in_0_7_0.setattr(footnotes, "written", lambda parts: "".join(text for text, _ in parts))
-        # in this process, where the reading of 0.7.0 is in place; that is in no key
+    real = footnotes.written
+    older, was, now = {
+        # 0.7.0 wrote every part where it stands; 0.7.1 wrote a raised number raised, and a lowered one in place
+        LAYOUT: (
+            lambda parts: "".join(text for text, _ in parts),
+            "The fee is 5,0001 for",
+            "The fee is 5,000¹ for",
+        ),
+        RAISED: (
+            lambda parts: real([(text, set_ is True) for text, set_ in parts]),
+            "as log28 is 3",
+            "as log₂8 is 3",
+        ),
+    }[release]
+    with monkeypatch.context() as as_it_was:
+        as_it_was.setattr(footnotes, "written", older)
+        # in this process, where the reading of the older release is in place; that is in no key
         report = folder.index(root, dataclasses.replace(config, isolate_pages=False), engines=[])
     read_again = {file.file_id for file in report.manifest.files if not file.path.endswith(".csv")}
     for file in report.manifest.files:
         if file.file_id in read_again:
-            file.settings = "a key of 0.7.0"
+            file.settings = f"a key of {release}"
             (state / "files" / file.file_id / "entry.json").write_text(
                 file.model_dump_json(), encoding="utf8"
             )
@@ -1268,7 +1428,7 @@ def test_a_store_that_follows_the_upgrade_notes_from_0_7_0_holds_what_the_folder
         return {c["id"]: c for c in map(json.loads, (state / "chunks.jsonl").read_text("utf8").splitlines())}
 
     store = rows()
-    assert any("The fee is 5,0001 for" in chunk["text"] for chunk in store.values())
+    assert any(was in chunk["text"] for chunk in store.values())
     embedded = {i: chunk["embedding_text"] for i, chunk in store.items()}
     folder.index(root, config, engines=[])
     by_id, changes = rows(), json.loads((state / "changes.json").read_text("utf8"))
@@ -1288,7 +1448,7 @@ def test_a_store_that_follows_the_upgrade_notes_from_0_7_0_holds_what_the_folder
         store[i] = {**store[i], "metadata": by_id[i]["metadata"], "text": by_id[i]["text"]}  # its payload
     for i in again:
         store[i] = by_id[i]
-    assert store == by_id and any("The fee is 5,000¹ for" in chunk["text"] for chunk in store.values())
+    assert store == by_id and any(now in chunk["text"] for chunk in store.values())
 
 
 def test_the_roadmap_marks_0_6_done_locally_with_remote_next_and_0_5_still_to_come():
@@ -1948,10 +2108,11 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_7_1_and_keeps_the_entries_before_it():
+def test_the_changelog_opens_with_0_7_2_and_keeps_the_entries_before_it():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:9] == [
+    assert headings[:10] == [
         f"{VERSION} — 25 December 2026",
+        f"{RAISED} — 25 December 2026",
         f"{LAYOUT} — 24 December 2026",
         f"{FASTER} — 23 December 2026",
         f"{FIXES} — 10 December 2026",
@@ -1961,7 +2122,13 @@ def test_the_changelog_opens_with_0_7_1_and_keeps_the_entries_before_it():
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Changed", "Fixed", "Measured", "Known limits"]
+    for version in (VERSION, RAISED):
+        assert re.findall(r"^### (.*)$", entry(version), re.M) == [
+            "Changed",
+            "Fixed",
+            "Measured",
+            "Known limits",
+        ]
     for version in (LAYOUT, FASTER):
         assert re.findall(r"^### (.*)$", entry(version), re.M) == ["Added", "Changed", "Fixed", "Measured"]
     assert re.findall(r"^### (.*)$", entry(FIXES), re.M) == ["Fixed", "Changed"]
@@ -2533,10 +2700,11 @@ def test_the_upgrade_from_0_3_lands_on_the_0_4_2_format():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_and_the_status_page_are_about_0_7_1():
+def test_the_readme_and_the_status_page_are_about_0_7_2():
     for text in (README, STATUS):
         assert f"Version {VERSION}:" in text
-        assert f"Version {LAYOUT}:" not in text and f"Version {FASTER}:" not in text
+        assert f"Version {RAISED}:" not in text and f"Version {LAYOUT}:" not in text
+        assert f"Version {FASTER}:" not in text
         assert "versioned `0.4.0`" not in text and f"versioned `{NAMES_RELEASE}`" not in text
     assert f"versioned `{DOCUMENT_FORMAT}`; a 0.1 to {FASTER} `document.json` still loads" in STATUS
     assert f"The chunks and the metadata are versioned `{FORMAT}`" in STATUS
