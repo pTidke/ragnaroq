@@ -30,7 +30,7 @@ from .names import (
     _unapplied_notes,
     _under_its_key,
 )
-from .outputs import Changes, _says_otherwise, _write_chunks, _write_folder_files, compare
+from .outputs import Changes, _last_number, _says_otherwise, _write_chunks, _write_folder_files, compare
 from .planner import LOST, Plan, Step, _exclude_notes, _Planner, _Todo, _unmatched_notes
 from .reading import _Context, _Contexts, _Done, _make_again, _Private, _read_again, _read_one, _Task
 from .settings import _changed, _is_there, _recorded
@@ -591,7 +591,9 @@ def _run(
         relabelled |= {chunk_id for entry in entries for chunk_id in entry.chunk_ids}
     manifest = Manifest(settings=recorded, files=entries)
     changes = compare(old, manifest, leftover, relabelled, altered)
-    _write_chunks(held, entries, notes)
+    manifest.chunks_sha256 = changes.after = _write_chunks(held, entries, notes)
+    changes.before = old.chunks_sha256 if old is not None else ""
+    changes.run = _last_number(held) + 1
     _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
     _write_folder_files(held, entries, outputs, groups)
     _write_file(held, "manifest.json", lambda h: h.write(manifest.model_dump_json(indent=2).encode()))

@@ -67,6 +67,9 @@ A second `ragnaroq index` writes `changes.json`, which says what differs from th
 
 ```json
 {
+  "run": 8,
+  "before": "<SHA-256 of the chunks.jsonl of the last run>",
+  "after": "<SHA-256 of the chunks.jsonl of this run>",
   "added": ["<file id>"],
   "changed": ["<file id>"],
   "removed": ["<file id>"],
@@ -80,6 +83,7 @@ A second `ragnaroq index` writes `changes.json`, which says what differs from th
 - **Upsert** `chunks_added` and `chunks_changed`. A changed chunk keeps its id because its path, its file's content and its lines are the same; the file was read again (other settings, another reader version), or only judged again (a new trust rule, `--trust-native` or `--same-letters`; the file is not read again, and it is listed only when its status or something in its chunks is not what it was), or only re-chunked (the file is not read again; its chunks are made again from the stored `document.json` because of another `--chunk-chars`, an override in `ragnaroq.toml` or a new chunking rule), and the chunk's text, status, rules or other metadata may differ. A chunk is also in `chunks_changed`, though its file did not change, when only its `issuer` or `parties` changed: a new file renamed a group, `[names]`, `[confirm]` or `[reject]` was edited, or the names stage was turned on or off. Its `text` and `embedding_text` are then the same, so its embedding can stay ([Payload-only updates](#payload-only-updates)). A chunk whose lines or cut changed has a new id: its old id is in `chunks_removed` and the new one in `chunks_added`. So has a table's summary chunk when a new reading finds another number of tables before its table on the page, and it can then take the id another table's summary had, which is in `chunks_changed` with a new `text` and `embedding_text`. A file whose content changed gets new ids: its old ones are in `chunks_removed` and its new ones in `chunks_added`.
 - **Delete** `chunks_removed`.
 - **On `reset`, drop every chunk whose id is not in `chunks.jsonl`.** `reset` is `true` when there was no usable last run to compare with (the first run, or a manifest that is missing or cannot be read), so `changes.json` cannot list what to delete.
+- **After a missed run, do the same.** Each run overwrites `changes.json`, and its lists lead from the chunks of the last run (`before`) to those of this one (`after`). [Seeing that a run was missed](#seeing-that-a-run-was-missed) has the lines.
 - Every chunk also carries `file_id`, so a store can delete a file's chunks by filter.
 
 Ids are stable: the same path, file content and lines give the same ids, so loading the same run twice does not duplicate anything. The snippets below upsert every chunk, which is always safe; to send only what changed, filter `chunks` on `chunks_added` and `chunks_changed`.
@@ -96,6 +100,50 @@ changes = json.loads((index / "changes.json").read_text())
 removed = changes["chunks_removed"]  # ids that are no longer in chunks.jsonl
 vectors = embed([chunk["embedding_text"] for chunk in chunks])
 ```
+
+### Seeing that a run was missed
+
+Save `after` with your store each time it has taken a run. The next time, compare it:
+
+```python
+# applied: the `after` that you saved last, or None
+by_id = {chunk["id"]: chunk for chunk in chunks}
+if changes["after"] == applied:  # the store holds these chunks already
+    upsert, delete = [], []
+elif changes["before"] == applied:  # it holds the chunks that the lists start from
+    upsert = [by_id[i] for i in changes["chunks_added"] + changes["chunks_changed"]]
+    delete = changes["chunks_removed"]
+else:  # it missed a run, this is its first load, or there was a reset
+    upsert = chunks
+    delete = [i for i in stored_ids if i not in by_id]  # stored_ids: every id that your store holds
+# forget the saved `after`, let the store take both, and then save changes["after"]
+```
+
+For the lines of a store below, set `chunks, removed = upsert, delete` before you embed, and skip the upsert when `chunks` is empty: Qdrant and Chroma refuse an empty one. `stored_ids` comes from the store:
+
+```python
+# Qdrant, a page at a time
+stored_ids, page = [], None
+while True:
+    points, page = client.scroll("chunks", limit=1000, offset=page, with_payload=False)
+    stored_ids += [point.id for point in points]
+    if page is None:
+        break
+# Chroma
+stored_ids = collection.get(include=[])["ids"]
+# Pinecone, a serverless index
+stored_ids = [i for page in index.list() for i in page]
+# pgvector
+stored_ids = [str(i) for (i,) in db.execute("SELECT id FROM chunks")]
+```
+
+The lines for Qdrant and Chroma were run on a folder of which the store had missed a run (Qdrant's in-memory client, Chroma 1.5.9); those for Pinecone and pgvector were not run against a live service.
+
+- `before` and `after` are the SHA-256 of `chunks.jsonl`, so they are right also when the index was made again from nothing or restored from a copy, and when a run was killed. A run that changed nothing may be missed: its `before` and `after` are the same.
+- Forget the saved `after` before you change the store. A load that fails half-way leaves the store with chunks of two runs, and the next load must then be a whole one.
+- `before` is `""` when it is not known: on a `reset`, and in the first run after one of 0.7.2 or older, which did not record it. If your store is in step at that upgrade, apply the lists of that run as they are, and save its `after`.
+- `run` is for people and logs: it rises by one each run, so it says how many a store has missed. Do not compare it to decide. It starts at 1 again when `changes.json` is gone, it goes back with an index that is restored from a copy, and a run that was killed after it wrote `changes.json` counts.
+- A run writes `chunks.jsonl` first and `changes.json` after it. If you may read them while a run is working, check that `after` is the SHA-256 of the `chunks.jsonl` you read, and read both again if it is not.
 
 ## Qdrant
 

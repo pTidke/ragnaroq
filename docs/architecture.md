@@ -686,7 +686,7 @@ FOLDER/.ragnaroq/
 
 ### The manifest entry
 
-`manifest.json` holds its format, the version of RAGnaroq that wrote it, `settings` (those of the run, see [Settings](#settings)) and one `FileEntry` for each file.
+`manifest.json` holds its format, the version of RAGnaroq that wrote it, `settings` (those of the run, see [Settings](#settings)), `chunks_sha256` (the SHA-256 of the `chunks.jsonl` that belongs to it) and one `FileEntry` for each file.
 
 | Field | Meaning |
 | --- | --- |
@@ -710,13 +710,17 @@ What the last run did to the chunks, for a vector database or any other store th
 
 | Field | Meaning |
 | --- | --- |
-| `added`, `changed`, `removed` | Paths of files |
+| `run` | The number of the run: one more than the last. For people and logs |
+| `before`, `after` | The SHA-256 of `chunks.jsonl` as the last run left it, which the lists start from, and as this run left it. `before` is `""` when it is not known: on a `reset`, and in the first run after one of 0.7.2 or older |
+| `added`, `changed`, `removed` | Ids of files |
 | `chunks_added` | Ids that are new: embed and insert them |
 | `chunks_changed` | Ids that were there before and whose record differs: update them, and embed again only when `embedding_text` differs |
 | `chunks_removed` | Ids that are gone: delete them |
 | `reset` | `true` when there was no usable last run to compare with. Then drop every chunk whose id is not in `chunks.jsonl` |
 
-Each run overwrites `changes.json`. A store that missed a run cannot catch up from the next one: see [the procedure](#keeping-a-vector-database-in-step).
+Each run overwrites `changes.json`. A store that missed a run cannot catch up from the next one, but it can see that it missed one: `before` is then not the `after` that it took last. See [the procedure](#keeping-a-vector-database-in-step).
+
+`before` comes from the last manifest, so it is right after a killed run too, which may have left other chunks in place. The number is kept in `changes.json` alone: a run that changes nothing leaves `manifest.json` as it was, to the byte, and a killed run that had written its lists has used up its number.
 
 ### The chunk record
 
@@ -976,10 +980,13 @@ Operating rules:
 Use it after every run that exits `0`, `2`, or `1` with JSON on stdout. [vector-databases.md](vector-databases.md#keeping-a-database-in-step) has the lines for each store.
 
 1. Read `.ragnaroq/changes.json` before the next run starts: each run overwrites it.
-2. If `reset` is `true`: load every chunk of `chunks.jsonl`, and delete from the store every id that is not in it.
-3. Else: embed and upsert `chunks_added`; delete `chunks_removed`; for `chunks_changed`, update the payload, and embed again only where `embedding_text` is not the one you embedded ([Payload-only updates](vector-databases.md#payload-only-updates)).
-4. Record that this run was applied, for example by storing the `indexed_at` that `ragnaroq status FOLDER --json` prints.
-5. If a run was missed, do not guess: treat the next one as a reset, as in point 2.
+2. Compare it with the `after` that you saved with the store the last time:
+   - `after` is the same: the store holds these chunks already. Stop here.
+   - `before` is the same: the store missed nothing. Embed and upsert `chunks_added`; delete `chunks_removed`; for `chunks_changed`, update the payload, and embed again only where `embedding_text` is not the one you embedded ([Payload-only updates](vector-databases.md#payload-only-updates)).
+   - Neither: a run was missed, or `reset` is `true`, or this is the first load. Load every chunk of `chunks.jsonl`, and delete from the store every id that is not in it.
+3. Forget the saved `after` before you change the store, and save the new one when the store has taken everything. After a load that failed half-way there is then none, and the next load is a whole one.
+
+[Seeing that a run was missed](vector-databases.md#seeing-that-a-run-was-missed) has this as a few lines of Python.
 
 Use `id` as the key in the store, `embedding_text` as what you embed, and `text` and `cite` as what you show.
 
@@ -1131,4 +1138,4 @@ For the person who changes a rule, a reader or a setting.
 | `ragnaroq status` exits `1` after a downgrade | The folder was indexed by a newer format | Run `ragnaroq index` with the version you now have |
 | The names are gone from the chunks | A run without `--semantic` | Add `--semantic` again, or `semantic = true` in `[index]` for every run; the stored answers are used, and the model is not asked |
 | The assistant does not see the server | Relative paths, or `ragnaroq[serve]` in another environment | Full paths in the host's settings; install the extra beside the indexer |
-| A vector database holds chunks that the folder no longer has | A `changes.json` was missed | Treat the next run as a reset: delete every id that is not in `chunks.jsonl` |
+| A vector database holds chunks that the folder no longer has | A `changes.json` was missed | Load every chunk of `chunks.jsonl` and delete every other id. Then compare `before` with the `after` you saved, each time ([the procedure](#keeping-a-vector-database-in-step)) |

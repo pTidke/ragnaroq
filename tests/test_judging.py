@@ -185,7 +185,7 @@ def test_the_same_rules_under_another_version_change_no_chunk(tmp_path, monkeypa
     monkeypatch.setitem(RULE_VERSIONS, "text layer", "0.8")
     report = run(root, ONE, engines=engines)
     assert told(report.steps) == {"note.md": REUSED, "register.pdf": JUDGED, "scan.pdf": JUDGED}
-    assert report.changes.model_dump() == {**NOTHING, "reset": False}
+    assert changes(root) == {**NOTHING, "reset": False}
     after = outputs(root)
     others = {name for name in before if before[name] != after[name]}
     judged = [entries(report)[path].file_id for path in ("register.pdf", "scan.pdf")]

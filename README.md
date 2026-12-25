@@ -280,7 +280,7 @@ Other hosts take the same command and arguments. On Windows, index and serve the
 
 ### Load the chunks into a vector database
 
-`.ragnaroq/chunks.jsonl` loads into Qdrant, Chroma (from 1.5.0, the first release that takes lists), Pinecone, pgvector and others as it stands: embed `embedding_text`, store `text` and `metadata` as the payload, and upsert by `id`. After each run, apply `changes.json`: upsert what was added and changed, delete what was removed, and when its `reset` is `true`, drop every id that is not in `chunks.jsonl`. With Chroma:
+`.ragnaroq/chunks.jsonl` loads into Qdrant, Chroma (from 1.5.0, the first release that takes lists), Pinecone, pgvector and others as it stands: embed `embedding_text`, store `text` and `metadata` as the payload, and upsert by `id`. After each run, apply `changes.json`: upsert what was added and changed, delete what was removed, and when its `reset` is `true`, or your store [missed a run](https://github.com/pTidke/ragnaroq/blob/main/docs/vector-databases.md#seeing-that-a-run-was-missed), load every chunk and drop every id that is not in `chunks.jsonl`. With Chroma:
 
 ```python
 import json

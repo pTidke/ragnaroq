@@ -40,8 +40,16 @@ class Changes(Model):
     """What differs from the last run. A vector database upserts `chunks_added` and
     `chunks_changed` (ids that stay, in files whose content or verdict changed), and deletes
     `chunks_removed`. On a `reset` there was no usable last run: keep only what is in
-    chunks.jsonl."""
+    chunks.jsonl.
 
+    The lists lead from the chunks of the last run (`before`, the SHA-256 of its chunks.jsonl) to those of this one
+    (`after`). So a database that keeps the `after` it applied last sees whether it missed a run: then `before` is
+    not that, and it must do as on a `reset`. `run` says how many. It is no proof by itself: it starts again when
+    this file is lost, and goes back with an index that is restored from a copy."""
+
+    run: int = 0  # 1 for the first run, and one more for each run that came to write this file
+    before: str = ""  # "" when it is not known: on a `reset`, and after a run of 0.7.2 or older
+    after: str = ""
     added: list[str] = []  # file ids
     changed: list[str] = []
     removed: list[str] = []
@@ -122,20 +130,30 @@ class _Hashed:
         return self._handle.write(data)
 
 
-def _write_chunks(held: _State, entries: list[FileEntry], notes: list[str]) -> None:
-    """Write the folder's `chunks.jsonl`, and bring its keyword index up to date.
+def _last_number(held: _State) -> int:
+    """The number in the folder's `changes.json`; 0 without one. It is not kept in the manifest: a run that changes
+    nothing leaves that as it is, and a run that was killed after it wrote its lists has used up its number."""
+    try:
+        return Changes.model_validate_json(_read_at("changes.json", held.state)).run
+    except (OSError, ValueError):
+        return 0
+
+
+def _write_chunks(held: _State, entries: list[FileEntry], notes: list[str]) -> str:
+    """Write the folder's `chunks.jsonl`, and bring its keyword index up to date. Returns the SHA-256 of the chunks.
 
     The index is made while the chunks are still a part file. From when they are in place until the manifest is,
     the folder cannot be opened, and making the index of many chunks takes seconds."""
-    copy, part = _copy_chunks(held, entries), None
+    copy, part, sha256 = _copy_chunks(held, entries), None, ""
 
     def write_to(handle) -> None:
-        nonlocal part
+        nonlocal part, sha256
         hashed = _Hashed(handle)
         copy(hashed)
         handle.flush()
+        sha256 = hashed.sha256.hexdigest()
         with _no_index_is_a_note(notes):
-            part = _index_words(held, "chunks.jsonl.part", hashed.sha256.hexdigest())
+            part = _index_words(held, "chunks.jsonl.part", sha256)
 
     _write_file(held, "chunks.jsonl", write_to)
     if part is not None:
@@ -145,6 +163,7 @@ def _write_chunks(held: _State, entries: list[FileEntry], notes: list[str]) -> N
                 os.replace(part, keyword.NAME, src_dir_fd=held.tmp, dst_dir_fd=folder)
             finally:
                 os.close(folder)
+    return sha256
 
 
 @contextlib.contextmanager

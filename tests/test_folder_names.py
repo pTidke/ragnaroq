@@ -341,8 +341,8 @@ def test_a_first_run_that_was_stopped_while_it_named_the_files_reads_none_of_the
     assert len(namer.calls) == calls  # what the model said is kept too
     assert [metadata_of(root, path) for path in FILES] == [metadata_of(whole, path) for path in FILES]
     assert (root / STATE / "chunks.jsonl").read_bytes() == (whole / STATE / "chunks.jsonl").read_bytes()
-    for name in ("changes.json", "metadata.json"):
-        assert (root / STATE / name).read_bytes() == (whole / STATE / name).read_bytes(), name
+    assert (root / STATE / "metadata.json").read_bytes() == (whole / STATE / "metadata.json").read_bytes()
+    assert changes(root) == changes(whole)
 
 
 def test_a_changed_file_is_named_again_and_the_others_are_not(root):
