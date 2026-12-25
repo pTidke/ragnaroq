@@ -1,5 +1,5 @@
-"""ragnaroq: turn any PDF into text a language model or a vector index can use, with every
-line anchored to its place on the page and a rule-based verdict on whether to trust it."""
+"""ragnaroq: turn a folder of PDF, Office, HTML, Markdown, JSON, XML and CSV files into chunks for search,
+with every line anchored to its place in its file and a verdict from fixed rules on whether to trust it."""
 
 __version__ = "0.7.1"
 

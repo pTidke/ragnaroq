@@ -167,11 +167,21 @@ def test_a_format_is_stamped_anew_only_when_it_changes():
     assert not {"retry", "ocr_limit"} & written.model_dump().keys()
 
 
-def test_no_document_or_version_names_a_release_after_0_7_1():
+def test_no_document_or_version_names_a_release_that_is_not_out():
+    """The next patch of every line of releases, and the next line. They are found from the changelog, so no
+    release has to edit this test."""
+    out = [tuple(map(int, found)) for found in re.findall(r"(?m)^## (\d+)\.(\d+)\.(\d+)\b", CHANGELOG)]
+    assert max(out) == tuple(map(int, VERSION.split(".")))
+    last: dict[tuple[int, int], int] = {}
+    for major, minor, patch in out:
+        last[major, minor] = max(patch, last.get((major, minor), 0))
+    major, minor = max(last)
+    later = [f"{major}.{minor + 1}.0", *(f"{line[0]}.{line[1]}.{patch + 1}" for line, patch in last.items())]
+    assert {"0.4.3", "0.6.3"} < set(later) and len(later) == len(last) + 1
     texts = {"README.md": README, "CHANGELOG.md": CHANGELOG, **DOCS}
     for name, text in texts.items():
-        for later in ("0.4.3", "0.6.3", "0.7.2", "0.8.0"):
-            assert later not in text, (name, later)
+        for one in later:
+            assert not re.search(rf"(?<![\d.]){re.escape(one)}(?![\d])", text), (name, one)
 
 
 def test_a_0_4_0_document_still_loads_and_is_restamped():

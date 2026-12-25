@@ -14,10 +14,10 @@ RULE_VERSIONS = {"text layer": "0.7", "image": "0.7", "third reader": "0.7", "ex
 
 @dataclass(frozen=True)
 class Policy:
-    """Decision rules. The thresholds are starting values and are NOT calibrated yet.
+    """Decision rules. The thresholds are starting values, measured on synthetic scans and not yet on real paper
+    (docs/measuring.md).
 
-    Until they are measured against verified reference pages, treat "accepted" as
-    "passed every rule we have", not as a measured accuracy.
+    Read "accepted" as "passed every rule we have", with the measured error rates as a guide.
     """
 
     # 0.2: codes mixing letters and digits are checked (validators/codes.py)

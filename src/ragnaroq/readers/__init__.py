@@ -99,7 +99,7 @@ def _head(data: bytes) -> str:
         return ""
     for bom, encoding in _BOMS.items():
         if sample.startswith(bom):
-            return sample.decode(encoding, errors="ignore").lstrip("﻿").lstrip()
+            return sample.decode(encoding, errors="ignore").lstrip("\ufeff").lstrip()
     return sample.decode("utf-8", errors="ignore").lstrip()
 
 

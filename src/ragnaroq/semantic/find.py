@@ -307,7 +307,6 @@ _INSTRUMENT = re.compile(
 )
 _ACT = re.compile(r"(?<![\w-])Act,?\s+(?P<year>(?:18|19|20)\d{2})(?!\d)")
 _URL = re.compile(r"(?<![\w.@/-])(?:https?://|www\.)[^\s<>\"'“”]+", re.IGNORECASE)
-_CONNECTORS = {"of", "and", "for", "to", "the"}
 _ACT_WORDS = 8
 
 

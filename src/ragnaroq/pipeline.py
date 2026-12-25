@@ -1,4 +1,5 @@
-"""PDF in, anchored document out. One function runs every stage in order."""
+"""A PDF in, an anchored document out: `convert` runs every stage in order. `write` puts the outputs of a
+document of any format in a folder, and `name_outputs` names its issuer and parties there."""
 
 import hashlib
 import importlib.metadata
