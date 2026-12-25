@@ -75,6 +75,7 @@ def test_a_thread_that_ends_before_it_begins_was_not_started(monkeypatch, quiet)
     assert not ours()
 
 
+@pytest.mark.timing
 def test_a_thread_says_whether_it_has_ended_and_whether_its_work_is_done(quiet):
     gate, given = threading.Event(), []
     thread = Helper(lambda *args: (gate.wait(5), given.extend(args)), 1, 2, name="ragnaroq-test")

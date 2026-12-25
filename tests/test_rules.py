@@ -187,6 +187,7 @@ def test_the_white_space_and_commas_a_date_may_have(text, shown):
     assert quoted == ([shown] if shown else [])
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("comma", ["", ","])
 @pytest.mark.parametrize(("start", "spaces"), [("Item 1", 10_000), ("Item lst", 10_000), ("1 May", 40_000)])
 def test_a_line_with_a_long_run_of_spaces_is_checked_in_a_fraction_of_a_second(start, spaces, comma):

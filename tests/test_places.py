@@ -552,6 +552,7 @@ def test_the_newline_between_two_places_counts_towards_the_cap():
 # --- hostile text -------------------------------------------------------------------------------------------
 
 
+@pytest.mark.timing
 def test_every_cap_holds_on_hostile_text_in_linear_time():
     blocks = [
         "L" * 200_000,  # a first line that alone passes every cap
@@ -574,6 +575,7 @@ def test_every_cap_holds_on_hostile_text_in_linear_time():
     assert len(model_input(found)) <= MODEL_INPUT_CHARS
 
 
+@pytest.mark.timing
 def test_the_name_scan_is_bounded_by_two_hundred_characters():
     start = time.perf_counter()
     found = role_definitions("Z" * 200_000 + ' ("T")' * 5_000 + ' Acme Ltd ("Buyer")' * 5_000)
@@ -981,6 +983,7 @@ def test_made_or_entered_into_anywhere_before_a_later_between_counts():
     assert not between("Between Acme Ltd, Beta Corp.")
 
 
+@pytest.mark.timing
 def test_every_bracket_after_an_unlisted_dotted_word_is_refused_in_linear_time():
     text = 'Acme Ltd Zorg. ("T") ' * 5_000 + 'Zorg. Acme Ltd ("T") ' * 5_000
     start = time.perf_counter()

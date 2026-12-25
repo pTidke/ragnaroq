@@ -463,13 +463,17 @@ A held-out set that has been opened, by a person, a script or a search, is devel
  job test  (Ubuntu, Python 3.12)                       the tag equals "v" + the version of pyproject.toml?
    install Tesseract with English and Hindi              ── no ─▶ stop
    pip install -e ".[test,serve]" numpy                         ▼
-   ruff check .                                         the same install, ruff and full suite as job test
-   python -m pytest -q                                          ▼
- job easyocr  (Ubuntu, Python 3.12)                     python -m build, twine check dist/*
+   ruff check .                                         the same install, ruff and tests as jobs test and timing
+   every test but the timing ones, on 4 workers                 ▼
+ job timing  (Ubuntu, Python 3.12)                      python -m build, twine check dist/*
+   the tests that measure time, one after another               │
+ job easyocr  (Ubuntu, Python 3.12)                             │
    CPU PyTorch, EasyOCR, its English models                     ▼
    python -m pytest -q -k easyocr                       publish to PyPI by trusted publishing
    ragnaroq engines                                     (environment "pypi"; no token is stored)
 ```
+
+On a push to `main`, a first job, `already`, asks whether the commit is the merge of a pull request whose last run passed on the same files (`.github/scripts/already-tested.sh`). If so, the three jobs are skipped. A direct push, a squash, or a merge of a branch that did not hold all of `main` is tested in full.
 
 ## Definitions
 
@@ -1080,7 +1084,7 @@ For the person who changes a rule, a reader or a setting.
 5. Do not change `chunkeval/baseline.py`: it is the chunker of 0.3, frozen for comparison. The code that finds names (`semantic/places.py`, `names.py`, `namer.py`, `stage.py`) is tied to published scores and changes only with a new held-out set.
 6. Tune on tuning sets only.
 7. Say in `CHANGELOG.md` and `docs/upgrading.md` what an upgrade does.
-8. Run `ruff check .` and the suite: `python -m pytest`, or `python -m pytest -n 4` with `pytest-xdist`, which takes about 12 minutes on 4 CPUs. Run `python -m pytest tests/test_release.py` after any edit of the README, the changelog or a page of `docs/`.
+8. Run `ruff check .` and the suite: `python -m pytest`, or the two commands of CI, which take about 11 minutes on 4 CPUs: `python -m pytest -n 4 --dist worksteal -m "not timing"` and `python -m pytest -m timing`. Run `python -m pytest tests/test_release.py` after any edit of the README, the changelog or a page of `docs/`.
 
 [development.md](development.md) has the layout of the source and how to add a format, an engine or a rule.
 

@@ -515,6 +515,7 @@ def many_page_tiff(pages):
     return bytes(out)
 
 
+@pytest.mark.timing
 def test_c2_frames_are_never_counted_and_each_image_is_probed_once(monkeypatch, tmp_path):
     import time
 

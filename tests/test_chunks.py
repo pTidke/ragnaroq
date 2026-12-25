@@ -409,6 +409,7 @@ def test_a_small_table_is_still_one_chunk():
     assert chunk["text"] == "| Section | Amount |\n| --- | --- |\n| 80C | 150000 |\n| 80D | 25000 |"
 
 
+@pytest.mark.timing
 def test_a_sheet_with_a_value_in_the_far_corner_is_cut_in_time_proportional_to_its_cells():
     """Final review N1: a 5 KB workbook with a long A1 and one value in XFD1048576 spans
     1,048,576 rows by 16,384 columns. Cutting it walked every row of that span and summed a
@@ -852,6 +853,7 @@ def test_relabel_rejects_a_line_that_is_not_a_chunk_naming_its_number():
             assert shown == message, (label, shown)
 
 
+@pytest.mark.timing
 def test_relabel_is_linear_and_deterministic():
     import time
 

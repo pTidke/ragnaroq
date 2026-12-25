@@ -2039,6 +2039,7 @@ def test_plan_entries_and_markdown():
     assert text.count("\n## ") == 3 and "length.chars = 2000 > 1500" in text
 
 
+@pytest.mark.timing
 def test_links_and_glossary_take_linear_time():
     import gc
     import time

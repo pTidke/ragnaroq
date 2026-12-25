@@ -1,3 +1,5 @@
+import pytest
+
 from ragnaroq.anchors import DocxAnchor, PptxAnchor, XlsxAnchor
 from ragnaroq.config import Policy
 from ragnaroq.export import units
@@ -324,6 +326,7 @@ def test_needs_review_truth_table():
     assert got == {name: want for name, (_, want) in cases.items()}
 
 
+@pytest.mark.timing
 def test_ten_thousand_one_cell_tables_decide_and_export_in_seconds():
     """Final review I3: lines are grouped by table once per page, not scanned once per table."""
     import time

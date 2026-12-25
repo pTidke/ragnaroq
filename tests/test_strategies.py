@@ -1224,6 +1224,7 @@ def test_a_numbered_paragraph_after_long_headings_loses_no_sentence():
     assert_clean(chunks, document, 200)
 
 
+@pytest.mark.timing
 def test_a_unit_of_question_then_table_pairs_is_chunked_in_linear_time(monkeypatch):
     import time
 
@@ -1624,6 +1625,7 @@ def test_a_line_with_no_script_does_not_break_a_piece():
 # --- carried items C1 to C5 --------------------------------------------------------------------------------
 
 
+@pytest.mark.timing
 def test_locate_uses_the_span_offsets_and_agrees_with_a_scan():
     import random
     import time
@@ -1664,6 +1666,7 @@ def test_locate_uses_the_span_offsets_and_agrees_with_a_scan():
     assert time.perf_counter() - started < 1.0  # each call read every one of the 50,000 spans before
 
 
+@pytest.mark.timing
 def test_chunking_a_paragraph_of_many_lines_finds_each_pieces_lines_in_linear_time():
     import time
 
@@ -1754,6 +1757,7 @@ def timed(make, strategy=None, best=1, **limits):
         gc.enable()
 
 
+@pytest.mark.timing
 def test_a_sheet_of_20000_rows_is_cut_in_linear_time():
     def sheet(rows):
         lines, cells = [], []
@@ -1795,6 +1799,7 @@ def test_a_sheet_of_20000_rows_is_cut_in_linear_time():
     assert big / small < 8, (small, big)  # linear measures 4-5.6, quadratic 16
 
 
+@pytest.mark.timing
 def test_a_deck_of_2000_slides_is_chunked_in_linear_time():
     def deck(n):
         return pptx_document(
@@ -1810,6 +1815,7 @@ def test_a_deck_of_2000_slides_is_chunked_in_linear_time():
     assert big / small < 8, (small, big)  # linear measures 4-5.6, quadratic 16
 
 
+@pytest.mark.timing
 def test_1000_definitions_against_2000_pieces_is_fast_and_linear():
     def terms_doc(definitions, pieces):
         text = "".join(f'"Zed{i:04d}" means item number {i}.\n\n' for i in range(definitions))
@@ -2389,6 +2395,7 @@ def test_the_summary_of_one_row_says_row_fix3_cleanup():
     assert ": 1 row;" in summary["text"]
 
 
+@pytest.mark.timing
 def test_single_over_many_tables_runs_in_linear_time_fix3_e():
     def make(count):
         return lambda: md(
@@ -2560,6 +2567,7 @@ def test_definitions_that_begin_in_one_sentence_are_one_set_of_pieces():
     assert definitions[1]["text"].startswith("3.1 the holder pays the levy")
 
 
+@pytest.mark.timing
 def test_many_definitions_in_one_paragraph_cost_linear_time_fix_round_1():
     # Task 17 fix round 1: sentences() was run again over the paragraph for every definition.
     import time
@@ -2620,6 +2628,7 @@ def test_an_anchor_is_repeated_only_where_its_room_holds_the_widest_word_of_the_
     assert not any(c["text"].startswith(short) for c in chunks[1:])
 
 
+@pytest.mark.timing
 def test_joining_small_pieces_takes_time_in_line_with_the_pieces():
     """Fault E9: the text pieces that are kept were counted again for every piece, so 16,000 paragraphs took a
     quarter of a minute. Eight times the pieces take 8 times as long."""

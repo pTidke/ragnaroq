@@ -329,6 +329,7 @@ def test_a_damaged_field_costs_nothing_but_itself():
     assert "damaged" in flags(document)["pdf.form-fields"]
 
 
+@pytest.mark.timing
 def test_an_object_that_names_itself_ends():
     from pypdf import PdfReader, PdfWriter
     from pypdf.generic import ArrayObject, NameObject, NullObject
@@ -569,6 +570,7 @@ def test_a_tall_mark_does_not_part_a_value_from_its_line():
     assert woven(lines, [value("☑", 52, 182, 8, 8)]) == ["c Resident", "}", "d Dependent", "☑", "e"]
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("kind", ["one column", "a column for each line", "lines at one height"])
 def test_a_page_of_very_many_lines_and_values_takes_no_time(kind):
     count = 6000
@@ -858,6 +860,7 @@ def test_a_reading_in_parts_goes_to_the_parts():
     assert [read for _, read, _ in row_of(document)] == ["Is the vessel insured?", "Yes [", "No"]
 
 
+@pytest.mark.timing
 def test_a_very_long_reading_is_not_divided():
     """To divide it would take too long. Its parts are then not confirmed, so they go to a person."""
     engine = Camera(("Is the vessel insured? " + "a b " * 50_000, scale(56, 72, 252, 84)))

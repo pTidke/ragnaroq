@@ -468,6 +468,7 @@ def test_the_spreadsheet_is_mostly_table():
 # hostile text stays fast
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "text",
     [

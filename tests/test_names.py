@@ -659,6 +659,7 @@ def test_parse_reply_takes_ten_names_and_a_bare_fence():
     assert parse_reply('```\n{"issuer": [], "parties": []}\n```') == Reply((), ())
 
 
+@pytest.mark.timing
 def test_a_hostile_reply_and_text_run_in_linear_time():
     import time
 
@@ -804,6 +805,7 @@ def test_on_behalf_of_outside_a_signature_still_backs_an_issuer():  # R16(c)
     assert named(text, Reply(("Commissioner of Taxes",), ())).issuers == []
 
 
+@pytest.mark.timing
 def test_parse_reply_is_linear_on_a_long_fence():  # R16(d)
     import time
 

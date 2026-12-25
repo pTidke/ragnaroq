@@ -1053,6 +1053,7 @@ def test_i1_figures_count_toward_the_cap():
     assert texts(md) == ["a"] and len(figures(md)) == 2 and page_flags(md) == ["md.line-limit"]
 
 
+@pytest.mark.timing
 def test_i2_quadratic_inputs_finish_in_seconds():
     cases = {
         "script block": ("<pre>\n" + "<script" * 10000 + "\n", "a.md"),
@@ -1072,6 +1073,7 @@ def test_i2_quadratic_inputs_finish_in_seconds():
     assert [own(f) for f in figures(result)] == [["image.unreadable"]] * 2
 
 
+@pytest.mark.timing
 def test_i2_table_spans_are_linear():
     row = "<tr>" + '<td colspan="1000" rowspan="1000"></td>' * 800 + "</tr>"
     _, seconds = timed(read_html, "<table>" + row * 40 + "</table><p>after</p>")
@@ -1208,6 +1210,7 @@ def test_m9_control_characters_around_a_src_are_stripped_before_the_scheme_check
 # --- fix round 2 (R23) ---------------------------------------------------------------------------
 
 
+@pytest.mark.timing
 def test_n1_a_row_never_rescans_the_columns_a_rowspan_holds():
     source = (
         "<table><tr>"
@@ -1271,6 +1274,7 @@ def test_n3_only_known_charset_labels_are_honoured_and_none_can_crash_or_alter_t
         assert texts(result) == [raw] and result.document.flags == [], label
 
 
+@pytest.mark.timing
 def test_n4_a_colspan_stops_stretching_the_grid_and_an_export_stays_small():
     from ragnaroq.export import table_markdown
 
@@ -1411,6 +1415,7 @@ def test_r24_a_tax_rate_table_with_spanning_headers_has_exact_cells():
     assert (table.rows, table.columns) == (4, 4)
 
 
+@pytest.mark.timing
 def test_r24_span_bookkeeping_has_a_work_budget_and_says_when_it_gives_up():
     alternating = (
         "<table><tr>"
@@ -1583,6 +1588,7 @@ def test_the_caption_of_a_figure_says_a_raised_number_as_its_line_does():
     assert "Net 80¹ a year" in texts(result)
 
 
+@pytest.mark.timing
 def test_raised_parts_inside_each_other_take_time_in_line_with_their_number():
     """A file is not chosen by us: tags that are opened and never closed, and closed and never opened."""
 

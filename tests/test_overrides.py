@@ -474,6 +474,7 @@ def test_a_name_table_that_is_not_a_table_names_its_line():
         load_settings('# x\n[[reject]]\n"a.pdf" = 1\n')
 
 
+@pytest.mark.timing
 def test_line_of_answers_from_one_index_so_thousands_of_lookups_are_fast():
     import time
 

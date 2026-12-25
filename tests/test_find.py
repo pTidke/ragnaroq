@@ -174,6 +174,7 @@ def test_match_is_frozen():
         Match("a", "", 0, 1).text = "b"
 
 
+@pytest.mark.timing
 def test_finders_are_linear_on_hostile_text():
     started = time.perf_counter()
     for finder in (dates, periods, amounts, references, file_mentions):
@@ -193,6 +194,7 @@ _SEPARATOR_HOSTILE = {
 }
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("name", list(_SEPARATOR_HOSTILE))
 def test_finders_are_linear_on_separator_runs(name):
     text = _SEPARATOR_HOSTILE[name]
@@ -202,6 +204,7 @@ def test_finders_are_linear_on_separator_runs(name):
     assert time.perf_counter() - started < 2
 
 
+@pytest.mark.timing
 def test_many_amounts_in_one_text_are_found_in_linear_time():
     text = "₹5 is due on the last day. " * 60_000
     started = time.perf_counter()
