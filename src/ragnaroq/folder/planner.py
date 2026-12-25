@@ -1,0 +1,181 @@
+"""What is to be done with each file, and why: one planner, for a run and for `--dry-run`."""
+
+import hashlib
+import os
+from dataclasses import dataclass
+
+from pydantic import ValidationError
+
+from ..config import Config
+from ..model import Model
+from ..semantic import overrides
+from ..semantic.model import DocumentMetadata, Grounded
+from ..semantic.overrides import Override, Settings
+from .files import OVERRIDES, Found, Read, _read_file
+from .keys import _chunking_key, _hash, _tries, _try_again
+from .reading import _Task
+from .state import (
+    FileEntry,
+    _chunk_ids_at,
+    _existing_dir,
+    _load_outputs,
+    _one_reading,
+    _open_file,
+    _read_at,
+    _State,
+    _unless_full,
+    file_id,
+)
+
+# Why a file is read, or only cut, again (`Step.why`).
+NEW = "new"
+CHANGED = "its content changed"
+OTHER_SETTINGS = "an option, an OCR engine or a reader changed"
+FRESH = "--fresh"
+LOST = "its stored output is missing or damaged"
+FAILED = "it failed last time"
+PARTLY = "something in it was left unread last time"
+RECUT = "the chunking settings or rules changed"
+
+
+class Step(Model):
+    """What a run did with one file, or what `plan` says it would do."""
+
+    path: str
+    # "read"; "cut", when its metadata and chunks were only made again from its stored reading; "reused", as the
+    # last run left it; or "skipped".
+    action: str
+    why: str = ""  # why it was read or cut, one of the reasons below; for a skipped file, `FileEntry.skipped`
+    seconds: float = 0  # that reading or cutting it took
+    unchecked_pages: int = 0  # of a PDF that was read: the pages of which no second reader read anything
+
+
+class Plan(Model):
+    """What `plan` found: a step for each file that is there, by path, and the files whose chunks would go,
+    because the last run indexed them and now they are not there, or are skipped."""
+
+    steps: list[Step]
+    removed: list[str] = []
+    notes: list[str] = []
+
+
+@dataclass
+class _Todo:
+    """What a run is to do with a file, and what it needs for that."""
+
+    action: str  # as in `Step`, with why
+    why: str
+    read: Read
+    task: _Task | None = None  # unless the file is skipped
+    carried: FileEntry | None = None  # of a file that is cut again or reused: its entry
+    newer: bool = False  # whether that reading is of a run that ended before it wrote its manifest
+    loaded: tuple[DocumentMetadata, list[Grounded]] | None = None  # of a reused file, unless it failed
+
+
+@dataclass
+class _Planner:
+    """Says what a run is to do with each file, from the file and from what the last run left. It only reads, so
+    that `plan` can ask it too."""
+
+    held: _State
+    real_root: str
+    config: Config
+    settings: dict  # what the reading keys are made of (`_settings`)
+    chosen: Settings
+    before: dict[str, FileEntry]  # the last run's entries but the skipped ones, by file id
+    fresh: bool
+    # Whether the output of a file that the last manifest does not know may be taken over from a run that did not
+    # end. Not beside a manifest that cannot be read: then every file is read again, as the note says.
+    resumes: bool = True
+
+    def todo(self, found: Found) -> _Todo:
+        config, settings = self.config, self.settings
+        if found.path == OVERRIDES:  # the settings file is not a document
+            read = Read(skip="unsupported")
+        elif found.skipped:
+            read = Read(skip=found.skipped)
+        else:
+            read = _read_file(found, self.held.root, self.real_root, config)
+        if read.skip:
+            return _Todo("skipped", read.skip, read)
+        override = overrides.match(self.chosen.chunking, found.path)
+        previous = self.before.get(file_id(found.path))
+        # With no bytes, the file changed under every attempt to read it: it has no key and matches nothing.
+        sha = hashlib.sha256(read.data).hexdigest() if read.data is not None else ""
+        task = _Task(found, read, _hash(settings, read.fmt) if sha else "", 0, override)
+
+        def again(why: str) -> _Todo:
+            return _Todo("read", why, read, task)
+
+        if previous is None or not previous.sha256 or previous.sha256 != sha:
+            # FAILED: it could not even be opened
+            why = NEW if previous is None else CHANGED if previous.sha256 else FAILED
+            return self._left_by_a_run_that_did_not_end(found, read, task, sha, override) or again(why)
+        # What was recorded is settled for the format the reader found, which a name may not tell.
+        recorded = _hash(settings, previous.format) if previous.format else task.hashed
+        carried = _stored(self.held, found, sha, recorded)
+        if previous.settings != recorded and carried is None:
+            return again(OTHER_SETTINGS)
+        newer = carried is not None and not _one_reading(previous, carried)
+        task.tries = _tries(carried or previous, config)
+        if self.fresh:
+            return again(FRESH)
+        if carried is None:
+            return again(LOST)
+        if _try_again(carried, config):
+            if carried.status == "failed":
+                return again(FAILED)
+            task.last = carried
+            return again(PARTLY)
+        if carried.chunking != _chunking_key(config, override):
+            return _Todo("cut", RECUT, read, task, carried, newer)
+        loaded = None
+        if carried.status != "failed":
+            loaded = _load_outputs(self.held, carried)
+            if loaded is None:
+                return again(LOST)
+        return _Todo("reused", "", read, task, carried, newer, loaded)
+
+    def _left_by_a_run_that_did_not_end(
+        self, found: Found, read: Read, task: _Task, sha: str, override: Override | None
+    ) -> _Todo | None:
+        """What to do with a file that the last manifest does not list with these bytes, when its whole output
+        is there all the same: a run that was killed made it, and wrote no manifest. It is taken over as that run
+        left it. Not when anything of it would have to be made again: then the file is read, as it was before."""
+        if self.fresh or not self.resumes or not sha:
+            return None
+        carried = _stored(self.held, found, sha, task.hashed)
+        if carried is None or _try_again(carried, self.config):
+            return None
+        if carried.chunking != _chunking_key(self.config, override):
+            return None
+        loaded = None
+        if carried.status != "failed":
+            loaded = _load_outputs(self.held, carried)
+            if loaded is None:
+                return None
+        return _Todo("reused", "", read, task, carried, True, loaded)
+
+
+def _stored(held: _State, found: Found, sha: str, settings: str) -> FileEntry | None:
+    """The entry of a file's output that is still there, if it is the output of the same bytes under the same
+    reading key. It is as it is stored: its chunking key is for the caller to compare.
+
+    `entry.json` is put in place with the output, so it says what that holds even when the run was interrupted
+    before it wrote the manifest."""
+    folder = _existing_dir(file_id(found.path), held.files)
+    if folder is None:
+        return None
+    try:
+        entry = FileEntry.model_validate_json(_read_at("entry.json", folder, 1 << 26))
+        os.close(_open_file("document.json", folder))
+        if (entry.path, entry.file_id, entry.sha256) != (found.path, file_id(found.path), sha):
+            return None
+        if entry.settings != settings or _chunk_ids_at(folder) != entry.chunk_ids:
+            return None
+    except (OSError, ValidationError, ValueError) as error:
+        _unless_full(error)
+        return None
+    finally:
+        os.close(folder)
+    return entry

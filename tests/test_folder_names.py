@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeNamer, reply
+from folder_parts import inside, patch_inside
 from test_folder import changes, chunks_of, count_reads, entries, master, run, small
 
 import ragnaroq
@@ -244,13 +245,13 @@ def test_a_new_backing_version_names_every_file_again_from_its_kept_reply(root, 
     # a release changes the backing rules and the backing stamp, and nothing the model reads
     monkeypatch.undo()
     reads = count_reads(monkeypatch)
-    named, real_one = [], folder._name_one
+    named, real_one = [], inside._name_one
 
     def counting(held, entry, *args, **kwargs):
         named.append(entry.path)
         return real_one(held, entry, *args, **kwargs)
 
-    monkeypatch.setattr(folder, "_name_one", counting)
+    patch_inside(monkeypatch, "_name_one", counting)
     second = FakeNamer("never asked")
     report = run(root, namer=second)
     assert sorted(named) == sorted(FILES)  # every file is named again ...
@@ -299,7 +300,7 @@ def test_a_run_that_was_stopped_keeps_what_the_model_said(root, monkeypatch):
     namer = FakeNamer(EVERY)
     run(root, namer=namer)
     named, calls = [metadata_of(root, path) for path in FILES], len(namer.calls)
-    real = folder._write_file
+    real = inside._write_file
 
     def stopping(held, name, write_to):
         if name == "manifest.json":
@@ -307,7 +308,7 @@ def test_a_run_that_was_stopped_keeps_what_the_model_said(root, monkeypatch):
         real(held, name, write_to)
 
     with monkeypatch.context() as here:
-        here.setattr(folder, "_write_file", stopping)
+        patch_inside(here, "_write_file", stopping)
         with pytest.raises(_Stopped):
             run(root, Config(max_bytes=10**6), namer=namer)
     run(root, namer=namer)
@@ -321,7 +322,7 @@ def test_a_first_run_that_was_stopped_while_it_named_the_files_reads_none_of_the
     whole = root.parent / "whole"
     shutil.copytree(root, whole)
     run(whole, namer=FakeNamer(EVERY))
-    namer, real = FakeNamer(EVERY), folder._write_file
+    namer, real = FakeNamer(EVERY), inside._write_file
 
     def stopping(held, name, write_to):
         if name == "manifest.json":
@@ -329,7 +330,7 @@ def test_a_first_run_that_was_stopped_while_it_named_the_files_reads_none_of_the
         real(held, name, write_to)
 
     with monkeypatch.context() as here:
-        here.setattr(folder, "_write_file", stopping)
+        patch_inside(here, "_write_file", stopping)
         with pytest.raises(_Stopped):
             run(root, namer=namer)
     calls = len(namer.calls)
@@ -736,14 +737,14 @@ def test_the_pass_replaces_only_the_names_flags(root):
 
 
 def test_an_oserror_naming_one_file_is_a_note_and_the_run_goes_on(root, monkeypatch):
-    real = folder._rewrite_at
+    real = inside._rewrite_at
 
     def failing(held, file_id, name, data):
         if file_id == folder.file_id("contract.md") and name == "names.json":
             raise OSError(28, "No space left on device")
         return real(held, file_id, name, data)
 
-    monkeypatch.setattr(folder, "_rewrite_at", failing)
+    patch_inside(monkeypatch, "_rewrite_at", failing)
     namer = FakeNamer(EVERY)
     report = run(root, namer=namer)
     assert (
@@ -753,7 +754,7 @@ def test_an_oserror_naming_one_file_is_a_note_and_the_run_goes_on(root, monkeypa
     assert entries(report)["contract.md"].names == folder.RETRY  # stamped before names.json failed (R20)
     assert entry_of(root, "contract.md").names == folder.RETRY
     assert all(entries(report)[path].names for path in FILES if path != "contract.md")
-    monkeypatch.setattr(folder, "_rewrite_at", real)
+    patch_inside(monkeypatch, "_rewrite_at", real)
     run(root, namer=namer)
     assert entry_of(root, "contract.md").names
 
@@ -768,19 +769,19 @@ def test_rewrite_at_replaces_a_file_atomically_inside_the_state_folder(tmp_path)
     flags = os.O_RDONLY | os.O_DIRECTORY
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
-    held = folder._State(fds[0], fds[0], fds[1], fds[2])
+    held = inside._State(fds[0], fds[0], fds[1], fds[2])
     try:
         os.symlink(outside, state / "tmp" / "abc.names.json.part")  # a planted part is never followed
         with pytest.raises(OSError):
-            folder._rewrite_at(held, "abc", "names.json", b"new")
+            inside._rewrite_at(held, "abc", "names.json", b"new")
         assert outside.read_bytes() == b"outside" and (state / "files/abc/names.json").read_bytes() == b"old"
         os.unlink(state / "tmp" / "abc.names.json.part")
-        folder._rewrite_at(held, "abc", "names.json", b"new")
+        inside._rewrite_at(held, "abc", "names.json", b"new")
         target = state / "files" / "abc" / "names.json"
         assert target.read_bytes() == b"new" and stat.S_IMODE(target.stat().st_mode) == 0o600
         assert list((state / "tmp").iterdir()) == []  # the part was moved, not copied
         with pytest.raises(OSError):  # no folder for that file: nothing is made
-            folder._rewrite_at(held, "missing", "names.json", b"new")
+            inside._rewrite_at(held, "missing", "names.json", b"new")
         assert not (state / "files" / "missing").exists() and list((state / "tmp").iterdir()) == []
     finally:
         for fd in fds:
@@ -805,16 +806,16 @@ def test_the_kept_answer_is_the_plain_names_json_of_the_file(tmp_path):
     flags = os.O_RDONLY | os.O_DIRECTORY
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
-    held = folder._State(fds[0], fds[0], fds[1], fds[2])
+    held = inside._State(fds[0], fds[0], fds[1], fds[2])
     try:
-        assert folder._kept_answer(held, "abc") is None  # no names.json
-        assert folder._kept_answer(held, "zzz") is None  # no folder
+        assert inside._kept_answer(held, "abc") is None  # no names.json
+        assert inside._kept_answer(held, "zzz") is None  # no folder
         (state / "files" / "abc" / "names.json").write_bytes(b"cached bytes")
-        assert folder._kept_answer(held, "abc") == b"cached bytes"
+        assert inside._kept_answer(held, "abc") == b"cached bytes"
         (state / "files" / "abc" / "names.json").unlink()
         (tmp_path / "elsewhere").write_bytes(b"not ours")
         os.symlink(tmp_path / "elsewhere", state / "files" / "abc" / "names.json")
-        assert folder._kept_answer(held, "abc") is None  # a link is not followed
+        assert inside._kept_answer(held, "abc") is None  # a link is not followed
     finally:
         for fd in fds:
             os.close(fd)
@@ -852,7 +853,7 @@ def test_index_takes_a_namer_and_the_names_pass_gets_it():
 
     assert "namer" in inspect.signature(folder.index).parameters
     assert inspect.signature(folder.index).parameters["namer"].default is None
-    assert list(inspect.signature(folder._name_files).parameters) == [
+    assert list(inspect.signature(inside._name_files).parameters) == [
         "held", "entries", "outputs", "chosen", "namer", "config", "notes"
     ]  # fmt: skip
 
@@ -883,13 +884,13 @@ def same_metadata(root, other):
 
 def recording(monkeypatch):
     """Every `_rewrite_at` of the run, as (file id, name, data) in order."""
-    real, written = folder._rewrite_at, []
+    real, written = inside._rewrite_at, []
 
     def record(held, file_id, name, data):
         written.append((file_id, name, data))
         return real(held, file_id, name, data)
 
-    monkeypatch.setattr(folder, "_rewrite_at", record)
+    patch_inside(monkeypatch, "_rewrite_at", record)
     return written
 
 
@@ -946,17 +947,17 @@ def test_an_interruption_between_metadata_and_the_final_entry_is_repaired_by_the
     root, monkeypatch, later
 ):
     run(root)  # the manifest says the files have no names
-    real, victim = folder._rewrite_at, folder.file_id("contract.md")
+    real, victim = inside._rewrite_at, folder.file_id("contract.md")
 
     def interrupting(held, file_id, name, data):
         if file_id == victim and name == "entry.json" and json.loads(data)["names"] != folder.RETRY:
             raise Stop
         return real(held, file_id, name, data)
 
-    monkeypatch.setattr(folder, "_rewrite_at", interrupting)
+    patch_inside(monkeypatch, "_rewrite_at", interrupting)
     with pytest.raises(Stop):
         run(root, namer=FakeNamer(EVERY))
-    monkeypatch.setattr(folder, "_rewrite_at", real)
+    patch_inside(monkeypatch, "_rewrite_at", real)
     assert texts(metadata_of(root, "contract.md").parties) == [
         "Acme Ltd",
         "Beta Corp",
@@ -1033,13 +1034,13 @@ def test_documents_not_yet_tried_go_before_those_whose_last_attempt_was_not_fina
 def test_a_run_with_nothing_changed_reads_no_stored_file_and_writes_nothing(root, monkeypatch):
     namer = FakeNamer(EVERY)
     run(root, namer=namer)
-    opened, real = [], folder._read_at
+    opened, real = [], inside._read_at
 
     def counting(name, *args, **kwargs):
         opened.append(name)
         return real(name, *args, **kwargs)
 
-    monkeypatch.setattr(folder, "_read_at", counting)
+    patch_inside(monkeypatch, "_read_at", counting)
     written = recording(monkeypatch)
     run(root, namer=namer)
     assert "document.json" not in opened and "names.json" not in opened and written == []
@@ -1077,15 +1078,15 @@ def test_rewrite_at_removes_its_part_after_a_failed_write(tmp_path, monkeypatch)
     flags = os.O_RDONLY | os.O_DIRECTORY
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
-    held = folder._State(fds[0], fds[0], fds[1], fds[2])
+    held = inside._State(fds[0], fds[0], fds[1], fds[2])
     try:
 
         def failing(*args, **kwargs):
             raise OSError(28, "No space left on device")
 
-        monkeypatch.setattr(folder.os, "replace", failing)
+        monkeypatch.setattr(os, "replace", failing)
         with pytest.raises(OSError):
-            folder._rewrite_at(held, "abc", "names.json", b"new")
+            inside._rewrite_at(held, "abc", "names.json", b"new")
         assert list((state / "tmp").iterdir()) == []  # no part left behind
         assert (state / "files/abc/names.json").read_bytes() == b"old"
     finally:
@@ -1100,13 +1101,13 @@ def test_the_kept_answer_has_a_limit(tmp_path, monkeypatch):
     flags = os.O_RDONLY | os.O_DIRECTORY
     fds = [os.open(state, flags)]
     fds += [os.open(name, flags, dir_fd=fds[0]) for name in ("files", "tmp")]
-    held = folder._State(fds[0], fds[0], fds[1], fds[2])
-    monkeypatch.setattr(folder, "NAMES_LIMIT", 10)
+    held = inside._State(fds[0], fds[0], fds[1], fds[2])
+    patch_inside(monkeypatch, "NAMES_LIMIT", 10)
     try:
         (state / "files" / "abc" / "names.json").write_bytes(b"x" * 11)
-        assert folder._kept_answer(held, "abc") is None  # one byte over: not a names.json
+        assert inside._kept_answer(held, "abc") is None  # one byte over: not a names.json
         (state / "files" / "abc" / "names.json").write_bytes(b"x" * 10)
-        assert folder._kept_answer(held, "abc") == b"x" * 10
+        assert inside._kept_answer(held, "abc") == b"x" * 10
     finally:
         for fd in fds:
             os.close(fd)
@@ -1143,13 +1144,13 @@ def test_editing_confirm_writes_metadata_but_not_names_json_and_an_edit_that_cha
 
 
 def test_the_reader_identity_is_computed_once_a_run_and_passed_down(root, monkeypatch):
-    real, count = folder.reader_identity, []
+    real, count = inside.reader_identity, []
 
     def counting(reader):
         count.append(1)
         return real(reader)
 
-    monkeypatch.setattr(folder, "reader_identity", counting)
+    patch_inside(monkeypatch, "reader_identity", counting)
     run(root, namer=FakeNamer(EVERY))
     assert len(count) == 1
 
@@ -1172,14 +1173,14 @@ def test_a_failure_after_the_model_call_goes_in_the_last_tier_and_keeps_no_untri
     root, monkeypatch
 ):
     config = Config(names=NamesSettings(budget_seconds=1e-9))  # one document a run
-    real, victim = folder._rewrite_at, folder.file_id("contract.md")
+    real, victim = inside._rewrite_at, folder.file_id("contract.md")
 
     def failing(held, file_id, name, data):
         if file_id == victim and name == "names.json":
             raise OSError(errno.EIO, "disk")
         return real(held, file_id, name, data)
 
-    monkeypatch.setattr(folder, "_rewrite_at", failing)
+    patch_inside(monkeypatch, "_rewrite_at", failing)
     namer = FakeNamer(EVERY)
     run(root, config, namer=namer)  # contract.md is asked, spends the budget, and cannot be written
     assert len(namer.calls) == 1 and rules_of(metadata_of(root, "contract.md")) == ["names.failed"]
@@ -1201,12 +1202,12 @@ def test_a_document_skipped_by_the_budget_holds_names_budget_only(root):
 
 
 def test_an_ok_file_whose_metadata_could_not_be_read_at_make_time_is_not_named(root, monkeypatch):
-    real = folder._load_outputs
+    real = inside._load_outputs
 
     def loading(held, entry):
         return None if entry.path == "notice.md" else real(held, entry)
 
-    monkeypatch.setattr(folder, "_load_outputs", loading)
+    patch_inside(monkeypatch, "_load_outputs", loading)
     namer = FakeNamer(EVERY)
     report = run(root, namer=namer)
     assert len(namer.calls) == len(FILES) - 1
@@ -1229,14 +1230,14 @@ def test_a_file_whose_last_attempt_was_not_final_is_stamped_retry_once_not_every
 
 def test_a_names_json_that_can_never_be_written_does_not_starve_the_others(root, monkeypatch):
     config = Config(names=NamesSettings(budget_seconds=1e-9))  # one document a run
-    real, victim = folder._rewrite_at, folder.file_id("contract.md")
+    real, victim = inside._rewrite_at, folder.file_id("contract.md")
 
     def failing(held, file_id, name, data):
         if file_id == victim and name == "names.json":
             raise OSError(errno.EIO, "disk")
         return real(held, file_id, name, data)
 
-    monkeypatch.setattr(folder, "_rewrite_at", failing)
+    patch_inside(monkeypatch, "_rewrite_at", failing)
     namer = FakeNamer(EVERY)
     for _ in range(2 * len(FILES)):
         report = run(root, config, namer=namer)
@@ -1371,13 +1372,13 @@ def test_chunk_ids_and_embedding_text_never_change_because_of_names(named):
 
 def test_the_relabel_pass_hands_lists_of_strings_to_relabel_jsonl(named, monkeypatch):
     seen = []
-    real = folder.relabel_jsonl
+    real = inside.relabel_jsonl
 
     def spy(text, issuer, parties):
         seen.append((issuer, parties))
         return real(text, issuer, parties)
 
-    monkeypatch.setattr(folder, "relabel_jsonl", spy)
+    patch_inside(monkeypatch, "relabel_jsonl", spy)
     run(named, namer=FakeNamer(CBDT))
     assert seen
     for issuer, parties in seen:
@@ -1390,8 +1391,8 @@ def test_a_file_whose_labels_did_not_change_is_not_opened_again(named, monkeypat
     namer = FakeNamer(CBDT)
     run(named, namer=namer)
     seen = []
-    real = folder.relabel_jsonl
-    monkeypatch.setattr(folder, "relabel_jsonl", lambda *a: seen.append(a) or real(*a))
+    real = inside.relabel_jsonl
+    patch_inside(monkeypatch, "relabel_jsonl", lambda *a: seen.append(a) or real(*a))
     (named / "ragnaroq.toml").write_text("[chunking]\n", encoding="utf8")
     run(named, namer=namer)
     assert seen == []
@@ -1497,7 +1498,7 @@ def test_an_interrupted_relabel_is_listed_by_the_next_run(tmp_path, monkeypatch)
     class Interrupted(BaseException):
         pass
 
-    real, victim = folder._rewrite_at, folder.file_id("x1.md")
+    real, victim = inside._rewrite_at, folder.file_id("x1.md")
 
     def stop_after_the_first_chunks(held, file_id, name, data):
         real(held, file_id, name, data)
@@ -1505,10 +1506,10 @@ def test_an_interrupted_relabel_is_listed_by_the_next_run(tmp_path, monkeypatch)
             assert file_id == victim  # path order: x1.md is relabelled first
             raise Interrupted
 
-    monkeypatch.setattr(folder, "_rewrite_at", stop_after_the_first_chunks)
+    patch_inside(monkeypatch, "_rewrite_at", stop_after_the_first_chunks)
     with pytest.raises(Interrupted):
         run(root, namer=namer)
-    monkeypatch.setattr(folder, "_rewrite_at", real)
+    patch_inside(monkeypatch, "_rewrite_at", real)
     assert issuers_on(root, "x1.md") == {("CBDT",)}  # the folder file is the last run's
     first = [json.loads(line) for line in stored(root, "x1.md", "chunks.jsonl").read_text().splitlines()]
     assert {tuple(c["metadata"]["issuer"]) for c in first} == {(FULL,)}  # but x1's own file was written
@@ -1613,19 +1614,19 @@ def test_new_rules_name_every_file_again_from_what_the_model_said(tmp_path, monk
     with monkeypatch.context() as before:
         before.setitem(readers.READING_VERSIONS, "pdf", "1")
         before.setitem(config.RULE_VERSIONS, "exact", "0.6")
-        before.setattr(folder, "CHUNKING_VERSION", "1")
+        patch_inside(before, "CHUNKING_VERSION", "1")
         before.setattr(stage, "BACKING_VERSION", "1")
         run(root, namer=namer)
     first = list(namer.calls)
     assert len(first) == 4 and first[0].startswith("[opening]\nCircular 12\n")  # every file has places
     reads = count_reads(monkeypatch)
-    named, real_one = [], folder._name_one
+    named, real_one = [], inside._name_one
 
     def counting(held, entry, *args, **kwargs):
         named.append(entry.path)
         return real_one(held, entry, *args, **kwargs)
 
-    monkeypatch.setattr(folder, "_name_one", counting)
+    patch_inside(monkeypatch, "_name_one", counting)
     report = run(root, namer=namer)
     assert sorted(reads.paths) == sorted(named) == sorted(files) and namer.calls == first
     for entry in report.manifest.files:  # under the backing rules of this release
@@ -1654,23 +1655,23 @@ def test_an_interrupted_upgrade_from_0_4_0_lists_every_chunk_on_the_next_run(
     namer = FakeNamer(CBDT) if stage == "on" else None
     installed = []  # any file can be the first, as several are read at once
     if stop == "chunks":
-        real = folder._install
+        real = inside._install
 
         def stopping(held, out, entry):
             real(held, out, entry)
             installed.append(entry.path)
             raise _Stopped
 
-        monkeypatch.setattr(folder, "_install", stopping)
+        patch_inside(monkeypatch, "_install", stopping)
     else:
-        real = folder._write_file
+        real = inside._write_file
 
         def stopping(held, name, write_to):
             if name == "manifest.json":
                 raise _Stopped
             real(held, name, write_to)
 
-        monkeypatch.setattr(folder, "_write_file", stopping)
+        patch_inside(monkeypatch, "_write_file", stopping)
     with pytest.raises(_Stopped):
         run(root, namer=namer)
     monkeypatch.undo()
@@ -1707,14 +1708,14 @@ class Interrupted(BaseException):
 
 def stop_after_chunks_of(monkeypatch, victim):
     """Hook `_rewrite_at` to raise once `victim`'s chunks.jsonl is written."""
-    real = folder._rewrite_at
+    real = inside._rewrite_at
 
     def hook(held, file_id, name, data):
         real(held, file_id, name, data)
         if name == "chunks.jsonl" and file_id == victim:
             raise Interrupted
 
-    monkeypatch.setattr(folder, "_rewrite_at", hook)
+    patch_inside(monkeypatch, "_rewrite_at", hook)
     return real
 
 
@@ -1735,7 +1736,7 @@ def test_an_interrupted_relabel_is_acted_on_again_whatever_the_groups_are_then(t
     real = stop_after_chunks_of(monkeypatch, folder.file_id("x1.md"))
     with pytest.raises(Interrupted):
         run(root, namer=namer)
-    monkeypatch.setattr(folder, "_rewrite_at", real)
+    patch_inside(monkeypatch, "_rewrite_at", real)
     own = json.loads(stored(root, "x1.md", "entry.json").read_text())
     assert own["labels"] == folder.RETRY  # chunks.jsonl was written while the stamp said retry
     (root / "ragnaroq.toml").unlink()  # the groups are the first run's again
@@ -1810,8 +1811,8 @@ class Capped:
 def test_a_change_past_the_chunk_list_limit_lists_no_chunk_and_relabels_nothing(root, monkeypatch):
     parties = [f"Party {n} Ltd" for n in range(60)]
     run(root)
-    real = folder.group
-    monkeypatch.setattr(folder, "group", lambda docs, aliases: Capped(real(docs, aliases), lambda: parties))
+    real = inside.group
+    patch_inside(monkeypatch, "group", lambda docs, aliases: Capped(real(docs, aliases), lambda: parties))
     run(root)
     assert changes(root)["chunks_changed"]  # the first labels: every chunk of the files
     assert len(chunks_of(root)[0]["metadata"]["parties"]) == 50
@@ -1838,7 +1839,7 @@ def test_a_relabel_whose_bytes_do_not_change_writes_no_chunks_jsonl(tmp_path, mo
     real = stop_after_chunks_of(monkeypatch, folder.file_id("x1.md"))
     with pytest.raises(Interrupted):
         run(root, namer=namer)
-    monkeypatch.setattr(folder, "_rewrite_at", real)
+    patch_inside(monkeypatch, "_rewrite_at", real)
     written = recording(monkeypatch)
     run(root, namer=namer)  # x1's chunks already hold the new labels: stamped, not rewritten
     mine = [name for file_id, name, _ in written if file_id == folder.file_id("x1.md")]
@@ -1849,19 +1850,19 @@ def test_a_relabel_whose_bytes_do_not_change_writes_no_chunks_jsonl(tmp_path, mo
 def test_a_relabel_that_fails_lists_every_chunk_of_the_file_and_the_next_run_acts(named, monkeypatch):
     namer = FakeNamer(CBDT)
     run(named, namer=namer)  # the labels are published
-    real, victim = folder._rewrite_at, folder.file_id("b.md")
+    real, victim = inside._rewrite_at, folder.file_id("b.md")
 
     def failing(held, file_id, name, data):
         if file_id == victim and name == "chunks.jsonl":
             raise OSError(errno.EIO, "disk")
         return real(held, file_id, name, data)
 
-    monkeypatch.setattr(folder, "_rewrite_at", failing)
+    patch_inside(monkeypatch, "_rewrite_at", failing)
     report = run(named, namer=namer, fresh=True)  # b.md starts fresh, its relabel fails
     ids = set(entry_of(named, "b.md").chunk_ids)
     assert ids <= set(changes(named)["chunks_changed"])
     assert entries(report)["b.md"].labels == folder.RETRY
-    monkeypatch.setattr(folder, "_rewrite_at", real)
+    patch_inside(monkeypatch, "_rewrite_at", real)
     run(named, namer=namer)  # the next run acts on it and restores the labels
     assert issuers_on(named, "b.md") == {(FULL,)}
     assert entry_of(named, "b.md").labels not in ("", folder.RETRY)

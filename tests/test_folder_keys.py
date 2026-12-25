@@ -8,9 +8,10 @@ from pathlib import Path
 
 import pytest
 from conftest import FakeNamer, reply
+from folder_parts import inside, patch_inside
 from test_folder import changes, count_reads, entries, run, small
 
-from ragnaroq import Config, folder, isolation, native
+from ragnaroq import Config, isolation, native
 from ragnaroq.config import RULE_VERSIONS, NamesSettings, Policy, ThirdReaderSettings
 from ragnaroq.folder import STATE, FileEntry, Manifest
 from ragnaroq.readers import ReaderUnavailable
@@ -37,8 +38,8 @@ ENGINE, THIRD, DESCRIBER = Named(), Named("paddle-vl", "1"), Named("smol", "2")
 
 
 def keys(config=None, engines=(ENGINE,), third=THIRD, describer=DESCRIBER):
-    settings = folder._settings(config or Config(), list(engines), third, describer)
-    return {fmt: folder._hash(settings, fmt) for fmt in ALL}
+    settings = inside._settings(config or Config(), list(engines), third, describer)
+    return {fmt: inside._hash(settings, fmt) for fmt in ALL}
 
 
 def moved(one: dict, other: dict) -> set[str]:
@@ -49,8 +50,8 @@ def moved(one: dict, other: dict) -> set[str]:
 
 
 def test_the_default_keys_are_pinned(monkeypatch):
-    monkeypatch.setattr(folder, "_reader_name", lambda fmt: f"the {fmt} reader")
-    settings = folder._settings(Config(), [], None)
+    patch_inside(monkeypatch, "_reader_name", lambda fmt: f"the {fmt} reader")
+    settings = inside._settings(Config(), [], None)
     every = {"exclude_scripts": [], "max_bytes": 104_857_600}
     images = {"languages": ["eng"], "max_render_pixels": 16_000_000}
     files = {
@@ -93,11 +94,11 @@ def test_the_default_keys_are_pinned(monkeypatch):
             expected |= {"files": files, "images": images, "ocr": None, "describe": None}
         else:
             expected |= {"files": files}
-        assert json.loads(json.dumps(folder._body(settings, fmt))) == expected, fmt
+        assert json.loads(json.dumps(inside._body(settings, fmt))) == expected, fmt
 
 
 def test_the_engines_and_models_of_a_run_are_in_the_key_with_their_rules():
-    settings = folder._settings(Config(), [ENGINE, Named("easyocr", "1.7")], THIRD, DESCRIBER)
+    settings = inside._settings(Config(), [ENGINE, Named("easyocr", "1.7")], THIRD, DESCRIBER)
     ocr = {
         "engines": [["tesseract", "5.3.4"], ["easyocr", "1.7"]],
         "min_similarity": 0.9,
@@ -112,7 +113,7 @@ def test_the_engines_and_models_of_a_run_are_in_the_key_with_their_rules():
         "rules": "0.7",
     }
     for fmt in ALL:
-        body = folder._body(settings, fmt)
+        body = inside._body(settings, fmt)
         assert body.get("ocr") == (ocr if fmt in PDF | PICTURES else None)
         assert body.get("third") == (third if fmt == "pdf" else None)
         assert body.get("describe") == (["smol", "2"] if fmt in PICTURES else None)
@@ -387,14 +388,14 @@ def test_an_upgrade_killed_before_the_manifest_goes_on(upgraded, monkeypatch):
     root, said = upgraded.root, answers(upgraded.root)
     before = manifest_of(root)
     with monkeypatch.context() as killing:
-        whole = folder._write_file
+        whole = inside._write_file
 
         def almost(state, name, write_to):
             if name == "manifest.json":
                 raise Killed
             whole(state, name, write_to)
 
-        killing.setattr(folder, "_write_file", almost)
+        patch_inside(killing, "_write_file", almost)
         with pytest.raises(Killed):
             run(root, namer=upgraded.namer)
     assert manifest_of(root) == before and own_entries(root) != before

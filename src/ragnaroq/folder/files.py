@@ -1,0 +1,235 @@
+"""The files of a folder: the walk, the bytes of each file, and the settings in its `ragnaroq.toml`. The originals
+are only ever opened for reading, relative to the descriptor of the folder, and never through a link."""
+
+import errno
+import os
+import stat
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..config import Config
+from ..readers import detect
+from ..semantic import overrides
+from ..semantic.overrides import OverrideError, Settings
+from .state import _DIRECTORY, _NOFOLLOW, _NONBLOCK, STATE, FolderError, _open_file, _unless_full
+
+OVERRIDES = "ragnaroq.toml"
+OVERRIDES_LIMIT = 1 << 20  # a ragnaroq.toml larger than this is not a settings file
+READ_TRIES = 3  # a file that keeps changing while it is read is given up on
+HEAD = 64 * 1024  # what is read to tell what a file is
+# Extensions whose files, when they are not what they say, fail instead of being "unsupported".
+CLAIMED = frozenset("pdf docx xlsx pptx html htm xhtml md markdown json xml csv tsv".split())
+OFFICE = ("docx", "xlsx", "pptx")  # a file starting with PK is one of these by its name, or nothing
+
+
+@dataclass
+class Found:
+    path: str  # relative, POSIX, as shown
+    dirfd: int = -1  # the folder it is in, open while this is the current file
+    name: str = ""
+    parts: tuple[str, ...] = ()  # its names below the folder
+    skipped: str = ""
+
+
+def _bad_name(name: str) -> bool:
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def _shown(path: str) -> str:
+    """A path that is not valid UTF-8, with its odd bytes written as \\xNN."""
+    return os.fsencode(path).decode("utf-8", "backslashreplace")
+
+
+def _is_link(name: str, dirfd: int) -> bool:
+    try:
+        return stat.S_ISLNK(os.lstat(name, dir_fd=dirfd).st_mode)
+    except OSError:
+        return False
+
+
+def walk(root: int) -> Iterator[Found]:
+    """Every file under the folder `root` (a descriptor), or the reason it is left out. Links to
+    folders are not followed; hidden things and `.ragnaroq` are not entered."""
+    ahead = ["."]  # the folders that the walk has still to come to, the next one last
+
+    def passed_by(here: str | None) -> Iterator[Found]:
+        """Those that it left out on its way to `here`, or to its end: it could not open them. The error that it
+        gives to `onerror` has only the last name of the path."""
+        while ahead and (missed := ahead.pop()) != here:
+            yield Found(missed, skipped="unreadable folder")
+
+    for here, names, files, dirfd in os.fwalk(".", dir_fd=root, follow_symlinks=False, onerror=_unless_full):
+        relative = os.path.relpath(here, ".")
+        yield from passed_by(relative)
+        above = () if relative == "." else tuple(relative.split(os.sep))
+        prefix = "".join(f"{part}/" for part in above)
+        keep = []
+        for name in sorted(names):
+            if not above and name == STATE:
+                continue
+            if _bad_name(name):
+                yield Found(_shown(prefix + name), skipped="unreadable name")
+            elif name.startswith("."):
+                yield Found(prefix + name, skipped="hidden")
+            elif _is_link(name, dirfd):
+                yield Found(prefix + name, skipped="symbolic link to a folder")
+            else:
+                keep.append(name)
+        names[:] = keep
+        ahead += [prefix + name for name in reversed(keep)]
+        for name in sorted(files):
+            if _bad_name(name):
+                yield Found(_shown(prefix + name), skipped="unreadable name")
+            elif name.startswith("."):
+                yield Found(prefix + name, skipped="hidden")
+            else:
+                yield Found(prefix + name, dirfd, name, (*above, name))
+    yield from passed_by(None)
+
+
+def _checked(fd: int) -> tuple[int | None, str]:
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None, "not a regular file"
+    return fd, ""
+
+
+def _open_found(found: Found, root: int, real_root: str) -> tuple[int | None, str, tuple[str, ...]]:
+    """A descriptor for the regular file `found` is, or the reason it is left out, and its
+    names below the folder. A file is opened where it was listed, never through a link. A link
+    is resolved, must lead to a file inside the folder, and is then opened from the folder one
+    name at a time, never through a link."""
+    try:
+        info = os.lstat(found.name, dir_fd=found.dirfd)
+    except OSError:
+        return None, "unreadable", ()
+    flags = os.O_RDONLY | _NOFOLLOW | _NONBLOCK
+    if stat.S_ISREG(info.st_mode):
+        try:
+            fd = os.open(found.name, flags, dir_fd=found.dirfd)
+        except OSError as error:
+            _unless_full(error)
+            return None, "unreadable", ()
+        return (*_checked(fd), found.parts)
+    if not stat.S_ISLNK(info.st_mode):  # a fifo, a socket or a device is never opened
+        return None, "not a regular file", ()
+    try:
+        resolved = os.path.realpath(os.path.join(real_root, *found.parts))
+    except OSError:  # a name on the way changed while it was resolved (EINVAL on Python 3.12)
+        return None, "unreadable", ()
+    try:
+        below = os.path.relpath(resolved, real_root).split(os.sep)
+    except ValueError:
+        return None, "outside the folder", ()
+    if below[0] == "..":
+        return None, "outside the folder", ()
+    if below == ["."]:
+        return None, "symbolic link to a folder", ()
+    if any(part.startswith(".") for part in below):
+        return None, "link to a hidden or internal file", ()
+    held = [os.dup(root)]
+    try:
+        for name in below[:-1]:
+            held.append(os.open(name, flags | _DIRECTORY, dir_fd=held[-1]))
+        fd = os.open(below[-1], flags, dir_fd=held[-1])
+    except FileNotFoundError:
+        return None, "broken symbolic link", ()
+    except OSError as error:
+        _unless_full(error)
+        return None, "unreadable", ()
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+    if stat.S_ISDIR(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None, "symbolic link to a folder", ()
+    return (*_checked(fd), tuple(below))
+
+
+def _kind(path: str, head: bytes) -> tuple[str, tuple[str, str] | None]:
+    """What a file is, from its first bytes alone, and the failure if it says it is a format and
+    is not. A zip is never opened here: by its name it is Word, Excel or PowerPoint, or nothing,
+    and the worker finds out."""
+    suffix = Path(path).suffix.lower().lstrip(".")
+    if head.startswith(b"PK\x03\x04"):
+        return (suffix, None) if suffix in OFFICE else ("", None)
+    fmt = detect(path, head) or ""
+    if fmt:
+        return fmt, None
+    if suffix in CLAIMED:  # it says what it is, and it is not
+        return suffix, ("format.unknown", f"{path} is not a valid {suffix} file.")
+    return "", None
+
+
+@dataclass
+class Read:
+    data: bytes | None = None
+    fmt: str = ""
+    skip: str = ""
+    size: int = 0
+    base: tuple | None = None  # (folder, names below it) for the images a file names
+    failure: tuple[str, str] | None = None
+
+
+def _read_file(found: Found, root: int, real_root: str, config: Config) -> Read:
+    """The file's bytes, read while it did not change, or why it is left out. Only the first
+    64 KiB are read to tell what it is; a file that is not a format we read is not read further."""
+    limit = config.max_bytes
+    for _ in range(READ_TRIES):
+        fd, skip, parts = _open_found(found, root, real_root)
+        if skip:
+            return Read(skip=skip)
+        with os.fdopen(fd, "rb") as handle:
+            before = os.fstat(fd)
+            if before.st_size == 0:
+                return Read(skip="empty")
+            if before.st_size > limit:
+                return Read(skip="over the size limit", size=before.st_size)
+            head = handle.read(HEAD)
+            fmt, failure = _kind(found.path, head)
+            if not fmt:
+                return Read(skip="unsupported", size=before.st_size)
+            # `read` sets aside at once all that it is asked for. A file that has grown is noticed below.
+            data = head + handle.read(max(1, before.st_size + 1 - len(head)))
+            after = os.fstat(fd)
+        if len(data) > limit:
+            return Read(skip="over the size limit", size=len(data))
+        if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns) and len(
+            data
+        ) == after.st_size:
+            return Read(data=data, fmt=fmt, size=len(data), base=(real_root, parts[:-1]), failure=failure)
+    message = f"The file could not be read (changed {READ_TRIES} times while it was being read)."
+    return Read(failure=("file.changed", message))
+
+
+def _load_overrides(root: int, config: Config) -> Settings:
+    """The overrides in `ragnaroq.toml` at the folder's root, opened from the folder's descriptor
+    and never through a link. No file means no overrides; a link, anything that is not a plain
+    file, text that is not UTF-8 or TOML, or a bad override stops the run, naming the line."""
+    try:
+        fd = _open_file(OVERRIDES, root)
+    except FileNotFoundError:
+        return Settings()
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.EMLINK):
+            raise FolderError(
+                f"{OVERRIDES} is a symbolic link, so it was not read. Replace it with the file itself."
+            ) from None
+        raise FolderError(f"{OVERRIDES} is not a plain file, so it was not read.") from None
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read(OVERRIDES_LIMIT + 1)
+    if len(data) > OVERRIDES_LIMIT:
+        raise FolderError(f"{OVERRIDES} is larger than {OVERRIDES_LIMIT} bytes.")
+    try:
+        text = data.decode("utf-8-sig")  # a byte-order mark, as some editors write, is not text
+    except UnicodeDecodeError:
+        raise FolderError(f"{OVERRIDES} is not UTF-8 text.") from None
+    try:
+        return overrides.load_settings(text, chunk_chars=config.chunk_chars)
+    except OverrideError as error:
+        raise FolderError(f"{OVERRIDES}: {error}") from None

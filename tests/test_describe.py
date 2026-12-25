@@ -8,6 +8,7 @@ import types
 from pathlib import Path
 
 import pytest
+from folder_parts import inside
 from PIL import Image, ImageDraw, ImageFont
 from test_figures import fig, lines, picture, result, twice
 
@@ -77,7 +78,7 @@ def test_describing_is_off_by_default():
     res = result((fig("p4-f1"), picture()))
     figures.describe(res, twice(), CONFIG)
     assert lines(res)[0].model_description is None
-    settings = folder._settings(CONFIG, [], None)
+    settings = inside._settings(CONFIG, [], None)
     assert settings["describe"] is None
 
 
@@ -260,7 +261,7 @@ def test_the_describer_is_part_of_the_settings_and_reaches_the_figures(tmp_path)
     state = root / folder.STATE
     documents = [path.read_text(encoding="utf8") for path in state.rglob("document.json")]
     assert any("A small picture here." in text for text in documents)
-    assert folder._settings(CONFIG, [], None, Says("x"))["describe"] == ["says", "says 1"]
+    assert inside._settings(CONFIG, [], None, Says("x"))["describe"] == ["says", "says 1"]
 
 
 # --- the reader -------------------------------------------------------------------------------------
@@ -548,11 +549,11 @@ def test_the_describers_failures_are_counted_for_the_index_notes(tmp_path):
 
 
 def test_the_describer_is_not_part_of_the_settings_of_formats_without_figures():
-    settings = folder._settings(CONFIG, [], None, Says("x"))
+    settings = inside._settings(CONFIG, [], None, Says("x"))
     for fmt in ("pdf", "csv", "json", "xml"):
-        assert folder._hash(settings, fmt) == folder._hash({**settings, "describe": None}, fmt)
+        assert inside._hash(settings, fmt) == inside._hash({**settings, "describe": None}, fmt)
     for fmt in ("docx", "pptx", "xlsx", "html", "md"):
-        assert folder._hash(settings, fmt) != folder._hash({**settings, "describe": None}, fmt)
+        assert inside._hash(settings, fmt) != inside._hash({**settings, "describe": None}, fmt)
 
 
 def test_startup_only_checks_that_the_files_exist(fake_stack, tmp_path):

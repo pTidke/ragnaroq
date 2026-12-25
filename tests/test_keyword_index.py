@@ -22,6 +22,7 @@ import unicodedata
 from pathlib import Path
 
 import pytest
+from folder_parts import inside, patch_inside
 
 from ragnaroq import Config, folder, keyword, search
 from ragnaroq.chunkeval import bm25
@@ -418,9 +419,9 @@ def test_a_run_stopped_before_the_manifest_is_searched_as_before(root, monkeypat
             raise KeyboardInterrupt
         real(held, name, write_to)
 
-    real, served = folder._write_file, on_disk(root)
+    real, served = inside._write_file, on_disk(root)
     (root / "more.md").write_text("# More\n\nA second note about ink.\n", encoding="utf8")
-    monkeypatch.setattr(folder, "_write_file", stopping)
+    patch_inside(monkeypatch, "_write_file", stopping)
     with pytest.raises(KeyboardInterrupt):
         index(root)
     monkeypatch.undo()
@@ -816,7 +817,7 @@ def test_a_killed_write_leaves_the_last_index(root, monkeypatch, at):
 
         def written(chunks, target):
             real_write(chunks, target)
-            monkeypatch.setattr(folder.shutil, "copyfileobj", half)
+            monkeypatch.setattr(shutil, "copyfileobj", half)
 
         monkeypatch.setattr(keyword, "write", written)
     else:
@@ -827,7 +828,7 @@ def test_a_killed_write_leaves_the_last_index(root, monkeypatch, at):
                 raise Killed
             real_replace(source, target, **given)
 
-        monkeypatch.setattr(folder.os, "replace", replace)
+        monkeypatch.setattr(os, "replace", replace)
     with pytest.raises(Killed):
         index(root)
     monkeypatch.undo()
@@ -857,7 +858,7 @@ def a_folder_it_may_not_write(monkeypatch):
             raise PermissionError(errno.EACCES, "Permission denied")
         real(source, target, **given)
 
-    monkeypatch.setattr(folder.os, "replace", replace)
+    monkeypatch.setattr(os, "replace", replace)
 
 
 @pytest.mark.parametrize(

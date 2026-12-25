@@ -13,6 +13,7 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
 
+from folder_parts import patch_inside
 from test_folder import DEMO, locked, run
 from test_folder_retry import Late, a_root, register
 from test_folder_steps import everything
@@ -119,7 +120,7 @@ def test_what_could_not_be_opened_is_named_with_quiet_too(tmp_path, monkeypatch,
         return resolved(path, *args, **options)
 
     locked(monkeypatch)
-    monkeypatch.setattr(folder.os.path, "realpath", realpath)
+    monkeypatch.setattr(os.path, "realpath", realpath)
     unopened = ["skipped  alias.md (unreadable)", "skipped  old/locked (unreadable folder)"]
     index(tmp_path, "--quiet", code=0)
     assert said(capsys)[0] == unopened
@@ -325,7 +326,7 @@ def test_a_run_that_finds_no_memory_says_so_in_one_line(tmp_path, monkeypatch, c
         raise MemoryError
 
     (tmp_path / "note.md").write_text("# Note\n\nThe harbour.\n", encoding="utf8")
-    monkeypatch.setattr(folder, "_rechunk", no_memory)
+    patch_inside(monkeypatch, "_rechunk", no_memory)
     assert main(["index", str(tmp_path), "--ocr", "none", "--jobs", "1"]) == 0
     capsys.readouterr()
     assert main(["index", str(tmp_path), "--ocr", "none", "--jobs", "1", "--chunk-chars", "500"]) == 1

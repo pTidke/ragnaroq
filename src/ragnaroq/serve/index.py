@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .. import __version__
-from ..folder import STATE, FolderError, _flock, _open_dir, _remove_at
+from ..folder.state import STATE, FolderError, _flock, _open_dir, _remove_at
 from ..keyword import INDEX
 from ..ocr import EngineUnavailable
 from .embed import BATCH, NEEDS, Embedder, EmbedPin

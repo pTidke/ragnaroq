@@ -43,7 +43,7 @@ Ordered by how safe each is. None of group A changes what is written, so none ra
 | # | What | Where | Suggested change | Risk |
 | --- | --- | --- | --- | --- |
 | B1 | One function parses and runs every command | `cli.main`, 547 lines and 108 branches (`cli.py:124`) | One function that builds the parser, and one handler for each command. `_index`, `_status`, `_search` and `_serve` exist already | Low: the tests call `main([...])` |
-| B2 | One file holds the state folder, the keys, the planner, the jobs and the names pass | `folder.py`, 2,663 lines; `_run` is 289 lines with nested functions (`folder.py:2360`) | A package `folder/` with `state.py`, `keys.py`, `plan.py`, `run.py` and `names.py`, and the import path `ragnaroq.folder` kept | Medium: `serve/index.py` and the tests import private names. Do it before D1, which grows this file most |
+| B2 | One file holds the state folder, the keys, the planner, the jobs and the names pass | `folder.py`, 2,663 lines; `_run` is 289 lines with nested functions (`folder.py:2360`) | A package `folder/` with `state.py`, `keys.py`, `plan.py`, `run.py` and `names.py`, and the import path `ragnaroq.folder` kept **Done after 0.7.2:** the package is `state.py`, `files.py`, `keys.py`, `reading.py`, `planner.py`, `outputs.py`, `names.py` and `run.py`, each of which imports only from those before it. Every definition was moved word for word, so `_run` is as long as it was, in `folder/run.py`. The tests reach inside with `tests/folder_parts.py` | Medium: `serve/index.py` and the tests import private names. Do it before D1, which grows this file most |
 | B3 | Search at run time imports from the evaluation package | `keyword.py:29`, `serve/folder.py:30`, `serve/search.py:17` import `chunkeval/bm25.py` | Move `bm25.py` up to `ragnaroq/bm25.py` and re-export it from `chunkeval/` | Low: no output changes, `TOKENS_VERSION` stays |
 | B4 | The checks of pinned model files exist four times | `default_folder` and `verify` are the same to the letter in `ocr/paddle_vl.py:51` and `ocr/describe.py:167`, and differ by a `pin` argument and the messages in `semantic/namer.py:156` and `serve/embed.py:153` | One module with `default_folder(repo, revision)` and `verify(folder, files, …)`. `namer.py` waits for group D | Low |
 | B5 | The frozen baseline is not frozen | `chunkeval/baseline.py:15` imports the live `export.units`, `layout` and `grid_markdown` | Copy what it uses into the baseline, or say in its docstring that the reading order under it moves with each release | The "0.3's chunker" numbers of later releases are not on 0.3's units. Decide before the Phase 4 gate, which compares against it |
@@ -230,7 +230,7 @@ The aim is one more gate that means something, and headings that Phase 4 can sta
 
 ### 3. Phase 3, the folder that changes, with three additions
 
-The plan's order is right. Keep it, and do B2 (splitting `folder.py`) first, because every package here grows that file.
+The plan's order is right. Keep it. B2 (splitting `folder.py`), which had to come first because every package here grows that file, is done.
 
 | Order | Package | What | Why it matters in production |
 | --- | --- | --- | --- |
@@ -279,7 +279,7 @@ No change to their order. Two conditions before Phase 4 (0.8.0) opens: the chunk
 1. Decide O1 to O5.
 2. Name the outside writer and start the five sets of group 4.
 3. Point releases: faults E1 and E2 are released in 0.7.1, and faults E22, E20, E3, E4, E8, E9, E15 and E16 in 0.7.2, with part of the cleanup of group A. Left of group A and B: A2, A3, A5, A9, B3 and B4. E21 waits with E5, E6 and E7 for the release that cuts again.
-4. Split `folder.py`; CI on four workers, macOS and 3.13; the fuzz test.
+4. `folder.py` is split and CI runs on four workers, both after 0.7.2. Left: macOS and 3.13 in CI, and the fuzz test.
 5. Layout: study the spent sets, try the outline, build the validation, held-out and furniture sets, report intervals.
 6. Phase 3: D6, D3, D5, then D8, D9, D1, D2, D7, D10.
 7. Layout gate 3, under the new rule, in one release with what is ready of the second part of Phase 2.

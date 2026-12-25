@@ -5,6 +5,7 @@ import errno
 import json
 
 import pytest
+from folder_parts import inside
 from PIL import Image, ImageDraw
 from test_describe import Says
 from test_folder import count_reads, entries, file_folder, small
@@ -167,7 +168,7 @@ def test_an_engine_that_has_no_such_method_is_known_by_its_version_alone():
     odd.data = {"eng": "not a method"}
     for engine in (Named(), odd):
         assert data_of(engine, ("eng",)) == {}
-        assert folder._settings(Config(), [engine], None)["ocr"] == [["tesseract", "5.3.4"]]
+        assert inside._settings(Config(), [engine], None)["ocr"] == [["tesseract", "5.3.4"]]
 
 
 # ---- the reading keys
@@ -175,14 +176,14 @@ def test_an_engine_that_has_no_such_method_is_known_by_its_version_alone():
 
 def test_the_data_enters_the_keys_of_the_formats_that_ocr_reads():
     fast, best = Versed({"eng": "1"}), Versed({"eng": "2"})
-    assert folder._settings(Config(), [fast], None)["ocr"] == [["tesseract", "5.3.4", {"eng": "1"}]]
+    assert inside._settings(Config(), [fast], None)["ocr"] == [["tesseract", "5.3.4", {"eng": "1"}]]
     assert moved(keys(engines=[fast]), keys(engines=[best])) == PDF | PICTURES
     assert moved(keys(engines=[fast]), keys(engines=[Named()])) == PDF | PICTURES
     assert not moved(keys(engines=[fast]), keys(engines=[Versed({"eng": "1"})]))
 
 
 def test_the_third_reader_and_the_describer_are_not_asked():
-    settings = folder._settings(Config(), [], Versed({"eng": "1"}), Versed({"eng": "1"}))
+    settings = inside._settings(Config(), [], Versed({"eng": "1"}), Versed({"eng": "1"}))
     assert settings["third"] == settings["describe"] == ["tesseract", "5.3.4"]
 
 

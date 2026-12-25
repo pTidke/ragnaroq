@@ -47,7 +47,7 @@ src/ragnaroq/
   policy.py       accepted / flagged / blocked      structure.py scripts, headings, paragraphs
   export/         markdown and chunks               pipeline.py convert() and write()
   reference.py    reference PDFs with known text    evaluate.py how often accepted is wrong
-  readers/        one reader per format, and detect  folder.py   ragnaroq index and .ragnaroq/
+  readers/        one reader per format, and detect  folder/     ragnaroq index and .ragnaroq/
   anchors.py      where a line lives in its file     figures.py  images: saved, checked, described
   expected.py     answer keys for exact formats      isolation.py workers with time and memory limits
   semantic/       metadata.json: finders, rules      chunking/    the eight strategies and what they add

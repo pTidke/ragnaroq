@@ -1,0 +1,87 @@
+"""`ragnaroq index`: a folder of files made ready for retrieval, and kept ready.
+
+Everything is written under `<folder>/.ragnaroq/`; the originals are only ever opened for
+reading. A run reads each supported file, writes `files/<file_id>/` for it, and ends with
+the folder's files: `chunks.jsonl` (every file's chunks, by path), `changes.json` (what differs
+from the last run, for a vector database to follow), `metadata.json` (the catalogue, every
+document's entry, the links between documents and the glossary), `chunking-plan.json` and
+`chunking-plan.md`, and last `manifest.json` (so a run that is interrupted only costs the next
+run some reading). `index/keyword.sqlite` is made from `chunks.jsonl`, for search (keyword.py).
+
+One file's failure never stops the run. A file that is unchanged since the last run, read
+with the same reading key, is not read again; when only its chunking key changed (the chunk
+size, the override that applies to it, a new chunking rule) its metadata and chunks are made again
+from the `document.json` it already has. `ragnaroq.toml` at the folder's root may name a strategy for
+files.
+
+A file of which a time or memory limit, or OCR that failed, left a page or an image unread is read
+once more by the next run (`FileEntry.retry`), and then left alone until its bytes, its settings or
+the limit change.
+
+With a `namer` (a names reader, see semantic/stage.py) a last pass names each ok or review file from its
+stored `document.json`: it never reads the original, never runs OCR and never re-cuts chunks. The model's
+reply is kept in the file's `names.json`; `names` in the file's entry says what the metadata was made from
+(the file, its reading, the model, the backing rules (`BACKING_VERSION`), and the file's `[confirm]` and
+`[reject]`).
+
+Up to `jobs` files are read or cut again at once (jobs.py), each in a private folder. Only the main thread
+touches `.ragnaroq`: it puts a file's output in place as soon as the job is done, and records the files in the
+order of the walk. What is written does not depend on the number of jobs.
+
+Someone may be writing into the folder while it is indexed, so nothing here works by path
+after a first open: `.ragnaroq` is opened once and its descriptor held; `files/` and `tmp/`
+are opened from it; every write, rename and removal inside it names a file relative to one
+of those descriptors. The folder is walked, and each original opened, relative to the
+descriptor of the folder, never following a link. POSIX only (Linux, macOS).
+
+The parts, each of which imports only from those above it:
+
+    state.py     what is kept: `.ragnaroq`, by descriptor, and the entry of each file
+    files.py     the files of the folder: the walk, their bytes, and `ragnaroq.toml`
+    keys.py      when a file is read or cut again: its two keys, and the limits it reached
+    reading.py   one file, read or cut again in a job
+    planner.py   what is to be done with each file, and why
+    outputs.py   what a run writes for the whole folder
+    names.py     the names pass and the relabel pass
+    run.py       `index` and `plan`
+"""
+
+from .names import RETRY  # noqa: F401
+from .outputs import Changes, compare
+from .planner import (  # noqa: F401
+    CHANGED,
+    FAILED,
+    FRESH,
+    LOST,
+    NEW,
+    OTHER_SETTINGS,
+    PARTLY,
+    RECUT,
+    Plan,
+    Step,
+)
+from .run import UNSUPPORTED, IndexReport, index, plan, supported  # noqa: F401
+from .state import (  # noqa: F401
+    MANIFEST_VERSION,
+    READABLE_MANIFESTS,
+    STATE,
+    FileEntry,
+    FolderError,
+    Manifest,
+    file_id,
+)
+
+# What the module promises. The other names above are for the rest of the program and its tests.
+__all__ = [
+    "Changes",
+    "FileEntry",
+    "FolderError",
+    "IndexReport",
+    "Manifest",
+    "Plan",
+    "Step",
+    "compare",
+    "file_id",
+    "index",
+    "plan",
+]

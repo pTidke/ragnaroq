@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from folder_parts import inside, patch_inside
 from test_chunks import assert_flat
 
 from ragnaroq import Config, folder, isolation, readers
@@ -98,7 +99,7 @@ def test_a_second_run_reads_nothing_and_reports_no_changes(demo, monkeypatch):
 
     monkeypatch.setattr(readers, "read_bytes", refuse)
     monkeypatch.setattr(isolation, "read_file", refuse)
-    monkeypatch.setattr(folder, "convert", refuse)
+    patch_inside(monkeypatch, "convert", refuse)
     second = run(demo)
     changes = json.loads((demo / STATE / "changes.json").read_text())
     assert changes == {
@@ -672,7 +673,7 @@ def test_a_file_that_changes_while_it_is_read_is_not_indexed_torn(demo, monkeypa
             pass
         return info
 
-    monkeypatch.setattr(folder.os, "fstat", growing)
+    monkeypatch.setattr(os, "fstat", growing)
     report = run(demo)
     entry = entries(report)["rates.csv"]
     assert entry.status == "failed" and entry.rule == "file.changed" and entry.sha256 == ""
@@ -877,7 +878,7 @@ def test_swapping_the_state_folders_for_links_at_a_write_point_reaches_nothing_o
     (demo / "rates.csv").unlink()  # and something is swept
     before = contents(victim)
     after = hook == "after_manifest"  # the swap comes just after manifest.json is written
-    real = getattr(folder, "_write_file" if after else hook)
+    real = getattr(inside, "_write_file" if after else hook)
     calls = []
 
     def swapping(*args, **kwargs):
@@ -892,7 +893,7 @@ def test_swapping_the_state_folders_for_links_at_a_write_point_reaches_nothing_o
             swap(demo, victim)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(folder, "_write_file" if after else hook, swapping)
+    patch_inside(monkeypatch, "_write_file" if after else hook, swapping)
     run(demo)
     assert calls and contents(victim) == before
 
@@ -966,7 +967,7 @@ def test_a_link_whose_path_changes_while_it_is_resolved_is_skipped_and_the_run_g
             raise OSError(22, "Invalid argument", str(path))
         return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(folder.os.path, "realpath", racing)
+    monkeypatch.setattr(os.path, "realpath", racing)
     report = run(root)
     monkeypatch.undo()
     found = entries(report)
@@ -990,7 +991,7 @@ def test_a_link_that_is_swapped_for_a_file_outside_after_the_check_is_not_read(t
             (root / "real.md").symlink_to(outside / "secret.md")
         return found
 
-    monkeypatch.setattr(folder.os.path, "realpath", swapped)
+    monkeypatch.setattr(os.path, "realpath", swapped)
     report = run(root)
     monkeypatch.undo()
     assert "SECRET-TOKEN" not in (root / STATE / "chunks.jsonl").read_text(encoding="utf8")
@@ -1106,7 +1107,7 @@ def test_only_the_head_of_a_file_that_is_not_read_is_read(tmp_path, monkeypatch)
         def __exit__(self, *exc):
             self.handle.close()
 
-    monkeypatch.setattr(folder.os, "fdopen", lambda *a, **k: Counting(real(*a, **k)))
+    monkeypatch.setattr(os, "fdopen", lambda *a, **k: Counting(real(*a, **k)))
     found = entries(run(root))
     assert found["big.bin"].skipped == "unsupported" and found["big.bin"].bytes == 8_000_000
     assert max(amounts) <= 64 * 1024
@@ -1227,7 +1228,7 @@ def test_the_manifest_is_written_last_and_an_interrupted_run_leaves_the_old_one(
     old = (demo / STATE / "manifest.json").read_bytes()
     (demo / "readme.md").write_text("# Edited\n\nSo that a run has something to do.\n", encoding="utf8")
     order = []
-    real = folder._write_file
+    real = inside._write_file
 
     def writing(held, name, write_to):
         order.append(name)
@@ -1235,7 +1236,7 @@ def test_the_manifest_is_written_last_and_an_interrupted_run_leaves_the_old_one(
             raise KeyboardInterrupt
         return real(held, name, write_to)
 
-    monkeypatch.setattr(folder, "_write_file", writing)
+    patch_inside(monkeypatch, "_write_file", writing)
     with pytest.raises(KeyboardInterrupt):
         run(demo)
     assert order == [
@@ -1267,7 +1268,7 @@ def test_with_no_usable_manifest_the_chunks_of_the_folders_left_are_removed_and_
 
 
 def test_index_says_plainly_that_it_is_for_linux_and_macos(demo, monkeypatch):
-    monkeypatch.setattr(folder.os, "name", "nt")
+    monkeypatch.setattr(os, "name", "nt")
     with pytest.raises(FolderError, match="Linux and macOS"):
         run(demo)
 
@@ -1402,13 +1403,13 @@ class Reads:
 
 
 def count_reads(monkeypatch) -> Reads:
-    reads, real = Reads(), folder._make
+    reads, real = Reads(), inside._make
 
     def counting(context, found, read, out, *args, **kwargs):
         reads.paths.append(found.path)
         return real(context, found, read, out, *args, **kwargs)
 
-    monkeypatch.setattr(folder, "_make", counting)
+    patch_inside(monkeypatch, "_make", counting)
     return reads
 
 
@@ -1475,7 +1476,7 @@ def test_changing_chunk_chars_rechunks_without_reading_again(tmp_path, monkeypat
         raise AssertionError("a file was read again")
 
     monkeypatch.setattr(isolation, "read_file", refuse)
-    monkeypatch.setattr(folder, "convert", refuse)
+    patch_inside(monkeypatch, "convert", refuse)
     second = run(root, replace(Config(), chunk_chars=600))
     assert calls() == 0  # nothing read again
     moved = changes(root)
@@ -1513,8 +1514,8 @@ def test_an_index_cut_by_chunking_rules_2_is_cut_again_with_its_markdown_cites_a
     state = root / STATE
     # The index as rules 2 left it: each file's chunking key made with version "2", and the old cites.
     with monkeypatch.context() as patched:
-        patched.setattr(folder, "CHUNKING_VERSION", "2")
-        old_key = folder._chunking_key(Config(), None)
+        patch_inside(patched, "CHUNKING_VERSION", "2")
+        old_key = inside._chunking_key(Config(), None)
     manifest = Manifest.model_validate_json((state / "manifest.json").read_bytes())
     for entry in manifest.files:
         entry.chunking = old_key
@@ -1524,9 +1525,9 @@ def test_an_index_cut_by_chunking_rules_2_is_cut_again_with_its_markdown_cites_a
         text = path.read_text(encoding="utf8")
         path.write_text(text.replace("notes.md, lines 1–6", "notes.md, lines 1–1–lines 5–6"), encoding="utf8")
     assert "lines 1–1–lines 5–6" in (state / "chunks.jsonl").read_text(encoding="utf8")
-    calls, cuts, rechunk = count_reads(monkeypatch), [], folder._rechunk
-    monkeypatch.setattr(
-        folder, "_rechunk", lambda *args, **kwargs: cuts.append(args[1].path) or rechunk(*args, **kwargs)
+    calls, cuts, rechunk = count_reads(monkeypatch), [], inside._rechunk
+    patch_inside(
+        monkeypatch, "_rechunk", lambda *args, **kwargs: cuts.append(args[1].path) or rechunk(*args, **kwargs)
     )
     second = run(root)
     assert calls() == 0 and sorted(cuts) == ["notes.md", "rates.csv"]
@@ -1648,10 +1649,10 @@ def test_load_overrides_gives_settings_with_the_text_and_empty_settings_without_
     root.mkdir()
     fd = os.open(root, os.O_RDONLY)
     try:
-        assert folder._load_overrides(fd, Config()) == Settings()
+        assert inside._load_overrides(fd, Config()) == Settings()
         text = '[chunking]\n"a.md" = "single"\n[confirm]\n"a.md" = { issuer = ["X"] }\n'
         (root / "ragnaroq.toml").write_text(text)
-        got = folder._load_overrides(fd, Config())
+        got = inside._load_overrides(fd, Config())
     finally:
         os.close(fd)
     assert got.text == text and got.line_of("confirm", "a.md") == 4
@@ -1668,7 +1669,7 @@ def test_the_name_tables_change_neither_the_chunking_key_nor_the_files(tmp_path)
     again = entries(run(root))
     for path, entry in plain.items():
         assert (again[path].chunking, again[path].sha256) == (entry.chunking, entry.sha256), path
-    assert folder._chunking_key(Config(), None) == plain[next(iter(plain))].chunking
+    assert inside._chunking_key(Config(), None) == plain[next(iter(plain))].chunking
 
 
 def test_the_chunking_key_holds_chunk_chars_the_override_and_the_version(monkeypatch):
@@ -1684,13 +1685,13 @@ def test_the_chunking_key_holds_chunk_chars_the_override_and_the_version(monkeyp
         }
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
-    assert folder._chunking_key(Config(), None) == key(1200, None)
-    assert folder._chunking_key(Config(), override) == key(1200, override)
-    assert folder._chunking_key(replace(Config(), chunk_chars=300), None) == key(300, None)
+    assert inside._chunking_key(Config(), None) == key(1200, None)
+    assert inside._chunking_key(Config(), override) == key(1200, override)
+    assert inside._chunking_key(replace(Config(), chunk_chars=300), None) == key(300, None)
     assert len({key(1200, None), key(1200, override), key(300, None), key(1200, None, "next")}) == 4
     monkeypatch.setattr(rules, "CHUNKING_VERSION", "next")
-    monkeypatch.setattr(folder, "CHUNKING_VERSION", "next")
-    assert folder._chunking_key(Config(), None) == key(1200, None, "next")
+    patch_inside(monkeypatch, "CHUNKING_VERSION", "next")
+    assert inside._chunking_key(Config(), None) == key(1200, None, "next")
 
 
 def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_reading_version(monkeypatch):
@@ -1698,8 +1699,8 @@ def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_re
     assert replace(config, chunk_chars=300).folder_reading_sha256() == config.folder_reading_sha256()
     assert replace(config, chunk_chars=300).reading_sha256() != config.reading_sha256()  # evaluate's key
     assert replace(config, dpi=300).folder_reading_sha256() != config.folder_reading_sha256()
-    settings = folder._settings(config, [], None)
-    assert "ragnaroq" not in folder._body(settings, "docx")
+    settings = inside._settings(config, [], None)
+    assert "ragnaroq" not in inside._body(settings, "docx")
     assert {fmt: readers.READING_VERSIONS[fmt] for fmt in ("pdf", "xlsx", "csv")} == {
         "pdf": "3",
         "xlsx": "3",
@@ -1709,10 +1710,10 @@ def test_the_reading_key_leaves_out_chunk_chars_and_the_version_and_holds_the_re
     # number, are written as the file sets them; docx and pptx 4 also: text in a font with codes of its own
     assert all(readers.READING_VERSIONS[f] == "4" for f in ("docx", "html", "md", "pptx"))
     assert all(readers.READING_VERSIONS[f] == "2" for f in ("json", "xml"))
-    before = folder._hash(settings, "docx")
+    before = inside._hash(settings, "docx")
     monkeypatch.setitem(readers.READING_VERSIONS, "docx", "5")
-    assert folder._hash(settings, "docx") != before
-    assert folder._hash(settings, "csv") == folder._hash(folder._settings(config, [], None), "csv")
+    assert inside._hash(settings, "docx") != before
+    assert inside._hash(settings, "csv") == inside._hash(inside._settings(config, [], None), "csv")
 
 
 # ---- the 0.3 upgrade
@@ -1735,10 +1736,10 @@ def test_upgrading_a_0_3_index_reads_every_file_again(tmp_path, monkeypatch):
     assert sorted(calls.paths) == ["broken.pdf", "circular.pdf", "memo.docx"]
     found = entries(report)
     assert report.manifest.schema_version == "0.4.2"
-    settings = folder._settings(Config(), [], None)
-    assert found["circular.pdf"].settings == folder._hash(settings, "pdf")
-    assert found["memo.docx"].settings == folder._hash(settings, "docx")
-    assert {e.chunking for e in found.values()} == {folder._chunking_key(Config(), None)}
+    settings = inside._settings(Config(), [], None)
+    assert found["circular.pdf"].settings == inside._hash(settings, "pdf")
+    assert found["memo.docx"].settings == inside._hash(settings, "docx")
+    assert {e.chunking for e in found.values()} == {inside._chunking_key(Config(), None)}
     assert found["circular.pdf"].status in ("ok", "review") and found["circular.pdf"].chunk_ids
     assert found["broken.pdf"].status == "failed" and found["broken.pdf"].rule == "pdf.unreadable"
     # Every per-file folder holds metadata.json and mentions.json now; a failed file has no metadata.json.
@@ -1777,7 +1778,7 @@ def test_upgrading_a_0_4_0_index_reads_every_file_again(tmp_path, monkeypatch):
     # What says the same has the same ids: it is listed as changed, not as new.
     for item in manifest["files"]:
         now = entries(report)[item["path"]]
-        assert now.settings == folder._hash(folder._settings(Config(), [], None), item["format"])
+        assert now.settings == inside._hash(inside._settings(Config(), [], None), item["format"])
         assert now.chunk_ids == item["chunk_ids"], item["path"]
     ids = {one for item in manifest["files"] for one in item["chunk_ids"]}
     assert set(report.changes.chunks_changed) == ids and report.changes.chunks_added == []
@@ -1807,7 +1808,7 @@ def test_a_rechunk_is_installed_whole_or_not_at_all(tmp_path, monkeypatch):
     root.mkdir()
     small(root, **GENERATED_SUBSET)
     first = run(root)
-    real_write, failed = folder.write, []
+    real_write, failed = inside.write, []
 
     def flaky(document, out, config=None, *args, **kwargs):
         if kwargs.get("path") == "essay.md" and not failed:
@@ -1816,13 +1817,13 @@ def test_a_rechunk_is_installed_whole_or_not_at_all(tmp_path, monkeypatch):
             raise RuntimeError("the disk is full")
         return real_write(document, out, config, *args, **kwargs)
 
-    monkeypatch.setattr(folder, "write", flaky)
+    patch_inside(monkeypatch, "write", flaky)
     reads = count_reads(monkeypatch)
     second = run(root, replace(Config(), chunk_chars=500, jobs=1))  # in this process, where `write` fails
     assert failed and reads.paths == ["essay.md"]  # it was read again instead; manual.md was rechunked
     assert {c["id"] for c in chunks_of(root)} == {i for e in second.manifest.files for i in e.chunk_ids}
     assert all(
-        e.chunking == folder._chunking_key(replace(Config(), chunk_chars=500), None)
+        e.chunking == inside._chunking_key(replace(Config(), chunk_chars=500), None)
         for e in second.manifest.files
     )
     assert first.manifest.files
@@ -1840,15 +1841,15 @@ def test_a_file_cut_again_gets_an_entry_with_its_new_chunking(tmp_path):
     descriptors = [os.open(root, os.O_RDONLY), os.open(state, os.O_RDONLY)]
     descriptors += [os.open(state / "files", os.O_RDONLY), os.open(state / "tmp", os.O_RDONLY)]
     try:
-        held, out = folder._State(*descriptors), tmp_path / "out"
-        data = folder._copy_stored(held, entry, out)
+        held, out = inside._State(*descriptors), tmp_path / "out"
+        data = inside._copy_stored(held, entry, out)
         with isolation.FileReader(config) as worker:
-            new = folder._rechunk(folder._Context(config, [], None, worker), entry, data, out, None)
-        folder._install(held, out, new)
+            new = inside._rechunk(inside._Context(config, [], None, worker), entry, data, out, None)
+        inside._install(held, out, new)
     finally:
         for descriptor in descriptors:
             os.close(descriptor)
-    assert new.chunking == folder._chunking_key(config, None) and new.strategy == "sentences"
+    assert new.chunking == inside._chunking_key(config, None) and new.strategy == "sentences"
     assert new.chunk_ids != entry.chunk_ids and new.counts["chunks"] == len(new.chunk_ids)
     assert (new.path, new.sha256, new.settings, new.status) == (
         entry.path,
@@ -2123,14 +2124,14 @@ def test_two_runs_give_identical_folder_files(tmp_path, demo):
 
 def an_interrupt_after_installing(monkeypatch, paths):
     """Make `_install` raise KeyboardInterrupt once the file in `paths` has been installed."""
-    real = folder._install
+    real = inside._install
 
     def interrupted(held, out, entry):
         real(held, out, entry)
         if entry.path in paths:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(folder, "_install", interrupted)
+    patch_inside(monkeypatch, "_install", interrupted)
     return real
 
 
@@ -2143,11 +2144,11 @@ def test_an_interrupted_rechunk_costs_no_reading_on_the_next_run(tmp_path, monke
     real = an_interrupt_after_installing(monkeypatch, {"manual.md"})
     with pytest.raises(KeyboardInterrupt):
         run(root, config)  # essay.md may have been installed before manual.md, or not
-    monkeypatch.setattr(folder, "_install", real)
+    patch_inside(monkeypatch, "_install", real)
     reads = count_reads(monkeypatch)
     report = run(root, config)
     assert reads.paths == []  # the installed files are not read again
-    key = folder._chunking_key(config, None)
+    key = inside._chunking_key(config, None)
     assert {e.chunking for e in report.manifest.files} == {key}
     assert {c["id"] for c in chunks_of(root)} == {i for e in report.manifest.files for i in e.chunk_ids}
     assert not (root / STATE / "tmp").exists()
@@ -2158,16 +2159,16 @@ FIVE = {f"{name}.md": f"# {name}\n\nWhat the harbour says of {name}.\n" for name
 
 def killed_after(monkeypatch, count: int) -> list[str]:
     """Make the run stop once it has put the output of so many files in place. Gives their paths."""
-    done, real = [], folder._install
+    done, real = [], inside._install
 
     def interrupted(held, out, entry):
         real(held, out, entry)
         done.append(entry.path)
         if len(done) == count:
-            monkeypatch.setattr(folder, "_install", real)
+            patch_inside(monkeypatch, "_install", real)
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(folder, "_install", interrupted)
+    patch_inside(monkeypatch, "_install", interrupted)
     return done
 
 
@@ -2263,7 +2264,7 @@ def test_an_interrupted_upgrade_goes_on_where_it_stopped(tmp_path, monkeypatch):
     real = an_interrupt_after_installing(monkeypatch, {"circular.pdf"})
     with pytest.raises(KeyboardInterrupt):
         run(root, replace(Config(), jobs=1))
-    monkeypatch.setattr(folder, "_install", real)
+    patch_inside(monkeypatch, "_install", real)
     reads = count_reads(monkeypatch)
     report = run(root)
     assert reads.paths == ["memo.docx"]
@@ -2359,14 +2360,14 @@ def test_a_stale_interrupted_folder_is_not_kept_when_the_settings_go_back(tmp_pa
     real = an_interrupt_after_installing(monkeypatch, {"deck.pptx"})
     with pytest.raises(KeyboardInterrupt):
         run(root, config)
-    monkeypatch.setattr(folder, "_install", real)
+    patch_inside(monkeypatch, "_install", real)
     reads = count_reads(monkeypatch)
     run(root)  # back to the settings of the first run
     assert reads.paths == []
     after = {n: (root / STATE / n).read_bytes() for n in before}
     assert after == before
     for found in entries(run(root)).values():
-        assert found.chunking == folder._chunking_key(Config(), None)
+        assert found.chunking == inside._chunking_key(Config(), None)
 
 
 def test_a_file_with_a_5000_digit_amount_is_indexed_and_its_metadata_reads_back(tmp_path):
