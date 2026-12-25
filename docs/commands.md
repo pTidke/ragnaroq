@@ -137,7 +137,7 @@ The manifest records the settings of each run, whether they came from the file o
 - Every setting that changes what is written is recorded, and the OCR engines and models that ran, with their versions. `--jobs` is not, because it changes nothing.
 - Each line counts by itself: a file that two settings make the run read again is in the count of both.
 - A file can be read again for other reasons, such as a new version of the library that reads its format. `--dry-run` gives the reason for each file.
-- `--embed` is not recorded: `ragnaroq status` shows each vector index and what it covers, and a run without `--embed` says which one it left behind.
+- `--embed` is not recorded: `ragnaroq status` shows each vector index and what it covers, and a run without `--embed` that added or changed chunks says which index it left behind.
 - After a run of a version that recorded no settings, there is nothing to compare with, and no such line.
 
 ### What was left unread
