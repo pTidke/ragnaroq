@@ -101,8 +101,7 @@ def test_a_second_run_reads_nothing_and_reports_no_changes(demo, monkeypatch):
     monkeypatch.setattr(isolation, "read_file", refuse)
     patch_inside(monkeypatch, "convert", refuse)
     second = run(demo)
-    changes = json.loads((demo / STATE / "changes.json").read_text())
-    assert changes == {
+    assert changes(demo) == {
         "added": [],
         "changed": [],
         "removed": [],
@@ -1414,7 +1413,9 @@ def count_reads(monkeypatch) -> Reads:
 
 
 def changes(root):
-    return json.loads((root / STATE / "changes.json").read_text(encoding="utf8"))
+    """The lists of `changes.json` and its `reset`. test_following.py is about what else is in it."""
+    found = json.loads((root / STATE / "changes.json").read_text(encoding="utf8"))
+    return {key: value for key, value in found.items() if key not in ("run", "before", "after")}
 
 
 def master(root):

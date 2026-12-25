@@ -88,6 +88,7 @@ class Manifest(Model):
     schema_version: str = MANIFEST_VERSION
     ragnaroq: str = __version__
     settings: dict[str, Setting] = {}  # of the run that wrote it; empty in one of a version before this key
+    chunks_sha256: str = ""  # of the chunks.jsonl of these files; "" in one of a version before this key
     files: list[FileEntry] = []
 
     @model_serializer(mode="wrap")
@@ -440,6 +441,7 @@ def _load_manifest(held: _State, notes: list[str]) -> Manifest | None:
         notes.append(
             f"{len(manifest.files) - len(sound)} entries of the last manifest were not sound; ignored."
         )
+        manifest.chunks_sha256 = ""  # the chunks of the others are not those of that run
     manifest.files = sound
     return manifest
 

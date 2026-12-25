@@ -553,13 +553,13 @@ def test_index_embed_lists_no_chunk_in_changes_json(root, hashing, monkeypatch, 
     state = root / STATE
     assert main(["index", str(root), "--ocr", "none"]) == 0
     capsys.readouterr()
-    plain = (state / "changes.json").read_bytes()
-    assert not any(json.loads(plain)[name] for name in ("chunks_added", "chunks_changed", "chunks_removed"))
+    plain = json.loads((state / "changes.json").read_bytes())
+    assert not any(plain[name] for name in ("chunks_added", "chunks_changed", "chunks_removed"))
     kept = {name: (state / name).read_bytes() for name in ("chunks.jsonl", "manifest.json", "metadata.json")}
 
     assert main(["index", str(root), "--ocr", "none", "--embed", "--embed-models", "models"]) == 0
     captured = capsys.readouterr()
-    assert (state / "changes.json").read_bytes() == plain
+    assert json.loads((state / "changes.json").read_bytes()) == {**plain, "run": plain["run"] + 1}
     assert {name: (state / name).read_bytes() for name in kept} == kept
     assert asked == [("models", False, DEFAULT)]
     count = len(chunks(root))

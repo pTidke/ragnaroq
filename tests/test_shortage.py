@@ -1211,7 +1211,9 @@ def test_what_is_stored_is_not_lost_for_want_of_descriptors(name, tmp_path, monk
     full[:] = [] if name == "manifest.json" else [1]  # it is read before there are jobs
     report = index(root, FOUR)
     assert not full and {step.action for step in report.steps} == {"reused", "skipped"}
-    assert state(root) == before
+    after, path = state(root), f"{folder.STATE}/changes.json"
+    first, second = json.loads(before.pop(path)), json.loads(after.pop(path))
+    assert after == before and second == {**first, "run": first["run"] + 1}
 
 
 def short_of(patched, name: str, error: Exception) -> list:
