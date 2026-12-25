@@ -72,15 +72,18 @@ READER_VERSIONS: dict[str, str] = _versions()
 # ruled box with no text side by side in columns, or with running text one cell a row, is not a table;
 # pdf 3: 0.7.0's order of lines, headings, tables, headers and footers, footnote marks and form values;
 # docx, html and md 3: a raised number is written in superscript digits, and Word's hyphen that never breaks,
-# its tab to a fixed place and its symbols are read; pptx 3 and xlsx 2: a raised number, in the same way).
+# its tab to a fixed place and its symbols are read; pptx 3 and xlsx 2: a raised number, in the same way;
+# docx, html, md and pptx 4, and xlsx 3: a lowered number beside a digit is written in subscript digits, and a
+# fraction after a whole number with its halves raised and lowered; docx and pptx 4 also: text in a font with
+# codes of its own is read as the sign that it shows, by the table of the font Symbol, or marked and flagged).
 READING_VERSIONS: dict[str, str] = {
     "pdf": "3",
-    "xlsx": "2",
+    "xlsx": "3",
     "csv": "1",
-    "docx": "3",
-    "html": "3",
-    "md": "3",
-    "pptx": "3",
+    "docx": "4",
+    "html": "4",
+    "md": "4",
+    "pptx": "4",
     "json": "2",
     "xml": "2",
 }

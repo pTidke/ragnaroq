@@ -250,10 +250,13 @@ def test_the_changelog_of_0_7_1_says_what_it_changed_and_fixed():
     for before, raised in (("2024", "a"), ("21", "st"), ("2024", "[1]"), ("2024 ", "1")):
         assert footnotes.written([(before, False), (raised, True)]) == before + raised
     assert "the letters of `2024a` and `21st`, a number in brackets and a number after a blank" in changed
-    # the versions that make a file be read again: five rose, and the others are those of 0.7.0
+    # the versions that make a file be read again: five rose, and the others are those of 0.7.0. Since then
+    # the same five but that of PDFs have risen once more, for lowered numbers and for text in a font such as Symbol
     assert READING_VERSIONS == {
-        **dict.fromkeys(("pdf", "docx", "html", "md", "pptx"), "3"),
-        **dict.fromkeys(("xlsx", "json", "xml"), "2"),
+        "pdf": "3",
+        **dict.fromkeys(("docx", "html", "md", "pptx"), "4"),
+        "xlsx": "3",
+        **dict.fromkeys(("json", "xml"), "2"),
         "csv": "1",
     }
     for phrase in (
@@ -270,13 +273,13 @@ def test_the_changelog_of_0_7_1_says_what_it_changed_and_fixed():
         '<w:p><w:r><w:t>Total 2024</w:t><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/>'
         "<w:t>5,000</w:t></w:r></w:p>"
         "<w:p>" + run("5") + sym("Arial", "00D7") + run("6 boxes") + "</w:p>"
-        "<w:p>" + run("5") + sym("Symbol", "F0B4") + run("6 boxes") + "</w:p>"
+        "<w:p>" + run("5") + sym("Wingdings", "F0FC") + run("6 boxes") + "</w:p>"
     )
     lines = list(test_readers_docx.read_docx(test_readers_docx.docx_bytes(body)).document.lines())
     assert [line.text for line in lines] == ["FY 2024-25 rate", "Total 2024 5,000", "5×6 boxes", "5�6 boxes"]
     assert [line.status for line in lines] == ["accepted", "accepted", "accepted", "flagged"]
     assert [flag.rule for flag in lines[3].flags] == ["docx.symbol", "encoding.unmapped"]
-    assert "Symbol F0B4" in lines[3].flags[0].message
+    assert "Wingdings F0FC" in lines[3].flags[0].message
     assert [found.value for found in find.periods(lines[0].text)] == ["2024-04-01/2025-03-31"]
     for phrase in (
         "`FY 2024‑25 rate` read `FY 202425 rate`, accepted. It is read as a plain hyphen, `FY 2024-25 rate`",
@@ -292,6 +295,112 @@ def test_the_changelog_of_0_7_1_says_what_it_changed_and_fixed():
         assert phrase in limits, phrase
     assert "(docs/limits.md#other-files)" in section(entry(VERSION), "Known limits")
     assert "\n## Other files\n" in DOCS["limits.md"]
+
+
+def test_the_documents_say_how_text_in_a_font_with_codes_of_its_own_is_read():
+    """Word and PowerPoint are read by the font since 0.7.1, and Excel and HTML are not: both are said."""
+    from ragnaroq import symbols
+    from ragnaroq.readers import read_bytes
+
+    limits, works = flat(DOCS["limits.md"]), flat(DOCS["how-it-works.md"])
+    run, sym, font = test_readers_docx.run, test_readers_docx.sym, test_readers_docx.font
+    body = (
+        "<w:p>" + run("5 ") + run("m", font("Symbol")) + run("g") + "</w:p>"
+        "<w:p>" + run("5 ") + sym("Symbol", "F0B4") + run(" 6") + "</w:p>"
+        "<w:p>" + run("Paid ") + run("\u00fc", font("Wingdings")) + "</w:p>"
+        "<w:p>" + sym("Symbol", "F0D2") + run(" and ") + sym("Symbol", "F0E6") + "</w:p>"
+    )
+    lines = list(test_readers_docx.read_docx(test_readers_docx.docx_bytes(body)).document.lines())
+    assert [line.text for line in lines] == ["5 \u03bcg", "5 \u00d7 6", "Paid \ufffd", "\ufffd and \ufffd"]
+    assert [line.status for line in lines] == ["accepted", "accepted", "flagged", "flagged"]
+    assert [flag.rule for flag in lines[2].flags] == ["docx.symbol", "encoding.unmapped"]
+    assert "Wingdings 00FC" in lines[2].flags[0].message
+    assert len(symbols.SYMBOL) == 160
+    for phrase in (
+        "the code of `m` draws `\u03bc` in Symbol",
+        "which gives a character for 160 of its codes",
+        "`5 mg` with its `m` in Symbol reads `5 \u03bcg`",
+        "a `\u00d7` that Word takes from Symbol by its code (`w:sym`) reads `\u00d7`",
+        "a tick of Wingdings, typed as `\u00fc`, reads `\ufffd`",
+        "flagged `docx.symbol` or `pptx.symbol`, which names the font and the code, and `encoding.unmapped`, and "
+        "is not accepted",
+        "the pieces of tall brackets, and `\u00ae`, `\u00a9` and `\u2122`",
+    ):
+        assert phrase in limits, phrase
+    for phrase in (
+        "an `m` in Symbol is read as `\u03bc`",
+        "its line is flagged `docx.symbol` or `pptx.symbol` and not accepted ([the limits](limits.md#other-files))",
+    ):
+        assert phrase in works, phrase
+    # the versions that make Word and PowerPoint files be read again for it
+    assert READING_VERSIONS["docx"] == READING_VERSIONS["pptx"] == "4"
+    assert "| docx, html, md, pptx `4`; pdf, xlsx `3`; json, xml `2`; csv `1` |" in DOCS["architecture.md"]
+    # where the font is not looked at, the letter is read and accepted: this is said as a limit
+    openpyxl = pytest.importorskip("openpyxl")
+    book = openpyxl.Workbook()
+    book.active["A1"] = "\u00fc"
+    book.active["A1"].font = openpyxl.styles.Font(name="Wingdings")
+    buffer = io.BytesIO()
+    book.save(buffer)
+    page = b'<html><body><p>5 <font face="Symbol">m</font>g</p></body></html>'
+    for data, name, text in ((buffer.getvalue(), "a.xlsx", "\u00fc"), (page, "a.html", "5 mg")):
+        (line,) = read_bytes(data, name, Config()).document.lines()
+        assert (line.text, line.status, line.flags) == (text, "accepted", [])
+    for phrase in (
+        "a cell in Wingdings that holds `\u00fc` reads `\u00fc`",
+        '`<font face="Symbol">m</font>` reads `m`',
+        "On a slide only the font that a run names for itself counts",
+    ):
+        assert phrase in limits, phrase
+
+
+def test_the_documents_say_how_a_lowered_number_and_a_fraction_are_written():
+    """Since 0.7.1 the readers of files write them as the file sets them. The page of a PDF is as it was."""
+    import test_footnotes
+
+    limits, works = flat(DOCS["limits.md"]), flat(DOCS["how-it-works.md"])
+    low = footnotes.LOWERED
+    for parts, written in (
+        ([("5", False), ("10", low)], "5\u2081\u2080"),
+        ([("log", False), ("2", low), ("8", False)], "log\u20828"),
+        ([("H", False), ("2", low), ("O", False)], "H2O"),
+        ([("2", False), ("1", True), ("\u2044", False), ("2", low)], "2\u00b9\u2044\u2082"),
+        ([("1", True), ("\u2044", False), ("2", low)], "1\u20442"),
+    ):
+        assert footnotes.written(parts) == written
+        assert f"`{written}`" in limits, written
+    for phrase in (
+        "A lowered number is written in subscript digits where it would run into a number, right after a digit or "
+        "right before one: `5\u2081\u2080` and `log\u20828`",
+        "One that touches no digit stays where it is (`H2O`)",
+        "A fraction right after a whole number is written with its halves as the file sets them, "
+        "`2\u00b9\u2044\u2082`; by itself it stays plain, `1\u20442`",
+        "On the page of a PDF a lowered digit and the halves of a fraction are read in place",
+    ):
+        assert phrase in limits, phrase
+    for phrase in (
+        "it is written in subscript digits: `5\u2081\u2080`, not `510`",
+        "keeps its halves raised and lowered: `2\u00b9\u2044\u2082`, not `21\u20442`",
+    ):
+        assert phrase in works, phrase
+    # the page of a PDF, where the limit says what is read
+    for parts, read in (
+        (("5", ("10", 6, -2), " is"), "510"),
+        (("2", ("1", 6, 4), "\u2044", "2"), "21\u20442"),
+        (("10", ("6", 6, 4), "/s"), "106/s"),
+    ):
+        text, chars = test_footnotes.line(*parts)
+        assert footnotes.marked(text, chars)[0].split()[0] == read
+        assert f"`{read}`" in limits, read
+    # the versions that make the files of these five formats be read again for it
+    assert [READING_VERSIONS[name] for name in ("docx", "html", "md", "pptx", "xlsx")] == [
+        "4",
+        "4",
+        "4",
+        "4",
+        "3",
+    ]
+    assert "| docx, html, md, pptx `4`; pdf, xlsx `3`; json, xml `2`; csv `1` |" in DOCS["architecture.md"]
 
 
 def test_the_changelog_of_0_7_1_gives_the_upgrade_as_it_was_measured():

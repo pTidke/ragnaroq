@@ -404,6 +404,7 @@ PACKAGE = {
     ),
 }
 UP = '<rPr><vertAlign val="superscript"/><sz val="11"/></rPr>'
+DOWN = '<rPr><vertAlign val="subscript"/><sz val="11"/></rPr>'
 
 
 def part(text, properties=""):
@@ -431,12 +432,16 @@ RICH = (
     part("80") + part("3", UP),
     part("H") + part("2", '<rPr><vertAlign val="subscript"/></rPr>') + part("O of ") + part("2024", "<rPr><b/></rPr>"),
     "<t>Net 80</t>",
+    # a lowered number beside a digit, and a fraction after a whole number
+    part("Add 2") + part("1", UP) + part("\u2044") + part("2", DOWN) + part(" cups to 5") + part("10", DOWN)
+    + part(", log") + part("2", DOWN) + part("8 times"),
 )  # fmt: skip
 READ = [
     "Pays 5,000\u00b9 rupees on 100 m\u00b2 in the 21st year, or 10\u2076 paise.",
     "80\u00b3",
     "H2O of 2024",
     "Net 80",
+    "Add 2\u00b9\u2044\u2082 cups to 5\u2081\u2080, log\u20828 times",
 ]
 
 

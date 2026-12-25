@@ -253,8 +253,10 @@ bytes and name
       under --file-timeout (120 s) and --page-memory-mb
       every line is the file's own text, with its anchor
       Word, PowerPoint, Excel, HTML, Markdown: a raised number right after a word
-      or a number is written in superscript digits, as in Graph B [footnotes.written]
-      Word: a symbol of a symbol font is written as U+FFFD and flagged docx.symbol
+      or a number is written in superscript digits, as in Graph B, and a lowered
+      number beside a digit in subscript digits [footnotes.written]
+      Word, PowerPoint: text in a font with codes of its own is read by the table of
+      Symbol [symbols.py], or written as U+FFFD and flagged docx.symbol, pptx.symbol
       over --max-cells lines or cells: read up to the limit and flagged, never refused
    ▼
  C4 finish [readers/_build.finish, figures.py]
@@ -535,7 +537,7 @@ A flag's `rule` is `family.name`. The family says which stage raised it and so w
 | `pdf.` | Preflight and structure | `pdf.active-content`, `pdf.embedded-files`, `pdf.form-fields`, `pdf.headers-footers`, `pdf.page-count-mismatch` |
 | `budget.`, `page.`, `reader.`, `render.` | `isolation.py`, the limits | `budget.page-time`, `budget.page-memory`, `page.crashed`, `reader.killed`, `render.reduced` |
 | `file.`, `format.` | `readers/`, the whole file | `file.timeout`, `file.too-large`, `file.zip-limits`, `format.unknown` |
-| `docx.`, `xlsx.`, `pptx.`, `html.`, `md.`, `json.`, `xml.`, `csv.` | The reader of that format | `docx.tracked-changes`, `docx.symbol`, `xlsx.hidden`, `html.hidden`, `csv.line-limit` |
+| `docx.`, `xlsx.`, `pptx.`, `html.`, `md.`, `json.`, `xml.`, `csv.` | The reader of that format | `docx.tracked-changes`, `docx.symbol`, `pptx.symbol`, `xlsx.hidden`, `html.hidden`, `csv.line-limit` |
 | `image.`, `chart.` | `figures.py` | `image.no-description`, `image.ocr-unverified`, `image.remote-not-fetched`, `chart.not-read` |
 | `chunk.` | Graph E | `chunk.long-sentence`, `chunk.joined-word`, `chunk.anchors-truncated` |
 | `names.` | Graph F | `names.timeout`, `names.budget`, `names.unquoted` |
@@ -611,7 +613,7 @@ A version constant is raised by the change that it describes, in the same commit
 | --- | --- | --- | --- |
 | `__version__`, and `version` of `pyproject.toml` | `__init__.py` | `0.7.1` | Names the release. It is stamped in `document.json` and in the manifest, and is in no key |
 | `SCHEMA_VERSION` | `model.py` | `0.7.0` | The format of `document.json`. A stored older document still loads, and is restamped |
-| `READING_VERSIONS` | `readers/__init__.py` | pdf, docx, html, md, pptx `3`; xlsx, json, xml `2`; csv `1` | Every file of that format is read again, once |
+| `READING_VERSIONS` | `readers/__init__.py` | docx, html, md, pptx `4`; pdf, xlsx `3`; json, xml `2`; csv `1` | Every file of that format is read again, once |
 | `RULE_VERSIONS` | `config.py` | `text layer`, `image`, `third reader`, `exact`: all `0.7` | Every file whose key holds that kind is read and judged again: `text layer` is in the key of PDFs, `exact` of every other format, `image` of every format with pictures when an engine runs, `third reader` of PDFs with the third reader |
 | `Policy.version` | `config.py` | `0.7` | The stamp of the trust rules in `document.json` (`engine.policy_version`). Raise it together with `RULE_VERSIONS` |
 | `CHUNKING_VERSION` | `semantic/rules.py` | `4` | Every file is cut again from its stored `document.json` |

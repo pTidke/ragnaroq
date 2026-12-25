@@ -113,10 +113,10 @@ def test_a_0_3_document_loads_restamped_with_levels_zero():
 def test_reading_versions_are_published():
     # pdf 2: a ruled box with no columns side by side, or holding running text one cell a row, is not a table
     # pdf 3: the text of a page in the order in which it is read, and the values of form fields
-    # docx, html and md 3: a hyphen of Word that never breaks is read, and a raised number is written as raised
-    # pptx 3 and xlsx 2: a raised number is written as raised there too
-    assert (
-        READING_VERSIONS["pdf"] == "3" and READING_VERSIONS["pptx"] == "3" and READING_VERSIONS["xlsx"] == "2"
-    )
-    assert READING_VERSIONS["docx"] == READING_VERSIONS["html"] == READING_VERSIONS["md"] == "3"
+    # docx, html, md and pptx 4, and xlsx 3: a lowered number beside a digit is written as lowered, and a
+    # fraction after a whole number with its halves raised and lowered
+    # docx and pptx 4 also: text in a font with codes of its own, such as Symbol, is read as the sign that it shows
+    assert READING_VERSIONS["pdf"] == "3" and READING_VERSIONS["xlsx"] == "3"
+    assert READING_VERSIONS["docx"] == READING_VERSIONS["html"] == READING_VERSIONS["md"] == "4"
+    assert READING_VERSIONS["pptx"] == "4"
     assert set(READING_VERSIONS) == {"pdf", "xlsx", "csv", "docx", "html", "md", "pptx", "json", "xml"}

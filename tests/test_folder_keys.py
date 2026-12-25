@@ -79,7 +79,7 @@ def test_the_default_keys_are_pinned(monkeypatch):
         "rules": "0.7",
     }
     versions = {fmt: "1" if fmt == "csv" else "2" for fmt in ALL}
-    versions |= dict.fromkeys(("pdf", "docx", "html", "md", "pptx"), "3")
+    versions |= {"pdf": "3", "xlsx": "3"} | dict.fromkeys(("docx", "html", "md", "pptx"), "4")
     for fmt in ALL:
         expected = {
             "format": fmt,

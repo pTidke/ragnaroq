@@ -1481,6 +1481,25 @@ def test_a_raised_number_in_html_is_not_run_into_the_number_before_it():
     assert all(line.raw == line.text and not line.flags for line in result.document.lines())
 
 
+def test_a_lowered_number_in_html_is_not_run_into_the_number_beside_it():
+    result = body(
+        "<p>Add 2<sup>1</sup>&frasl;<sub>2</sub> cups to 5<sub>10</sub> of H<sub>2</sub>O, log<sub>2</sub>8 times.</p>"
+        # what is nearest to a text says how it is set
+        "<p>Base 7<sub><b>8</b></sub>, and 7<sup>2<sub>3</sub></sup> and 7<sub>2<sup>3</sup></sub>.</p>"
+        "<pre>1010<sub>2</sub>\n</pre>"
+        "<table><tr><td>12<sup>3</sup>/<sub>16</sub> in</td></tr></table>"
+    )
+    assert texts(result) == [
+        "Add 2¹⁄₂ cups to 5₁₀ of H2O, log₂8 times.",
+        "Base 7₈, and 7²₃ and 7₂³.",
+        "1010₂",
+        "12³/₁₆ in",
+    ]
+    assert result.document.pages[0].tables[0].cells[0].text == "12³/₁₆ in"
+    assert {line.status for line in result.document.lines()} == {"accepted"} and page_flags(result) == []
+    assert all(line.raw == line.text and not line.flags for line in result.document.lines())
+
+
 def test_a_block_inside_raised_text_ends_what_is_raised_before_it():
     result = body("<div>Tax 80<sup>1<p>A note of 2024</p>2</sup> paid</div>")
     assert texts(result) == ["Tax 80¹", "A note of 2024", "2 paid"]
@@ -1502,6 +1521,23 @@ def test_a_raised_number_in_markdown_is_not_run_into_the_number_before_it():
         "The next block of 2024 is as it was.",
     ]
     assert lines_flags(result) == [[], [], [], ["md.raw-html"], [], []]
+
+
+def test_a_lowered_number_in_markdown_is_not_run_into_the_number_beside_it():
+    result = read_md(
+        "Add 2<sup>1</sup>⁄<sub>2</sub> cups to 5<sub>10</sub> of H<sub>2</sub>O, log<sub>2</sub>8 times.\n\n"
+        "| Base |\n| --- |\n| 1010<sub>2</sub> |\n\n"
+        "<p>Base 7<sub>8</sub> of 2024.</p>\n\n"
+        "Never closed: 40<sub>4\n\nThe next block of 2024 is as it was.\n"
+    )
+    assert texts(result) == [
+        "Add 2¹⁄₂ cups to 5₁₀ of H2O, log₂8 times.",
+        "Base",
+        "1010₂",
+        "Base 7₈ of 2024.",
+        "Never closed: 40₄",
+        "The next block of 2024 is as it was.",
+    ]
 
 
 def test_the_caption_of_a_figure_says_a_raised_number_as_its_line_does():

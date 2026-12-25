@@ -219,6 +219,52 @@ def test_a_number_that_its_file_says_is_raised_is_written_as_raised(parts, expec
     assert footnotes.written(parts) == expected
 
 
+LOW = footnotes.LOWERED
+
+
+@pytest.mark.parametrize(
+    "parts, expected",
+    [
+        # a lowered number that touches a digit of the line would be read as a part of that number
+        ([("5", False), ("10", LOW), (" is five", False)], "5₁₀ is five"),
+        ([("1010", False), ("2", LOW)], "1010₂"),
+        ([("log", False), ("2", LOW), ("8 is 3", False)], "log₂8 is 3"),
+        ([("x", False), ("1", LOW), (",", LOW), ("2", LOW), ("5", False)], "x₁,₂5"),  # parts in a row are one
+        ([("235", True), ("92", LOW), ("U", False)], "235₉₂U"),
+        # one that touches none stays as the file has it, and so does what is lowered and no number
+        ([("H", False), ("2", LOW), ("O", False)], "H2O"),
+        ([("2H", False), ("2", LOW), ("O and CO", False), ("2", LOW)], "2H2O and CO2"),
+        ([("x", False), ("12", LOW), (" 5", False)], "x12 5"),
+        ([("5", False), ("n", LOW)], "5n"),
+        ([("5", False), ("1n", LOW)], "51n"),
+        ([("5 ", False), ("10", LOW)], "5 10"),
+        ([("5", False), (" 10", LOW)], "5 10"),
+        ([("10", LOW), (" 5", False)], "10 5"),
+        # a whole number and a fraction: the halves are written as the file sets them, and the number stays whole
+        ([("2", False), ("1", True), ("⁄", False), ("2", LOW), (" cups", False)], "2¹⁄₂ cups"),
+        ([("12", False), ("3", True), ("/", False), ("16", LOW)], "12³/₁₆"),
+        ([("2", False), ("1", True), ("⁄", False), ("2", False)], "2¹⁄2"),
+        ([("in 2024", False), ("1", True), ("/2025", False), ("2", True)], "in 2024¹/2025²"),
+        # a fraction by itself stays plain, as it was
+        ([("is ", False), ("1", True), ("⁄", False), ("2", LOW)], "is 1⁄2"),
+        ([("(", False), ("1", True), ("/", False), ("2", LOW), (")", False)], "(1/2)"),
+        ([("x", False), ("1", True), ("⁄", False), ("2", LOW)], "x1⁄2"),
+        ([("2 ", False), ("1", True), ("⁄", False), ("2", LOW)], "2 1⁄2"),
+    ],
+)
+def test_a_lowered_number_and_a_fraction_after_a_number_are_written_as_the_file_sets_them(parts, expected):
+    assert footnotes.written(parts) == expected
+
+
+def test_what_is_written_lowered_is_no_part_of_the_number_before_it():
+    text = footnotes.written(
+        [("pays $2", False), ("1", True), ("⁄", False), ("2", LOW), (" on 5", False), ("10", LOW)]
+    )
+    assert text == "pays $2¹⁄₂ on 5₁₀"
+    assert all(not found.text.endswith(("21", "510")) for found in find.amounts(text))
+    assert "21" not in tokens(text) and "510" not in tokens(text)
+
+
 def test_what_a_file_says_is_raised_means_what_a_raised_digit_of_a_page_means():
     text = footnotes.written(
         [("a fee of $5", False), ("99", True), (" due on 31 March 2024", False), ("4", True)]

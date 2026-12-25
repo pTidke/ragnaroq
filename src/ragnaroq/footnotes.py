@@ -4,15 +4,21 @@ On a page such a digit is an ordinary digit in small type that stands higher tha
 becomes a part of what stands before it: "20244". The PDF reader writes it as a superscript digit instead, and
 whatever looks for numbers reads past it. A search has it as a word of its own after a number.
 
-A Word, HTML or Markdown file says which of its text is raised, and `written` writes a raised number in the same
-way."""
+A Word, PowerPoint, Excel, HTML or Markdown file says which of its text is raised and which is lowered, and
+`written` writes a raised number in the same way, and a lowered one that would run into a number in subscript
+digits."""
 
 import re
 from collections.abc import Iterable, Sequence
 
 DIGITS = "0123456789"
 SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉"
 RAISED = str.maketrans(DIGITS, SUPERSCRIPT)
+_SET_LOW = str.maketrans(DIGITS, SUBSCRIPT)
+_DIGITS = frozenset(DIGITS)
+# How a file sets a text, for `written`: raised (True), on the line (False), or lowered.
+LOWERED = -1
 _BLANK = str.maketrans(SUPERSCRIPT, " " * len(SUPERSCRIPT))
 # One mark, or several with commas or a dash between them: "³", "¹,³", "²–⁴".
 MARK = re.compile(rf"[{SUPERSCRIPT}]+(?:[,–-][{SUPERSCRIPT}]+)*")
@@ -91,36 +97,59 @@ def marked(text: str, chars: Sequence[dict]) -> tuple[str, list[dict]]:
     return "".join(letters), found
 
 
-def written(parts: Iterable[tuple[str, bool]]) -> str:
-    """The text of `parts`, each a text and whether its file says that it is raised, as `<sup>` does in HTML and a
-    superscript run in Word. Raised parts that follow each other are one.
-
-    As on the page of a PDF, a raised number right after a word or a number is written in superscript digits:
-    "5,000¹" and "10⁶", not "5,0001" and "106". Whatever else is raised stays as the file has it: letters, such as
-    "st" and the power "2n"; what goes on the number before it, such as the cents of "$12.99"; the upper half
-    of a fraction; and a number after a blank, which runs into nothing."""
-    pieces, spans, length = [], [], 0
-    for piece, is_raised in parts:
+def _spans(parts: Iterable[tuple[str, bool | int]]) -> tuple[str, list[list[int]], list[list[int]]]:
+    """The text of `parts`, and where its raised and its lowered parts stand in it, each as a start and an end.
+    Parts of one kind that follow each other are one."""
+    pieces, raised, lowered, length = [], [], [], 0
+    for piece, level in parts:
         if not piece:
             continue
-        if is_raised:
+        if level:
+            spans = raised if level > 0 else lowered
             if spans and spans[-1][1] == length:
                 spans[-1][1] += len(piece)
             else:
                 spans.append([length, length + len(piece)])
         pieces.append(piece)
         length += len(piece)
-    text = "".join(pieces)
-    if not spans:
+    return "".join(pieces), raised, lowered
+
+
+def written(parts: Iterable[tuple[str, bool | int]]) -> str:
+    """The text of `parts`, each a text and how its file sets it: raised (True), as `<sup>` does in HTML and a
+    superscript run in Word, on the line (False), or lowered (`LOWERED`). Parts of one kind that follow each other
+    are one.
+
+    As on the page of a PDF, a raised number right after a word or a number is written in superscript digits:
+    "5,000¹" and "10⁶", not "5,0001" and "106". Whatever else is raised stays as the file has it: letters, such as
+    "st" and the power "2n"; what goes on the number before it, such as the cents of "$12.99"; the upper half
+    of a fraction; and a number after a blank, which runs into nothing.
+
+    The upper half of a fraction right after a digit is written raised all the same, since it would run into the
+    whole number before it: "2¹⁄₂", not "21⁄2". A lowered number is written in subscript digits where it would
+    run into a number: right after a digit or right before one ("5₁₀" and "log₂8", not "510" and "log28"), and
+    as the lower half of a fraction whose upper half is written raised. One that touches no digit stays as the
+    file has it ("H2O"), and so does whatever else is lowered."""
+    text, raised, lowered = _spans(parts)
+    if not (raised or lowered):
         return text  # nearly every text
     letters = list(text)
-    for start, end in spans:
+    for start, end in raised:
         end = start + len(text[start:end].rstrip())
         if (
             start
             and not text[start - 1].isspace()
             and _NUMBER.fullmatch(text, start, end)
-            and not text.startswith(tuple(_FRACTION), end)
+            and (text[start - 1] in _DIGITS or not text.startswith(tuple(_FRACTION), end))
         ):
             letters[start:end] = text[start:end].translate(RAISED)
+    for start, end in lowered:
+        end = start + len(text[start:end].rstrip())
+        if _NUMBER.fullmatch(text, start, end) and (
+            text[start - 1 : start] in _DIGITS
+            or text[end : end + 1] in _DIGITS
+            # the lower half of a fraction whose upper half is written raised
+            or (start > 1 and text[start - 1] in _FRACTION and letters[start - 2] in SUPERSCRIPT)
+        ):
+            letters[start:end] = text[start:end].translate(_SET_LOW)
     return "".join(letters)
