@@ -1,5 +1,6 @@
-"""A file's reading key holds what the reading of its format uses, and nothing else. An index that an older
-release made is read again, and what the names model said of a file is kept."""
+"""A file's reading key holds what the reading of its format uses, and its judging key what its verdicts depend on,
+and nothing else. An index that an older release made is read again, and what the names model said of a file is
+kept."""
 
 import json
 import shutil
@@ -42,6 +43,11 @@ def keys(config=None, engines=(ENGINE,), third=THIRD, describer=DESCRIBER):
     return {fmt: inside._hash(settings, fmt) for fmt in ALL}
 
 
+def judging(config=None, engines=(ENGINE,), third=THIRD):
+    settings = inside._settings(config or Config(), list(engines), third)
+    return {fmt: inside._judging_key(settings, fmt) for fmt in ALL}
+
+
 def moved(one: dict, other: dict) -> set[str]:
     return {fmt for fmt in ALL if one[fmt] != other[fmt]}
 
@@ -50,6 +56,7 @@ def moved(one: dict, other: dict) -> set[str]:
 
 
 def test_the_default_keys_are_pinned(monkeypatch):
+    """With what they held of the trust rules before there was a judging key: it does not change any more."""
     patch_inside(monkeypatch, "_reader_name", lambda fmt: f"the {fmt} reader")
     settings = inside._settings(Config(), [], None)
     every = {"exclude_scripts": [], "max_bytes": 104_857_600}
@@ -97,7 +104,31 @@ def test_the_default_keys_are_pinned(monkeypatch):
         assert json.loads(json.dumps(inside._body(settings, fmt))) == expected, fmt
 
 
-def test_the_engines_and_models_of_a_run_are_in_the_key_with_their_rules():
+def test_an_index_of_0_7_2_keeps_its_keys(monkeypatch):
+    """What the released 0.7.2 makes of these settings. Under other settings of the trust rules than the defaults
+    its key is another one, which is still known."""
+    patch_inside(monkeypatch, "_reader_name", lambda fmt: f"the {fmt} reader")
+    of_0_7_2 = {"pdf": "e575744432ad3002", "md": "ea52663df842388a", "csv": "2dd3c6c9ef3cc7de"}
+    policy = Policy(accept_native_without_crosscheck=True, same_letters=True, third_reader_letter_ratio=2.0)
+    trusting = {"pdf": "6dca9c25a46902d7", "md": "c4c05be29b95cc72", "csv": "2dd3c6c9ef3cc7de"}
+    for config, theirs in ((Config(), of_0_7_2), (Config(policy=policy), trusting)):
+        settings = inside._settings(config, [ENGINE], THIRD)
+        assert {fmt: inside._hash_of_0_7(settings, fmt)[:16] for fmt in theirs} == theirs
+        assert {fmt: inside._hash(settings, fmt)[:16] for fmt in theirs} == of_0_7_2
+
+
+def test_the_architecture_page_has_the_lists_of_the_code():
+    page = (Path(__file__).parents[1] / "docs" / "architecture.md").read_text(encoding="utf8")
+    rows = {
+        f"`{name}`": getattr(inside, name)
+        for name in ("_OF_PDFS", "_OF_OTHER_FILES", "_OF_IMAGES", "_IN_NO_KEY")
+    }
+    rows |= {f"`{kind}`": names for kind, names in inside._JUDGES.items()}
+    for first, names in rows.items():
+        assert f"| {first} | {', '.join(f'`{name}`' for name in names)}{' ' if names else ''}|" in page, first
+
+
+def test_the_engines_and_models_of_a_run_are_in_the_key():
     settings = inside._settings(Config(), [ENGINE, Named("easyocr", "1.7")], THIRD, DESCRIBER)
     ocr = {
         "engines": [["tesseract", "5.3.4"], ["easyocr", "1.7"]],
@@ -164,7 +195,8 @@ POLICY_FIELDS = {
 
 
 def test_every_field_is_placed():
-    """A field missing here is one nobody placed: it goes in every key, and every file is read again."""
+    """A field missing here is one nobody placed: every file is read again for one of Config, and judged again for
+    one of Policy."""
     assert set(CONFIG_FIELDS) == {field.name for field in fields(Config)}
     assert set(POLICY_FIELDS) == {field.name for field in fields(Policy)}
     assert not set(CONFIG_FIELDS) & set(POLICY_FIELDS)  # a key names a setting by its name alone
@@ -178,10 +210,21 @@ def test_a_setting_enters_only_the_keys_of_the_formats_that_use_it(name):
 
 
 @pytest.mark.parametrize("name", POLICY_FIELDS)
-def test_a_rule_setting_enters_only_the_keys_of_the_formats_it_judges(name):
+def test_a_rule_setting_enters_only_the_judging_keys_of_the_formats_it_judges(name):
     value, formats = POLICY_FIELDS[name]
     other = replace(Config(), policy=replace(Policy(), **{name: value}))
-    assert getattr(Policy(), name) != value and moved(keys(), keys(other)) == formats
+    assert getattr(Policy(), name) != value and moved(judging(), judging(other)) == formats
+    assert not moved(keys(), keys(other))
+
+
+@pytest.mark.parametrize("name", CONFIG_FIELDS)
+def test_no_other_setting_enters_a_judging_key(name):
+    assert not moved(judging(), judging(replace(Config(), **{name: CONFIG_FIELDS[name][0]})))
+
+
+def test_a_judging_key_is_empty_under_the_rules_of_0_7_and_the_default_settings():
+    """An entry of an older version has none, and its reading key says that it was judged so."""
+    assert set(judging().values()) == set(judging(engines=[], third=None).values()) == {""}
 
 
 def test_an_engine_or_a_model_enters_only_the_keys_of_the_formats_it_reads():
@@ -195,12 +238,14 @@ def test_with_no_engine_the_rules_for_its_readings_are_in_no_key():
     plain = {"engines": [], "third": None}
     for name in ("min_similarity", "same_letters", "accept_single_ocr_reading"):
         other = replace(Config(), policy=replace(Policy(), **{name: POLICY_FIELDS[name][0]}))
-        assert not moved(keys(**plain), keys(other, **plain))
+        assert not moved(judging(**plain), judging(other, **plain))
     other = replace(Config(), policy=replace(Policy(), third_reader_letter_ratio=2.0))
-    assert not moved(keys(third=None), keys(other, third=None))
+    assert not moved(judging(third=None), judging(other, third=None))
 
 
-def test_an_unplaced_field_enters_every_key():
+def test_an_unplaced_field_enters_every_key_of_its_kind():
+    """A new rule often comes with a setting of its own: files must not be read again for that."""
+
     @dataclass(frozen=True)
     class MoreConfig(Config):
         new: int = 1
@@ -209,24 +254,29 @@ def test_an_unplaced_field_enters_every_key():
     class MorePolicy(Policy):
         new: int = 1
 
-    for more in (lambda n: MoreConfig(new=n), lambda n: Config(policy=MorePolicy(new=n))):
-        assert moved(keys(), keys(more(1))) == moved(keys(more(1)), keys(more(2))) == ALL
+    def rules(new):
+        return Config(policy=MorePolicy(new=new))
+
+    assert moved(keys(), keys(MoreConfig(new=1))) == moved(keys(MoreConfig(new=1)), keys(MoreConfig(new=2)))
+    assert moved(keys(), keys(MoreConfig(new=1))) == ALL and not moved(judging(), judging(MoreConfig(new=2)))
+    assert moved(judging(), judging(rules(1))) == moved(judging(rules(1)), judging(rules(2))) == ALL
+    assert not moved(keys(), keys(rules(1)))
 
 
 @pytest.mark.parametrize(
     "part, formats",
     [("text layer", PDF), ("image", PDF | PICTURES), ("third reader", PDF), ("exact", OTHERS)],
 )
-def test_a_raised_rule_version_ends_the_keys_of_its_formats_only(part, formats, monkeypatch):
+def test_a_raised_rule_version_ends_the_judging_keys_of_its_formats_only(part, formats, monkeypatch):
     plain = {"engines": [], "third": None}
-    now, now_plain = keys(), keys(**plain)
+    read, now, now_plain = keys(), judging(), judging(**plain)
     monkeypatch.setitem(RULE_VERSIONS, part, "the next one")
-    assert moved(now, keys()) == formats
+    assert moved(now, judging()) == formats and not moved(read, keys())
     if part in ("image", "third reader"):  # with nothing for the rule to judge, nothing is out of date
-        assert not moved(now_plain, keys(**plain))
+        assert not moved(now_plain, judging(**plain))
 
 
-def test_trust_native_reads_only_the_pdfs_again(tmp_path, monkeypatch, native_pdf):
+def test_trust_native_judges_only_the_pdfs_again(tmp_path, monkeypatch, native_pdf):
     root = tmp_path / "root"
     root.mkdir()
     small(root, **{"note.md": "# Note\n\nA line.\n", "rates.csv": "a,b\n1,2\n"})
@@ -235,7 +285,7 @@ def test_trust_native_reads_only_the_pdfs_again(tmp_path, monkeypatch, native_pd
     reads = count_reads(monkeypatch)
     trusting = replace(Config(), policy=replace(Policy(), accept_native_without_crosscheck=True))
     report = run(root, trusting)
-    assert reads.paths == ["native.pdf"]
+    assert reads.paths == [] and [step.action for step in report.steps] == ["judged", "reused", "reused"]
     assert changes(root)["changed"] == [before["native.pdf"].file_id]
     assert entries(report)["note.md"] == before["note.md"]
 
@@ -415,8 +465,8 @@ def test_the_model_is_asked_again_only_of_a_file_whose_text_is_read_otherwise(up
     root = upgraded.root
     run(root, namer=upgraded.namer)
     reads = count_reads(monkeypatch)
-    trusted = replace(Config(), policy=Policy(accept_native_without_crosscheck=True), chunk_chars=700)
-    run(root, trusted, namer=upgraded.namer)
+    shorter = replace(Config(), max_pages=900, chunk_chars=700)
+    run(root, shorter, namer=upgraded.namer)
     assert sorted(reads.paths) == ["circular.pdf", "late.xlsx"] and not upgraded.namer.calls
     real, namer = native.read_page, FakeNamer(reply())
 
@@ -427,11 +477,11 @@ def test_the_model_is_asked_again_only_of_a_file_whose_text_is_read_otherwise(up
         return page
 
     monkeypatch.setattr(native, "read_page", another_text)
-    run(root, replace(trusted, dpi=150, isolate_pages=False), namer=namer)
+    run(root, replace(shorter, dpi=150, isolate_pages=False), namer=namer)
     assert len(namer.calls) == 1 and "Bureau" in namer.calls[0]
     assert sorted(reads.paths[2:]) == ["circular.pdf", "late.xlsx"]
 
 
 def test_the_rules_are_those_of_0_7_0():
-    """A release that changes one says in its upgrade notes which files are read again."""
+    """A release that changes one says in its upgrade notes which files are judged again."""
     assert set(RULE_VERSIONS.values()) == {"0.7"} == {Policy().version}

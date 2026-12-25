@@ -20,7 +20,7 @@
 ragnaroq index ./my-folder
 ```
 
-It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again, and files of which [something was left unread](#what-was-left-unread). A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
+It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again, and files of which [something was left unread](#what-was-left-unread). A change of the trust rules, or of `--trust-native` or `--same-letters`, judges the files again from the stored `document.json`, without reading them: it gives what a new reading would, in seconds. A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
 
 `ragnaroq index` works on Linux and macOS only (POSIX). On Windows it exits with code `1`. `ragnaroq convert` works anywhere.
 
@@ -39,8 +39,9 @@ review   generated/consultancy-rao.pdf
 [output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds. Each file of the folder is in exactly one of the counts of the first line:
 
 - **read**: it is new, or it changed, or a setting did.
+- **judged again**: it was not read. Its lines got new verdicts from its stored `document.json`, and its chunks were made again.
 - **cut again**: only its chunks were made again, from its stored `document.json`.
-- **reused**: neither, because what the last run made of it still holds. That run may be one that was killed: the files it finished are not read again.
+- **reused**: none of these, because what the last run made of it still holds. That run may be one that was killed: the files it finished are not read again.
 - **skipped**, by reason, such as `hidden`, `excluded` (by [`--exclude`](#files-left-out---exclude)), `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
 
 The last line counts the PDF pages that only one reader has read, so nothing confirmed their text. With no OCR engine installed that is every page with a text layer; a scanned page has no text then, and `ragnaroq status` lists it as `ocr.unavailable`. With one engine it is each scanned page, and each other page that the engine could not read.
@@ -54,17 +55,17 @@ The last line counts the PDF pages that only one reader has read, so nothing con
 ragnaroq index ./my-folder --dry-run
 ```
 
-It says which files the run would read, or only cut again, and why, and changes nothing:
+It says which files the run would read, or only judge or cut again, and why, and changes nothing:
 
 ```
 cut      notice.html (the chunking settings or rules changed)
 read     readme.md (its content changed)
 remove   rates.csv
 24 files: 1 would be read, 1 would be cut again, 7 would be reused, 15 skipped (13 unsupported, 1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.
-{"dry_run": {"read": 1, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
+{"dry_run": {"read": 1, "judged": 0, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
 ```
 
-When a setting is not what it was in the last run, the first lines say which, and how many files that makes the run read or cut again ([below](#settings-that-stay-index)). It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
+When a setting is not what it was in the last run, the first lines say which, and how many files that makes the run read, judge or cut again ([below](#settings-that-stay-index)). It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
 
 A file is read for one of these reasons:
 
@@ -80,7 +81,7 @@ A file is read for one of these reasons:
 
 ### Options
 
-The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--keep-furniture`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes its output changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
+The options of `convert` (`--ocr`, `--lang`, `--dpi`, `--exclude-script`, `--keep-furniture`, `--chunk-chars`, `--trust-native`, `--same-letters`, `--page-timeout`, `--ocr-timeout`, `--page-memory-mb`, `--jobs`, `--third-reader` and the rest, and `--easyocr-models`) work the same as for [`convert`](#ragnaroq-convert). `--file-timeout` sets the time a file that is not a PDF may take, and `--max-cells` the most cells or lines read from one (200,000 by default; the rest is cut and flagged). `--fresh` reads every file again. A file is read again when an option that changes what is read from it changes; for a PDF that includes `--page-timeout` and `--page-memory-mb`. `--chunk-chars`, the longest chunk, is a whole number from 200 to 4,000 (1,200 by default), the range `max_chars` has in `ragnaroq.toml`; any other value is refused before a file is read.
 
 The running headers, footers and page numbers of a PDF are left out of the chunks, of `document.md` and of the metadata. They stay in `document.json`, where `excluded` says what each is (`furniture:header`, `furniture:footer`, `furniture:page-number`), and its flag `pdf.headers-footers` counts them. `--keep-furniture` keeps them as text like any other. When the option changes, every PDF is read again.
 
@@ -178,12 +179,13 @@ The manifest records the settings of each run, whether they came from the file o
 
 ```
 --lang was eng+hin in the last run and is eng now: 6 files are read again for it.
+--trust-native was on in the last run and is off now: 5 files are judged again for it.
 --chunk-chars was 800 in the last run and is 1,200 now: 4 files are cut again for it.
 --exclude was none in the last run and is drafts/ now: 3 files are left out for it.
 ```
 
 - Every setting that changes what is written is recorded, and the OCR engines and models that ran, with their versions. `--jobs` is not, because it changes nothing.
-- Each line counts by itself: a file that two settings make the run read again is in the count of both.
+- Each line counts by itself: a file that two settings make the run read again is in the count of both. A file that is read again is not counted as judged or cut, nor one that is judged as cut.
 - A file can be read again for other reasons, such as a new version of the library that reads its format. `--dry-run` gives the reason for each file.
 - `--embed` is not recorded: `ragnaroq status` shows each vector index and what it covers, and a run without `--embed` that added or changed chunks says which index it left behind.
 - After a run of a version that recorded no settings, there is nothing to compare with, and no such line.

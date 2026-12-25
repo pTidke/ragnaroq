@@ -1,4 +1,5 @@
-"""When a file is read or cut again: its reading key, its chunking key, and the limits that it reached."""
+"""When a file is read, judged or cut again: its reading key, its judging key, its chunking key, and the limits that
+it reached."""
 
 import hashlib
 import importlib.metadata
@@ -48,8 +49,9 @@ def _identity(thing) -> list[str]:
         return [getattr(thing, "name", "?"), "unknown"]
 
 
-# Where each setting goes in a reading key (see `_body`). One that none of these names is in every key, so a new
-# setting that nobody placed makes every file be read again; left out, a change of it would go unseen.
+# Where each setting goes in a reading key (see `_body`), and where each of the trust rules goes in a judging key (see
+# `_judging_key`). One that none of these names is in every key of its kind, so a new setting that nobody placed makes
+# every file be read again, or judged again if it is one of `Policy`; left out, a change of it would go unseen.
 _IN_NO_KEY = (
     "chunk_chars",  # in the chunking key
     "file_timeout_seconds",  # a failure records the limit it broke (FileEntry.limit)
@@ -58,9 +60,8 @@ _IN_NO_KEY = (
     "isolate_pages",
     "jobs",
     "names",
-    "policy",  # its fields are placed below, all but its version, which each document.json records
+    "policy",  # its fields are in the judging keys
     "third_reader",
-    "version",
 )
 _OF_PDFS = (
     "dpi",
@@ -77,7 +78,6 @@ _OF_PDFS = (
     # whole under file_timeout_seconds and page_memory_mb, and a failure records the limit it broke.
     "page_timeout_seconds",
     "page_memory_mb",
-    "accept_native_without_crosscheck",
 )
 _OF_OTHER_FILES = (
     "max_depth",
@@ -88,10 +88,28 @@ _OF_OTHER_FILES = (
     "max_figure_ocr_lines",
 )
 _OF_IMAGES = ("languages", "max_render_pixels")
-_OF_OCR = ("min_similarity", "same_letters", "accept_single_ocr_reading")
-_OF_THIRD_READINGS = ("third_reader_letter_ratio", "third_reader_neighbour_words")
-_PLACED = frozenset((*_IN_NO_KEY, *_OF_PDFS, *_OF_OTHER_FILES, *_OF_IMAGES, *_OF_OCR, *_OF_THIRD_READINGS))
+_PLACED = frozenset((*_IN_NO_KEY, *_OF_PDFS, *_OF_OTHER_FILES, *_OF_IMAGES))
+# The settings of the trust rules, by the kind of text that they judge, as in `RULE_VERSIONS`.
+_JUDGES = {
+    "text layer": ("accept_native_without_crosscheck",),
+    "image": ("min_similarity", "same_letters", "accept_single_ocr_reading"),
+    "third reader": ("third_reader_letter_ratio", "third_reader_neighbour_words"),
+    "exact": (),
+}
+_JUDGING = frozenset(name for names in _JUDGES.values() for name in names)
 _WITHOUT_IMAGES = {"csv", "json", "xml"}
+# Up to 0.7.2 there was no judging key: a reading key held the versions of the rules and their settings, too. These,
+# the versions of 0.7 and its defaults, stay in every reading key, so that the keys of such an index still hold.
+# They say nothing any more, and never change.
+_FIRST_VERSION = "0.7"
+_FIRST_RULES = {
+    "accept_native_without_crosscheck": False,
+    "min_similarity": 0.9,
+    "same_letters": False,
+    "accept_single_ocr_reading": False,
+    "third_reader_letter_ratio": 1.15,
+    "third_reader_neighbour_words": 4,
+}
 
 
 def _settings(
@@ -101,26 +119,29 @@ def _settings(
     describer=None,
     data=data_of,
 ) -> dict:
-    """What the reading keys of a run are made from: the settings that are in one, and what reads images. To the
-    name and version of an OCR engine comes the `data` that it says it reads with: with other data it reads
-    something else."""
-    given = {**asdict(config), **asdict(config.policy)}
+    """What the reading and the judging keys of a run are made from: the settings that are in one, and what reads
+    images. To the name and version of an OCR engine comes the `data` that it says it reads with: with other data
+    it reads something else."""
     return {
-        "given": {name: value for name, value in given.items() if name not in _IN_NO_KEY},
+        "given": {name: value for name, value in asdict(config).items() if name not in _IN_NO_KEY},
+        "policy": {name: value for name, value in asdict(config.policy).items() if name != "version"},
         "ocr": [[*_identity(engine), *filter(None, [data(engine, config.languages)])] for engine in engines],
         "third": _identity(third_reader) if third_reader is not None else None,
         "describe": _identity(describer) if describer is not None else None,
     }
 
 
-def _body(settings: dict, fmt: str) -> dict:
-    """What the reading of a file of format `fmt` depends on: the settings its reader and its trust rules use,
-    the versions of both, and what reads its images. The settings and the rules for OCR, and for a third
-    reader, are in it only when there is one."""
+def _body(settings: dict, fmt: str, rules: dict = _FIRST_RULES) -> dict:
+    """What the reading of a file of format `fmt` depends on: the settings its reader uses, its version, and what
+    reads its images. What it holds of the trust rules is always the same (see `_FIRST_RULES`); only the key that
+    0.7.2 made has other `rules`."""
     given = settings["given"]
 
     def of(names: Sequence[str]) -> dict:
         return {name: given[name] for name in names}
+
+    def judged(kind: str) -> dict:
+        return {**{name: rules[name] for name in _JUDGES[kind]}, "rules": _FIRST_VERSION}
 
     body = {
         "format": fmt,
@@ -129,18 +150,17 @@ def _body(settings: dict, fmt: str) -> dict:
         "every": {name: value for name, value in given.items() if name not in _PLACED},
     }
     if fmt == "pdf":
-        body["pdf"] = {**of(_OF_PDFS), "rules": RULE_VERSIONS["text layer"]}
+        body["pdf"] = {**of(_OF_PDFS), **judged("text layer")}
         body["third"] = None
         if settings["third"] is not None:
-            rules = RULE_VERSIONS["third reader"]
-            body["third"] = {"reader": settings["third"], **of(_OF_THIRD_READINGS), "rules": rules}
+            body["third"] = {"reader": settings["third"], **judged("third reader")}
     else:
-        body["files"] = {**of(_OF_OTHER_FILES), "rules": RULE_VERSIONS["exact"]}
+        body["files"] = {**of(_OF_OTHER_FILES), **judged("exact")}
     if fmt not in _WITHOUT_IMAGES:
         body["images"] = of(_OF_IMAGES)
         body["ocr"] = None
         if settings["ocr"]:
-            body["ocr"] = {"engines": settings["ocr"], **of(_OF_OCR), "rules": RULE_VERSIONS["image"]}
+            body["ocr"] = {"engines": settings["ocr"], **judged("image")}
         if fmt != "pdf":
             body["describe"] = settings["describe"]
     return body
@@ -153,6 +173,31 @@ def _sha(body: dict) -> str:
 def _hash(settings: dict, fmt: str) -> str:
     """The reading key of a file of format `fmt`: when it changes, the file is read again."""
     return _sha(_body(settings, fmt))
+
+
+def _hash_of_0_7(settings: dict, fmt: str) -> str:
+    """The reading key that 0.7.0 to 0.7.2 gave such a file, whatever the settings of the trust rules: it held them."""
+    return _sha(_body(settings, fmt, settings["policy"]))
+
+
+def _judging_key(settings: dict, fmt: str) -> str:
+    """What the verdicts on a file of format `fmt` depend on, besides its reading: the trust rules for the kinds of
+    text that it may hold, by version, and their settings. When it changes, the file is judged again from its stored
+    document. It is "" under the rules of 0.7 with the defaults, as in an entry of 0.7.2 or older, which has none."""
+    kinds = ["text layer" if fmt == "pdf" else "exact"]
+    if settings["ocr"] and fmt not in _WITHOUT_IMAGES:
+        kinds.append("image")
+    if settings["third"] is not None and fmt == "pdf":
+        kinds.append("third reader")
+
+    def body(rules: dict, versions: dict) -> dict:
+        found = {"every": {name: value for name, value in rules.items() if name not in _JUDGING}}
+        for kind in kinds:
+            found[kind] = {**{name: rules[name] for name in _JUDGES[kind]}, "rules": versions[kind]}
+        return found
+
+    now = body(settings["policy"], RULE_VERSIONS)
+    return "" if now == body(_FIRST_RULES, dict.fromkeys(kinds, _FIRST_VERSION)) else _sha(now)
 
 
 def _chunking_key(config: Config, override: Override | None) -> str:

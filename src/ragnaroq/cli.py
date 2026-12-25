@@ -154,8 +154,8 @@ def main(argv: list[str] | None = None) -> int:
     idx.add_argument(
         "--dry-run",
         action="store_true",
-        help="Only say which files the run would read, or cut again from their last reading, and why. It writes "
-        "nothing and fetches no model",
+        help="Only say which files the run would read, or judge or cut again from their last reading, and why. It "
+        "writes nothing and fetches no model",
     )
     told = idx.add_mutually_exclusive_group()
     told.add_argument("--quiet", action="store_true", help="Say on stderr only what went wrong")
@@ -845,6 +845,10 @@ def _status(args) -> int:
     return 0
 
 
+# What was done with a file, by `Step.action`, in the order in which a run counts them.
+_DID = {"read": "read", "judged": "judged again", "cut": "cut again", "reused": "reused"}
+
+
 def _file_done(entry, step, args) -> None:
     """Say of a file that is done its status and path, why it failed, and with --verbose what was done with it.
     With --quiet only a file that failed is named, or a file or folder that could not be opened."""
@@ -853,8 +857,9 @@ def _file_done(entry, step, args) -> None:
         return
     line = f"{entry.status:8} {entry.path}"
     if args.verbose:
-        did = {"read": "read in", "cut": "cut again in"}.get(step.action)
-        said = f"{did} {step.seconds:.1f} s: {step.why}" if did else step.why or step.action
+        said = step.why or step.action
+        if step.action not in ("reused", "skipped"):
+            said = f"{_DID[step.action]} in {step.seconds:.1f} s: {step.why}"
         if step.unchecked_pages:
             said += f"; {_pages(step.unchecked_pages)} not cross-checked"
         line += f" ({said})"
@@ -883,11 +888,7 @@ def _skipped(steps) -> str:
 def _run_lines(report, root, state_dir=None) -> list[str]:
     """What a run did, in a few lines."""
     did = Counter(step.action for step in report.steps)
-    parts = [
-        f"{did[action]:,} {said}"
-        for action, said in (("read", "read"), ("cut", "cut again"), ("reused", "reused"))
-        if did[action]
-    ]
+    parts = [f"{did[action]:,} {said}" for action, said in _DID.items() if did[action]]
     if did["skipped"]:
         parts.append(_skipped(report.steps))
     lines = [
@@ -906,21 +907,17 @@ def _run_lines(report, root, state_dir=None) -> list[str]:
 
 
 def _planned(plan, args) -> int:
-    """Say what a run would do (`--dry-run`): a line on stderr for each file that would be read, cut again or
-    removed, then how many there are, as JSON on stdout too."""
+    """Say what a run would do (`--dry-run`): a line on stderr for each file that would be read, judged again, cut
+    again or removed, then how many there are, as JSON on stdout too."""
     did = Counter(step.action for step in plan.steps)
-    why = Counter(step.why for step in plan.steps if step.action in ("read", "cut"))
+    work = [step for step in plan.steps if step.action not in ("reused", "skipped")]
+    why = Counter(step.why for step in work)
     lines = [*plan.changed_settings, *plan.notes]
     if not args.quiet:
-        for step in plan.steps:
-            if step.action in ("read", "cut") or args.verbose:
-                lines.append(f"{step.action:8} {step.path}{f' ({step.why})' if step.why else ''}")
+        for step in plan.steps if args.verbose else work:
+            lines.append(f"{step.action:8} {step.path}{f' ({step.why})' if step.why else ''}")
         lines += [f"{'remove':8} {path}" for path in plan.removed]
-        parts = [
-            f"{count:,} would be {said}"
-            for count, said in ((did["read"], "read"), (did["cut"], "cut again"), (did["reused"], "reused"))
-            if count
-        ]
+        parts = [f"{did[action]:,} would be {said}" for action, said in _DID.items() if did[action]]
         if did["skipped"]:
             parts.append(_skipped(plan.steps))
         if plan.removed:
@@ -931,7 +928,7 @@ def _planned(plan, args) -> int:
         later = [flag for flag, given in (("--semantic", args.semantic), ("--embed", args.embed)) if given]
         if later:
             lines.append(f"What {' and '.join(later)} would do afterwards is not in this plan.")
-    counts = {action: did[action] for action in ("read", "cut", "reused", "skipped")}
+    counts = {action: did[action] for action in (*_DID, "skipped")}
     for line in lines:
         _say(line)
     with contextlib.suppress(OSError):

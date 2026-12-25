@@ -14,7 +14,7 @@ from ..semantic import overrides
 from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import Override, Settings, matches, nfc
 from .files import OVERRIDES, Found, Read, _leaves_out, _read_file
-from .keys import _chunking_key, _hash, _tries, _try_again
+from .keys import _chunking_key, _hash, _hash_of_0_7, _judging_key, _tries, _try_again
 from .reading import _Task
 from .state import (
     FileEntry,
@@ -29,7 +29,7 @@ from .state import (
     file_id,
 )
 
-# Why a file is read, or only cut, again (`Step.why`).
+# Why a file is read, or only judged or cut, again (`Step.why`).
 NEW = "new"
 CHANGED = "its content changed"
 OTHER_SETTINGS = "an option, an OCR engine or a reader changed"
@@ -37,6 +37,7 @@ FRESH = "--fresh"
 LOST = "its stored output is missing or damaged"
 FAILED = "it failed last time"
 PARTLY = "something in it was left unread last time"
+REJUDGED = "the trust rules or their settings changed"
 RECUT = "the chunking settings or rules changed"
 
 
@@ -44,11 +45,12 @@ class Step(Model):
     """What a run did with one file, or what `plan` says it would do."""
 
     path: str
-    # "read"; "cut", when its metadata and chunks were only made again from its stored reading; "reused", as the
-    # last run left it; or "skipped".
+    # "read"; "judged", when it was only judged again from its stored reading, and cut; "cut", when only its metadata
+    # and chunks were made again from that; "reused", as the last run left it; or "skipped".
     action: str
-    why: str = ""  # why it was read or cut, one of the reasons below; for a skipped file, `FileEntry.skipped`
-    seconds: float = 0  # that reading or cutting it took
+    # Why it was read, judged or cut, one of the reasons above; of a skipped file, `FileEntry.skipped`.
+    why: str = ""
+    seconds: float = 0  # that reading, judging or cutting it took
     unchecked_pages: int = 0  # of a PDF that was read: the pages of which no second reader read anything
 
 
@@ -70,7 +72,7 @@ class _Todo:
     why: str
     read: Read
     task: _Task | None = None  # unless the file is skipped
-    carried: FileEntry | None = None  # of a file that is cut again or reused: its entry
+    carried: FileEntry | None = None  # of a file that is judged or cut again, or reused: its entry
     newer: bool = False  # whether that reading is of a run that ended before it wrote its manifest
     loaded: tuple[DocumentMetadata, list[Grounded]] | None = None  # of a reused file, unless it failed
 
@@ -83,7 +85,7 @@ class _Planner:
     held: _State
     real_root: str
     config: Config
-    settings: dict  # what the reading keys are made of (`_settings`)
+    settings: dict  # what the reading and the judging keys are made of (`_settings`)
     chosen: Settings
     before: dict[str, FileEntry]  # the last run's entries but the skipped ones, by file id
     fresh: bool
@@ -115,8 +117,11 @@ class _Planner:
             why = NEW if previous is None else CHANGED if previous.sha256 else FAILED
             return self._left_by_a_run_that_did_not_end(found, read, task, sha, override) or again(why)
         # What was recorded is settled for the format the reader found, which a name may not tell.
-        recorded = _hash(settings, previous.format) if previous.format else task.hashed
+        fmt = previous.format or read.fmt
+        recorded, of_0_7 = _hash(settings, fmt), _hash_of_0_7(settings, fmt)
         carried = _stored(self.held, found, sha, recorded)
+        if carried is None and of_0_7 != recorded:
+            carried = _stored(self.held, found, sha, of_0_7)  # judged under the settings of now, by 0.7
         if previous.settings != recorded and carried is None:
             return again(OTHER_SETTINGS)
         newer = carried is not None and not _one_reading(previous, carried)
@@ -130,6 +135,8 @@ class _Planner:
                 return again(FAILED)
             task.last = carried
             return again(PARTLY)
+        if carried.status != "failed" and carried.judging != _judging_key(settings, carried.format):
+            return _Todo("judged", REJUDGED, read, task, carried, newer)
         if carried.chunking != _chunking_key(config, override):
             return _Todo("cut", RECUT, read, task, carried, newer)
         loaded = None
@@ -150,6 +157,8 @@ class _Planner:
         carried = _stored(self.held, found, sha, task.hashed)
         if carried is None or _try_again(carried, self.config):
             return None
+        if carried.judging != _judging_key(self.settings, carried.format) and carried.status != "failed":
+            return None
         if carried.chunking != _chunking_key(self.config, override):
             return None
         loaded = None
@@ -162,7 +171,7 @@ class _Planner:
 
 def _stored(held: _State, found: Found, sha: str, settings: str) -> FileEntry | None:
     """The entry of a file's output that is still there, if it is the output of the same bytes under the same
-    reading key. It is as it is stored: its chunking key is for the caller to compare.
+    reading key. It is as it is stored: its judging and chunking keys are for the caller to compare.
 
     `entry.json` is put in place with the output, so it says what that holds even when the run was interrupted
     before it wrote the manifest."""

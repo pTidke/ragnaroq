@@ -52,6 +52,9 @@ class FileEntry(Model):
     format: str = ""
     reader: str = ""
     settings: str = ""  # the reading key: what a file's reading depends on
+    # The judging key: what its verdicts depend on besides. "" under the rules of 0.7 with the defaults, and in an
+    # entry of a version before this key.
+    judging: str = ""
     chunking: str = ""  # the chunking key: what its metadata and chunks depend on; "" for a 0.3 entry
     strategy: str = ""  # the strategy that cut its chunks
     status: str  # ok, review, failed or skipped
@@ -72,10 +75,10 @@ class FileEntry(Model):
 
     @model_serializer(mode="wrap")
     def _leave_out_empty_keys(self, handler):
-        """A file with no names and no labels, of which nothing was left unread, is written as it was before
-        these keys existed."""
+        """A file with no names and no labels, of which nothing was left unread, and that is judged as 0.7 did by
+        default, is written as it was before these keys existed."""
         data = handler(self)
-        for key in ("retry", "ocr_limit", "names", "labels"):
+        for key in ("judging", "retry", "ocr_limit", "names", "labels"):
             if data.get(key) in ("", 0):
                 del data[key]
         return data
@@ -513,7 +516,7 @@ def _copy_down(source: int, target: Path) -> None:
 
 def _copy_stored(held: _State, entry: FileEntry, out: Path) -> bytes:
     """Copy the images of a file's last output into `out`, a new private folder, and return its stored
-    `document.json`: a job makes its metadata and chunks again from these. Raises if it is missing."""
+    `document.json`: a job judges it again, or only makes its metadata and chunks again. Raises if it is missing."""
     folder = _existing_dir(entry.file_id, held.files)
     if folder is None:
         raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
@@ -612,10 +615,10 @@ def _differs(was: FileEntry, now: FileEntry) -> bool:
 
 
 def _one_reading(was: FileEntry, now: FileEntry) -> bool:
-    """Whether two entries of a file tell of the same reading, cut in the same way: a file that is read again
-    because something was left unread has another number of tries."""
+    """Whether two entries of a file tell of the same reading, judged and cut in the same way: a file that is read
+    again because something was left unread has another number of tries."""
 
     def told(entry: FileEntry) -> tuple:
-        return entry.retry, entry.attempts, entry.ocr_limit, entry.counts
+        return entry.judging, entry.retry, entry.attempts, entry.ocr_limit, entry.counts
 
     return told(was) == told(now) and not _differs(was, now)

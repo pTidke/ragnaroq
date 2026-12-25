@@ -1234,7 +1234,7 @@ NO_FILES, NO_DISK = (
 
 
 @pytest.mark.parametrize("error", [NO_FILES, MemoryError("full")], ids=["files", "memory"])
-@pytest.mark.parametrize("name", ["_copy_stored", "_rechunk", "_install", "_load_outputs"])
+@pytest.mark.parametrize("name", ["_copy_stored", "_from_stored", "_install", "_load_outputs"])
 def test_what_is_only_cut_again_is_not_read_for_want_of_room(name, error, tmp_path, monkeypatch):
     """Its stored output was taken for damaged, and OCR did its work again."""
     whole, root = a_mixed_folder(tmp_path / "whole"), a_mixed_folder(tmp_path / "root")
@@ -1248,7 +1248,7 @@ def test_what_is_only_cut_again_is_not_read_for_want_of_room(name, error, tmp_pa
 
 
 @pytest.mark.parametrize("error", [NO_FILES, MemoryError("full")], ids=["files", "memory"])
-@pytest.mark.parametrize("name", ["_copy_stored", "_rechunk"])
+@pytest.mark.parametrize("name", ["_copy_stored", "_from_stored"])
 def test_a_run_with_no_room_to_cut_a_file_loses_nothing(name, error, tmp_path, monkeypatch):
     """Read again instead, the file would find no room either, and its chunks would leave the index."""
     root = a_note_and_a_scan(tmp_path / "root")
@@ -1268,7 +1268,7 @@ def test_a_file_that_is_read_for_what_was_just_cut_may_find_no_room(tmp_path, mo
     again = replace(FOUR, chunk_chars=500)
     for one, config in ((whole, ONE), (whole, replace(ONE, chunk_chars=500)), (root, ONE)):
         index(one, config)
-    load, cut, lost = inside._load_outputs, inside._cut_one, []
+    load, cut, lost = inside._load_outputs, inside._make_again, []
 
     def cut_one(*args):
         lost.append(1)
@@ -1277,7 +1277,7 @@ def test_a_file_that_is_read_for_what_was_just_cut_may_find_no_room(tmp_path, mo
     def load_outputs(*args):
         return None if lost and lost.pop() and not short else load(*args)
 
-    patch_inside(monkeypatch, "_cut_one", cut_one)
+    patch_inside(monkeypatch, "_make_again", cut_one)
     patch_inside(monkeypatch, "_load_outputs", load_outputs)
     short = []
     real = inside._make
@@ -1296,7 +1296,7 @@ def test_a_file_that_is_read_for_what_was_just_cut_may_find_no_room(tmp_path, mo
 
 @pytest.mark.parametrize("config", [ONE, FOUR], ids=["one job", "four"])
 @pytest.mark.parametrize("error", [NO_FILES, MemoryError("full"), NO_DISK], ids=["files", "memory", "disk"])
-@pytest.mark.parametrize("name", ["_copy_stored", "_rechunk"])
+@pytest.mark.parametrize("name", ["_copy_stored", "_from_stored"])
 def test_a_second_try_takes_nothing_away_for_want_of_room(name, error, config, tmp_path, monkeypatch):
     """It reads less than the first, whose reading cannot be taken back at that moment."""
     root, late = a_note_and_a_scan(tmp_path / "root"), {2}

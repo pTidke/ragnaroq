@@ -28,6 +28,7 @@ from ragnaroq.folder import (
     OTHER_SETTINGS,
     PARTLY,
     RECUT,
+    REJUDGED,
     STATE,
     FolderError,
     Step,
@@ -127,9 +128,14 @@ def test_a_plan_names_the_files_whose_chunks_would_go(root):
 
 
 def test_a_setting_reads_again_only_what_depends_on_it(root):
-    trusting = replace(ONE, policy=Policy(accept_native_without_crosscheck=True))
     read = ("read", OTHER_SETTINGS)
-    assert steps_of(root, trusting) == AS_BEFORE | {"register.pdf": read, "second.pdf": read}
+    assert steps_of(root, replace(ONE, max_pages=9)) == AS_BEFORE | {"register.pdf": read, "second.pdf": read}
+
+
+def test_a_setting_of_the_rules_only_judges_again_what_depends_on_it(root):
+    trusting = replace(ONE, policy=Policy(accept_native_without_crosscheck=True))
+    judged = ("judged", REJUDGED)
+    assert steps_of(root, trusting) == AS_BEFORE | {"register.pdf": judged, "second.pdf": judged}
 
 
 def test_the_chunk_size_only_cuts_again(root):
