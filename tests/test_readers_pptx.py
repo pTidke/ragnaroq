@@ -755,10 +755,10 @@ def test_a_letter_set_in_the_font_symbol_on_a_slide_is_read_as_the_sign_that_it_
     assert texts(result)[1:] == [
         "5 \u03bcg in 2 \u00d7 3 doses",
         "At 20 \u00b0C, \u00b12",
-        "\u2206T is 2\u03c0",
+        "\u0394T is 2\u03c0",
         "Take 5 \u03bc",
     ]
-    assert result.document.pages[0].tables[0].cells[0].text == "\u2206T is 2\u03c0"
+    assert result.document.pages[0].tables[0].cells[0].text == "\u0394T is 2\u03c0"
     assert {line.status for line in result.document.lines()} == {"accepted"} and page_flags(result) == set()
     assert all(line.raw == line.text and not line.flags for line in result.document.lines())
 
@@ -802,12 +802,11 @@ def test_a_sign_on_a_slide_that_no_table_reads_is_marked_and_flagged():
 
 
 def test_what_such_a_font_has_no_code_for_is_read_as_it_is_on_a_slide():
-    """A blank and a digit of Symbol are themselves, a character beyond its codes comes from another font, and
-    the font for symbols is not the font of a letter."""
+    """A blank and a digit of Symbol are themselves, and a character beyond its codes comes from another font."""
     deck = new_deck("Fonts")
     body = sp(
         "Body",
-        "<a:p>" + set_in("5 \u03b1\u20ac 7", "Symbol") + set_in(" m\u00b4", "Arial", sym="Symbol") + "</a:p>",
+        "<a:p>" + set_in("5 \u03b1\u20ac 7", "Symbol") + set_in(" 5", "Arial", sym="Symbol") + "</a:p>",
         # a font of the theme is named by a mark and not by its name, and is read as an ordinary font
         "<a:p>" + set_in("m", "+mn-lt") + "</a:p>",
         # a code of private use whose font the run does not name stays, and is flagged as before
@@ -815,5 +814,39 @@ def test_what_such_a_font_has_no_code_for_is_read_as_it_is_on_a_slide():
     )
     add(deck.slides[0], body)
     result = read_pptx(save(deck))
-    assert texts(result)[1:] == ["5 \u03b1\u20ac 7 m\u00b4", "m", "5 \uf0b4 6"]
+    assert texts(result)[1:] == ["5 \u03b1\u20ac 7 5", "m", "5 \uf0b4 6"]
     assert line_rules(result)[1:] == [[], [], ["encoding.unmapped"]]
+
+
+def test_a_run_that_names_a_font_for_its_symbols_is_read_by_that_font():
+    """As PowerPoint keeps its own arrow: `-->` becomes `à` in a run that names Wingdings for its symbols and
+    no font for its Latin text. The letter of such a run is no letter."""
+    deck = new_deck("Steps")
+    body = sp(
+        "Body",
+        "<a:p>" + run("Step 1 ") + set_in("\u00e0", sym="Wingdings", charset=2) + run(" Step 2") + "</a:p>",
+        "<a:p>" + run("5 ") + set_in("m", sym="Symbol") + run("g") + "</a:p>",
+        # two fonts that are not the same, one of them with codes of its own: which shows the letter is not known
+        "<a:p>" + run("5 ") + set_in("m", "Arial", sym="Symbol") + run("g") + "</a:p>",
+        "<a:p>" + run("5 ") + set_in("m", "Symbol", sym="Wingdings") + run("g") + "</a:p>",
+        "<a:p>"
+        + run("5 ")
+        + set_in("m", "Symbol", sym="Arial")
+        + run("g and ")
+        + set_in("m", sym="Arial")
+        + "</a:p>",
+    )
+    add(deck.slides[0], body)
+    result = read_pptx(save(deck))
+    assert texts(result)[1:] == [
+        "Step 1 \ufffd Step 2",
+        "5 \u03bcg",
+        "5 \ufffdg",
+        "5 \ufffdg",
+        "5 \ufffdg and m",
+    ]
+    marked = ["pptx.symbol", "encoding.unmapped"]
+    assert line_rules(result)[1:] == [marked, [], marked, marked, marked]
+    said = [line.flags[0].message for line in result.document.lines() if line.flags]
+    named = ("Wingdings 00E0", "Symbol or Arial 006D", "Wingdings or Symbol 006D", "Arial or Symbol 006D")
+    assert [names in message for names, message in zip(named, said, strict=True)] == [True] * 4

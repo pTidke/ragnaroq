@@ -118,8 +118,9 @@ def _says_set(properties) -> bool | int | None:
 
 def _set_styles(document) -> dict[str | None, bool | int]:
     """The styles that raise or lower their text, by themselves or by the style that they are based on, each
-    with which it does. Each style is looked at once, and a chain that comes back to itself says nothing."""
-    styles = {style.get(_W + "styleId"): style for style in document.styles.element.findall(_W + "style")}
+    with which it does. Each style is looked at once, and a chain that comes back to itself says nothing. A
+    style without an id is one that nothing can name."""
+    styles = _by_id(document.styles.element)
     known: dict[str | None, bool | int] = {}
     for name in styles:
         chain, style = [], name
@@ -135,6 +136,19 @@ def _set_styles(document) -> dict[str | None, bool | int]:
         for link in chain:
             known[link] = known.get(style, False)
     return {name: how for name, how in known.items() if how}
+
+
+def _by_id(root) -> dict[str, object]:
+    """The styles of the file by their ids. One without an id is left out: no text and no style can name it,
+    and it is not the base of a style that names none."""
+    found = ((style.get(_W + "styleId"), style) for style in root.findall(_W + "style"))
+    return {name: style for name, style in found if name is not None}
+
+
+def _on(properties, name: str) -> bool:
+    """Whether the properties of a run switch `name` on: it is there, and does not say that it is off."""
+    node = properties.find(_W + name)
+    return node is not None and node.get(_W + "val") not in ("0", "false", "off")
 
 
 def _set(properties, styles: dict) -> bool | int:
@@ -203,15 +217,18 @@ class _Fonts:
     one goes first. A style also says what the style that it is based on says. Each names a font by its name
     or as a font of the theme.
 
-    Not read: the fonts of a table's style, and the hint (`w:hint`) and the mark of a right-to-left run that
-    send characters to a third font."""
+    A run can send characters to a third font: all of them when it runs from right to left or is of a complex
+    script (`w:rtl`, `w:cs`), and those beyond ASCII by a hint (`w:hint`). Which font shows a sign is not known
+    then, so a sign that the font found here would read otherwise is marked as unread.
+
+    Not read: the fonts of a table's style, and a `w:rtl` or `w:cs` that a style switches on."""
 
     def __init__(self, document):
         self.declared = _declared(document)
         self.theme = _theme(document)
         self.known: dict[str | None, bool] = {None: False}  # whether the codes of a font are its own
         root = document.styles.element
-        styles = {style.get(_W + "styleId"): style for style in root.findall(_W + "style")}
+        styles = _by_id(root)
         # Each style is looked at once, and a chain that comes back to itself says what it said until then.
         self.styles: dict[str | None, tuple] = {}
         for name in styles:
@@ -292,10 +309,15 @@ class _Fonts:
         plain, other = plain if self.own_codes(plain) else None, other if self.own_codes(other) else None
         if not (plain or other):
             return text, []
+        every = properties is not None and (_on(properties, "rtl") or _on(properties, "cs"))
+        named = properties.find(_W + "rFonts") if properties is not None else None
+        beyond = named is not None and named.get(_W + "hint") not in (None, "default")
         signs, unread = [], []
         for char in text:
             font = plain if ord(char) < 0x80 else other
             sign = symbols.shown(font, char) if font else char
+            if sign != char and (every or (beyond and ord(char) >= 0x80)):
+                sign = _UNREAD  # sent to a third font, which may show the character as it is
             if sign == _UNREAD != char:
                 unread.append(f"{_printable(font, 40)} {ord(char):04X}")
             signs.append(sign)

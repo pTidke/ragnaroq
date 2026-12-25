@@ -51,29 +51,47 @@ def _own_codes(font) -> str | None:
     return name if name and (declared or symbols.own_codes(name)) else None
 
 
-def _fonts(properties) -> tuple[str | None, str | None]:
-    """The fonts with codes of their own that a run or a field names in its properties: the one of its Latin text
-    (`a:latin`), and the one of its symbols (`a:sym`), which PowerPoint keeps as codes of private use, F020 to
-    F0FF. A run that names no font for its symbols takes them from the font of its Latin text.
+def _fonts(properties) -> tuple[tuple, str | None]:
+    """The fonts that the properties of a run or of a field name for its text: those that may show a character
+    up to FF, each as its name and whether its codes are its own, and the font with codes of its own for the
+    codes of private use, F020 to F0FF, where PowerPoint keeps a symbol that is put in by its code.
+
+    A run names a font for its Latin text (`a:latin`), one for its symbols (`a:sym`), or both. One that names
+    only a font for its symbols is a run of symbols, whatever its characters are: PowerPoint keeps its own
+    arrow as `à` in a run that names Wingdings so. One that names only a font for its Latin text takes its
+    symbols from that. Where a run names two fonts that are not the same, which of them shows a character is
+    not known, so both may.
 
     Only what the run says of itself is read. The font that it has from its shape, the layout, the master or
     the theme is not, so a letter that is in Symbol by one of those is read as the letter."""
     if properties is None:
-        return None, None
-    latin, symbol = _own_codes(properties.find(_A + "latin")), properties.find(_A + "sym")
-    return latin, latin if symbol is None else _own_codes(symbol)
+        return (), None
+    nodes = properties.find(_A + "sym"), properties.find(_A + "latin")
+    named = [((node.get("typeface") or ""), _own_codes(node)) for node in nodes if node is not None]
+    named = [(name, bool(own)) for name, own in named if name]
+    if len(named) == 2 and named[0][0].lower() == named[1][0].lower():
+        named = [(named[0][0], named[0][1] or named[1][1])]
+    if not any(own for _, own in named):
+        return (), None
+    name, own = named[0]  # the font for symbols, where the run names one
+    return tuple(named), name if own else None
 
 
-def _signs(text: str, latin: str | None, symbol: str | None) -> tuple[str, list[str]]:
+def _signs(text: str, fonts: tuple, symbol: str | None) -> tuple[str, list[str]]:
     """What the text of a run is read as, and its signs that are read as U+FFFD, each as its font and its
-    code. A character is itself unless the font that the run sets it in has codes of its own."""
+    code. `fonts` and `symbol` are as `_fonts` gives them. A character is itself unless a font that may show it
+    has codes of its own. Where two fonts may show it and they do not show the same, it is not read, and the
+    flag names both."""
+    if not fonts:
+        return text, []
     signs, unread = [], []
     for char in text:
-        font = symbol if 0xF000 <= ord(char) <= 0xF0FF else latin
-        sign = symbols.shown(font, char) if font else char
+        may = ((symbol, True),) if 0xF000 <= ord(char) <= 0xF0FF else fonts
+        readings = {symbols.shown(name, char) if own and name else char for name, own in may}
+        sign = readings.pop() if len(readings) == 1 else symbols.UNREAD
         if sign == symbols.UNREAD != char:
-            name = "".join(c for c in font if c.isprintable())[:40]
-            unread.append(f"{name} {ord(char):04X}")
+            names = " or ".join("".join(c for c in name if c.isprintable())[:40] for name, _ in may)
+            unread.append(f"{names} {ord(char):04X}")
         signs.append(sign)
     return "".join(signs), unread
 
@@ -101,11 +119,11 @@ def _paragraph_text(paragraph) -> _Text:
         if child.tag in (_A + "r", _A + "fld"):
             properties = child.find(_A + "rPr")
             how = _set(properties)
-            latin, symbol = _fonts(properties)
+            fonts, symbol = _fonts(properties)
             for held in child.findall(_A + "t"):
                 text = held.text or ""
-                if latin or symbol:
-                    text, names = _signs(text, latin, symbol)
+                if fonts:
+                    text, names = _signs(text, fonts, symbol)
                     unread += names
                 parts.append((text, how))
         elif child.tag in (_A + "br", _A + "tab"):

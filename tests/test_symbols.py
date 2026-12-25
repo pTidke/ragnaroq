@@ -11,9 +11,13 @@ def test_the_table_of_symbol_is_the_one_that_unicode_and_adobe_publish():
     """Three packages carry what is published. pypdf has the table of the Unicode Consortium
     (MAPPINGS/VENDORS/ADOBE/symbol.txt), reportlab the name that Adobe gives the glyph at each code, and pdfminer
     Adobe's list of the character that each name stands for."""
-    unicode_table = pytest.importorskip("pypdf._codecs.symbol")._symbol_encoding
-    names = pytest.importorskip("reportlab.pdfbase._fontdata_enc_symbol").SymbolEncoding
-    adobe = pytest.importorskip("pdfminer.glyphlist").glyphname2unicode
+    for package in ("pypdf", "reportlab", "pdfminer"):
+        pytest.importorskip(package)
+    # Past this line a part that has moved inside its package fails the test, and does not skip it.
+    from pdfminer.glyphlist import glyphname2unicode as adobe
+    from pypdf._codecs.symbol import _symbol_encoding as unicode_table
+    from reportlab.pdfbase._fontdata_enc_symbol import SymbolEncoding as names
+
     differ = {}
     for code in range(256):
         ours = symbols.SYMBOL.get(code)
@@ -24,24 +28,38 @@ def test_the_table_of_symbol_is_the_one_that_unicode_and_adobe_publish():
         if unicodedata.category(one) == "Co":
             # a piece of a tall bracket, or ®, © and ™ in a second cut: private use in both, so it is not read
             assert unicodedata.category(other) == "Co" and ours is None, hex(code)
-        elif one == other:
+        elif one == other and code != 0x44:
             # as a line's text carries it: the ohm sign is the letter omega
             assert ours == unicodedata.normalize("NFC", one), hex(code)
         else:
             differ[code] = (one, other, ours)
-    # For these codes the table of Unicode gives two characters, and the two copies took one each. Ours is the
-    # plain blank, the Greek letter, which Unicode prefers to the micro sign, and the slash of a fraction.
+    # For five codes the table of Unicode gives two characters: 20, 44, 57, 6D and A4. The copy in pypdf holds
+    # the later of each two. Ours is the plain blank, the slash of a fraction, and the Greek letter each time:
+    # mu and not the micro sign, delta and not the sign of an increment, which both copies have, and omega,
+    # which the ohm sign is in a line's text anyway.
     assert differ == {
         0x20: ("\u00a0", " ", " "),
+        0x44: ("\u2206", "\u2206", "\u0394"),
         0x6D: ("\u03bc", "\u00b5", "\u03bc"),
         0xA4: ("\u2215", "\u2044", "\u2044"),
     }
+    assert symbols.SYMBOL[0x57] == "\u03a9" == unicodedata.normalize("NFC", unicode_table[0x57])
     assert len(symbols.SYMBOL) == 160 and all(len(char) == 1 for char in symbols.SYMBOL.values())
 
 
 @pytest.mark.parametrize(
     "code, char",
-    [(0x6D, "μ"), (0xB4, "×"), (0xB0, "°"), (0xB1, "±"), (0xA3, "≤"), (0xB3, "≥"), (0xAE, "→"), (0x57, "Ω")],
+    [
+        (0x6D, "μ"),
+        (0xB4, "×"),
+        (0xB0, "°"),
+        (0xB1, "±"),
+        (0xA3, "≤"),
+        (0xB3, "≥"),
+        (0xAE, "→"),
+        (0x57, "Ω"),
+        (0x44, "Δ"),  # the Greek letter, as a search for ΔH types it
+    ],
 )
 def test_the_signs_that_documents_take_from_symbol(code, char):
     assert symbols.SYMBOL[code] == char
@@ -54,6 +72,16 @@ def test_a_character_set_in_symbol_is_read_as_the_sign_that_it_shows():
     assert symbols.shown("Symbol", "\uf06d") == "μ"
     # a digit and a blank are themselves, and so is what the font has no code for
     assert [symbols.shown("Symbol", char) for char in "5 \tα\u2011"] == ["5", " ", "\t", "α", "\u2011"]
+
+
+def test_a_blank_that_never_breaks_and_a_hyphen_that_may_are_no_signs_of_such_a_font():
+    """Typed in the font Symbol they stand where its codes A0 and AD do, a euro sign and an arrow. The program
+    that shows the file draws neither: one is a blank and the other a place to break a word."""
+    for font in ("Symbol", "Wingdings"):
+        assert [symbols.shown(font, char) for char in "\u00a0\u00ad"] == ["\u00a0", "\u00ad"]
+    # the codes themselves, as a symbol that is taken by its code has them
+    assert symbols.shown("Symbol", "\uf0a0") == "€" == symbols.coded("Symbol", 0xA0)
+    assert symbols.coded("Symbol", 0xF0AD) == "↑"
 
 
 def test_what_no_table_reads_is_marked():

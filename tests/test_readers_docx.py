@@ -1082,3 +1082,81 @@ def test_text_in_a_font_that_the_file_says_has_codes_of_its_own_is_marked():
     assert "(Sorts 0034)" in next(result.document.lines()).flags[0].message
     # without the table of fonts the name is one like any other
     assert lines(read_docx(docx_bytes(tbl(tr(cell))))) == [("table 1, row 1, column 1", "Done\n4")]
+
+
+# ---------------------------------------------------------------- what a review of the fonts found
+
+
+def test_a_style_without_an_id_is_the_style_of_no_text():
+    """A style may have no id. Nothing can name it then: it is not what a style with no base is based on, and
+    not the style of a paragraph that names none."""
+    styles = (
+        f'<w:styles xmlns:w="{W}">'
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+        '<w:style w:type="character"><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>'
+        '<w:vertAlign w:val="subscript"/></w:rPr></w:style>'
+        '<w:style w:type="character" w:styleId="Strong"><w:name w:val="Strong"/><w:rPr><w:b/></w:rPr></w:style>'
+        "</w:styles>"
+    )
+    body = (
+        "<w:p>"
+        + run("Take 5 mg of Form 16")
+        + run("5", '<w:rPr><w:rStyle w:val="Strong"/></w:rPr>')
+        + "</w:p>"
+    )
+    result = read_docx(docx_bytes(body, styles=styles))
+    assert [text for _, text in anchors(result)] == ["Take 5 mg of Form 165"]
+    assert line_rules(result) == [[]]
+
+
+def test_a_paragraph_that_names_no_style_has_the_default_style_of_paragraphs():
+    """Its fonts go before the defaults of the file, for a paragraph with no style and for one whose style the
+    file has not."""
+    arial = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>'
+    styles = (
+        f'<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault>{arial}</w:rPrDefault></w:docDefaults>'
+        '<w:style w:type="paragraph" w:styleId="Plain"><w:name w:val="Plain"/>' + arial + "</w:style>"
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Body"><w:name w:val="Body"/>'
+        '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr></w:style>'
+        "</w:styles>"
+    )
+    body = p("abg") + p("abg", style="Plain") + p("abg", style="Gone")
+    result = read_docx(docx_bytes(body, styles=styles))
+    assert [text for _, text in anchors(result)] == ["\u03b1\u03b2\u03b3", "abg", "\u03b1\u03b2\u03b3"]
+
+
+def test_a_run_that_is_sent_to_a_third_font_is_not_read_by_the_table():
+    """A hint and the mark of a run from right to left send characters to the font for East Asian text or to
+    the one for complex scripts. Which font shows a letter is not known then, so it is marked and not read."""
+    fonts = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:eastAsia="MS Mincho" w:cs="Arial"'
+    hinted = fonts + ' w:hint="eastAsia"/>'
+    body = (
+        "<w:p>" + run("2 \u00d7 3 m", f"<w:rPr>{hinted}</w:rPr>") + "</w:p>"  # the hint moves no ASCII letter
+        "<w:p>" + run("5 ") + run("m", f"<w:rPr>{fonts}/><w:rtl/></w:rPr>") + run("g") + "</w:p>"
+        "<w:p>" + run("5 ") + run("m", f"<w:rPr>{fonts}/><w:cs/></w:rPr>") + run("g") + "</w:p>"
+        # switched off, and a hint that names no other font: as any run in Symbol
+        "<w:p>" + run("5 ") + run("m", f'<w:rPr>{fonts}/><w:rtl w:val="0"/><w:cs w:val="false"/></w:rPr>')
+        + run("g \u00b4 ") + run("\u00b4", f'<w:rPr>{fonts} w:hint="default"/></w:rPr>') + "</w:p>"
+    )  # fmt: skip
+    result = read_docx(docx_bytes(body))
+    assert [text for _, text in anchors(result)] == [
+        "2 \ufffd 3 \u03bc",
+        "5 \ufffdg",
+        "5 \ufffdg",
+        "5 \u03bcg \u00b4 \u00d7",
+    ]
+    marked = ["docx.symbol", "encoding.unmapped"]
+    assert line_rules(result) == [marked, marked, marked, []]
+    assert "(Symbol 00D7)" in result.document.pages[0].lines[0].flags[0].message
+
+
+def test_a_blank_that_never_breaks_in_the_font_symbol_is_a_blank():
+    result = read_docx(docx_bytes("<w:p>" + run("a\u00a0b\u00adg", font("Symbol")) + "</w:p>"))
+    (text,) = [text for _, text in anchors(result)]
+    assert (
+        "\u20ac" not in text
+        and "\u2191" not in text
+        and text.startswith("\u03b1")
+        and text.endswith("\u03b3")
+    )
+    assert line_rules(result) == [[]]

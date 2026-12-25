@@ -129,13 +129,16 @@ def written(parts: Iterable[tuple[str, bool | int]]) -> str:
     whole number before it: "2¹⁄₂", not "21⁄2". A lowered number is written in subscript digits where it would
     run into a number: right after a digit or right before one ("5₁₀" and "log₂8", not "510" and "log28"), and
     as the lower half of a fraction whose upper half is written raised. One that touches no digit stays as the
-    file has it ("H2O"), and so does whatever else is lowered."""
+    file has it ("H2O"), and so does whatever else is lowered. The slash of a fraction may be set with either
+    of its halves: it is no part of the number."""
     text, raised, lowered = _spans(parts)
     if not (raised or lowered):
         return text  # nearly every text
     letters = list(text)
     for start, end in raised:
         end = start + len(text[start:end].rstrip())
+        if end - start > 1 and text[end - 1] in _FRACTION:  # the slash, set with the upper half
+            end -= 1
         if (
             start
             and not text[start - 1].isspace()
@@ -145,6 +148,8 @@ def written(parts: Iterable[tuple[str, bool | int]]) -> str:
             letters[start:end] = text[start:end].translate(RAISED)
     for start, end in lowered:
         end = start + len(text[start:end].rstrip())
+        if end - start > 1 and text[start] in _FRACTION:  # the slash, set with the lower half
+            start += 1
         if _NUMBER.fullmatch(text, start, end) and (
             text[start - 1 : start] in _DIGITS
             or text[end : end + 1] in _DIGITS

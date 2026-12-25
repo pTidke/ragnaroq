@@ -1528,7 +1528,9 @@ def test_a_lowered_number_in_markdown_is_not_run_into_the_number_beside_it():
         "Add 2<sup>1</sup>⁄<sub>2</sub> cups to 5<sub>10</sub> of H<sub>2</sub>O, log<sub>2</sub>8 times.\n\n"
         "| Base |\n| --- |\n| 1010<sub>2</sub> |\n\n"
         "<p>Base 7<sub>8</sub> of 2024.</p>\n\n"
-        "Never closed: 40<sub>4\n\nThe next block of 2024 is as it was.\n"
+        "Never closed: 40<sub>4\n\nThe next block of 2024 is as it was.\n\n"
+        # the nearest that is open says it, whichever was closed in between
+        "Up 4<sup>1<sub>2</sup>3<sup>5</sup>6</sub>7 and down 4<sub>1<sup>2</sub>3<sub>5</sub>6</sup>7.\n"
     )
     assert texts(result) == [
         "Add 2¹⁄₂ cups to 5₁₀ of H2O, log₂8 times.",
@@ -1537,6 +1539,7 @@ def test_a_lowered_number_in_markdown_is_not_run_into_the_number_beside_it():
         "Base 7₈ of 2024.",
         "Never closed: 40₄",
         "The next block of 2024 is as it was.",
+        "Up 4¹₂₃⁵₆7 and down 4₁²³₅⁶7.",
     ]
 
 
@@ -1547,3 +1550,18 @@ def test_the_caption_of_a_figure_says_a_raised_number_as_its_line_does():
     (figure,) = figures(result)
     assert (figure.description, figure.description_source) == ("Net 80¹ a year", "caption")
     assert "Net 80¹ a year" in texts(result)
+
+
+def test_raised_parts_inside_each_other_take_time_in_line_with_their_number():
+    """A file is not chosen by us: tags that are opened and never closed, and closed and never opened."""
+
+    def seconds(count: int) -> float:
+        text = "x" + "<sub>" * count + "<sup>" * count + "1" + "</sub>" * count + "</b>" * count + "\n"
+        times = []
+        for _ in range(3):  # the fastest of three, in the time that this process itself worked
+            start = time.process_time()
+            assert texts(read_md(text)) == ["x\u00b9"]
+            times.append(time.process_time() - start)
+        return min(times)
+
+    assert seconds(16_000) < 24 * max(seconds(2_000), 0.01)

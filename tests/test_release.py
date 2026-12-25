@@ -19,6 +19,7 @@ import test_chunking_v2
 import test_names
 import test_names_stage
 import test_readers_docx
+import test_readers_pptx
 from reportlab.pdfgen import canvas
 
 import ragnaroq
@@ -316,7 +317,27 @@ def test_the_documents_say_how_text_in_a_font_with_codes_of_its_own_is_read():
     assert [flag.rule for flag in lines[2].flags] == ["docx.symbol", "encoding.unmapped"]
     assert "Wingdings 00FC" in lines[2].flags[0].message
     assert len(symbols.SYMBOL) == 160
+    assert [symbols.SYMBOL[code] for code in (0x44, 0x57, 0x6D)] == ["\u0394", "\u03a9", "\u03bc"]
+    assert symbols.shown("Symbol", "\u00a0") == "\u00a0"
+    # what the file does not settle is marked: a hint in Word, and two fonts on a run of a slide
+    hinted = '<w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:hint="eastAsia"/></w:rPr>'
+    unsure = "<w:p>" + run("2 \u00d7 3", hinted) + "</w:p>"
+    (line,) = test_readers_docx.read_docx(test_readers_docx.docx_bytes(unsure)).document.lines()
+    assert line.text == "2 \ufffd 3" and line.status == "flagged"
+    deck = test_readers_pptx.new_deck("Steps")
+    arrow = test_readers_pptx.set_in("\u00e0", sym="Wingdings")
+    both = test_readers_pptx.set_in("m", "Arial", sym="Symbol")
+    shape = test_readers_pptx.sp("Body", f"<a:p>{arrow}</a:p>", f"<a:p>{both}</a:p>")
+    test_readers_pptx.add(deck.slides[0], shape)
+    slide = list(test_readers_pptx.read_pptx(test_readers_pptx.save(deck)).document.lines())[1:]
+    assert [line.text for line in slide] == ["\ufffd", "\ufffd"]
+    assert all("pptx.symbol" in [flag.rule for flag in line.flags] for line in slide)
     for phrase in (
+        "Three codes are the Greek letters `\u0394`, `\u03a9` and `\u03bc`",
+        "A blank that never breaks, typed in such a font, is a blank",
+        "a character beyond ASCII in a run with a hint (`w:hint`)",
+        "on a slide a run that names one font for its Latin text and another for its symbols",
+        "as PowerPoint names Wingdings for its own arrow and keeps the arrow as `\u00e0`",
         "the code of `m` draws `\u03bc` in Symbol",
         "which gives a character for 160 of its codes",
         "`5 mg` with its `m` in Symbol reads `5 \u03bcg`",
@@ -369,12 +390,17 @@ def test_the_documents_say_how_a_lowered_number_and_a_fraction_are_written():
     ):
         assert footnotes.written(parts) == written
         assert f"`{written}`" in limits, written
+    for parts in (
+        [("2", False), ("1\u2044", True), ("2", low)],
+        [("2", False), ("1", True), ("\u20442", low)],
+    ):
+        assert footnotes.written(parts) == "2\u00b9\u2044\u2082"
     for phrase in (
         "A lowered number is written in subscript digits where it would run into a number, right after a digit or "
         "right before one: `5\u2081\u2080` and `log\u20828`",
         "One that touches no digit stays where it is (`H2O`)",
         "A fraction right after a whole number is written with its halves as the file sets them, "
-        "`2\u00b9\u2044\u2082`; by itself it stays plain, `1\u20442`",
+        "`2\u00b9\u2044\u2082`, whichever half its slash is set with; by itself it stays plain, `1\u20442`",
         "On the page of a PDF a lowered digit and the halves of a fraction are read in place",
     ):
         assert phrase in limits, phrase

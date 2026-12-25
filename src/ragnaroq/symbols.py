@@ -36,16 +36,17 @@ OWN_CODES = frozenset(
 # use. Those are the pieces of tall brackets and the parts that lengthen a sign, and ®, © and ™, with serifs
 # and without, which the tables keep apart from Unicode's ®, © and ™ by their cut.
 #
-# Where the two tables agree, the character is theirs, in the form that a line's text carries (NFC): the ohm
-# sign is the letter omega, and the two angle brackets are U+3008 and U+3009. For three codes the table of
-# Unicode gives two characters: 20 is the plain blank and not the one that never breaks, 6D the Greek letter mu
-# and not the micro sign, and A4 the slash of a fraction and not the one of a division.
+# Where the two tables agree, the character is theirs, in the form that a line's text carries (NFC): the two
+# angle brackets are U+3008 and U+3009. For five codes the table of Unicode gives two characters. 20 is the
+# plain blank and not the one that never breaks, and A4 the slash of a fraction and not the one of a division.
+# 44, 57 and 6D are the Greek letters delta, omega and mu, as the letters around them are, and not the signs
+# of an increment, of the ohm and of a millionth: a search for ΔH or for μg types the letter.
 _ROWS = {
     0x20: (0x0020, 0x0021, 0x2200, 0x0023, 0x2203, 0x0025, 0x0026, 0x220B),  # ␠ ! ∀ # ∃ % & ∋
     0x28: (0x0028, 0x0029, 0x2217, 0x002B, 0x002C, 0x2212, 0x002E, 0x002F),  # ( ) ∗ + , − . /
     0x30: (0x0030, 0x0031, 0x0032, 0x0033, 0x0034, 0x0035, 0x0036, 0x0037),  # 0 1 2 3 4 5 6 7
     0x38: (0x0038, 0x0039, 0x003A, 0x003B, 0x003C, 0x003D, 0x003E, 0x003F),  # 8 9 : ; < = > ?
-    0x40: (0x2245, 0x0391, 0x0392, 0x03A7, 0x2206, 0x0395, 0x03A6, 0x0393),  # ≅ Α Β Χ ∆ Ε Φ Γ
+    0x40: (0x2245, 0x0391, 0x0392, 0x03A7, 0x0394, 0x0395, 0x03A6, 0x0393),  # ≅ Α Β Χ Δ Ε Φ Γ
     0x48: (0x0397, 0x0399, 0x03D1, 0x039A, 0x039B, 0x039C, 0x039D, 0x039F),  # Η Ι ϑ Κ Λ Μ Ν Ο
     0x50: (0x03A0, 0x0398, 0x03A1, 0x03A3, 0x03A4, 0x03A5, 0x03C2, 0x03A9),  # Π Θ Ρ Σ Τ Υ ς Ω
     0x58: (0x039E, 0x03A8, 0x0396, 0x005B, 0x2234, 0x005D, 0x22A5, 0x005F),  # Ξ Ψ Ζ [ ∴ ] ⊥ _
@@ -70,6 +71,9 @@ SYMBOL: dict[int, str] = {
     start + place: chr(point) for start, row in _ROWS.items() for place, point in enumerate(row) if point
 }
 _PRIVATE = 0xF000  # where Word and PowerPoint keep the codes of such a font: F06D is the code 6D
+# A blank that never breaks and a hyphen that may. Typed in such a font they stand where two of its codes do,
+# but the program that shows the file draws neither from the font: one is a blank, the other a place to break.
+_NO_SIGNS = "\u00a0\u00ad"
 
 
 def own_codes(font: str | None, more: frozenset[str] = frozenset()) -> bool:
@@ -92,8 +96,10 @@ def coded(font: str, code: int) -> str:
 def shown(font: str, char: str) -> str:
     """What `char` of a text is read as when the text is set in `font`, whose codes are its own: the sign that
     it shows, or `UNREAD`. A character that is no code of such a font is itself: the program that shows the
-    file takes it from another font."""
+    file takes it from another font. So are the blank that never breaks and the hyphen that may."""
     code = ord(char)
+    if char in _NO_SIGNS:
+        return char
     if 0x20 <= code <= 0xFF or _PRIVATE + 0x20 <= code <= _PRIVATE + 0xFF:
         return coded(font, code)
     return char

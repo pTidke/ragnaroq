@@ -244,6 +244,12 @@ LOW = footnotes.LOWERED
         ([("2", False), ("1", True), ("⁄", False), ("2", LOW), (" cups", False)], "2¹⁄₂ cups"),
         ([("12", False), ("3", True), ("/", False), ("16", LOW)], "12³/₁₆"),
         ([("2", False), ("1", True), ("⁄", False), ("2", False)], "2¹⁄2"),
+        # the slash may be set with either half
+        ([("2", False), ("1⁄", True), ("2", LOW), (" cups", False)], "2¹⁄₂ cups"),
+        ([("2", False), ("1", True), ("⁄", True), ("2", LOW)], "2¹⁄₂"),
+        ([("2", False), ("1", True), ("⁄2", LOW), (" cups", False)], "2¹⁄₂ cups"),
+        ([("is ", False), ("1⁄", True), ("2", LOW)], "is 1⁄2"),
+        ([("5", False), ("/", True), ("2", LOW)], "5/2"),
         ([("in 2024", False), ("1", True), ("/2025", False), ("2", True)], "in 2024¹/2025²"),
         # a fraction by itself stays plain, as it was
         ([("is ", False), ("1", True), ("⁄", False), ("2", LOW)], "is 1⁄2"),
