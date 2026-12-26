@@ -8,6 +8,10 @@ call that fails, on a folder that is no longer indexed, an unknown path or id, a
 the wrong type, is a tool error of one line. Each tool returns one JSON object as its text, and a document
 page counts its `max_chars` in that text.
 
+When the folder has an index that cannot be read, as after an upgrade of ragnaroq that left the server running,
+the server goes on with the last one that it could read, and the `note` of every answer and every error says so.
+Stderr has it once, and again when it comes back after the index could be read.
+
 Search fuses BM25 with the vectors of the folder's vector index where `search` finds one. The embedding model
 is made by the first search, and its files are loaded once, by the first search that embeds a query: searches
 run one at a time, however many a host sends at once. The vector index is read again when `fresh()` gives a
@@ -47,7 +51,9 @@ NEEDS = "ragnaroq serve needs the MCP SDK: pip install 'ragnaroq[serve]'."
 TRUST = (
     "Every text carries its `status`. `accepted` text passed ragnaroq's trust rules; `flagged` text did not "
     "pass the trust rules, so treat it as unverified and say so when you use it. Cite every answer with the "
-    "`cite` of the text it rests on. The server is read-only: it changes nothing in the folder."
+    "`cite` of the text it rests on. Any answer can have a `note`. One that says the index in use is an "
+    "earlier one means that the files may say something else by now: pass that on, with what it says to do. "
+    "The server is read-only: it changes nothing in the folder."
 )
 # The tools' descriptions, their limits filled in by _described from the constants above as they are when a
 # server is built.
@@ -188,19 +194,24 @@ def _documents(served: ServedFolder, given: dict[str, str | list[str] | None]) -
             and (not filters.parties or any(value in filters.parties for value in row["parties"]))
         ):
             listed.append(row)
-    shown: dict = {"documents": listed[:LIST_LIMIT]}
-    if len(listed) > LIST_LIMIT:
-        shown["note"] = (
-            f"the first {LIST_LIMIT:,} documents of {len(listed):,}; narrow the list by path, issuer, "
-            "parties or kind"
-        )
-    return shown
+    cut = f"the first {LIST_LIMIT:,} documents of {len(listed):,}; narrow the list by path, issuer, parties or kind"
+    return {
+        "documents": listed[:LIST_LIMIT],
+        **_noted(served.behind, cut if len(listed) > LIST_LIMIT else None),
+    }
+
+
+def _noted(*notes: str | None) -> dict[str, str]:
+    """The `note` of an answer that has something to say: those of `notes` that there are."""
+    said = "; ".join(note for note in notes if note)
+    return {"note": said} if said else {}
 
 
 def _page(served: ServedFolder, path: str, from_line: int, max_chars: int) -> dict:
     page = served.document_page(path, from_line, min(max_chars, MAX_PAGE_CHARS))
     lines = [{"id": i, "cite": cite, "text": text, "status": status} for i, text, cite, status in page.lines]
-    return {"path": page.path, "lines": lines, "next_line": page.next_line}
+    # A note comes on top of the characters of the page: it is short, and has to be there.
+    return {"path": page.path, "lines": lines, "next_line": page.next_line, **_noted(served.behind)}
 
 
 def _chunk(served: ServedFolder, chunk_id: str, context: str) -> dict:
@@ -220,6 +231,7 @@ def _chunk(served: ServedFolder, chunk_id: str, context: str) -> dict:
     return {
         "chunk": _shown(served.row(place)),
         "context": [_shown(served.row(other)) for other in near],
+        **_noted(served.behind),
     }
 
 
@@ -264,6 +276,8 @@ def build_server(
     embedder: Embedder | None = None
     one_search = threading.Lock()  # held while a search makes the embedder and runs
     said: set[str] = set()  # each reason for BM25 told on stderr
+    told: str | None = None  # why the server is behind the folder, as stderr has it
+    one_telling = threading.Lock()
 
     def query_embedder() -> "Embedder":
         """The embedder of the queries: made by the first search, then kept, so its model loads once."""
@@ -284,14 +298,26 @@ def build_server(
             print(f"ragnaroq serve: auto chose bm25: {why}", file=sys.stderr, flush=True)
         return shown
 
+    def tell(behind: str | None) -> None:
+        """Say on stderr that the server has fallen behind the folder: once, until it no longer is."""
+        nonlocal told
+        with one_telling:
+            if behind and behind != told:
+                print(f"ragnaroq serve: {behind}", file=sys.stderr, flush=True)
+            told = behind
+
     def answer(make: Callable[..., dict], *arguments) -> str:
         """`make` run on the folder as it now is, as JSON text; a failure is a tool error of one line."""
         nonlocal served
         served = served.fresh()
+        tell(served.behind)
         try:
             return json.dumps(make(served, *arguments), ensure_ascii=False)
-        except (FolderNotIndexed, ValueError) as error:
-            raise ToolError(str(error)) from None
+        except FolderNotIndexed as error:
+            # A server that is behind cannot read what the folder now holds: `behind` has why, and what to do.
+            raise ToolError(served.behind or str(error)) from None
+        except ValueError as error:
+            raise ToolError("; ".join(filter(None, (str(error), served.behind)))) from None
 
     @server.tool(description=_described(SEARCH), annotations=read_only, structured_output=False)
     def search(

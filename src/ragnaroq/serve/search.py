@@ -211,6 +211,8 @@ def search(
         notes.append(f"the query was cut to its first {MAX_QUERY_CHARS:,} characters, of {len(query):,}")
         query = query[:MAX_QUERY_CHARS]
     served = folder if isinstance(folder, ServedFolder) else ServedFolder.open(folder, state_dir)
+    if served.behind:
+        notes.insert(0, served.behind)
     picked = Filters() if filters is None else filters
     allowed = served.allowed(picked)
     if filters is not None and not allowed:

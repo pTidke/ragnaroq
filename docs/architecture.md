@@ -972,7 +972,7 @@ Operating rules:
 
 - The server is local and read-only, over stdio. It is not a network service.
 - It sees a new run without a restart.
-- Upgrade it together with the runs that index its folder: a server of an older version cannot read documents that a newer one wrote.
+- Upgrade it together with the runs that index its folder: a server of an older version cannot read documents that a newer one wrote. It then goes on with the index it had, and says so in the `note` of each answer and on stderr.
 - To bring an index from another machine, copy it beside the old one and rename it. Never `cp` onto the files that a server has open.
 
 ### Keeping a vector database in step
@@ -997,7 +997,7 @@ Use `id` as the key in the store, `embedding_text` as what you embed, and `text`
 3. Stop nothing: until the run ends, search and the server use the chunks they had. If the run is killed, the next one goes on with the files that it did not come to.
 4. Run the routine command. From 0.6.2 it reads every file again, once, and takes as long as the first index did.
 5. Apply `changes.json` to your stores, and add `--embed` where the folder has a vector index.
-6. Upgrade the server in the same change, and restart it. A server that is running and cannot read the new index goes on with the one it had, and does not say so.
+6. Upgrade the server in the same change, and restart it. A server that is running and cannot read the new index goes on with the one it had. It says so in each answer and on stderr, but one of 0.7.3 or older does not.
 
 To roll back, install the older version and run its `ragnaroq index`: it reads every file again as well, unless its section of upgrading.md has a shorter way. The "Going back" line of each section says what the older version can and cannot read meanwhile.
 

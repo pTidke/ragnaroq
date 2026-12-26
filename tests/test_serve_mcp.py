@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fakes_embed import HashingEmbedder
 
-from ragnaroq import Config, folder, search
+from ragnaroq import Config, __version__, folder, search
 from ragnaroq.cli import main
 from ragnaroq.folder import STATE, file_id
 from ragnaroq.serve import Filters, ServedFolder
@@ -171,6 +171,7 @@ def test_lists_exactly_four_tools_with_descriptions_naming_flagged_and_cite(root
         assert "`flagged`" in words and "did not pass the trust rules" in words and "unverified" in words
         assert "`cite`" in words
         assert "read-only" in words
+        assert "`note`" in words and "the index in use is an earlier one" in words
         assert tool.annotations.read_only_hint is True  # told to the host as well as to the model
     parameters = {name: tool.input_schema["properties"] for name, tool in tools.items()}
     assert list(parameters["search"]) == [
@@ -456,6 +457,72 @@ def test_reloads_after_reindex(tmp_path):
     assert [document["path"] for document in result(listed)["documents"]] == ["notes.md", "zoo.md"]
     assert result(chunk)["chunk"] == served(of(root, "zoo.md")[0])
     assert [line["text"] for line in result(page)["lines"]] == ["Zoo", "The zebra lives by the gate."]
+
+
+def by_a_later_version(root) -> None:
+    """Make the folder's index one that this version cannot read, as a later one could write it."""
+    path = root / STATE / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf8"))
+    path.write_text(json.dumps(manifest | {"ragnaroq": "99.0.0", "a_new_key": 1}), encoding="utf8")
+
+
+@needs_mcp
+def test_a_server_that_cannot_read_the_new_index_says_so_in_every_answer(tmp_path, monkeypatch, capsys):
+    """Its host asks on, and would take what an earlier index holds for what the files say now."""
+    monkeypatch.setattr("ragnaroq.serve.mcp.LIST_LIMIT", 1)
+    root = make(tmp_path / "folder", {"data.csv": FILES["data.csv"], "notes.md": FILES["notes.md"]})
+    chunk = of(root, "notes.md")[0]["id"]
+    asked = (
+        ("search", {"query": "invoice"}),
+        ("list_documents", {}),
+        ("list_documents", {"path": "notes.md"}),
+        ("get_document", {"path": "notes.md"}),
+        ("get_chunk", {"id": chunk}),
+    )
+
+    async def run():
+        async with Client(build_server(root)) as client:
+
+            async def ask():
+                return [result(await client.call_tool(tool, arguments)) for tool, arguments in asked]
+
+            async def refused():
+                return error(await client.call_tool("get_document", {"path": "new.md"}))
+
+            whole, told = await ask(), [capsys.readouterr().err]
+            by_a_later_version(root)
+            behind, wrong = await ask(), [await refused()]
+            stored = root / STATE / "files" / file_id("notes.md") / "document.json"
+            stored.write_text('{"a_new_format": 1}', encoding="utf8")
+            wrong.append(error(await client.call_tool("get_document", {"path": "notes.md"})))
+            told.append(capsys.readouterr().err)
+            folder.index(root, Config(), engines=[])
+            again = await ask()
+            wrong.append(await refused())
+            told.append(capsys.readouterr().err)
+            by_a_later_version(root)
+            await ask()
+            told.append(capsys.readouterr().err)
+            return whole, behind, again, wrong, told
+
+    whole, behind, again, wrong, told = anyio.run(run)
+    note = (
+        "the index in use is an earlier one, as the folder has none now that can be read: "
+        f"{root}: {STATE}/manifest.json was written by ragnaroq 99.0.0, which {__version__} cannot read; "
+        "upgrade ragnaroq, and restart a server that is running"
+    )
+    assert again == whole
+    bm25, cut = whole[0]["note"], whole[1]["note"]
+    assert bm25.startswith("auto chose bm25: ") and cut.startswith("the first 1 documents of 2")
+    assert [one.get("note") for one in whole[2:]] == [None, None, None]
+    assert [one["note"] for one in behind] == [f"{note}; {bm25}", f"{note}; {cut}", note, note, note]
+    for before, after in zip(whole, behind, strict=True):  # else they are the answers of the last whole index
+        assert {**after, "note": ""} == {**before, "note": ""}
+    unknown = "Error executing tool get_document: 'new.md' is not a document of this folder"
+    # What this version cannot read of the new index has the same cause, and the same way out of it.
+    assert wrong == [f"{unknown}; {note}", f"Error executing tool get_document: {note}", unknown]
+    # On stderr once, and once more when it happens again; the reason for BM25 stays the one it was.
+    assert told == [f"ragnaroq serve: {bm25}\n", f"ragnaroq serve: {note}\n", "", f"ragnaroq serve: {note}\n"]
 
 
 @needs_mcp
