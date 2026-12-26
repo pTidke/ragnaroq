@@ -7,7 +7,7 @@ This page is for the person who runs RAGnaroq in production and for the person w
 - [Definitions](#definitions): the data and the settings, each with what it means and what a change of it costs.
 - [Operating procedures](#operating-procedures): what to type, in which order, and what to do with each outcome.
 
-It describes version 0.7.2. The other pages hold the detail of each part, and this page links to them. Where this page and the code differ, the code is right: say so in an issue.
+It describes version 0.7.3. The other pages hold the detail of each part, and this page links to them. Where this page and the code differ, the code is right: say so in an issue.
 
 **A word on "DAG".** RAGnaroq has no scheduler and no workflow engine: no Airflow, Dagster or Prefect file is in the repository, and none is needed. One command, `ragnaroq index`, walks a fixed graph of stages inside one run, and your own cron, CI or scheduler starts that command. So "the graphs" below are the stage graphs that the code implements, drawn as they run. Each one is directed and has no cycle, with one stated exception: a file with something left unread is read once more by the next run.
 
@@ -635,9 +635,9 @@ Up to 0.7.2 the reading key held the rules too. Their versions of 0.7 and their 
 
 A version constant is raised by the change that it describes, in the same commit. This table says where each lives and what raising it does to an indexed folder.
 
-| Constant | Where | Value in 0.7.2 | Raising it |
+| Constant | Where | Value in 0.7.3 | Raising it |
 | --- | --- | --- | --- |
-| `__version__`, and `version` of `pyproject.toml` | `__init__.py` | `0.7.2` | Names the release. It is stamped in `document.json` and in the manifest, and is in no key |
+| `__version__`, and `version` of `pyproject.toml` | `__init__.py` | `0.7.3` | Names the release. It is stamped in `document.json` and in the manifest, and is in no key |
 | `SCHEMA_VERSION` | `model.py` | `0.7.0` | The format of `document.json`. A stored older document still loads, and is restamped |
 | `READING_VERSIONS` | `readers/__init__.py` | docx, html, md, pptx `4`; pdf, xlsx `3`; json, xml `2`; csv `1` | Every file of that format is read again, once |
 | `RULE_VERSIONS` | `config.py` | `text layer`, `image`, `third reader`, `exact`: all `0.7` | Every file whose judging key holds that kind is judged again from its stored `document.json`, and none is read: `text layer` is in the key of PDFs, `exact` of every other format, `image` of every format with pictures when an engine runs, `third reader` of PDFs with the third reader |
@@ -997,9 +997,9 @@ Use `id` as the key in the store, `embedding_text` as what you embed, and `text`
 3. Stop nothing: until the run ends, search and the server use the chunks they had. If the run is killed, the next one goes on with the files that it did not come to.
 4. Run the routine command. From 0.6.2 it reads every file again, once, and takes as long as the first index did.
 5. Apply `changes.json` to your stores, and add `--embed` where the folder has a vector index.
-6. Upgrade the server in the same change.
+6. Upgrade the server in the same change, and restart it. A server that is running and cannot read the new index goes on with the one it had, and does not say so.
 
-To roll back, install the older version and run its `ragnaroq index`: it reads every file again as well. The "Going back" line of each section of upgrading.md says what the older version can and cannot read meanwhile.
+To roll back, install the older version and run its `ragnaroq index`: it reads every file again as well, unless its section of upgrading.md has a shorter way. The "Going back" line of each section says what the older version can and cannot read meanwhile.
 
 ### Backup, recovery and interrupted runs
 

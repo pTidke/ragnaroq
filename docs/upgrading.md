@@ -2,9 +2,23 @@
 
 How to move a folder indexed by an earlier version to this one, newest first. In every case you run `ragnaroq index` on the same folder; the sections say what that run reads again, which chunks it lists in `changes.json`, and what to do in your vector database. [vector-databases.md](vector-databases.md) has the lines for each store, and [CHANGELOG.md](../CHANGELOG.md) every change of each release.
 
+## Upgrading from 0.7.2
+
+Run `ragnaroq index` on the same folder, with the options of your last run. That run reads no file again: what is read, judged and cut is the same as in 0.7.2. Nothing needs deleting first, and the format stamps stay: `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. Upgrade a server, and every other program that reads the index, together with the runs that index its folder: 0.7.2 and older cannot read the manifest that 0.7.3 writes.
+
+- **How long it takes.** A folder of 110 files took 0.3 seconds. `ragnaroq index FOLDER --dry-run` says beforehand what the run would do.
+- **A folder that was indexed with `--trust-native` or `--same-letters`.** The files that the switch concerns are judged again, once, from their stored `document.json`, and not read: the PDFs with `--trust-native`, and with `--same-letters` every file that can hold a picture, which is all but CSV, JSON and XML. With `--trust-native` the 25 PDFs of that folder took 1.3 seconds. Give the same switch to this run, or put it in the table `[index]` ([Settings that stay](commands.md#settings-that-stay-index)). Without the switch those files are read again, PDFs with their OCR. After this run, switching either on or off only judges them.
+- **What `changes.json` lists.** Nothing, unless the folder changed too. With one of the two switches, each file that is judged is in `changed`, and each of its chunks in `chunks_changed`, though they say what they said: none of the 814 chunks that were listed differed. The file has three new keys, `run`, `before` and `after`. Its `before` is `""` in this run, because 0.7.2 recorded none.
+- **Your vector database.** If it is in step with the last run of 0.7.2, apply the lists of this run as they are, and save its `after`. From the next run on, the store can see whether it missed one ([Seeing that a run was missed](vector-databases.md#seeing-that-a-run-was-missed)). No chunk that is listed only because its file was judged needs a new embedding: its `embedding_text` is the one you embedded.
+- **Servers and searches of an older version.** 0.7.2 and older stop with an error at the manifest of 0.7.3, in `ragnaroq search`, in `ragnaroq status` and when `ragnaroq serve` starts. A server of theirs that is running does not stop: it goes on answering from the chunks that it had, and does not say so. Restart it with 0.7.3.
+- **Commands and scripts.** `--exclude` was accepted as short for `--exclude-script`. `ragnaroq index` now takes it for a pattern of files to leave out ([Files left out](commands.md#files-left-out---exclude)), so write `--exclude-script` out.
+- **Your own code.** `convert()` raised `ConversionError` for a file that is not a PDF, and now reads it. `index`, `IndexReport` and `FolderError` can be imported from `ragnaroq`. The JSON of `--dry-run` has the new count `judged`, that of `ragnaroq status` the new keys `settings` and `state_dir`, and `manifest.json` the new keys `settings` and `chunks_sha256`.
+- **Names and search.** The names model is asked nothing again, and the keyword index and the vector index stay as they are.
+- **Going back.** Take the table `[index]` out of `ragnaroq.toml` first, which it refuses, and move an index that is outside its folder back into it, as `.ragnaroq` ([An index outside the folder](commands.md#an-index-outside-the-folder---state-dir)). Then run the `ragnaroq index` of 0.7.2: until it has run, its search, its `ragnaroq status` and its server stop with an error. It reads every file again and lists every chunk in `chunks_added`, with `reset` `true`. In that folder it took 77 seconds. Remove `.ragnaroq/manifest.json` before that run, and 0.7.2 takes over what is stored in `.ragnaroq/files/`: in that folder it read nothing, in 0.2 seconds. The files that were judged with `--trust-native` or `--same-letters` it reads all the same, and `changes.json` lists every chunk as added in either case.
+
 ## Upgrading from 0.7.1
 
-Run `ragnaroq index` on the same folder, with the options of your last run. That run reads the Word, HTML, Markdown, PowerPoint and Excel files again, once, and reuses every other file: 0.7.2 reads text in the font Symbol, the signs of other fonts with codes of their own, and lowered numbers and fractions in another way ([CHANGELOG.md](../CHANGELOG.md)). Nothing needs deleting first, and no format changes: `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`.
+As from 0.7.2 (above), but that run reads the Word, HTML, Markdown, PowerPoint and Excel files again, once, and reuses every other file: 0.7.2 reads text in the font Symbol, the signs of other fonts with codes of their own, and lowered numbers and fractions in another way ([CHANGELOG.md](../CHANGELOG.md)). 0.7.2 brought these changes, too:
 
 - **How long it takes.** Seconds, or minutes for a large folder: those files are read without OCR, but for the pictures in them. A folder of 110 files, 79 of them of those formats, took 3 seconds. `ragnaroq index FOLDER --dry-run` says beforehand which files the run would read. Until the run ends, search and the server use the chunks they had. If it is interrupted, the next run goes on with the files that it did not come to.
 - **What `changes.json` lists.** Each file that is read again is in `changed`, and each of its chunks in `chunks_changed`, or in `chunks_added` or `chunks_removed` where the cut moved. Few of them differ: those with text in the font Symbol (`5 μg`, where 0.7.1 gave `5 mg`), with a sign of Wingdings or of another font with codes of its own, with a lowered number beside a digit (`log₂8`, where 0.7.1 gave `log28`), with a fraction right after a whole number, or with a raised number before a slash. In that folder 972 chunks were listed, none was added or removed, and 6 differed.
@@ -14,7 +28,7 @@ Run `ragnaroq index` on the same folder, with the options of your last run. That
 - **A killed run.** The next run takes over the files that a killed run finished, also in a first index of the folder and for new and changed files, and reports them as `reused` ([Architecture](architecture.md)). A `manifest.json` that is removed by hand, with `.ragnaroq/files/` left in place, no longer makes every file be read again: `--fresh` does.
 - **Names.** With `--semantic`, the names model is asked again only about a file whose text it would now read otherwise. Every other file keeps the answer that the model gave.
 - **Search.** The run writes the keyword index again. Where the folder has a vector index, add `--embed`: only the texts that changed are embedded again.
-- **Going back.** 0.7.1 reads those files again, once, and lists their chunks. Its search, its `ragnaroq status` and its server read what 0.7.2 wrote, because no format changed.
+- **Going back.** 0.7.1 reads every file again, once, and lists every chunk as added, also when the manifest is removed first. Until it has, its search, its `ragnaroq status` and its server stop with an error, as those of 0.7.2 do.
 
 ## Upgrading from 0.7.0
 
@@ -23,7 +37,7 @@ As from 0.7.1 (above): the same files are read again, once, and nothing else is.
 - **What else differs in the chunks.** Those with a raised number right after a word or a number (`5,000¹`, where 0.7.0 gave `5,0001`), with Word's hyphen that never breaks (`FY 2024-25`, where 0.7.0 gave `FY 202425`), with its tab to a fixed place or with one of its symbols. A folder of 105 files that 0.7.1 upgraded listed the 966 chunks of its 74 files of those formats: none was added or removed, and 5 differed.
 - **Files that now need a person.** A Word file with a symbol that Word takes by its code from Wingdings, or from another font with codes of its own that is not Symbol, goes from `ok` to `review`: 0.7.0 left the symbol out, and it is now written as `�` on a line that is flagged `docx.symbol` ([Limits](limits.md#other-files)). A symbol of Symbol is read, and its line is accepted.
 - **Excel.** Reading a sheet takes about as long as it did. Where every cell of it holds formatted text, up to a fifth longer was measured.
-- **Going back.** 0.7.0 reads those files again, once, and lists their chunks. Its search, its `ragnaroq status` and its server read what 0.7.2 wrote, because no format changed.
+- **Going back.** 0.7.0 reads every file again, once, and lists every chunk as added, as 0.7.1 does.
 
 ## Upgrading from 0.6.2
 
@@ -36,7 +50,7 @@ As from 0.7.0 (above), but that run reads every file again, once: 0.7.0 reads PD
 - **Search.** The run writes the keyword index again. Where the folder has a vector index, add `--embed`: only the texts that changed are embedded again.
 - **Your own code.** In `document.json`, a line's `excluded` can now say `furniture:header`, `furniture:footer` or `furniture:page-number`, its `source` can be `pdf-form`, and several fields are new ([The files of a document](output.md#the-files-of-a-document)). A document of an older release still loads.
 - **`ragnaroq evaluate`** reads every PDF again, too: it no longer uses the readings that an older release left in its cache.
-- **Going back.** 0.6.2 reads every file again, once, and lists every chunk. Until it has, its `ragnaroq search` works, from memory, but its `ragnaroq status` and the `get_document` of its server cannot read the documents that 0.7.0 and later releases write. So upgrade a server together with the runs that index its folder.
+- **Going back.** 0.6.2 reads every file again, once, and lists every chunk as added. Until it has, its search, its `ragnaroq status` and its server stop with an error at the manifest. So upgrade a server together with the runs that index its folder.
 
 ## Upgrading from 0.6.1
 
@@ -47,7 +61,7 @@ As from 0.6.2 (above): every file is read again, once. 0.6.2 brought these chang
 - **Search.** `ragnaroq index` writes the keyword index, `.ragnaroq/index/keyword.sqlite` ([Search and serve](serving.md#the-keyword-index)). A server keeps the files that it answers from open, so do not `cp` an index from another machine onto the one that it serves: copy it beside the old one, then rename it ([why](serving.md#the-keyword-index)).
 - **Memory.** Up to four pages or files are read at once, and each may use up to `--page-memory-mb`: over A4 scans, 1.3 GB in all where 0.6.1 took 0.5 GB. A machine or container with less than 2 GB reads fewer at once, one for each 512 MB. `--jobs 1` reads one at a time, as 0.6.1 did ([Options](commands.md#options)).
 - **An OCR engine, third reader or describer of your own,** in Python, is called as before: page after page, in the thread that called. With such a one everything is read with one job. Its class gains the speed when it says `parallel`: `True` when it can be called several times at once, `False` when it can be called from any thread, but only once at a time, and then no other OCR runs beside it.
-- **Going back.** 0.6.1 reads every file again as well. It cannot read the manifest of a folder in which something was left unread (an entry with `retry`): its search and server then stop with an error until its own `ragnaroq index` has run, which starts from nothing, with `reset` true and every chunk in `chunks_added`.
+- **Going back.** 0.6.1 reads every file again as well, from nothing, with `reset` `true` and every chunk in `chunks_added`. Its search and server stop with an error until it has.
 
 ## Upgrading from 0.6.0 or 0.6.0.post1
 

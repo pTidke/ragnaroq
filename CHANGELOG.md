@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.7.3 — 25 December 2026
+
+For a folder that is indexed again and again. Its settings can stay in a file, files can be left out, the index can lie outside the folder, a change of the trust rules no longer reads a file again, and a vector database can see that it missed a run. From Python, `index` indexes a folder and `convert` reads every format. What is read, judged and cut is the same as in 0.7.2, and the first run on a folder of 0.7.2 reads no file again. 0.7.2 and older cannot read an index that 0.7.3 has written, so upgrade a server together with the runs that index its folder.
+
+### Added
+
+- **Settings that stay.** The table `[index]` of the folder's `ragnaroq.toml` gives options to every run: `lang`, `dpi`, `ocr`, `trust-native`, `semantic`, `embed`, `embed-model`, `chunk-chars`, `jobs` and `exclude`. Until now one that was left out of a command read a format again, or took the names off the chunks. The command line wins, and `--no-trust-native`, `--no-semantic` and `--no-embed` switch one off. A mistake stops the run before any file is read, with a message that names the line ([docs/commands.md](docs/commands.md#settings-that-stay-index)).
+- **A run says which setting is not what it was.** The manifest records the settings of each run. Where one differs from the last run, a line gives both values and how many files are read, judged or cut again for it. It comes before any file is read, with `--quiet` too, and in `--dry-run`. In Python the lines are in `report.changed_settings`. `ragnaroq status` shows the settings of the last run.
+- **Files left out.** `--exclude GLOB`, and `exclude` in `[index]`, leave files out of the index. Each is listed as skipped, with the reason `excluded`, and a folder that is left out whole is not entered. The command line adds to the list of the table and takes nothing from it. A change of the patterns reads no other file again ([docs/commands.md](docs/commands.md#files-left-out---exclude)).
+- **An index outside its folder.** `--state-dir DIR` on `index`, `status`, `search` and `serve`, and `state_dir=` in Python, put the index in a folder of your choice, so that a folder that cannot be written to can be indexed. `folder.json` there says which folder it is the index of. A command stops, and changes nothing, when that place is inside the folder, is the index of another folder or holds other files, and when the folder is empty while its index is not, as when a share is not mounted ([docs/commands.md](docs/commands.md#an-index-outside-the-folder---state-dir)).
+- **Indexing from Python.** `from ragnaroq import index` does what the command does, with the same defaults, and gives an `IndexReport`; it raises `FolderError` when the folder cannot be indexed. The package carries `py.typed`, so type checkers use its hints.
+- **A vector database can see that it missed a run.** Each run overwrites `changes.json`, so a store that missed one could not know. `changes.json` has three new keys, `run`, `before` and `after`: the number of the run, and the SHA-256 of `chunks.jsonl` before and after it. `manifest.json` has `chunks_sha256`. [docs/vector-databases.md](docs/vector-databases.md#seeing-that-a-run-was-missed) has the lines that a store follows, which the tests run. It compares the checksums and not the number, because a number starts again when the index is made from nothing, and goes back when it is restored from a copy.
+
+### Changed
+
+- **A change of the trust rules judges a file again and does not read it.** The rules and their settings have a key of their own, beside that of the reading. When it changes, the file gets new verdicts from its stored `document.json` and is cut again, which gives what a new reading would. A run says `judged again`, `--dry-run` says `judged`, and its JSON has the count `judged`. `changes.json` lists such a file only when its status or its chunks say something else. `--trust-native` and `--same-letters` are such settings, so switching one on or off no longer reads the files. With a third reader a scan is read all the same when the new rules leave it a line that this reader has not seen.
+- **`convert()` reads every format.** In Python, `convert()` read PDFs only, and raised `ConversionError` for every other file. It now reads what the command reads, in a worker process with the same limits, and `write()` saves the pictures of the file. Bytes that are of no format it can tell raise a `ConversionError` that asks for `filename`.
+- **`--exclude` is an option of its own.** Until now `--exclude` was accepted as short for `--exclude-script`. A script that used it so must write `--exclude-script` out: `ragnaroq index` takes the value for a pattern of files.
+- **What a run says.** A pattern in `ragnaroq.toml` that matches no file gets a note with its line, with `--quiet` too. A run without `--embed` that added or changed chunks names the vector index that it left behind. A folder that cannot be written to is refused with a message that names `--state-dir`. The JSON of `ragnaroq status` has the new keys `settings` and `state_dir`.
+- **0.7.2 and older cannot read an index that 0.7.3 has written.** `manifest.json` has the new keys `settings` and `chunks_sha256`, and `judging` in the entry of a file that was not judged by the default rules, and an older version refuses a key that it does not know. Its `search` and `status` stop with an error, and so does its server when it is started, until its own `ragnaroq index` has run, which reads every file again. A server of 0.7.2 that is running goes on answering from the chunks that it had ([docs/upgrading.md](docs/upgrading.md#upgrading-from-072)).
+- **The package version is 0.7.3, and the format stamps stay:** `document.json` `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. No version of the reading, of the trust rules or of the chunking is raised, so the first run of 0.7.3 on a folder of 0.7.2 reads no file again. One that 0.7.2 indexed with `--trust-native` or `--same-letters` has the files that the switch concerns judged once.
+
+### Fixed
+
+- **A name with an accent did not match its own pattern** where the two were typed in two ways of Unicode, as `é` is on macOS and elsewhere. Paths are compared in the form NFC, in `ragnaroq.toml` and in the filter `path` of a search.
+
+### Measured
+
+- **An upgrade.** The folder of 110 files of the measurement of 0.7.2, indexed by 0.7.2 with Tesseract. The first run of 0.7.3 reused all 108 files that it had read, in 0.3 seconds on 4 CPUs, listed nothing, and left the 1,791 chunks and the metadata the same to the byte. The other 2 files are pictures, which both skip.
+- **An upgrade with a switch.** The same folder, indexed by 0.7.2 with `--trust-native`: the first run of 0.7.3 with the switch judged the 25 PDFs again and reused the other 83 files, in 1.3 seconds. It listed the 25 files and their 814 chunks, none of which differed.
+- **A setting of the trust rules.** Switching `--trust-native` on over an index without it judged the 25 PDFs in 1.3 seconds. 0.7.2 read those 25 PDFs again for the same switch, in 79 seconds. Without OCR, where the switch decides the verdict of every page, 18 files went from `review` to `ok`, and the chunks and the metadata were those of a new reading, to the byte.
+- **Going back.** On the index that 0.7.3 had written, 0.7.2 read all 108 files again, in 77 seconds. With `manifest.json` removed first it reused all 108, in 0.2 seconds, and wrote the same chunks.
+- **A store that misses runs.** Over 100 random histories of a folder, with runs that were missed or killed and indexes that were restored or made again, a store that compared the numbers of the runs ended with wrong chunks in 18, and one that compared the checksums in none.
+
+### Known limits
+
+What is read is the same as in 0.7.2, and so are the limits of the reading ([docs/limits.md](docs/limits.md)). Those of what is new, and one that this upgrade showed:
+
+- **`[index]` is for the command.** `index()` in Python checks the table and goes by its arguments, and `ragnaroq convert` reads no `ragnaroq.toml`.
+- **`--state-dir` is given on every command.** It is no key of `[index]`: `status`, `search` and `serve` need it as well.
+- **A running server that meets an index it cannot read** keeps the last index that it could read, and does not say so. That is so in 0.7.3 too, for an index that a later version writes: restart the server when you upgrade.
+
 ## 0.7.2 — 25 December 2026
 
 Fixes for text of Word, PowerPoint, Excel, HTML and Markdown files that 0.7.1 still read wrongly and accepted, for files that could not be read, and for a run that is killed. A letter set in the font Symbol read as the letter, so `5 μg` read `5 mg`, and a lowered number ran into the number beside it (`log28`), with no flag on the line. The first run of 0.7.2 reads the files of those five formats again, once, and reuses every other file, PDFs included. No format changes.
