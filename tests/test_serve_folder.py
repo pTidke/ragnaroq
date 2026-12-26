@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-from ragnaroq import Config, folder
-from ragnaroq.folder import STATE, file_id
+from ragnaroq import Config, __version__, folder, search
+from ragnaroq.folder import STATE, file_id, outputs, run, state
 from ragnaroq.serve import DocumentPage, FolderNotIndexed, ServedFolder
 
 if sys.platform == "win32":
@@ -142,6 +142,44 @@ def test_open_an_old_manifest_says_run_index(root):
     assert_run_index(caught, root)
 
 
+def rewritten(root, **values):
+    """Change the values of `manifest.json` that are given, as another version could have written them, and give
+    the bytes that were there."""
+    path = root / STATE / "manifest.json"
+    was = path.read_bytes()
+    put(path, json.dumps(json.loads(was) | values).encode())
+    return was
+
+
+@pytest.mark.parametrize("change", [{"a_new_key": 1}, {"schema_version": "9.0.0"}], ids=["key", "schema"])
+@pytest.mark.parametrize("version", ["99.0.0", "0.100.0", "99.0.0rc1"])
+def test_an_index_of_a_later_version_says_to_upgrade(root, version, change):
+    """`ragnaroq index` of this version would read every file again, and leave an index of the older one."""
+    rewritten(root, ragnaroq=version, **change)
+    with pytest.raises(FolderNotIndexed) as caught:
+        ServedFolder.open(root)
+    assert str(caught.value) == (
+        f"{root}: {STATE}/manifest.json was written by ragnaroq {version}, which {__version__} cannot read; "
+        "upgrade ragnaroq, and restart a server that is running"
+    )
+
+
+@pytest.mark.parametrize("version", ["0.0.9", __version__, "a later one", 99, None])
+def test_an_index_that_no_later_version_wrote_says_run_index(root, version):
+    rewritten(root, ragnaroq=version, a_new_key=1)
+    with pytest.raises(FolderNotIndexed, match="not what ragnaroq index writes") as caught:
+        ServedFolder.open(root)
+    assert_run_index(caught, root)
+
+
+@pytest.mark.parametrize("broken", ["", "3", "[]", "[" * 200_000], ids=["empty", "number", "list", "deep"])
+def test_a_manifest_that_is_nothing_of_ours_says_run_index(root, broken):
+    put(root / STATE / "manifest.json", broken.encode())
+    with pytest.raises(FolderNotIndexed, match="manifest.json cannot be read") as caught:
+        ServedFolder.open(root)
+    assert_run_index(caught, root)
+
+
 def test_a_broken_metadata_json_says_run_index_in_one_line(root):
     state = root / STATE
     for broken in ('{"documents": [', '{"catalogue": 3}'):  # not JSON, and a validation error, which is long
@@ -178,8 +216,61 @@ def test_fresh_keeps_the_last_load_while_files_are_half_written(root):
         put(chunks, whole[:cut])
         manifest.write_bytes(manifest.read_bytes() + b"\n")
         assert served.fresh() is served
+        assert (
+            "chunks.jsonl does not match manifest.json" in served.behind or "cannot be read" in served.behind
+        )
         assert len(served.top("notes item amount", 3)) == 3
     assert len(served.chunks) == 3
+
+
+BEHIND = "the index in use is an earlier one, as the folder has none now that can be read: "
+
+
+def test_a_folder_that_keeps_its_last_load_says_why(root):
+    """What keeps it is said in `behind`, and in the note of a search, until there is an index to read again."""
+    served = ServedFolder.open(root)
+    manifest = root / STATE / "manifest.json"
+    assert served.behind is None and "earlier" not in search(served, "invoice").note
+
+    was = rewritten(root, ragnaroq="99.0.0", a_new_key=1)
+    assert served.fresh() is served
+    assert served.behind.startswith(f"{BEHIND}{root}: {STATE}/manifest.json was written by ragnaroq 99.0.0, ")
+    found = search(served, "invoice", retriever="bm25")
+    assert found.hits and found.note == served.behind
+    assert search(served, "invoice " * 500, retriever="bm25").note.startswith(
+        f"{served.behind}; the query was"
+    )
+
+    manifest.write_text("{", encoding="utf8")
+    assert served.fresh() is served and served.behind.endswith(
+        f"(not what ragnaroq index writes); run: ragnaroq index {root}"
+    )
+    manifest.unlink()
+    assert served.fresh() is served
+    assert served.behind == f"{BEHIND}{root}: no {STATE}/manifest.json; run: ragnaroq index {root}"
+
+    put(manifest, was)  # what it holds is the folder's index again
+    assert served.fresh() is served and served.behind is None
+    assert search(served, "invoice", retriever="bm25").note == ""
+
+
+def test_a_folder_says_nothing_while_a_run_is_writing(root, monkeypatch):
+    """A run puts `manifest.json` in last: until then what is loaded is the last whole index."""
+    served = ServedFolder.open(root)
+    (root / "more.md").write_text("# More\n\nA second note about ink.\n", encoding="utf8")
+    seen, write = [], state._write_file
+
+    def looked_at(held, name, write_to):
+        write(held, name, write_to)
+        again = served.fresh()
+        seen.append((name, again is served, again.behind))
+
+    monkeypatch.setattr(run, "_write_file", looked_at)
+    monkeypatch.setattr(outputs, "_write_file", looked_at)
+    index(root)
+    assert {"chunks.jsonl", "metadata.json"} < {name for name, _, _ in seen}
+    assert seen[-1] == ("manifest.json", False, None)
+    assert {(same, behind) for _, same, behind in seen[:-1]} == {(True, None)}
 
 
 def test_fresh_reloads_after_a_new_index(root):

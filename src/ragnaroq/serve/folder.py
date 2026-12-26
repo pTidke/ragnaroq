@@ -3,8 +3,9 @@ for search and for the server.
 
 Nothing here writes. `ServedFolder.open` reads `manifest.json` first, then takes `chunks.jsonl` and
 `metadata.json` only when the chunks are the ones the manifest lists, so one load never holds two runs.
-A run writes `manifest.json` last: `fresh` loads again when it changed, and keeps the last load while the
-new one fails, as it does while a run is writing.
+A run writes `manifest.json` last: `fresh` loads again when it changed, so while a run is writing it keeps the
+last whole index. It also keeps its last load when the new one fails, as on an index that a later version wrote,
+and says so in `behind`.
 
 With the keyword index a run leaves beside the chunks (`keyword.py`), the folder answers from the disk: it
 reads the counts of a query's words and the chunks it returns, and holds none of the rest. Without a whole one
@@ -14,7 +15,9 @@ an update has swapped in a new one, which leaves `manifest.json` as it was."""
 
 import contextlib
 import hashlib
+import json
 import os
+import re
 import shlex
 import stat
 from collections import Counter
@@ -26,7 +29,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from pydantic import ValidationError
 
-from .. import keyword
+from .. import __version__, keyword
 from ..chunkeval.bm25 import BM25
 from ..export.citing import citation
 from ..folder import MANIFEST_VERSION, STATE, Manifest, marked, other_folder, state_of
@@ -45,12 +48,13 @@ SHOWN = ("accepted", "flagged")  # the lines a document page shows: those the ch
 LINE_CHARS = len('{"id": "", "cite": "", "text": "", "status": ""}, ')  # a served line beside its values
 PAGE_CHARS = len('{"path": "", "lines": [], "next_line": null}')  # a served page beside its path and lines
 CUT = "[cut: {:,} more characters]"  # ends the text of a line longer than its page
+BEHIND = "the index in use is an earlier one, as the folder has none now that can be read"  # then why
 
 
 class FolderNotIndexed(Exception):
     """The folder has no index this version can serve. The message is one line: for a folder, it ends with
-    the command that makes one; for a path that is not a folder of documents (missing, a file, or inside an
-    index), it says what to give instead."""
+    the command that makes one, or, when a later version wrote the index, says to upgrade; for a path that is
+    not a folder of documents (missing, a file, or inside an index), it says what to give instead."""
 
 
 def shell_quote(value: str | os.PathLike) -> str:
@@ -83,6 +87,27 @@ def _not_indexed(root: Path, reason: str, state_dir: Path | None = None) -> Fold
 def _unreadable(root: Path, state_dir: Path | None, name: str, error: Exception) -> FolderNotIndexed:
     """The file `name` of the folder's index cannot be read, which `error` says."""
     return _not_indexed(root, f"{_named(state_dir, name)} cannot be read ({_why(error)})", state_dir)
+
+
+def _of_a_later_version(root: Path, state_dir: Path | None, data: bytes) -> FolderNotIndexed | None:
+    """What to say of a manifest that cannot be used when a later version than this one wrote it, else None.
+    `ragnaroq index` of this version would read every file again, to leave an index of its own."""
+    try:
+        writer = json.loads(data).get("ragnaroq")
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    if not isinstance(writer, str) or (_release(writer) or ()) <= (_release(__version__) or ()):
+        return None
+    return FolderNotIndexed(
+        f"{root}: {_named(state_dir, 'manifest.json')} was written by ragnaroq {writer}, which {__version__} "
+        "cannot read; upgrade ragnaroq, and restart a server that is running"
+    )
+
+
+def _release(version: str) -> tuple[int, ...] | None:
+    """The three numbers that a version starts with; None for what is not a version."""
+    found = re.fullmatch(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})\S*", version)
+    return tuple(map(int, found.groups())) if found else None
 
 
 def _named(state_dir: Path | None, name: str) -> str:
@@ -228,7 +253,10 @@ class ServedFolder:
     `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder answers from them from then
     on. `documents` are the documents of the folder's `metadata.json`, and `vector_index` gives the vectors of
     an embedding model's index. `state` is the folder that holds the index: `state_dir`, or when that is None the
-    `.ragnaroq` of the folder `root`."""
+    `.ragnaroq` of the folder `root`. `behind` is None, or why the last `fresh` kept this load although the
+    folder has changed: one line, which `search` puts in its note."""
+
+    behind: str | None = None
 
     def __init__(
         self,
@@ -276,10 +304,11 @@ class ServedFolder:
         try:
             manifest = Manifest.model_validate_json(data)
         except ValueError as error:
-            raise _unreadable(root, state_dir, "manifest.json", error) from None
+            later = _of_a_later_version(root, state_dir, data)
+            raise later or _unreadable(root, state_dir, "manifest.json", error) from None
         if manifest.schema_version != MANIFEST_VERSION:
             reason = f"the index has schema {manifest.schema_version}, not {MANIFEST_VERSION}"
-            raise _not_indexed(root, reason, state_dir)
+            raise _of_a_later_version(root, state_dir, data) or _not_indexed(root, reason, state_dir)
         stamp = hashlib.sha256(data).hexdigest()
         ids = [chunk_id for entry in manifest.files for chunk_id in entry.chunk_ids]
         stored = open_stored(state, ids)
@@ -305,15 +334,20 @@ class ServedFolder:
         return served, manifest
 
     def fresh(self) -> "ServedFolder":
-        """This folder while its `manifest.json` is unchanged and nothing was written into the files it holds, or
-        while a new load fails; else the new load."""
+        """This folder while its `manifest.json` is unchanged and nothing was written into the files it holds;
+        else the new load, or this folder while that fails, with why in `behind`."""
+        again, behind = self, None
         try:
             now = hashlib.sha256((self.state / "manifest.json").read_bytes()).hexdigest()
-            if now == self.stamp and all(file.whole() for file in (self._stored, self._metadata) if file):
-                return self
-            return self.open(self.root, self.state_dir)
-        except (OSError, FolderNotIndexed):
-            return self
+        except OSError:
+            now = None  # `open` says why
+        if now != self.stamp or not all(file.whole() for file in (self._stored, self._metadata) if file):
+            try:
+                again = self.open(self.root, self.state_dir)
+            except (OSError, FolderNotIndexed) as error:
+                behind = f"{BEHIND}: {error}"
+        self.behind = behind
+        return again
 
     @property
     def on_disk(self) -> bool:
