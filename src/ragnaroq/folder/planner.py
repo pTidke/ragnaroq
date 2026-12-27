@@ -180,9 +180,10 @@ class _Planner:
             if known and todo.action == "read" and todo.why != PARTLY and not self.fresh:
                 one = _Waiting.of(found, todo.sha, place, read.data)
                 if self._read_elsewhere(one, read.data[:HEAD]):
+                    later = _Todo(LATER, todo.why, Read())  # its bytes are let go
                     self.shas[found.path] = todo.sha
-                    self.waiting.append(one)
-                    return _Todo(LATER, todo.why, Read())  # its bytes are let go
+                    self.waiting.append(one)  # last: without memory for one of these, this is asked again
+                    return later
             if todo.carried is None or todo.carried.status != "failed":
                 self.readings.setdefault(todo.sha, []).append(place)
         self.shas[found.path] = todo.sha

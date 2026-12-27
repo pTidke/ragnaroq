@@ -595,8 +595,12 @@ def _run(
         def after_the_walk(one: _Waiting, step: Step) -> _Todo:
             """What to do with a file that waited. It is looked at once more: its bytes were let go, and may be
             others by now."""
-            with _reopened(one.found, held.root) as found:
-                todo = look_at(found, planner.alone)
+
+            def once_more(found: Found) -> _Todo:
+                with _reopened(found, held.root) as opened:
+                    return planner.alone(opened)
+
+            todo = look_at(one.found, once_more)
             entry = planner.reading_for(one, made)
             if todo.action != "read" or todo.sha != one.sha or entry is None:
                 return todo

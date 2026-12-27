@@ -46,8 +46,9 @@ def a_program(folder, name: str, code: str) -> str:
     return str(path)
 
 
-def bars(pages: int) -> bytes:
-    """A scan whose page n shows n black bars and nothing else, for `Bars` to count."""
+def bars(pages: int, copy: object = "") -> bytes:
+    """A scan whose page n shows n black bars and nothing else, for `Bars` to count. Files of a folder that are all
+    to be read need a `copy` each, which makes their bytes differ: a run reads the same bytes once."""
     out = io.BytesIO()
     page = canvas.Canvas(out, pagesize=(300, 400), invariant=1)
     for number in range(1, pages + 1):
@@ -57,7 +58,7 @@ def bars(pages: int) -> bytes:
         page.drawImage(ImageReader(image), 0, 0, 300, 400)
         page.showPage()
     page.save()
-    return out.getvalue()
+    return out.getvalue() + (f"% {copy}\n".encode() if copy != "" else b"")
 
 
 class Bars:
@@ -759,8 +760,8 @@ def test_an_interrupt_does_not_wait_for_tesseract(what, config, tmp_path):
     the run ends what it started."""
     engine, root = TesseractCli(a_program(tmp_path, "tesseract", SLOW_TESSERACT)), tmp_path / "root"
     root.mkdir()
-    (root / "a.pdf").write_bytes(bars(3))
-    (root / "b.pdf").write_bytes(bars(3))
+    (root / "a.pdf").write_bytes(bars(3, "a"))
+    (root / "b.pdf").write_bytes(bars(3, "b"))
 
     def press():
         while len(list(tmp_path.glob("*.started"))) < min(config.jobs, 3 if what == "convert" else 6):
@@ -1116,7 +1117,7 @@ def test_an_interrupt_ends_the_run_and_its_jobs(tmp_path, temporary):
     root = tmp_path / "root"
     pages_with_images(root, 2)
     for number in range(6):
-        (root / f"{number}.pdf").write_bytes(bars(9))
+        (root / f"{number}.pdf").write_bytes(bars(9, number))
     engine = Bars(
         lambda number: (number == 2 and os.kill(os.getpid(), signal.SIGINT), time.sleep(0.2)), parallel=True
     )

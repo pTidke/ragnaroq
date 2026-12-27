@@ -606,7 +606,7 @@ def test_a_missing_library_fails_the_file_and_the_hint_is_printed_once(demo, mon
 
     monkeypatch.setattr(isolation, "read_file", missing)
     for number in range(3):
-        shutil.copy(DEMO / "guide.docx", demo / f"more{number}.docx")
+        (demo / f"more{number}.docx").write_bytes((DEMO / "guide.docx").read_bytes() + bytes(number + 1))
     report = run(demo)
     docx = [e for e in report.manifest.files if e.format == "docx"]
     assert len(docx) == 4 and all(e.status == "failed" and hint in e.error for e in docx)
