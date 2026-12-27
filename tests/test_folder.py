@@ -1413,9 +1413,10 @@ def count_reads(monkeypatch) -> Reads:
 
 
 def changes(root):
-    """The lists of `changes.json` and its `reset`. test_following.py is about what else is in it."""
+    """The lists of `changes.json` and its `reset`. test_following.py and test_moves.py are about what else is in
+    it."""
     found = json.loads((root / STATE / "changes.json").read_text(encoding="utf8"))
-    return {key: value for key, value in found.items() if key not in ("run", "before", "after")}
+    return {key: value for key, value in found.items() if key not in ("run", "before", "after", "moved")}
 
 
 def master(root):

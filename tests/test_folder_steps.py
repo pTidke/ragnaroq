@@ -73,7 +73,9 @@ def steps_of(root, config=ONE, engines=None, **options):
     with contextlib.suppress(OSError, ValueError):  # no manifest, or a broken one
         known = json.loads((root / STATE / "manifest.json").read_bytes())["files"]
     report = run(root, config, engines=engines, **options)
-    assert planned.steps == [Step(path=s.path, action=s.action, why=s.why) for s in report.steps]
+    assert planned.steps == [
+        Step(path=s.path, action=s.action, why=s.why, source=s.source) for s in report.steps
+    ]
     assert {f["file_id"] for f in known if f["path"] in planned.removed} == set(report.changes.removed)
     assert [step.path for step in report.steps] == [entry.path for entry in report.manifest.files]
     return told(planned.steps)
@@ -328,7 +330,7 @@ def test_a_plan_of_a_folder_that_cannot_be_indexed_says_why(tmp_path, root):
 
 def test_a_step_says_how_long_it_took_and_which_pages_nobody_checked(root):
     (root / "register.pdf").write_bytes(register(3))
-    (root / "second.pdf").write_bytes(register(2))
+    (root / "second.pdf").write_bytes(register(2) + b"\n% no copy of what register.pdf was\n")
     heard = []
     report = run(
         root, ONE, engines=[Late(2, 3)], each=lambda entry, step: heard.append((entry.path, step.path, step))

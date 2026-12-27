@@ -154,13 +154,55 @@ def test_a_file_that_is_only_judged_again_is_named_so(tmp_path, capsys):
         "2 files: 1 would be judged again, 1 would be reused. Nothing was written.",
     ]
     assert counts == {
-        "dry_run": {"read": 0, "judged": 1, "cut": 0, "reused": 1, "skipped": 0, "removed": 0},
+        "dry_run": {
+            "read": 0,
+            "judged": 1,
+            "cut": 0,
+            "moved": 0,
+            "copied": 0,
+            "reused": 1,
+            "skipped": 0,
+            "removed": 0,
+        },
         "why": {REJUDGED: 1},
     }
     index(root, "--trust-native", "--verbose", code=0)
     lines, _ = said(capsys)
     assert re.fullmatch(rf"ok       register\.pdf \(judged again in \d+\.\d s: {REJUDGED}\)", lines[2])
     assert re.fullmatch(r"2 files in \d+\.\d s: 1 judged again, 1 reused\.", lines[-1])
+
+
+def test_files_that_moved_and_copies_are_named_with_their_other_path(tmp_path, capsys):
+    root = a_root(tmp_path, register_pdf=register(1))
+    index(root)
+    capsys.readouterr()
+    (root / "sub").mkdir()
+    (root / "note.md").rename(root / "sub" / "note.md")
+    shutil.copy(root / "register.pdf", root / "a.pdf")
+    index(root, "--dry-run", code=0)
+    lines, counts = said(capsys)
+    assert lines == [
+        "copied   a.pdf (from register.pdf)",
+        "moved    sub/note.md (from note.md)",
+        "3 files: 1 would be moved, 1 would be copied, 1 would be reused. Nothing was written.",
+    ]
+    assert counts == {
+        "dry_run": {
+            **{"read": 0, "judged": 0, "cut": 0, "moved": 1, "copied": 1},
+            **{"reused": 1, "skipped": 0, "removed": 1},
+        },
+        "why": {folder.COPIED: 1, folder.MOVED: 1},
+    }
+    index(root, "--verbose")
+    lines, counts = said(capsys)
+    files = {line.split()[1]: line for line in lines[:3]}
+    assert re.fullmatch(r"review   a\.pdf \(copied from register\.pdf in \d+\.\d s\)", files["a.pdf"])
+    assert re.fullmatch(r"ok       sub/note\.md \(moved from note\.md in \d+\.\d s\)", files["sub/note.md"])
+    assert re.fullmatch(r"3 files in \d+\.\d s: 1 moved, 1 copied, 1 reused\.", lines[3])
+    assert counts["changes"] == {
+        **{"added": 2, "changed": 0, "removed": 1, "moved": 1},
+        **{"chunks_added": 2, "chunks_changed": 0, "chunks_removed": 1},
+    }
 
 
 def test_quiet_and_verbose_do_not_go_together(demo, capsys):
@@ -191,7 +233,16 @@ def test_a_dry_run_says_what_and_why_and_writes_nothing(demo, capsys):
     lines, counts = said(capsys)
     assert not (demo / STATE).exists() and f"read     deck.pptx ({NEW})" in lines
     assert counts == {
-        "dry_run": {"read": 10, "judged": 0, "cut": 0, "reused": 0, "skipped": 14, "removed": 0},
+        "dry_run": {
+            "read": 10,
+            "judged": 0,
+            "cut": 0,
+            "moved": 0,
+            "copied": 0,
+            "reused": 0,
+            "skipped": 14,
+            "removed": 0,
+        },
         "why": {NEW: 10},
     }
     index(demo)
@@ -211,7 +262,16 @@ def test_a_dry_run_says_what_and_why_and_writes_nothing(demo, capsys):
         "1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.",
     ]
     assert counts == {
-        "dry_run": {"read": 1, "judged": 0, "cut": 1, "reused": 7, "skipped": 15, "removed": 1},
+        "dry_run": {
+            "read": 1,
+            "judged": 0,
+            "cut": 1,
+            "moved": 0,
+            "copied": 0,
+            "reused": 7,
+            "skipped": 15,
+            "removed": 1,
+        },
         "why": {RECUT: 1, CHANGED: 1},
     }
     index(demo, "--dry-run", "--quiet", code=0)
@@ -274,6 +334,8 @@ def test_a_dry_run_loads_and_fetches_no_model(tmp_path, monkeypatch, capsys):
         "read": 2,
         "judged": 0,
         "cut": 0,
+        "moved": 0,
+        "copied": 0,
         "reused": 0,
         "skipped": 0,
         "removed": 0,

@@ -1,18 +1,28 @@
 """The files of a folder: the walk, the bytes of each file, and the settings in its `ragnaroq.toml`. The originals
 are only ever opened for reading, relative to the descriptor of the folder, and never through a link."""
 
+import contextlib
 import errno
 import os
 import stat
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..config import Config
 from ..readers import detect
 from ..semantic import overrides
 from ..semantic.overrides import IndexValue, OverrideError, Settings, matches
-from .state import _DIRECTORY, _NOFOLLOW, _NONBLOCK, STATE, FolderError, _open_file, _unless_full
+from .state import (
+    _DIRECTORY,
+    _NOFOLLOW,
+    _NONBLOCK,
+    STATE,
+    FileEntry,
+    FolderError,
+    _open_file,
+    _unless_full,
+)
 
 OVERRIDES = "ragnaroq.toml"
 OVERRIDES_LIMIT = 1 << 20  # a ragnaroq.toml larger than this is not a settings file
@@ -110,6 +120,52 @@ def walk(root: int, exclude: Sequence[str] = ()) -> Iterator[Found]:
             else:
                 yield Found(prefix + name, dirfd, name, (*above, name))
     yield from passed_by(None)
+
+
+@contextlib.contextmanager
+def _reopened(found: Found, root: int) -> Iterator[Found]:
+    """`found` with its folder open once more, after the walk went on: opened from the folder `root` one name at a
+    time, never through a link. One that is not there any more is as a file that cannot be read."""
+    held, dirfd = [], -1  # no folder: the file cannot be opened in it
+    try:
+        try:
+            held.append(os.dup(root))
+            for name in found.parts[:-1]:
+                held.append(os.open(name, os.O_RDONLY | _DIRECTORY | _NOFOLLOW, dir_fd=held[-1]))
+            dirfd = held[-1]
+        except OSError as error:
+            _unless_full(error)
+        yield replace(found, dirfd=dirfd)
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+
+
+def _walk_order(path: str) -> list[tuple[bool, str]]:
+    """A key that sorts paths as `walk` comes to them: the files of a folder before the folders in it."""
+    *folders, name = path.split("/")
+    return [*((True, folder) for folder in folders), (False, name)]
+
+
+def _moves(before: Iterable[FileEntry], now: Mapping[str, str]) -> dict[str, str]:
+    """The files that were at another path in the last run (`before`), as their path now to the one they had. `now`
+    has the SHA-256 of each file by its path. A file has moved when its bytes are not at their old path any more,
+    and are at one where they were not. When it was several files with the same bytes, or is now, the first is taken
+    for the first, and what is left over is a copy, or gone."""
+    last = {entry.path: entry.sha256 for entry in before if entry.sha256}
+    gone: dict[str, list[str]] = {}
+    come: dict[str, list[str]] = {}
+    for path, sha in last.items():
+        if now.get(path) != sha:
+            gone.setdefault(sha, []).append(path)
+    for path, sha in now.items():
+        if sha in gone and last.get(path) != sha:
+            come.setdefault(sha, []).append(path)
+    return {
+        new: old
+        for sha, paths in come.items()
+        for new, old in zip(sorted(paths, key=_walk_order), sorted(gone[sha], key=_walk_order), strict=False)
+    }
 
 
 def _checked(fd: int) -> tuple[int | None, str]:

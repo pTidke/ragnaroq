@@ -9,8 +9,8 @@ my-folder/
   ...your files, untouched...
   .ragnaroq/
     manifest.json     the settings of the run, and every file: path, sha256, reader, status, counts, strategy,
-                      chunk ids, error
-    changes.json      this run against the last: files and chunk ids added, changed, removed
+                      chunk ids, error, duplicate_of (of a copy: the first file with the same content)
+    changes.json      this run against the last: files and chunk ids added, changed, removed, and files moved
     chunks.jsonl      every chunk of the folder, ready for a vector database
     metadata.json     the folder's master file: catalogue, documents, links, glossary, names, proposals, confirm
     chunking-plan.json, chunking-plan.md   each document's strategy and the reasons for it
@@ -30,7 +30,7 @@ When a limit or OCR left something of a file unread, the next run [tries again](
 
 `.ragnaroq/` is private: its folders are made `0700` and its files `0600`. So is a folder that `--state-dir` makes; one that was there before keeps its mode. A run that is killed may leave private `ragnaroq-*` folders in `TMPDIR`, one for each file it was working on; they hold nothing the next run needs.
 
-`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again, or that was read or judged again and now says something else. Its `before` and `after` say which chunks its lists start from and lead to, so a store can see that it [missed a run](vector-databases.md#seeing-that-a-run-was-missed). [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. `index/keyword.sqlite` is described in [serving.md](serving.md#the-keyword-index), the vector index in `index/<key>/` [below it](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
+`changes.json` and `chunks.jsonl` are what keep a vector database in step with the folder; `changes.json` also lists the chunks of a file that was cut again, or that was read or judged again and now says something else. Its `before` and `after` say which chunks its lists start from and lead to, so a store can see that it [missed a run](vector-databases.md#seeing-that-a-run-was-missed), and its `moved` pairs the old and new chunk ids of a [file that moved](commands.md#files-that-moved-and-copies). [vector-databases.md](vector-databases.md) shows how to load and sync Qdrant, Chroma, Pinecone and pgvector. `index/keyword.sqlite` is described in [serving.md](serving.md#the-keyword-index), the vector index in `index/<key>/` [below it](serving.md#the-vector-index), and `metadata.json` in [metadata.md](metadata.md).
 
 ## Formats and anchors
 
