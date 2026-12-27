@@ -5,7 +5,7 @@ Nothing here writes. `ServedFolder.open` reads `manifest.json` first, then takes
 `metadata.json` only when the chunks are the ones the manifest lists, so one load never holds two runs.
 A run writes `manifest.json` last: `fresh` loads again when it changed, so while a run is writing it keeps the
 last whole index. It also keeps its last load when the new one fails, as on an index that a later version wrote,
-and says so in `behind`.
+and says so in `behind`, but not when a run may be between its files: that one ends in an index to load.
 
 With the keyword index a run leaves beside the chunks (`keyword.py`), the folder answers from the disk: it
 reads the counts of a query's words and the chunks it returns, and holds none of the rest. Without a whole one
@@ -55,6 +55,11 @@ class FolderNotIndexed(Exception):
     """The folder has no index this version can serve. The message is one line: for a folder, it ends with
     the command that makes one, or, when a later version wrote the index, says to upgrade; for a path that is
     not a folder of documents (missing, a file, or inside an index), it says what to give instead."""
+
+
+class _BetweenFiles(FolderNotIndexed):
+    """`manifest.json` can be read, and `chunks.jsonl` is not the one it lists. A run puts the chunks in first and
+    the manifest last, so one is at work between the two, or was stopped there and the next one ends it."""
 
 
 def shell_quote(value: str | os.PathLike) -> str:
@@ -254,7 +259,7 @@ class ServedFolder:
     on. `documents` are the documents of the folder's `metadata.json`, and `vector_index` gives the vectors of
     an embedding model's index. `state` is the folder that holds the index: `state_dir`, or when that is None the
     `.ragnaroq` of the folder `root`. `behind` is None, or why the last `fresh` kept this load although the
-    folder has changed: one line, which `search` puts in its note."""
+    folder has changed: one line, which `search` puts in its note. It is None too while a run may be writing."""
 
     behind: str | None = None
 
@@ -326,7 +331,7 @@ class ServedFolder:
         if [chunk["id"] for chunk in served.chunks] != ids:
             chunks = _named(state_dir, "chunks.jsonl")
             reason = f"{chunks} does not match manifest.json (an index run may be under way)"
-            raise _not_indexed(root, reason, state_dir)
+            raise _BetweenFiles(str(_not_indexed(root, reason, state_dir)))
         try:
             served.documents = _documents(root, state_dir, (state / "metadata.json").read_bytes())
         except OSError as error:
@@ -335,7 +340,7 @@ class ServedFolder:
 
     def fresh(self) -> "ServedFolder":
         """This folder while its `manifest.json` is unchanged and nothing was written into the files it holds;
-        else the new load, or this folder while that fails, with why in `behind`."""
+        else the new load, or this folder while that fails, with why in `behind`, unless a run may be writing."""
         again, behind = self, None
         try:
             now = hashlib.sha256((self.state / "manifest.json").read_bytes()).hexdigest()
@@ -344,6 +349,8 @@ class ServedFolder:
         if now != self.stamp or not all(file.whole() for file in (self._stored, self._metadata) if file):
             try:
                 again = self.open(self.root, self.state_dir)
+            except _BetweenFiles:
+                pass  # nothing is wrong with the folder, and nothing is there to do
             except (OSError, FolderNotIndexed) as error:
                 behind = f"{BEHIND}: {error}"
         self.behind = behind

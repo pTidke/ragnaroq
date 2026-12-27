@@ -212,13 +212,12 @@ def test_fresh_keeps_the_last_load_while_files_are_half_written(root):
     state = root / STATE
     chunks, manifest = state / "chunks.jsonl", state / "manifest.json"
     whole = chunks.read_bytes()
-    for cut in (len(whole) // 2, whole.index(b"\n") + 1):  # inside a line, then after the first chunk
+    # Inside a line, which no run leaves; then after the first chunk, as the chunks of another run would be.
+    for cut, why in ((len(whole) // 2, "chunks.jsonl cannot be read"), (whole.index(b"\n") + 1, None)):
         put(chunks, whole[:cut])
         manifest.write_bytes(manifest.read_bytes() + b"\n")
         assert served.fresh() is served
-        assert (
-            "chunks.jsonl does not match manifest.json" in served.behind or "cannot be read" in served.behind
-        )
+        assert why in served.behind if why else served.behind is None
         assert len(served.top("notes item amount", 3)) == 3
     assert len(served.chunks) == 3
 
@@ -254,10 +253,9 @@ def test_a_folder_that_keeps_its_last_load_says_why(root):
     assert search(served, "invoice", retriever="bm25").note == ""
 
 
-def test_a_folder_says_nothing_while_a_run_is_writing(root, monkeypatch):
-    """A run puts `manifest.json` in last: until then what is loaded is the last whole index."""
-    served = ServedFolder.open(root)
-    (root / "more.md").write_text("# More\n\nA second note about ink.\n", encoding="utf8")
+def looks_during_a_run(served, root, monkeypatch):
+    """Index the folder, and look at `served` after each file that the run puts in place: the file, whether
+    `fresh` kept the load, and what the load that it gave has in `behind`."""
     seen, write = [], state._write_file
 
     def looked_at(held, name, write_to):
@@ -269,6 +267,29 @@ def test_a_folder_says_nothing_while_a_run_is_writing(root, monkeypatch):
     monkeypatch.setattr(outputs, "_write_file", looked_at)
     index(root)
     assert {"chunks.jsonl", "metadata.json"} < {name for name, _, _ in seen}
+    return seen
+
+
+def test_a_folder_says_nothing_while_a_run_is_writing(root, monkeypatch):
+    """A run puts `manifest.json` in last: until then what is loaded is the last whole index."""
+    served = ServedFolder.open(root)
+    (root / "more.md").write_text("# More\n\nA second note about ink.\n", encoding="utf8")
+    seen = looks_during_a_run(served, root, monkeypatch)
+    assert seen[-1] == ("manifest.json", False, None)
+    assert {(same, behind) for _, same, behind in seen[:-1]} == {(True, None)}
+
+
+@pytest.mark.parametrize("on_disk", [True, False])
+def test_a_folder_that_missed_a_run_says_nothing_while_the_next_is_writing(root, monkeypatch, on_disk):
+    """The `manifest.json` of the run it missed is new to it, and can be read. Only the chunks are of the run that
+    is writing, which ends in an index that can be read."""
+    served = ServedFolder.open(root)
+    if not on_disk:
+        assert served.chunks
+    (root / "more.md").write_text("# More\n\nA second note about ink.\n", encoding="utf8")
+    index(root)
+    (root / "last.md").write_text("# Last\n\nA third note about glue.\n", encoding="utf8")
+    seen = looks_during_a_run(served, root, monkeypatch)
     assert seen[-1] == ("manifest.json", False, None)
     assert {(same, behind) for _, same, behind in seen[:-1]} == {(True, None)}
 
