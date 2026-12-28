@@ -46,8 +46,9 @@ def a_program(folder, name: str, code: str) -> str:
     return str(path)
 
 
-def bars(pages: int) -> bytes:
-    """A scan whose page n shows n black bars and nothing else, for `Bars` to count."""
+def bars(pages: int, copy: object = "") -> bytes:
+    """A scan whose page n shows n black bars and nothing else, for `Bars` to count. Files of a folder that are all
+    to be read need a `copy` each, which makes their bytes differ: a run reads the same bytes once."""
     out = io.BytesIO()
     page = canvas.Canvas(out, pagesize=(300, 400), invariant=1)
     for number in range(1, pages + 1):
@@ -57,7 +58,7 @@ def bars(pages: int) -> bytes:
         page.drawImage(ImageReader(image), 0, 0, 300, 400)
         page.showPage()
     page.save()
-    return out.getvalue()
+    return out.getvalue() + (f"% {copy}\n".encode() if copy != "" else b"")
 
 
 class Bars:
@@ -759,8 +760,8 @@ def test_an_interrupt_does_not_wait_for_tesseract(what, config, tmp_path):
     the run ends what it started."""
     engine, root = TesseractCli(a_program(tmp_path, "tesseract", SLOW_TESSERACT)), tmp_path / "root"
     root.mkdir()
-    (root / "a.pdf").write_bytes(bars(3))
-    (root / "b.pdf").write_bytes(bars(3))
+    (root / "a.pdf").write_bytes(bars(3, "a"))
+    (root / "b.pdf").write_bytes(bars(3, "b"))
 
     def press():
         while len(list(tmp_path.glob("*.started"))) < min(config.jobs, 3 if what == "convert" else 6):
@@ -931,11 +932,13 @@ def test_the_models_of_a_run_are_never_called_at_once(tmp_path):
     assert (models.most, models.living) == (1, 1) and set(models.beside) == {0} and not ours()
 
 
-def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("copies", [False, True])
+def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch, copies):
     root, held, most = tmp_path / "root", weakref.WeakSet(), []
     root.mkdir()
     for number in range(12):
-        (root / f"{number}.md").write_text(f"# Note {number}\n\nWords.\n", encoding="utf8")
+        text = f"# Note {0 if copies else number}\n\nWords.\n"
+        (root / f"{number}.md").write_text(text, encoding="utf8")
     real = inside._read_file
 
     def reading(*args):
@@ -948,7 +951,8 @@ def test_no_more_files_are_held_than_there_are_jobs(tmp_path, monkeypatch):
     patch_inside(monkeypatch, "_read_file", reading)
     monkeypatch.setattr(inside.Read, "__hash__", object.__hash__)
     index(root, FOUR)
-    assert len(most) == 12 and max(most) <= 4
+    # A copy is let go when it is known to be one, and is opened again when its turn comes.
+    assert len(most) == (12 + 11 if copies else 12) and max(most) <= 4
 
 
 def test_a_file_that_waits_for_a_turn_keeps_its_images(tmp_path, monkeypatch):
@@ -1113,7 +1117,7 @@ def test_an_interrupt_ends_the_run_and_its_jobs(tmp_path, temporary):
     root = tmp_path / "root"
     pages_with_images(root, 2)
     for number in range(6):
-        (root / f"{number}.pdf").write_bytes(bars(9))
+        (root / f"{number}.pdf").write_bytes(bars(9, number))
     engine = Bars(
         lambda number: (number == 2 and os.kill(os.getpid(), signal.SIGINT), time.sleep(0.2)), parallel=True
     )

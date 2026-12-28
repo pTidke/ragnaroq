@@ -135,11 +135,14 @@ ragnaroq index FOLDER [options]
  A4  engines     which OCR engines, third reader, describer and names model can run
  A5  manifest    load the last manifest.json (an older format is upgraded in place)
  A5b changed     say which settings are not those of the last manifest
- A6  plan        every file: skipped | read | judged | cut | reused      (--dry-run stops here)
+ A6  plan        every file: skipped | read | judged | cut | moved | copied | reused
+                 (--dry-run stops here)
  A7  jobs        up to --jobs files at once
                    read   ─▶ Graph B or C ─▶ Graph D ─▶ Graph E ─▶ a private temp folder
                    judged ─▶ the stored document.json ─▶ Graph D ─▶ Graph E
                    cut    ─▶ the stored document.json ─▶ Graph E
+                   moved, copied, when the others are done
+                          ─▶ the document.json stored for another path ─▶ as judged or cut
                    reused ─▶ nothing
                  the main thread installs each result as .ragnaroq/files/<file-id>/
  A8  names       with --semantic: Graph F, over the stored document.json files
@@ -153,7 +156,7 @@ ragnaroq index FOLDER [options]
  exit 0 (every file ok) | 2 (written, something needs a person) | 1 (a file failed, or the run could not start)
 ```
 
-**The plan (A6)** is one planner for a run and for `--dry-run` (`_Planner.todo` in `folder/planner.py`). It asks these questions of each file, in this order, and the first that applies decides:
+**The plan (A6)** is one planner for a run and for `--dry-run` (`_Planner` in `folder/planner.py`). It asks these questions of each file, in this order, and the first that applies decides:
 
 | Question | Action | Reason shown |
 | --- | --- | --- |
@@ -169,6 +172,17 @@ ragnaroq index FOLDER [options]
 | [Judging key](#the-three-keys) differs, of a file that did not fail? | judged | `the trust rules or their settings changed` |
 | [Chunking key](#the-three-keys) differs? | cut | `the chunking settings or rules changed` |
 | None of these | reused | |
+
+**Moves and copies.** A file that this table would have read is made from the reading of another path when its bytes are stored there, under the same reading key:
+
+| The same bytes were or are | Action | Reason shown |
+| --- | --- | --- |
+| In the last manifest at a path that does not have them any more | moved | `its content was at another path` |
+| At another path of the folder | copied | `its content is at another path too` |
+
+The run puts the new path in the stored `document.json`, judges it again when the judging key differs, and makes the metadata and the chunks. Of several copies that are new, the first of the walk is read. The others wait until the walk is over and everything else is done, because only then is it known what is where; before its turn each is opened once more, and is read when its content is another one by then. When several files with the same bytes have moved, the first old path goes with the first new one, in the order of the walk.
+
+The file is read after all, for the reason in the first table, when its reading could not be that of the other path. This is so with `--fresh`; when something was left unread and is due another try; when its name tells another format; when it is a Markdown file or a web page that may name pictures, in another folder, and its [record](#the-pictures-of-a-page) does not say that it finds the same ones there; when the page at the other path is read in this run, because its own pictures changed; when it is a web page whose title holds the other path, since the title and the default name of its page cannot be told apart then; when the other file failed; and when the stored output is missing or damaged.
 
 A file that is judged is cut too, so it is in one count only. Two things make a run read a file that the plan would only judge or cut: its stored document cannot be used, or the new rules leave a line of a scan to the third reader, which reads only what two readers disagree on and so has not seen it.
 
@@ -665,6 +679,7 @@ A Markdown file or a web page names pictures that are files of their own, and th
 - **The comparison.** The planner looks at the same paths again, by the same rules (`Pictures` in `folder/files.py`), so a picture that is still missing, or still too large, is no change. Each picture is opened once in a run, however many pages show it. Nothing is parsed: the page's bytes are the same, so it names the same pictures.
 - **What is not in it.** A picture on another site, one in the page itself (`data:`), and one whose path leads above the page's folder: what comes of them depends on the page's bytes alone. A page that names no other picture has no record, and its entry has no key `pictures`.
 - **A page without a record that shows pictures** was read by 0.7.3 or older. Nothing tells what its pictures were, so it is reused, and gets its record when something else has it read. A page that failed has no record either.
+- **A page that moved, or is a copy**, takes the reading of another path when the pictures of that record are in its own folder too, and the record with it. Without a record it has to be in the same folder.
 - **After a change** the page is read as a new one would be: the earlier reading is not kept for what the new one has less of, and its tries are counted from the start ([When something was left unread](#when-something-was-left-unread)). `changes.json` lists the page only when its status or its chunks say something else.
 
 ### The `.ragnaroq/` folder
@@ -672,7 +687,7 @@ A Markdown file or a web page names pictures that are files of their own, and th
 ```
 FOLDER/.ragnaroq/
   manifest.json            every file: its hash, its keys, its status, its chunk ids. Written last
-  changes.json             what the last run added, changed and removed
+  changes.json             what the last run added, changed, removed and moved
   chunks.jsonl             every chunk of the folder, one a line
   metadata.json            the folder: a catalogue, a glossary, links between documents, names, proposals
   chunking-plan.json       the kind and the strategy of every file, with the reason
@@ -718,6 +733,7 @@ FOLDER/.ragnaroq/
 | `skipped` | For a skipped file: why |
 | `attempts`, `limit`, `retry`, `ocr_limit` | What was left unread, how often it was tried, and under which limits ([below](#when-something-was-left-unread)) |
 | `names`, `labels` | What the names on its chunks were made from |
+| `duplicate_of` | Of a file with the same bytes and format as another: the path of the first of them. The first keeps its place as long as it is there. Left out for that one and for every file without a copy, and not in `entry.json` |
 
 ### `changes.json`
 
@@ -731,6 +747,7 @@ What the last run did to the chunks, for a vector database or any other store th
 | `chunks_added` | Ids that are new: embed and insert them |
 | `chunks_changed` | Ids that were there before and whose record differs: update them, and embed again only when `embedding_text` differs |
 | `chunks_removed` | Ids that are gone: delete them |
+| `moved` | The files whose content was at another path in the last run and is not there any more: `from`, `to`, and `chunks`, a pair of the old id and the new one for each chunk whose `text`, `embedding_text` and `anchors` stayed the same. These ids are in the lists above as well, so a store may leave `moved` aside; one that uses it [keeps the vectors](vector-databases.md#keeping-the-vectors-of-a-file-that-moved). A chunk that names its file in `embedding_text`, such as a table with no title, has no pair |
 | `reset` | `true` when there was no usable last run to compare with. Then drop every chunk whose id is not in `chunks.jsonl` |
 
 Each run overwrites `changes.json`. A store that missed a run cannot catch up from the next one, but it can see that it missed one: `before` is then not the `after` that it took last. See [the procedure](#keeping-a-vector-database-in-step).
@@ -865,7 +882,7 @@ echo $?
 
 ```
 {"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0},
- "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 899, "chunks_changed": 0, "chunks_removed": 0},
+ "changes": {"added": 48, "changed": 0, "removed": 0, "moved": 0, "chunks_added": 899, "chunks_changed": 0, "chunks_removed": 0},
  "out": "my-folder/.ragnaroq"}
 ```
 
@@ -882,8 +899,8 @@ Use it before any change that could read files again: a new option, a new versio
    ragnaroq index FOLDER --dry-run
    ```
 
-3. Read the last two lines. The first counts what would be read, judged again, cut again, reused, skipped and removed. The JSON `why` counts each reason.
-4. Judge the cost. `read` costs reading time, with OCR for PDFs. `judged` and `cut` cost seconds. Each can list chunks in `changes.json` that your vector database must then take: of a file that is judged, only when its status or something in its chunks is not what it was.
+3. Read the last two lines. The first counts what would be read, judged again, cut again, moved, copied, reused, skipped and removed. The JSON `why` counts each reason.
+4. Judge the cost. `read` costs reading time, with OCR for PDFs. `judged`, `cut`, `moved` and `copied` cost seconds. Each can list chunks in `changes.json` that your vector database must then take: of a file that is judged, only when its status or something in its chunks is not what it was.
 5. If the count is not what you expected, find the reason before you run: `an option, an OCR engine or a reader changed` on every file of one format means that the reading key of that format changed.
 
 `--dry-run` exits `0` whatever it finds, and `1` when the folder cannot be indexed. It does not plan what `--semantic` and `--embed` do after the files are read.
@@ -997,7 +1014,7 @@ Use it after every run that exits `0`, `2`, or `1` with JSON on stdout. [vector-
 1. Read `.ragnaroq/changes.json` before the next run starts: each run overwrites it.
 2. Compare it with the `after` that you saved with the store the last time:
    - `after` is the same: the store holds these chunks already. Stop here.
-   - `before` is the same: the store missed nothing. Embed and upsert `chunks_added`; delete `chunks_removed`; for `chunks_changed`, update the payload, and embed again only where `embedding_text` is not the one you embedded ([Payload-only updates](vector-databases.md#payload-only-updates)).
+   - `before` is the same: the store missed nothing. Embed and upsert `chunks_added`; delete `chunks_removed`; for `chunks_changed`, update the payload, and embed again only where `embedding_text` is not the one you embedded ([Payload-only updates](vector-databases.md#payload-only-updates)). For the chunks in `moved` you can [take the vectors that the store holds](vector-databases.md#keeping-the-vectors-of-a-file-that-moved).
    - Neither: a run was missed, or `reset` is `true`, or this is the first load. Load every chunk of `chunks.jsonl`, and delete from the store every id that is not in it.
 3. Forget the saved `after` before you change the store, and save the new one when the store has taken everything. After a load that failed half-way there is then none, and the next load is a whole one.
 
@@ -1023,6 +1040,7 @@ To roll back, install the older version and run its `ragnaroq index`: it reads e
 | Event | State | Do |
 | --- | --- | --- |
 | A run was killed (Ctrl-C, out of memory, a restart) | The last manifest, and whole file folders for what was done | Run again, and see below for what it reads. A killed run can leave `ragnaroq-*` folders in `TMPDIR`: remove them |
+| Files or folders were renamed inside the folder | Their output is stored under the old paths | Run again: they are `moved`, not read, and `changes.json` pairs their old and new chunk ids |
 | `.ragnaroq/` was deleted | Nothing | Run again: everything is read, and `reset` is `true` |
 | A file in `.ragnaroq/files/` was changed or removed | That file's output is damaged | Run again: the planner reads that file again (`its stored output is missing or damaged`) |
 | `manifest.json` cannot be read | No usable last run | Run again: `reset` is `true` |

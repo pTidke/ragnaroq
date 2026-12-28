@@ -1,11 +1,12 @@
 """The files of a folder: the walk, the bytes of each file, and the settings in its `ragnaroq.toml`. The originals
 are only ever opened for reading, relative to the descriptor of the folder, and never through a link."""
 
+import contextlib
 import errno
 import os
 import stat
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..config import Config
@@ -13,7 +14,16 @@ from ..readers import detect
 from ..readers._images import TOO_LARGE, NotOpened, open_beside, state_by_content, state_by_size
 from ..semantic import overrides
 from ..semantic.overrides import IndexValue, OverrideError, Settings, matches
-from .state import _DIRECTORY, _NOFOLLOW, _NONBLOCK, STATE, FolderError, _open_file, _unless_full
+from .state import (
+    _DIRECTORY,
+    _NOFOLLOW,
+    _NONBLOCK,
+    STATE,
+    FileEntry,
+    FolderError,
+    _open_file,
+    _unless_full,
+)
 
 OVERRIDES = "ragnaroq.toml"
 OVERRIDES_LIMIT = 1 << 20  # a ragnaroq.toml larger than this is not a settings file
@@ -111,6 +121,52 @@ def walk(root: int, exclude: Sequence[str] = ()) -> Iterator[Found]:
             else:
                 yield Found(prefix + name, dirfd, name, (*above, name))
     yield from passed_by(None)
+
+
+@contextlib.contextmanager
+def _reopened(found: Found, root: int) -> Iterator[Found]:
+    """`found` with its folder open once more, after the walk went on: opened from the folder `root` one name at a
+    time, never through a link. One that is not there any more is as a file that cannot be read."""
+    held, dirfd = [], -1  # no folder: the file cannot be opened in it
+    try:
+        try:
+            held.append(os.dup(root))
+            for name in found.parts[:-1]:
+                held.append(os.open(name, os.O_RDONLY | _DIRECTORY | _NOFOLLOW, dir_fd=held[-1]))
+            dirfd = held[-1]
+        except OSError as error:
+            _unless_full(error)
+        yield replace(found, dirfd=dirfd)
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+
+
+def _walk_order(path: str) -> list[tuple[bool, str]]:
+    """A key that sorts paths as `walk` comes to them: the files of a folder before the folders in it."""
+    *folders, name = path.split("/")
+    return [*((True, folder) for folder in folders), (False, name)]
+
+
+def _moves(before: Iterable[FileEntry], now: Mapping[str, str]) -> dict[str, str]:
+    """The files that were at another path in the last run (`before`), as their path now to the one they had. `now`
+    has the SHA-256 of each file by its path. A file has moved when its bytes are not at their old path any more,
+    and are at one where they were not. When it was several files with the same bytes, or is now, the first is taken
+    for the first, and what is left over is a copy, or gone."""
+    last = {entry.path: entry.sha256 for entry in before if entry.sha256}
+    gone: dict[str, list[str]] = {}
+    come: dict[str, list[str]] = {}
+    for path, sha in last.items():
+        if now.get(path) != sha:
+            gone.setdefault(sha, []).append(path)
+    for path, sha in now.items():
+        if sha in gone and last.get(path) != sha:
+            come.setdefault(sha, []).append(path)
+    return {
+        new: old
+        for sha, paths in come.items()
+        for new, old in zip(sorted(paths, key=_walk_order), sorted(gone[sha], key=_walk_order), strict=False)
+    }
 
 
 def _checked(fd: int) -> tuple[int | None, str]:
@@ -236,29 +292,29 @@ class Pictures:
     """The pictures beside the pages of a folder as they are now, for a run to tell whether another reading of a page
     would find what the last one found. Each is looked at once in a run: a logo can be on every page."""
 
-    def __init__(self, config: Config):
-        self._limit = config.max_image_bytes
-        self._seen: dict[tuple[str, tuple[str, ...], bool], str] = {}
+    def __init__(self, real_root: str, config: Config):
+        self._root, self._limit = real_root, config.max_image_bytes
+        self._seen: dict[tuple[tuple[str, ...], bool], str] = {}
 
-    def are(self, states: Mapping[str, str], base: tuple[str, tuple[str, ...]]) -> bool:
-        """Whether the pictures that a page at `base` (`Read.base`) names are what `states` says (`Images.states`)."""
-        folder, below = base
+    def are(self, states: Mapping[str, str], below: tuple[str, ...]) -> bool:
+        """Whether the pictures that a page names are what `states` says (`Images.states`), when it is in the folder
+        with the names `below` the root."""
         return all(
-            self._state(folder, (*below, *name.split("/")), was.startswith(TOO_LARGE)) == was
+            self._state((*below, *name.split("/")), was.startswith(TOO_LARGE)) == was
             for name, was in states.items()
         )
 
-    def _state(self, folder: str, names: tuple[str, ...], by_size: bool) -> str:
+    def _state(self, names: tuple[str, ...], by_size: bool) -> str:
         """The state of a picture now. One that was not read for its size, which may have been for want of room beside
         the others of its page, is looked at in the same way, `by_size`."""
-        key = folder, names, by_size
+        key = names, by_size
         if key not in self._seen:
-            self._seen[key] = self._look(folder, names, by_size)
+            self._seen[key] = self._look(names, by_size)
         return self._seen[key]
 
-    def _look(self, folder: str, names: tuple[str, ...], by_size: bool) -> str:
+    def _look(self, names: tuple[str, ...], by_size: bool) -> str:
         try:
-            fd, _ = open_beside(folder, list(names))
+            fd, _ = open_beside(self._root, list(names))
             with os.fdopen(fd, "rb") as handle:
                 size = os.fstat(fd).st_size
                 if not by_size and size <= self._limit:

@@ -281,15 +281,29 @@ def _judge(document: Document, config: Config) -> int:
     return len(for_a_third() - before)
 
 
+def _renamed(document: Document, path: str) -> None:
+    """Give a stored document the path that its file has now, wherever a reader has written it: a page that is the
+    whole file is named after it, unless it has a title, and so is a file of which a limit has cut the rest."""
+    was, document.source.filename = document.source.filename, path
+    for page in document.pages:
+        if page.kind == "body" and page.name == was:
+            page.name = path
+        for flag in page.flags:
+            if flag.message.startswith(f"{was} has more than "):
+                flag.message = path + flag.message[len(was) :]
+
+
 def _write_stored(
     data: bytes, out: Path, config: Config, override: Override | None, path: str, failed: bool, judge: bool
 ) -> _Made:
-    """The same from a stored `document.json`, which is judged again first if `judge` says so. Raises if it is not
-    valid."""
+    """The same from a stored `document.json`, perhaps of a file with the same bytes at another path, which is judged
+    again first if `judge` says so. Raises if it is not valid."""
     document = Document.model_validate_json(data)
     empty = [table for page in document.pages for table in page.tables if not table.cells]
     if any(max(table.rows, table.columns) > _MOST_ROWS for table in empty):
         raise ValueError("a table is larger than a file can hold")  # to lay it out would take all the memory
+    if document.source.filename != path:
+        _renamed(document, path)
     unsettled = _judge(document, config) if judge else 0
     made = _write_document(document, out, config, override, path, failed)
     made.unsettled = unsettled

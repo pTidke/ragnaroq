@@ -42,7 +42,7 @@ def test_an_engine_that_says_nothing_of_threads_is_called_as_before(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     for name in "abcd":
-        (root / f"{name}.pdf").write_bytes(bars(3))
+        (root / f"{name}.pdf").write_bytes(bars(3, name))
         (root / f"{name}.md").write_text(f"# Note {name}\n", encoding="utf8")
     entries = index(root, FOUR, [Counting()]).manifest.files
     read = [

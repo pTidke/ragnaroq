@@ -182,7 +182,7 @@ def test_with_an_entry_that_is_left_out_the_lists_do_not_start_from_the_last_chu
 class Store:
     """A vector database, as a dict, that follows a folder as docs/vector-databases.md says."""
 
-    [LINES] = [code for code in re.findall(r"```python\n(.*?)```", PAGE, re.S) if "applied" in code] or [""]
+    [LINES] = [code for code in re.findall(r"```python\n(.*?)```", PAGE, re.S) if "# applied:" in code] or [""]
 
     def __init__(self):
         self.rows, self.applied = {}, None

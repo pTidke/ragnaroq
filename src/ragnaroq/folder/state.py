@@ -36,6 +36,7 @@ _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _PRIVATE_FILE, _PRIVATE_DIR = 0o600, 0o700
+_WAS = ".was"  # after the id of a file, in `tmp/`: its last output, of other bytes than it has now
 
 
 # A setting of a run, as its option takes it (see settings.py).
@@ -77,13 +78,16 @@ class FileEntry(Model):
     ocr_limit: float = 0
     names: str = ""  # the names key installed (see _name_files); "" when the file has no names
     labels: str = ""  # the key of the labels its chunks carry (the relabel pass)
+    # The path of the first of the files with the same bytes and format; "" for that one, and for a file that has
+    # no copy. Only the manifest has it: an `entry.json` tells of its own file alone.
+    duplicate_of: str = ""
 
     @model_serializer(mode="wrap")
     def _leave_out_empty_keys(self, handler):
-        """A file with no names, no labels and no pictures beside it, of which nothing was left unread, and that is
-        judged as 0.7 did by default, is written as it was before these keys existed."""
+        """A file with no names, no labels and no pictures beside it, of which nothing was left unread, that is judged
+        as 0.7 did by default, and that is a copy of no other, is written as it was before these keys existed."""
         data = handler(self)
-        for key in ("judging", "pictures", "retry", "ocr_limit", "names", "labels"):
+        for key in ("judging", "pictures", "retry", "ocr_limit", "names", "labels", "duplicate_of"):
             if data.get(key) in ("", 0):
                 del data[key]
         return data
@@ -398,9 +402,10 @@ def _rewrite_at(held: _State, file_id: str, name: str, data: bytes) -> None:
         os.close(folder)
 
 
-def _kept(held: _State, file_id: str, name: str, limit: int) -> bytes | None:
-    """The file `name` of a file's last output, if there is a plain one with at most `limit` bytes."""
-    folder = _existing_dir(file_id, held.files)
+def _kept(held: _State, file_id: str, name: str, limit: int, sha256: str = "") -> bytes | None:
+    """The file `name` of a file's last output, or of the one that is of the bytes with this SHA-256, if there is a
+    plain one with at most `limit` bytes."""
+    folder = _output_of(held, file_id, sha256) if sha256 else _existing_dir(file_id, held.files)
     if folder is None:
         return None
     try:
@@ -484,6 +489,32 @@ def _existing_dir(name: str, parent: int) -> int | None:
         return None
 
 
+def _sha_of(folder: int) -> str:
+    """The SHA-256 of the bytes that the output in `folder` is of, as its `entry.json` has it; "" without one."""
+    try:
+        return FileEntry.model_validate_json(_read_at("entry.json", folder, 1 << 26)).sha256
+    except (OSError, ValueError) as error:
+        _unless_full(error)
+        return ""
+
+
+def _output_of(held: _State, file_id: str, sha256: str) -> int | None:
+    """The folder of a file's output that is of the bytes with this SHA-256, or None: the one in place, or the one
+    that this run has put away (`_put_away`)."""
+    for name, parent in ((file_id, held.files), (f"{file_id}{_WAS}", held.tmp)):
+        folder = _existing_dir(name, parent)
+        if folder is None:
+            continue
+        try:
+            if _sha_of(folder) == sha256:
+                return folder
+        except BaseException:
+            os.close(folder)
+            raise
+        os.close(folder)
+    return None
+
+
 def _leftover_ids(held: _State) -> set[str]:
     """The chunk ids of every file folder found, for a run with no usable last manifest."""
     found: set[str] = set()
@@ -522,10 +553,10 @@ def _copy_down(source: int, target: Path) -> None:
 
 
 def _copy_stored(held: _State, entry: FileEntry, out: Path) -> bytes:
-    """Copy the images of a file's last output, and the record of those beside it, into `out`, a new private folder,
-    and return its stored `document.json`: a job judges it again, or only makes its metadata and chunks again. Raises
-    if one is missing."""
-    folder = _existing_dir(entry.file_id, held.files)
+    """Copy the images of a file's output, and the record of those beside it, into `out`, a new private folder, and
+    return its stored `document.json`: a job judges it again, or only makes its metadata and chunks again, for this
+    file or for another one with the same bytes. Raises if one is missing."""
+    folder = _output_of(held, entry.file_id, entry.sha256)
     if folder is None:
         raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
     try:
@@ -550,7 +581,7 @@ def _load_pictures(held: _State, entry: FileEntry) -> dict[str, str] | None:
     them. None if that is missing or not the one that the entry tells of."""
     if not entry.pictures:
         return {}
-    data = _kept(held, entry.file_id, PICTURES_FILE, 1 << 30)
+    data = _kept(held, entry.file_id, PICTURES_FILE, 1 << 30, entry.sha256)
     if data is None or hashlib.sha256(data).hexdigest() != entry.pictures:
         return None
     try:
@@ -604,7 +635,7 @@ def _copy_into(source: str, destination: int) -> None:
 
 
 def _install(held: _State, out: Path, entry: FileEntry) -> None:
-    """Put a file's output in `files/<id>`: copied into `tmp/`, then renamed over the old one."""
+    """Put a file's output in `files/<id>`: copied into `tmp/`, then renamed to the place of the old one."""
     (out / "entry.json").write_text(entry.model_dump_json(indent=2), encoding="utf8")
     _remove_at(entry.file_id, held.tmp)
     os.mkdir(entry.file_id, _PRIVATE_DIR, dir_fd=held.tmp)
@@ -613,8 +644,26 @@ def _install(held: _State, out: Path, entry: FileEntry) -> None:
         _copy_into(os.fspath(out), inner)
     finally:
         os.close(inner)
-    _remove_at(entry.file_id, held.files)
+    _put_away(held, entry)
     os.rename(entry.file_id, entry.file_id, src_dir_fd=held.tmp, dst_dir_fd=held.files)
+
+
+def _put_away(held: _State, entry: FileEntry) -> None:
+    """Take the last output of a file out of the place of its new one. One that is of other bytes stays in `tmp/`
+    until the run ends: a file may have come, or may yet come, that has those bytes now."""
+    folder, aside = _existing_dir(entry.file_id, held.files), f"{entry.file_id}{_WAS}"
+    if folder is not None:
+        try:
+            of_other_bytes = _sha_of(folder) not in ("", entry.sha256)
+        finally:
+            os.close(folder)
+        if of_other_bytes:
+            try:
+                os.rename(entry.file_id, aside, src_dir_fd=held.files, dst_dir_fd=held.tmp)
+            except OSError as error:
+                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):  # the last run's is there already
+                    raise
+    _remove_at(entry.file_id, held.files)
 
 
 def _sweep(held: _State, live: set[str]) -> None:

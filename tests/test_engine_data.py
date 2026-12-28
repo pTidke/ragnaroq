@@ -219,7 +219,7 @@ def test_a_run_asks_once_whatever_it_reads(config, tmp_path):
     root = tmp_path / "root"
     pages_with_images(root, 3)
     for name in "abc":
-        (root / f"{name}.pdf").write_bytes(bars(3))
+        (root / f"{name}.pdf").write_bytes(bars(3, name))
     index(root, config, [with_data(tmp_path, eng=FAST)])
     asked = (tmp_path / "asked").read_text().split()
     assert asked.count("stdin") == 9 + 3 and asked.count("--list-langs") == 1

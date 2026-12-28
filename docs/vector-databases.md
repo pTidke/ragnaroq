@@ -6,7 +6,7 @@
 {"id": "6f1c…", "text": "…", "embedding_text": "…", "metadata": {…}, "anchors": […]}
 ```
 
-- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids (for a table's summary chunk, its table's id, as `p1-t2`: the table's number on its page), so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids. No two chunks of a file share an id.
+- `id` is a UUID made from the file's path (its `file_id`), the file's content hash and the chunk's line ids (for a table's summary chunk, its table's id, as `p1-t2`: the table's number on its page), so it is stable for the same path, content and lines. Upsert by it. Two identical files at two paths have different ids; a renamed or edited file gets new ids ([its vectors can stay](#keeping-the-vectors-of-a-file-that-moved) when it was only renamed). No two chunks of a file share an id.
 - `embedding_text` is what to embed. `text` is what to show. `text` is the file's own text, raw: escape it before you render it as Markdown or HTML.
 - `metadata` is flat: every value is a string, integer, float or boolean, or, for six keys (`dates`, `periods`, `references`, `terms`, `issuer`, `parties`), a non-empty list of strings. There are no nulls, no nesting, and every chunk has the same keys. It loads into stores that reject nested or null metadata. In 0.3 every value was a scalar; the lists are new in 0.4 (`issuer` and `parties` in 0.4.1), so a store can filter on them.
 - `anchors` is the full list of places the chunk came from. `metadata["anchors_json"]` holds the same list as a string. It is cut to 20,000 bytes if needed, by dropping whole anchors from the end, so it is always valid JSON; a cut chunk carries the rule `chunk.anchors-truncated` in `metadata["rules"]`.
@@ -76,6 +76,7 @@ A second `ragnaroq index` writes `changes.json`, which says what differs from th
   "chunks_added": ["<chunk id>"],
   "chunks_changed": ["<chunk id>"],
   "chunks_removed": ["<chunk id>"],
+  "moved": [{"from": "<path>", "to": "<path>", "chunks": [["<old chunk id>", "<new chunk id>"]]}],
   "reset": false
 }
 ```
@@ -144,6 +145,48 @@ The lines for Qdrant and Chroma were run on a folder of which the store had miss
 - `before` is `""` when it is not known: on a `reset`, and in the first run after one of 0.7.2 or older, which did not record it. If your store is in step at that upgrade, apply the lists of that run as they are, and save its `after`.
 - `run` is for people and logs: it rises by one each run, so it says how many a store has missed. Do not compare it to decide. It starts at 1 again when `changes.json` is gone, it goes back with an index that is restored from a copy, and a run that was killed after it wrote `changes.json` counts.
 - A run writes `chunks.jsonl` first and `changes.json` after it. If you may read them while a run is working, check that `after` is the SHA-256 of the `chunks.jsonl` you read, and read both again if it is not.
+
+### Keeping the vectors of a file that moved
+
+When a file is renamed, or moved to another folder, its chunks get new ids: the old ones are in `chunks_removed`, the new ones in `chunks_added`. So the lists above are enough, and embed its text again. To spare that, take the vectors that your store holds under the old ids. `moved` pairs the ids of the chunks whose `embedding_text` stayed the same:
+
+```python
+# by new id, the old one
+moved = {new: old for move in changes["moved"] for old, new in move["chunks"]}
+if changes["before"] != applied:  # the store missed a run: what it holds may be of another text
+    moved = {}
+```
+
+Ask the store for them before it deletes anything:
+
+```python
+held = {}  # the vectors that the store has, by old id
+if moved:
+    # Qdrant
+    points = client.retrieve("chunks", list(moved.values()), with_payload=False, with_vectors=True)
+    held = {point.id: point.vector for point in points}
+    # Chroma
+    found = collection.get(ids=list(moved.values()), include=["embeddings"])
+    held = dict(zip(found["ids"], found["embeddings"]))
+    # Pinecone, in batches when there are many
+    held = {i: vector.values for i, vector in index.fetch(ids=list(moved.values())).vectors.items()}
+    # pgvector
+    rows = db.execute("SELECT id, embedding FROM chunks WHERE id = ANY(%s::uuid[])", (list(moved.values()),))
+    held = {str(i): vector for i, vector in rows}
+```
+
+Then embed only the rest. This gives `vectors` in the order of `chunks`, as the lines for each store below expect it:
+
+```python
+kept = {new: held[old] for new, old in moved.items() if old in held}
+others = [chunk for chunk in chunks if chunk["id"] not in kept]
+if others:
+    kept |= zip([chunk["id"] for chunk in others], embed([chunk["embedding_text"] for chunk in others]))
+# all in one form: Chroma refuses lists beside the arrays that it gives back
+vectors = [[float(value) for value in kept[chunk["id"]]] for chunk in chunks]
+```
+
+The lines for Qdrant and Chroma were run on a folder with a renamed file and a renamed folder (Qdrant's in-memory client, Chroma 1.5.9); those for Pinecone and pgvector were not run against a live service. `ragnaroq index --embed` needs none of this: [its own vector index](serving.md#the-vector-index) keeps the vector of every text it has.
 
 ## Qdrant
 

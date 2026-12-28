@@ -12,9 +12,11 @@ One file's failure never stops the run. A file that is unchanged since the last 
 reading key, is not read again, unless it is a page and a picture beside it is not what it was then
 (`FileEntry.pictures`); when its judging key changed (a trust rule, or a setting of one) it is judged
 again from the `document.json` it already has, and cut, and when only its chunking key changed (the chunk size,
-the override that applies to it, a new chunking rule) its metadata and chunks are made again from that. A file that `Config.exclude` leaves out is not read. `ragnaroq.toml` at the folder's root may
-name a strategy for files, and hold options of the command (`[index]`). The manifest records the settings of
-the run, so the next one can say which of them changed.
+the override that applies to it, a new chunking rule) its metadata and chunks are made again from that. A file
+whose bytes were at another path in the last run, or are at another path of the folder too, is not read either:
+its output is made from the `document.json` of that path. A file that `Config.exclude` leaves out is not read.
+`ragnaroq.toml` at the folder's root may name a strategy for files, and hold options of the command (`[index]`).
+The manifest records the settings of the run, so the next one can say which of them changed.
 
 A file of which a time or memory limit, or OCR that failed, left a page or an image unread is read
 once more by the next run (`FileEntry.retry`), and then left alone until its bytes, its settings or
@@ -50,12 +52,14 @@ The parts, each of which imports only from those above it:
 """
 
 from .names import RETRY  # noqa: F401
-from .outputs import Changes, compare
+from .outputs import Changes, Move, compare
 from .planner import (  # noqa: F401
     CHANGED,
+    COPIED,
     FAILED,
     FRESH,
     LOST,
+    MOVED,
     NEW,
     OTHER_SETTINGS,
     PARTLY,
@@ -88,6 +92,7 @@ __all__ = [
     "FolderError",
     "IndexReport",
     "Manifest",
+    "Move",
     "Plan",
     "Step",
     "compare",
