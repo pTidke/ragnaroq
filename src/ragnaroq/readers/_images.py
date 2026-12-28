@@ -9,6 +9,7 @@ way is resolved, must lead inside the folder, and is then opened the same way. C
 import base64
 import binascii
 import errno
+import hashlib
 import os
 import re
 import stat
@@ -29,6 +30,15 @@ class Loaded:
     data: bytes | None = None
     path: str = ""
     flag: Flag | None = None
+    state: str = ""  # of an image beside the page: see `Images.states`
+
+
+class NotOpened(Exception):
+    """An image beside a page was not opened; `loaded` says why. It is raised from the error that was met."""
+
+    def __init__(self, loaded: Loaded):
+        super().__init__(loaded.flag.message)
+        self.loaded = loaded
 
 
 def _refused(rule: str, message: str) -> Loaded:
@@ -46,8 +56,11 @@ def _outside() -> Loaded:
     return _refused("image.outside-folder", "The image is not inside the file's folder; it was not opened.")
 
 
+TOO_LARGE = "image.too-large"
+
+
 def _too_large(config: Config) -> Loaded:
-    return _refused("image.too-large", f"The image is larger than {config.max_image_bytes} bytes; not read.")
+    return _refused(TOO_LARGE, f"The image is larger than {config.max_image_bytes} bytes; not read.")
 
 
 def _unreadable() -> Loaded:
@@ -76,14 +89,61 @@ def _open_below(folder: str, names: list[str]) -> int:
             os.close(descriptor)
 
 
+def open_beside(folder: str, names: list[str]) -> tuple[int, str]:
+    """A descriptor for the image `names` below `folder`, and the path it has there. The folder is opened, then
+    each name from the one before, never following a link. A link inside the folder is resolved, must lead to a
+    file inside the folder, and is then opened the same way from the folder; one that leaves the folder is
+    `image.outside-folder`. Raises `NotOpened`."""
+    try:
+        fd = _open_below(folder, names)
+    except OSError as error:
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR):  # a link, or a file where a folder was
+            raise NotOpened(
+                _not_found() if isinstance(error, FileNotFoundError) else _unreadable()
+            ) from error
+        try:
+            inside = os.path.relpath(os.path.realpath(os.path.join(folder, *names)), folder).split(os.sep)
+        except (OSError, ValueError, RuntimeError) as unresolved:
+            raise NotOpened(_outside()) from unresolved
+        if inside[0] == ".." or any(part.startswith(".") for part in inside):
+            raise NotOpened(_outside()) from None
+        names = inside
+        try:
+            fd = _open_below(folder, names)
+        except (FileNotFoundError, NotADirectoryError) as again:
+            raise NotOpened(_not_found()) from again
+        except OSError as again:
+            raise NotOpened(_outside() if again.errno == errno.ELOOP else _unreadable()) from again
+    if not stat.S_ISREG(os.fstat(fd).st_mode):  # a folder, which is no file to open, or a device
+        os.close(fd)
+        raise NotOpened(_not_found())
+    return fd, "/".join(names)
+
+
+def state_by_content(data: bytes) -> str:
+    """The state of an image that was read (`Images.states`)."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def state_by_size(size: int) -> str:
+    """The state of an image of which only the size was looked at, since it was too large."""
+    return f"{TOO_LARGE} {size}"
+
+
 class Images:
     """Loads the images one file names. Bytes are held once per real file, and the distinct
-    bytes of a document together stay under `max_unzipped_bytes`."""
+    bytes of a document together stay under `max_unzipped_bytes`.
+
+    With a `base` as the folder index gives it, `states` says what each image beside the file was: by its path from
+    the file's folder, the SHA-256 of the bytes that were read, or the rule that says why none were. So a later run
+    can tell whether another reading would find the same (`Pictures` in folder/files.py). An `src` that does not name
+    a path below that folder is not there: what comes of it depends on the file alone."""
 
     def __init__(self, base: "Path | tuple[str, tuple[str, ...]] | None", config: Config):
         self.base = base
         self.config = config
-        self.files: dict[str, bytes] = {}  # real path -> bytes
+        self.files: dict[str, Loaded] = {}  # by real path
+        self.states: dict[str, str] = {}
         self.total = 0
         self.seen: dict[str, Loaded] = {}  # a short src -> what it came to
 
@@ -131,7 +191,7 @@ class Images:
         if not inside:
             return _outside()
         if path in self.files:
-            return Loaded(data=self.files[path])
+            return self.files[path]
         try:
             if not os.path.isfile(path):
                 return _not_found()
@@ -144,15 +204,12 @@ class Images:
             return _unreadable()
         if len(data) > config.max_image_bytes or not self._room(len(data)):
             return _too_large(config)
-        self.files[path] = data
         self.total += len(data)
-        return Loaded(data=data)
+        self.files[path] = Loaded(data=data)
+        return self.files[path]
 
     def _local_below(self, relative: str) -> Loaded:
-        """A file next to the one being read, for a base given as (folder, names below it). The
-        folder is opened, then each name from the one before, never following a link. A link
-        inside the folder is resolved, must lead to a file inside the folder, and is then opened
-        the same way from the folder; one that leaves the folder is `image.outside-folder`."""
+        """A file next to the one being read, for a base given as (folder, names below it): see `open_beside`."""
         folder, below = self.base
         found: list[str] = []
         for part in relative.split("/"):
@@ -166,44 +223,36 @@ class Images:
                 found.append(part)
         if not found:
             return _not_found()
-        names = [*below, *found]
+        loaded = self._beside(folder, [*below, *found])
+        # The first look counts. If the file changed before another one, a later run finds it so too.
+        self.states.setdefault("/".join(found), loaded.state or loaded.flag.rule)
+        return loaded
+
+    def _beside(self, folder: str, names: list[str]) -> Loaded:
         key = "/".join(names)
         if key in self.files:
-            return Loaded(data=self.files[key])
+            return self.files[key]
         try:
-            fd = _open_below(folder, names)
-        except OSError as error:
-            if error.errno not in (errno.ELOOP, errno.ENOTDIR):  # a link, or a file where a folder was
-                return _not_found() if isinstance(error, FileNotFoundError) else _unreadable()
-            try:
-                inside = os.path.relpath(os.path.realpath(os.path.join(folder, *names)), folder).split(os.sep)
-            except (OSError, ValueError, RuntimeError):
-                return _outside()
-            if inside[0] == ".." or any(part.startswith(".") for part in inside):
-                return _outside()
-            try:
-                fd = _open_below(folder, inside)
-            except (FileNotFoundError, NotADirectoryError):
-                return _not_found()
-            except OSError as again:
-                return _outside() if again.errno == errno.ELOOP else _unreadable()
-            key = "/".join(inside)
-            if key in self.files:
-                os.close(fd)
-                return Loaded(data=self.files[key])
-        size = os.fstat(fd)
-        if not stat.S_ISREG(size.st_mode):  # a folder, which is no file to open, or a device
-            os.close(fd)
-            return _not_found()
-        with os.fdopen(fd, "rb") as handle:
-            if size.st_size > self.config.max_image_bytes or not self._room(size.st_size):
-                return _too_large(self.config)
-            data = handle.read(self.config.max_image_bytes + 1)
-        if len(data) > self.config.max_image_bytes or not self._room(len(data)):
-            return _too_large(self.config)
-        self.files[key] = data
+            fd, key = open_beside(folder, names)
+        except NotOpened as error:
+            return error.loaded
+        most = self.config.max_image_bytes
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                if key in self.files:
+                    return self.files[key]
+                size, data = os.fstat(fd).st_size, None
+                if size <= most and self._room(size):
+                    data = handle.read(most + 1)
+        except OSError:
+            return _unreadable()
+        if data is None or len(data) > most or not self._room(len(data)):
+            loaded = _too_large(self.config)
+            loaded.state = state_by_size(size)
+            return loaded
         self.total += len(data)
-        return Loaded(data=data)
+        self.files[key] = Loaded(data=data, state=state_by_content(data))
+        return self.files[key]
 
     def load(self, src: str | None) -> Loaded:
         """The image `src` names, as a page or Markdown file at `base` would see it."""

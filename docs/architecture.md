@@ -164,6 +164,7 @@ ragnaroq index FOLDER [options]
 | [Reading key](#the-three-keys) differs? | read | `an option, an OCR engine or a reader changed` |
 | `--fresh`? | read | `--fresh` |
 | Stored output missing or damaged? | read | `its stored output is missing or damaged` |
+| Of a page: is a [picture beside it](#the-pictures-of-a-page) not what it was when the page was read? | read | `a picture that it shows was added, changed or removed` |
 | Failed for a passing reason, or [something was left unread](#when-something-was-left-unread)? | read | `it failed last time`, or `something in it was left unread last time` |
 | [Judging key](#the-three-keys) differs, of a file that did not fail? | judged | `the trust rules or their settings changed` |
 | [Chunking key](#the-three-keys) differs? | cut | `the chunking settings or rules changed` |
@@ -607,6 +608,8 @@ Each file has three keys in its manifest entry. They are what makes a run increm
 
 A document that is judged again is what a fresh reading would give, but for `created_at`: `policy.decide` clears every earlier verdict and works from the stored readings.
 
+The reading of a Markdown file or a web page depends on one thing more, which is in no key: [the pictures beside it](#the-pictures-of-a-page).
+
 Which setting of `Config` enters a reading key is decided by the lists above `_settings` in `folder/keys.py`:
 
 | List | Settings | In the reading key of |
@@ -654,6 +657,16 @@ A version constant is raised by the change that it describes, in the same commit
 
 A check in `validators.DEFAULT` judges every kind of text, so a change to it raises all four parts of `RULE_VERSIONS`, and every file of every format is judged again. A check in `validators.READING` judges only text read from an image, so it raises `image` alone.
 
+### The pictures of a page
+
+A Markdown file or a web page names pictures that are files of their own, and they are read with it: saved, and read by OCR where an engine runs. They can change while the page's bytes stay the same, so its entry records what they were.
+
+- **The record.** The reader notes each picture as it loads it (`Images.states` in `readers/_images.py`): the path from the page's folder, and the SHA-256 of the bytes that it read or the rule that says why it read none, such as `image.not-found`. For a picture that was too large, or that had no room beside the others of its page (`max_image_bytes`, `max_unzipped_bytes`), it notes the size. So the record is of what was read, also when a picture changes while the run works. It is `files/<file-id>/pictures.json`, and its SHA-256 is `pictures` in the page's entry: the manifest, which every search loads, holds one digest however many pictures there are.
+- **The comparison.** The planner looks at the same paths again, by the same rules (`Pictures` in `folder/files.py`), so a picture that is still missing, or still too large, is no change. Each picture is opened once in a run, however many pages show it. Nothing is parsed: the page's bytes are the same, so it names the same pictures.
+- **What is not in it.** A picture on another site, one in the page itself (`data:`), and one whose path leads above the page's folder: what comes of them depends on the page's bytes alone. A page that names no other picture has no record, and its entry has no key `pictures`.
+- **A page without a record that shows pictures** was read by 0.7.3 or older. Nothing tells what its pictures were, so it is reused, and gets its record when something else has it read. A page that failed has no record either.
+- **After a change** the page is read as a new one would be: the earlier reading is not kept for what the new one has less of, and its tries are counted from the start ([When something was left unread](#when-something-was-left-unread)). `changes.json` lists the page only when its status or its chunks say something else.
+
 ### The `.ragnaroq/` folder
 
 ```
@@ -674,6 +687,7 @@ FOLDER/.ragnaroq/
     mentions.json          what the finders found, for the folder's links
     entry.json             the file's manifest entry, as installed
     images/                the pictures saved from the file
+    pictures.json          of a page that names pictures beside it: what each was when the page was read
     names.json             the names model's answers, kept from run to run
   index/
     keyword.sqlite         the keyword index
@@ -696,6 +710,7 @@ FOLDER/.ragnaroq/
 | `settings` | The reading key |
 | `judging` | The judging key. Left out under the trust rules of 0.7 with their defaults |
 | `chunking`, `strategy` | The chunking key, and the strategy that cut it |
+| `pictures` | The SHA-256 of the page's `pictures.json` ([The pictures of a page](#the-pictures-of-a-page)). Left out for a file that names no picture beside it |
 | `status` | `ok`, `review`, `failed` or `skipped` |
 | `counts` | The document's summary (its pages, and its lines by verdict) and the number of its chunks |
 | `chunk_ids` | The ids of its chunks, in order |
@@ -902,7 +917,7 @@ To see the flags of one file, open its `document.json` in `.ragnaroq/files/<file
 On a busy machine a page or its OCR can run out of time, or the system can have no process or memory left for it. The file is still indexed with everything else in it, and the run names the file and the pages on stderr.
 
 1. Do nothing at first: the next run reads the file once more. The new reading replaces the old one unless it has less of some page or image.
-2. If it is left unread again, the file stays as it is until its content, a setting or the limit changes. Then act on the cause:
+2. If it is left unread again, the file stays as it is until its content, a picture that it shows, a setting or the limit changes. Then act on the cause:
 
    | Flag | Option that helps |
    | --- | --- |
@@ -1025,7 +1040,7 @@ To back up, copy `.ragnaroq/` while no run is working on the folder. To restore,
 | A run after files were added or changed | The same: the new and changed files that the killed run finished are not read again |
 | The first index of the folder | The same, though there is no manifest yet |
 
-It reports these files as `reused`, and `changes.json` lists them against the last manifest, or all as added when there is none. After a kill it can list more chunks as changed or removed than a run without the kill would. A file is read again all the same when its content or a setting changed after the kill, when something in it was left unread, with `--fresh`, beside a manifest that cannot be read, and when its name tells another format than its content, such as a workbook named `.docx`.
+It reports these files as `reused`, and `changes.json` lists them against the last manifest, or all as added when there is none. After a kill it can list more chunks as changed or removed than a run without the kill would. A file is read again all the same when its content, a picture that it shows or a setting changed after the kill, when something in it was left unread, with `--fresh`, beside a manifest that cannot be read, and when its name tells another format than its content, such as a workbook named `.docx`.
 
 A `manifest.json` that was removed by hand, with `.ragnaroq/files/` left in place, is the last row of the table: the files are taken over, and only `--fresh` reads them all again.
 

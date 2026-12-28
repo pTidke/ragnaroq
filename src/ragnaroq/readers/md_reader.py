@@ -440,4 +440,4 @@ def read(data: bytes, name: str, config: Config, base: Path | None = None) -> Re
                 "them may not be flagged.",
             )
         )
-    return ReadResult(document, reader.images)
+    return ReadResult(document, reader.images, reader.loader.states)

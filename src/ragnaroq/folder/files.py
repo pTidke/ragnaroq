@@ -4,12 +4,13 @@ are only ever opened for reading, relative to the descriptor of the folder, and 
 import errno
 import os
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import Config
 from ..readers import detect
+from ..readers._images import TOO_LARGE, NotOpened, open_beside, state_by_content, state_by_size
 from ..semantic import overrides
 from ..semantic.overrides import IndexValue, OverrideError, Settings, matches
 from .state import _DIRECTORY, _NOFOLLOW, _NONBLOCK, STATE, FolderError, _open_file, _unless_full
@@ -229,6 +230,48 @@ def _read_file(found: Found, root: int, real_root: str, config: Config) -> Read:
             return Read(data=data, fmt=fmt, size=len(data), base=(real_root, parts[:-1]), failure=failure)
     message = f"The file could not be read (changed {READ_TRIES} times while it was being read)."
     return Read(failure=("file.changed", message))
+
+
+class Pictures:
+    """The pictures beside the pages of a folder as they are now, for a run to tell whether another reading of a page
+    would find what the last one found. Each is looked at once in a run: a logo can be on every page."""
+
+    def __init__(self, config: Config):
+        self._limit = config.max_image_bytes
+        self._seen: dict[tuple[str, tuple[str, ...], bool], str] = {}
+
+    def are(self, states: Mapping[str, str], base: tuple[str, tuple[str, ...]]) -> bool:
+        """Whether the pictures that a page at `base` (`Read.base`) names are what `states` says (`Images.states`)."""
+        folder, below = base
+        return all(
+            self._state(folder, (*below, *name.split("/")), was.startswith(TOO_LARGE)) == was
+            for name, was in states.items()
+        )
+
+    def _state(self, folder: str, names: tuple[str, ...], by_size: bool) -> str:
+        """The state of a picture now. One that was not read for its size, which may have been for want of room beside
+        the others of its page, is looked at in the same way, `by_size`."""
+        key = folder, names, by_size
+        if key not in self._seen:
+            self._seen[key] = self._look(folder, names, by_size)
+        return self._seen[key]
+
+    def _look(self, folder: str, names: tuple[str, ...], by_size: bool) -> str:
+        try:
+            fd, _ = open_beside(folder, list(names))
+            with os.fdopen(fd, "rb") as handle:
+                size = os.fstat(fd).st_size
+                if not by_size and size <= self._limit:
+                    data = handle.read(self._limit + 1)  # as `Images` does
+                    if len(data) <= self._limit:
+                        return state_by_content(data)
+                return state_by_size(size)
+        except NotOpened as error:
+            _unless_full(error.__cause__)
+            return error.loaded.flag.rule
+        except OSError as error:
+            _unless_full(error)
+            return "image.unreadable"
 
 
 def _settings_text(root: int) -> str | None:

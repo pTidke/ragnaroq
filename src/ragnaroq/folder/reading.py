@@ -3,6 +3,7 @@
 import contextlib
 import errno
 import hashlib
+import json
 import queue
 import shutil
 import tempfile
@@ -38,7 +39,7 @@ from ..semantic.overrides import Override
 from ..third import candidates
 from .files import Found, Read
 from .keys import TIMEOUT_TRIES, _chunking_key, _hash, _judging_key, _reader_name, _waits
-from .state import FileEntry, _copy_stored, _ids_in, _State, _unless_short, file_id
+from .state import PICTURES_FILE, FileEntry, _copy_stored, _ids_in, _State, _unless_short, file_id
 
 # The flags of a page or an image that another try may read, and what they say stopped this one. A page that
 # breaks a limit by what it holds (`budget.page-glyphs`), or that crashes its reader, would do so again.
@@ -148,6 +149,7 @@ class _Made:
     unchecked: int  # pages that no second reader read
     crowded: str = ""  # the first flag that says that the system had no room to read something of it
     undescribed: int = 0  # images the describer failed on
+    pictures: str = ""  # `FileEntry.pictures` of a page that was read
     # Of a document that was judged again: the lines that only these rules leave to a third reader, which it has
     # not seen.
     unsettled: int = 0
@@ -238,6 +240,16 @@ def _write_document(
     )
 
 
+def _write_pictures(states: Mapping[str, str], out: Path) -> str:
+    """`pictures.json` of a page: what each picture beside it was when it was read (`Images.states`). Returns its
+    SHA-256, or "" and writes nothing for a file that names none."""
+    if not states:
+        return ""
+    data = json.dumps(states, indent=2).encode()
+    (out / PICTURES_FILE).write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
 def _write_packed(
     packed: Packed, out: Path, config: Config, override: Override | None, path: str, seconds: float
 ) -> _Made:
@@ -248,7 +260,9 @@ def _write_packed(
         deadline = time.monotonic() + seconds
         figures.describe(result, [], config, deadline=deadline)
         figures.save(result, out, config, deadline=deadline, parents=False)
-    return _write_document(result.document, out, config, override, path)
+    made = _write_document(result.document, out, config, override, path)
+    made.pictures = _write_pictures(result.pictures, out)
+    return made
 
 
 def _judge(document: Document, config: Config) -> int:
@@ -304,7 +318,7 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
     """Read one file into `out` (a private folder), chunked as `override` (the one that matches its
     path, or None) says. Returns what was made, or the (rule, message) it failed with."""
     config, slots, worker = context.config, context.slots, context.worker
-    started, undescribed = time.monotonic(), 0
+    started, undescribed, pictures = time.monotonic(), 0, {}
     try:
         if read.fmt == "pdf":
             document = convert(
@@ -326,12 +340,12 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
                     )
                     return done, None
                 result = result.load()
-            document = result.document
+            document, pictures = result.document, result.pictures
             if any(page.figures for page in document.pages):
                 undescribed = _read_images(context, result, out, started)
         lines = sum(len(page.lines) for page in document.pages)
         made = context.write(_write_document, document, out, override, found.path, lines=lines)
-        made.undescribed = undescribed
+        made.undescribed, made.pictures = undescribed, _write_pictures(pictures, out)
         return made, None
     except ReaderRefused as error:
         return None, (error.rule, error.message)
@@ -454,7 +468,7 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     if made is not None:  # what the reader that read it says it was, not its name
         used = made.format
         entry.format, entry.reader, entry.settings = used, _reader_name(used), _hash(settings, used)
-        entry.judging = _judging_key(settings, used)
+        entry.judging, entry.pictures = _judging_key(settings, used), made.pictures
     limits = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
     if entry.rule in limits:
         entry.limit = float(limits[entry.rule])

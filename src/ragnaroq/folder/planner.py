@@ -4,7 +4,7 @@ import hashlib
 import os
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
@@ -13,7 +13,7 @@ from ..model import Model
 from ..semantic import overrides
 from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import Override, Settings, matches, nfc
-from .files import OVERRIDES, Found, Read, _leaves_out, _read_file
+from .files import OVERRIDES, Found, Pictures, Read, _leaves_out, _read_file
 from .keys import _chunking_key, _hash, _hash_of_0_7, _judging_key, _tries, _try_again
 from .reading import _Task
 from .state import (
@@ -21,6 +21,7 @@ from .state import (
     _chunk_ids_at,
     _existing_dir,
     _load_outputs,
+    _load_pictures,
     _one_reading,
     _open_file,
     _read_at,
@@ -32,6 +33,7 @@ from .state import (
 # Why a file is read, or only judged or cut, again (`Step.why`).
 NEW = "new"
 CHANGED = "its content changed"
+PICTURES = "a picture that it shows was added, changed or removed"
 OTHER_SETTINGS = "an option, an OCR engine or a reader changed"
 FRESH = "--fresh"
 LOST = "its stored output is missing or damaged"
@@ -92,6 +94,10 @@ class _Planner:
     # Whether the output of a file that the last manifest does not know may be taken over from a run that did not
     # end. Not beside a manifest that cannot be read: then every file is read again, as the note says.
     resumes: bool = True
+    pictures: Pictures = field(init=False)  # as they are now
+
+    def __post_init__(self):
+        self.pictures = Pictures(self.config)
 
     def todo(self, found: Found) -> _Todo:
         config, settings = self.config, self.settings
@@ -130,6 +136,9 @@ class _Planner:
             return again(FRESH)
         if carried is None:
             return again(LOST)
+        if why := self._not_as_read(carried, read):
+            task.tries = 0  # what was left unread may have been of a picture that is not there any more
+            return again(why)
         if _try_again(carried, config):
             if carried.status == "failed":
                 return again(FAILED)
@@ -146,6 +155,15 @@ class _Planner:
                 return again(LOST)
         return _Todo("reused", "", read, task, carried, newer, loaded)
 
+    def _not_as_read(self, entry: FileEntry, read: Read) -> str:
+        """Why the stored reading of a page (`entry`), whose bytes and settings are the same, is not what another one
+        would give, as the pictures beside it are not those that it showed then. "" when they are, and when nothing
+        tells, as for a page that a version before the record read."""
+        states = _load_pictures(self.held, entry)
+        if states is None:
+            return LOST
+        return "" if self.pictures.are(states, read.base) else PICTURES
+
     def _left_by_a_run_that_did_not_end(
         self, found: Found, read: Read, task: _Task, sha: str, override: Override | None
     ) -> _Todo | None:
@@ -155,7 +173,7 @@ class _Planner:
         if self.fresh or not self.resumes or not sha:
             return None
         carried = _stored(self.held, found, sha, task.hashed)
-        if carried is None or _try_again(carried, self.config):
+        if carried is None or _try_again(carried, self.config) or self._not_as_read(carried, read):
             return None
         if carried.judging != _judging_key(self.settings, carried.format) and carried.status != "failed":
             return None
