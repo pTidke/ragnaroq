@@ -3,6 +3,9 @@ a vector index of the embedding model, the cosines of their vectors with the que
 two rankings are fused by reciprocal rank fusion. Each hit carries what traces it: its id, cite and status,
 its path, heading path, parent and kind.
 
+A text that stands in several of the chunks searched under the same headings, as in copies of a file, is one hit:
+the one that ranks best, and its `also_at` names the others.
+
 The command line, `from ragnaroq import search` and the server all call `search`. A hit's text is the
 chunk's whole `text`; BM25 and the embedding model read each chunk's `embedding_text`, as
 `evaluate --chunking` does. A vector is used for a chunk only while its row in the index was made from the
@@ -10,11 +13,13 @@ chunk's `embedding_text` as it now is, so a search never mixes new chunks with t
 
 import math
 import threading
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..chunkeval.bm25 import tokens
+from ..keyword import Place
 from ..ocr import EngineUnavailable
 from .embed import CANDIDATES, DEFAULT, LocalEmbedder, candidate_keys, default_folder, embed_flags
 from .filters import Filters
@@ -45,6 +50,9 @@ class Hit:
     kind: str
     score: float  # BM25's score, the cosine of the vectors, or the fused score, as the retriever gives it
     ranks: dict[str, int | None]  # its place in each retriever's ranking, from 1; None where it has none
+    # The other chunks searched with this text under the same headings, in the folder's order, whether they rank or
+    # not. Each counts in the rankings.
+    also_at: list[Place] = field(default_factory=list)
 
 
 @dataclass
@@ -59,6 +67,30 @@ class SearchResult:
     note: str
     covered: int
     total: int
+
+
+Ranked = tuple[int, float, dict[str, int | None]]  # a chunk's place, its score and its `Hit.ranks`
+
+
+def _hits(
+    served: ServedFolder, ranked: Iterable[Ranked], k: int, allowed: Sequence[int], all_copies: bool
+) -> list[Hit]:
+    """The first `k` hits of `ranked`, best first: of the chunks that say the same only the first, with the others
+    of `allowed` in its `also_at`, or with `all_copies` each chunk."""
+    hits: list[Hit] = []
+    searched, told = set(allowed), set()
+    for place, score, ranks in ranked:
+        if place in told:
+            continue
+        hit = _hit(served.row(place), score, ranks)
+        if not all_copies:
+            same = served.same(place)
+            told.update(same)
+            hit.also_at = [found for other, found in same.items() if other != place and other in searched]
+        hits.append(hit)
+        if len(hits) == k:
+            break
+    return hits
 
 
 def _hit(chunk: dict, score: float, ranks: dict[str, int | None]) -> Hit:
@@ -140,6 +172,15 @@ def _by_vectors(
     return [(places[at], float(cosines[at])) for at in np.argsort(-cosines, kind="stable")]
 
 
+def _fused(lexical: list[tuple[int, float]], vectors: list[tuple[int, float]]) -> Iterator[Ranked]:
+    """The two rankings, each of (place, score), made into one by reciprocal rank fusion."""
+    bm25_rank = {place: rank for rank, (place, _) in enumerate(lexical, start=1)}
+    vector_rank = {place: rank for rank, (place, _) in enumerate(vectors, start=1)}
+    for place in rrf([list(bm25_rank), list(vector_rank)], RRF_K):
+        ranks = {"bm25": bm25_rank.get(place), "vector": vector_rank.get(place)}
+        yield place, math.fsum(1 / (RRF_K + rank) for rank in ranks.values() if rank is not None), ranks
+
+
 # The default embedder of searches given none, by the folder its files come from, kept while it works: a new
 # one would load its model again. One that fails is dropped, so the next search tries again.
 _KEPT: dict[str, "Embedder"] = {}
@@ -168,10 +209,13 @@ def search(
     retriever: str = "auto",
     embedder: "Embedder | None" = None,
     state_dir: Path | str | None = None,
+    all_copies: bool = False,
 ) -> SearchResult:
     """The `k` (1 to MAX_K) chunks of `folder` that best match `query`, of those `filters` let through
-    (by default the accepted and flagged ones). The query's whitespace is collapsed, a query with no word or
-    one that is not UTF-8 text is an error, and one longer than MAX_QUERY_CHARS is cut to it, with a note.
+    (by default the accepted and flagged ones). Of the chunks with the same text under the same headings only the
+    best is a hit, and its `also_at` names the others; `all_copies` gives each as a hit of its own. The query's
+    whitespace is collapsed, a query with no word or one that is not UTF-8 text is an error, and one longer than
+    MAX_QUERY_CHARS is cut to it, with a note.
 
     `retriever` is bm25, vector, hybrid or auto. bm25 ranks the chunks that hold a word of the query. vector
     ranks the chunks the vector index of `embedder` covers by the cosine of their vectors with the query's.
@@ -245,25 +289,20 @@ def search(
                 notes.append(f"auto chose hybrid: {covers}")
             elif len(vectors) < len(allowed):
                 notes.append(covers)
+    ranked: Iterable[Ranked]
     if ran == "bm25":
-        ranked = served.top(query, k, allowed)
-        hits = [
-            _hit(served.row(place), score, {"bm25": rank, "vector": None})
-            for rank, (place, score) in enumerate(ranked, start=1)
-        ]
+        ranked = (
+            (place, score, {"bm25": rank, "vector": None})
+            for rank, (place, score) in enumerate(served.walk(query, allowed), start=1)
+        )
     elif ran == "vector":
-        hits = [
-            _hit(served.row(place), cosine, {"bm25": None, "vector": rank})
-            for rank, (place, cosine) in enumerate(vectors[:k], start=1)
-        ]
+        ranked = (
+            (place, cosine, {"bm25": None, "vector": rank})
+            for rank, (place, cosine) in enumerate(vectors, start=1)
+        )
     else:
         lexical = served.top(query, len(allowed), allowed)
-        bm25_rank = {place: rank for rank, (place, _) in enumerate(lexical, start=1)}
-        vector_rank = {place: rank for rank, (place, _) in enumerate(vectors, start=1)}
-        hits = []
-        for place in rrf([list(bm25_rank), list(vector_rank)], RRF_K)[:k]:
-            ranks = {"bm25": bm25_rank.get(place), "vector": vector_rank.get(place)}
-            score = math.fsum(1 / (RRF_K + rank) for rank in ranks.values() if rank is not None)
-            hits.append(_hit(served.row(place), score, ranks))
+        ranked = _fused(lexical, vectors)
+    hits = _hits(served, ranked, k, allowed, all_copies)
     covered = 0 if vectors is None else len(vectors)
     return SearchResult(hits, ran, "; ".join(notes), covered=covered, total=len(allowed))

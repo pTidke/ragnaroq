@@ -7,7 +7,7 @@ import heapq
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from ..footnotes import apart
 
@@ -38,16 +38,14 @@ def weight(tf: int, idf: float, norm: float, k1: float = K1) -> float:
     return idf * tf * (k1 + 1) / (tf + k1 * norm)
 
 
-def best(
-    query: str,
-    k: int,
-    weights: Callable[[str], Iterable[tuple[int, float]]],
-    allowed: Sequence[int] | None = None,
-) -> list[tuple[int, float]]:
-    """The `k` best texts that score above 0, of those in `allowed` (all when None), as (index, score): the
-    highest score first, and the lower index first among equal scores. `weights` gives the texts that hold a
-    word, each with what the word adds to its score. It is asked once for each word, however often the query
-    repeats it; the weights are added in the order of the query's words."""
+Weights = Callable[[str], Iterable[tuple[int, float]]]
+
+
+def _scored(query: str, weights: Weights, allowed: Sequence[int] | None) -> list[tuple[float, int]]:
+    """Each text that scores above 0, of those in `allowed` (all when None), as (its score below zero, index), so
+    that the lowest is the best. `weights` gives the texts that hold a word, each with what the word adds to its
+    score. It is asked once for each word, however often the query repeats it; the weights are added in the order
+    of the query's words."""
     known: dict[str, list[tuple[int, float]]] = {}
     totals: dict[int, float] = {}
     for word in tokens(query):
@@ -56,10 +54,32 @@ def best(
         for index, added in known[word]:
             totals[index] = totals.get(index, 0.0) + added
     kept = None if allowed is None else set(allowed)
-    scored = (
-        (index, total) for index, total in totals.items() if total > 0 and (kept is None or index in kept)
-    )
-    return heapq.nsmallest(k, scored, key=lambda pair: (-pair[1], pair[0]))
+    return [
+        (-total, index) for index, total in totals.items() if total > 0 and (kept is None or index in kept)
+    ]
+
+
+def best(
+    query: str, k: int, weights: Weights, allowed: Sequence[int] | None = None
+) -> list[tuple[int, float]]:
+    """The `k` best texts of `allowed` (all when None) that score above 0 (`_scored`), as (index, score): the
+    highest score first, and the lower index first among equal scores."""
+    return [(index, -below) for below, index in heapq.nsmallest(k, _scored(query, weights, allowed))]
+
+
+def in_turn(
+    query: str, weights: Weights, allowed: Sequence[int] | None = None
+) -> Iterator[tuple[int, float]]:
+    """What `best` gives with no limit, put in order only as far as it is read. Every text is scored at once."""
+    scored = _scored(query, weights, allowed)
+    heapq.heapify(scored)
+
+    def walk() -> Iterator[tuple[int, float]]:
+        while scored:
+            below, index = heapq.heappop(scored)
+            yield index, -below
+
+    return walk()
 
 
 class BM25:
@@ -96,8 +116,11 @@ class BM25:
     def top(self, query: str, k: int, allowed: Sequence[int] | None = None) -> list[tuple[int, float]]:
         """What `best` gives: only the docs holding a word of the query are scored, through `postings`, and each
         score is the one `score` gives, to the bit: it adds the same weights in the same order."""
+        return best(query, k, self._weights, allowed)
 
-        def weights(term: str) -> Iterable[tuple[int, float]]:
-            return ((index, self._weight(term, tf, index)) for index, tf in self.postings.get(term, ()))
+    def walk(self, query: str, allowed: Sequence[int] | None = None) -> Iterator[tuple[int, float]]:
+        """What `top` gives with no limit, in order as far as it is read (`in_turn`)."""
+        return in_turn(query, self._weights, allowed)
 
-        return best(query, k, weights, allowed)
+    def _weights(self, term: str) -> Iterable[tuple[int, float]]:
+        return ((index, self._weight(term, tf, index)) for index, tf in self.postings.get(term, ()))

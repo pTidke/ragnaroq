@@ -97,7 +97,7 @@ What the pictures were is recorded when a page is read. 0.7.3 and older did not 
 A file is known by its path, but it is not read again because of its path. When a file is new at its path, or changed there, and its content is stored already, the run takes that reading, OCR included, and makes the metadata and the chunks from it. What it writes is what reading the file would have given.
 
 - **A file that moved**: the content was at another path in the last run, and is not there any more. It may be renamed, moved to another folder, or have taken the name of another file. `changes.json` names it in `moved`, with the ids that its chunks had, so a vector database can [keep their vectors](vector-databases.md#keeping-the-vectors-of-a-file-that-moved).
-- **A copy**: the content is at another path of the folder too. The files with the same content are read once. Each keeps chunks of its own, so a search can find the text once for each. In `manifest.json`, `duplicate_of` names the first of them in the entry of each of the others.
+- **A copy**: the content is at another path of the folder too. The files with the same content are read once. Each keeps chunks of its own, and a search [gives their text once and names each place](serving.md#copies-and-repeated-text). In `manifest.json`, `duplicate_of` names the first of them in the entry of each of the others.
 
 With `--semantic`, the names model is not asked again for a file that moved, and once for all copies.
 
@@ -305,6 +305,7 @@ ragnaroq search ./my-folder "penalty for late filing" --json
 - `--k` is how many chunks to return, 1 to 50 (default 10).
 - `--filter KEY=VALUE` searches only the chunks whose metadata match; repeat a key for any of its values, except `path`, `date_from` and `date_to` ([serving.md](serving.md#filters)).
 - `--retriever` is `auto` (the default), `bm25`, `vector` or `hybrid`. `auto` is hybrid where the folder has a vector index of the embedding model and the model runs, else BM25; a note on stderr says which it chose and why ([serving.md](serving.md#retrievers)).
+- `--all-copies` gives a text that stands in several places, as in copies of a file, as a hit for each. By default it is one hit, which names the others after `also at:` ([serving.md](serving.md#copies-and-repeated-text)).
 - `--json` prints one JSON object, with each chunk's whole text. Without it, each hit is printed with its `cite` and `status` and the first 300 characters of its text, and "no hits" goes to stderr when there are none.
 - `--embed-model`, `--embed-models` and `--embed-download` choose the embedding model, as for `index`.
 - `--state-dir DIR` is where the index is, when `index` was given one ([above](#an-index-outside-the-folder---state-dir)). `serve` and `status` take it too.

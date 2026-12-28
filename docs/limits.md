@@ -73,7 +73,7 @@ A PDF with a page whose `/CropBox` names an object that does not exist is refuse
 
 - **Renamed and moved files.** A file is known by its path. When the path changes, all its chunks get new ids: `changes.json` lists the old ones as removed and the new ones as added, and pairs them in `moved`. The file is [not read again](commands.md#files-that-moved-and-copies), but for a few, such as a page that does not find the same pictures in its new folder.
 - **Pictures of a page.** A Markdown file or a web page is [read again when a picture that it shows changes](commands.md#pages-and-their-pictures), but for two: a page that 0.7.3 or older read, until something else has it read once, and a page that failed. Edit the page, or use `--fresh`.
-- **Copies.** Copies of a file are read once, but each has chunks of its own, and a search can return the same text once for each.
+- **Copies.** Copies of a file are read once, but each has chunks of its own. A search [gives their text once](serving.md#copies-and-repeated-text), but only where text and headings are the same to the character: an older version of a file, or a scan of it, gives hits of its own. A vector database that you load the chunks into holds every copy ([how to fold its hits](vector-databases.md#showing-a-repeated-text-once)).
 - **Ctrl-C has to be pressed again, very rarely.** With more than one job, an interrupt that comes at the instant at which a page or a file is handed over can leave the run waiting. A second Ctrl-C ends it. The index stays as it was, as with any run that is stopped.
 
 ## Titles, chunks and metadata

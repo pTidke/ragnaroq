@@ -61,6 +61,23 @@ The filters below pick the chunks that mention the date `2026-01-05` (swap the k
 
 **Chroma releases.** Chroma accepts a list as a metadata value from release 1.5.0 (9 February 2026). Chroma's own changelog announces it in its February 2026 entry, [Metadata arrays](https://www.trychroma.com/changelog/metadata-arrays) (trychroma.com/changelog/metadata-arrays), with `$contains` and `$not_contains` for arrays; that page does not name a release number, so the number comes from running it: `chromadb` 1.4.1, the release before 1.5.0, refuses a chunk's metadata (`Expected metadata value to be a str, int, float, bool, SparseVector, or None, got [...] which is a list`), and 1.5.0 takes it and answers `$contains`. Before 1.5.0, load `chunks.jsonl` into Chroma with each list joined into a string, or upgrade.
 
+### Showing a repeated text once
+
+`chunks.jsonl` holds the chunks of every copy of a file, so a store can give the same text several times. `ragnaroq search` [folds them](serving.md#copies-and-repeated-text). In your own store, ask for more hits than you need, make each a dict with its `id`, `text` and `metadata`, best first, and keep the best of those with the same text under the same headings:
+
+```python
+once, also_at, first = [], {}, {}  # `also_at`: by the id of a hit, where else its text stands
+for hit in hits:
+    kept = first.setdefault((hit["text"], hit["metadata"]["heading_path"]), hit)
+    if kept is hit:
+        once.append(hit)
+        also_at[hit["id"]] = []
+    else:
+        also_at[kept["id"]].append(hit["metadata"]["cite"])
+```
+
+It knows only the places that the store returned, where `ragnaroq search` names them all.
+
 ## Keeping a database in step
 
 A second `ragnaroq index` writes `changes.json`, which says what differs from the last run:

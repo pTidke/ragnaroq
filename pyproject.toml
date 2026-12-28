@@ -78,6 +78,7 @@ test = [
   "python-pptx>=1.0,<2",
   "markdown-it-py>=3,<5",
   "lxml>=5,<7",
+  "setuptools>=80",
 ]
 
 [project.scripts]

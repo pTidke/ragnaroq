@@ -64,13 +64,20 @@ def split(rows: list[tuple[str, str, str]], seed: int) -> tuple[set, set]:
     return tuning, heldout
 
 
+def questions_of(name: str) -> list:
+    file = RETRIEVAL / f"{name}.questions.jsonl"
+    if name == "heldout" and not file.exists():
+        pytest.skip("the held-out questions are left out of this checkout")
+    return load_questions(file)
+
+
 def rows_of(name: str) -> list[tuple[str, str, str]]:
-    return [(q.question, q.path, q.answer) for q in load_questions(RETRIEVAL / f"{name}.questions.jsonl")]
+    return [(q.question, q.path, q.answer) for q in questions_of(name)]
 
 
 @pytest.mark.parametrize("name", SETS)
 def test_every_answer_is_in_a_chunk_of_the_corpus(name):
-    questions = load_questions(RETRIEVAL / f"{name}.questions.jsonl")
+    questions = questions_of(name)
     assert questions
     paths = corpus_paths()
     missed = [
@@ -86,7 +93,7 @@ def test_every_answer_is_in_a_chunk_of_the_corpus(name):
 
 @pytest.mark.parametrize("name", SETS)
 def test_each_question_keeps_the_size_rules(name):
-    questions = load_questions(RETRIEVAL / f"{name}.questions.jsonl")
+    questions = questions_of(name)
     long_answers = [n for n, q in enumerate(questions, start=1) if len(" ".join(q.answer.split())) > 300]
     if name == "heldout":
         assert not long_answers, f"{len(long_answers)} held-out answers are over 300 characters"

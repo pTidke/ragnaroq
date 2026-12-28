@@ -21,11 +21,12 @@ ragnaroq serve ./my-folder                            # for an MCP host on this 
 ragnaroq search ./my-folder "deadline for the annual return" --k 5 --filter file_type=pdf --filter status=all
 ```
 
-It prints each hit as its rank, `cite` and `status`, then the first 300 characters of its text, whitespace collapsed. A note, when there is one, goes to stderr: why `auto` chose the retriever it ran, how many chunks the vectors ranked, or that the query was cut. `--json` prints the whole result instead, each hit with its whole text. A folder that is not indexed, a bad filter, a query with no word and a query that is not UTF-8 text (a byte your terminal could not decode) exit `1` with one line on stderr.
+It prints each hit as its rank, `cite` and `status`, then the first 300 characters of its text, whitespace collapsed, and a line `also at:` when the same text [stands in other places too](#copies-and-repeated-text): up to three of them, and how many more there are. A note, when there is one, goes to stderr: why `auto` chose the retriever it ran, how many chunks the vectors ranked, or that the query was cut. `--json` prints the whole result instead, each hit with its whole text. A folder that is not indexed, a bad filter, a query with no word and a query that is not UTF-8 text (a byte your terminal could not decode) exit `1` with one line on stderr.
 
 - `--k`: how many hits, 1 to 50 (10 by default).
 - `--filter KEY=VALUE`: see [Filters](#filters). Repeat a key for any of its values, except `path`, `date_from` and `date_to`, which take one.
 - `--retriever`: `auto` (the default), `bm25`, `vector` or `hybrid`; see [Retrievers](#retrievers).
+- `--all-copies`: each place of a repeated text as a hit of its own; see [Copies and repeated text](#copies-and-repeated-text).
 - `--state-dir DIR`: where the index is, when `ragnaroq index` was given one ([Commands](commands.md#an-index-outside-the-folder---state-dir)). `ragnaroq serve` takes it too. The folder itself need not be there then: a search and the server read the index only.
 - `--embed-model`, `--embed-models DIR`, `--embed-download`: which embedding model's vector index to search, and where its files are; see [Embedding models](#embedding-models).
 
@@ -46,7 +47,25 @@ print(result.retriever, result.note)
 folder = folder.fresh()                    # before a later search: picks up a newer index, if there is one
 ```
 
-A hit has the chunk's `id`, `text` (whole), `cite`, `status`, `path`, `heading_path`, `parent_id` and `kind`, its `score`, and `ranks`, its place in each ranking (`{"bm25": 3, "vector": 1}`, `None` where it has none). The result also gives `retriever`, the one that ran, `note`, `total`, the chunks searched (those the filters let through), and `covered`, those of them the vectors ranked. A query is whitespace-collapsed and cut to its first 2,000 characters, with a note. Keep the folder and the embedder for many searches: opening the folder checks its [keyword index](#the-keyword-index), or reads every chunk where there is none, and the embedder, a `LocalEmbedder` (see [Embedding models](#embedding-models)), loads its model on the first search that embeds a query, so a new one loads it again. A search given no `embedder=` uses the default model, and keeps it for the next search while it works. A kept folder serves the index it loaded: `folder = folder.fresh()` before a search picks up a newer one; it loads again only when `manifest.json` has changed, or something was written into the files that the folder holds open, and the new load succeeds. Otherwise it keeps the last load. When that is because the folder has no index that can be read any more, such as one that a later version of ragnaroq wrote, `folder.behind` says why, and so does the `note` of every search until there is one again; else it is `None`. For an index outside its folder, use `ServedFolder.open("my-folder", state_dir="DIR")` or `search("my-folder", ..., state_dir="DIR")`. A kept folder can be used from several threads, and by processes that are forked after it was opened.
+A hit has the chunk's `id`, `text` (whole), `cite`, `status`, `path`, `heading_path`, `parent_id` and `kind`, its `score`, and `ranks`, its place in each ranking (`{"bm25": 3, "vector": 1}`, `None` where it has none). Its `also_at` lists [the other places of its text](#copies-and-repeated-text). The result also gives `retriever`, the one that ran, `note`, `total`, the chunks searched (those the filters let through), and `covered`, those of them the vectors ranked. A query is whitespace-collapsed and cut to its first 2,000 characters, with a note. Keep the folder and the embedder for many searches: opening the folder checks its [keyword index](#the-keyword-index), or reads every chunk where there is none, and the embedder, a `LocalEmbedder` (see [Embedding models](#embedding-models)), loads its model on the first search that embeds a query, so a new one loads it again. A search given no `embedder=` uses the default model, and keeps it for the next search while it works. A kept folder serves the index it loaded: `folder = folder.fresh()` before a search picks up a newer one; it loads again only when `manifest.json` has changed, or something was written into the files that the folder holds open, and the new load succeeds. Otherwise it keeps the last load. When that is because the folder has no index that can be read any more, such as one that a later version of ragnaroq wrote, `folder.behind` says why, and so does the `note` of every search until there is one again; else it is `None`. For an index outside its folder, use `ServedFolder.open("my-folder", state_dir="DIR")` or `search("my-folder", ..., state_dir="DIR")`. A kept folder can be used from several threads, and by processes that are forked after it was opened.
+
+### Copies and repeated text
+
+A folder often holds the same text more than once: a report saved in two places, or the menu of every page of a web site. A search gives such a text once, so that `k` hits are `k` different texts:
+
+```
+1. archive/notice.md, lines 1–16 [accepted]
+Notice Fee The harbour fee rises to 40 dollars in May of this year. …
+also at: notice.md, lines 1–16 [accepted]; sent/notice-final.md, lines 1–16 [accepted]
+```
+
+- **What counts as the same:** the same text under the same headings, whichever files it is in. The same words under other headings stay hits of their own, since "Yes, with a lamp" can answer two questions. So do texts that differ in a single character.
+- **Which place is the hit:** the one that ranks best, and among equals the first in the folder. Its score and its `ranks` are those it has among all the chunks.
+- **What the others are:** `also_at` has the `id`, `cite`, `status` and `path` of every other place, in the folder's order, whether it ranks or not. Look at the `status` of each: a scan of a page can be flagged where the original is accepted.
+- **Filters come first.** Only the chunks that they let through are searched, folded and named. By default a blocked place is not named.
+- **`--all-copies`**, or `all_copies=True` in Python, gives each place as a hit of its own, as 0.7.4 and older did, with nothing in `also_at`.
+
+The summary chunk of a table begins with the path of its file, so that of a copy says something else and is a hit too.
 
 ## Retrievers
 
@@ -117,7 +136,7 @@ Started from a terminal, the server says on stderr what it serves and waits for 
 
 Searches the chunks and returns the best `k` (1 to 50, 10 by default), best first, with `auto`: hybrid where the folder has a vector index of the model and the model runs, else BM25. Its arguments are `query`, `k`, and the filters `status`, `path`, `file_type`, `kind`, `issuer`, `parties`, `references`, `terms`, `date_from` and `date_to`, the lists as JSON lists. A query is cut to 2,000 characters, with a note.
 
-It returns `retriever` (the ranking that ran), `note`, `total` (the chunks searched), `covered` (those the vectors ranked) and `hits`. Each hit gives the chunk's `id`, `cite`, `status`, `path`, `heading_path` (the headings it stands under), `parent_id` (its section), `kind`, `score` (higher ranks first) and `text`. A text longer than 2,000 characters is cut, ending with a note of what is left out; `get_chunk` gives it whole. Searches run one at a time, so the model is loaded once, by the first search that embeds a query.
+It returns `retriever` (the ranking that ran), `note`, `total` (the chunks searched), `covered` (those the vectors ranked) and `hits`. Each hit gives the chunk's `id`, `cite`, `status`, `path`, `heading_path` (the headings it stands under), `parent_id` (its section), `kind`, `score` (higher ranks first) and `text`. A text longer than 2,000 characters is cut, ending with a note of what is left out; `get_chunk` gives it whole. A text that [stands in several places](#copies-and-repeated-text) is one hit: `also_at` gives the `id`, `cite` and `status` of the others, at most 10, and `also_at_more` how many more there are. A hit without other places has neither. Searches run one at a time, so the model is loaded once, by the first search that embeds a query.
 
 ### `list_documents`
 
@@ -137,7 +156,7 @@ Search serves the chunks as `ragnaroq index` judged them. Each text carries its 
 
 ## The keyword index
 
-`ragnaroq index` leaves `.ragnaroq/index/keyword.sqlite` beside the chunks, so that a search need not read them all. It holds, for each word, the chunks that hold it and how often, and for each chunk, where it is in `chunks.jsonl` and the values that filters look at. A search reads what its words and filters need, and then only the chunks it returns. The scores are worked out from the same counts by the same code as from the chunks in memory, so the hits, their order and their scores are the same to the bit.
+`ragnaroq index` leaves `.ragnaroq/index/keyword.sqlite` beside the chunks, so that a search need not read them all. It holds, for each word, the chunks that hold it and how often, and for each chunk, where it is in `chunks.jsonl`, the values that filters look at, and the first chunk that says the same. A search reads what its words and filters need, and then only the chunks it returns. The scores are worked out from the same counts by the same code as from the chunks in memory, so the hits, their order and their scores are the same to the bit.
 
 It is used only when it is whole and of the chunks beside it. It records the SHA-256 of `chunks.jsonl`, the version of its own format, the version of the rule that splits text into words, the version of Unicode in the Python that made it, and a checksum of itself, and all five are checked when the folder is opened. When one is not right, or the file is missing, the folder is searched from memory: every chunk is read first, which gives the same answer but takes longer. That is also how a folder last indexed by an earlier release is searched. The next `ragnaroq index` puts the file right, and otherwise leaves it alone.
 
@@ -146,7 +165,7 @@ It is used only when it is whole and of the chunks beside it. It records the SHA
 | One `ragnaroq search` in a new process | 0.7 s, 67 MiB | 8.5 s, 925 MiB |
 | Opening the folder in Python or the server | 0.2 s | 3.4 s, and 2.6 s more at the first search |
 
-The file takes 40 MB for these chunks, and writing it takes 7 s of the run in which they changed ([measured](../references/results/2026-12-faster-reading.md)). When it cannot be written, for want of disk space or because this Python has no `sqlite3`, the run says so in a note and goes on.
+The file takes 42 MB for these chunks, and writing it takes 7 s of the run in which they changed ([measured](../references/results/2026-12-faster-reading.md)). When it cannot be written, for want of disk space or because this Python has no `sqlite3`, the run says so in a note and goes on.
 
 An open folder, such as the one a server serves, keeps three files of `.ragnaroq/` open: the keyword index, `chunks.jsonl` and `metadata.json`. `ragnaroq index` puts new files in their place, so the folder answers from the old ones until it is opened again. Bring an index from another machine in the same way: copy it beside the old one, then rename it. `cp` onto the old files writes into the ones that are open. A search never answers from what it finds there. Until the copy is complete, it says that `chunks.jsonl` changed while it was in use.
 
