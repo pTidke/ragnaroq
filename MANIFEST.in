@@ -1,8 +1,14 @@
 # The sdist carries what its tests need, so a packager can run them from the unpacked archive.
 include CHANGELOG.md
+graft .github
 graft schemas
 graft docs
 graft tests
 graft references
+# But not the held-out data that CLAUDE.md closes, which only a release gate opens. The tests that count it are
+# skipped without it. `tests/test_sdist.py` fails when a path is closed there and not left out here.
+prune references/layout/heldout
+prune references/layout/heldout-2
+exclude references/retrieval/heldout.questions.jsonl
 global-exclude __pycache__
 global-exclude *.py[cod]

@@ -59,7 +59,7 @@ Ordered by how safe each is. None of group A changes what is written, so none ra
 
 | # | What | Note |
 | --- | --- | --- |
-| C1 | The sdist carries `tests/` and `references/` (`MANIFEST.in`) | Plan H7. The held-out sets travel in it too. Decide what a packager needs |
+| C1 | The sdist carries `tests/` and `references/` (`MANIFEST.in`) | Plan H7. Up to 0.7.4 the held-out sets travelled in it too; they are left out after it. Decide what a packager needs of the rest |
 | C2 | No page says which plan is current | 18 other plans and specs in `docs/superpowers/`. One `README.md` there, with the current plan first, is enough |
 | C3 | Very long files of history: `CHANGELOG.md` 150 KB, `references/names/README.md` 239 KB, six pairs of `2026-11-30-names-bakeoff*` reports | Leave them. Tests pin their words |
 | C4 | CI runs one system and one Python | Plan H1. macOS has code of its own (`renameatx_np`, the limit of 256 open files) that no check runs |
@@ -271,7 +271,7 @@ Started now, because each takes weeks of a person's time and blocks a phase.
 | 4 | H5 | Measure coverage first; set the gate after |
 | 5 | H2 | `pip-audit`; allow pypdf 7 |
 | 6 | H3 | `mypy`, starting with `model.py`, `config.py` and the keys of `folder.py` |
-| 7 | H7 | What the sdist carries |
+| 7 | H7 | What the sdist carries. Done after 0.7.4: the held-out data is left out. For the changelog: the source archive on PyPI no longer holds the held-out layout pages and the held-out retrieval questions, and the tests that count them are skipped there; it carries `.github/`, which 11 of its tests read, so that its tests pass from the unpacked archive; `setuptools` is in the extra `test`, for `tests/test_sdist.py`, which builds an archive of placeholders and fails when `CLAUDE.md` closes a path that `MANIFEST.in` does not leave out. The archives of 0.7.4 and older on PyPI hold the data still, as the public repository does. Left to decide: whether the archive (13 MB) needs the other reference sets |
 
 ### 6. Later phases
 
