@@ -504,13 +504,16 @@ def test_the_changelog_of_0_7_4_says_what_it_added_and_changed():
         "the path of the first file with the same content",
         "(docs/commands.md#files-that-moved-and-copies)",
         "(docs/vector-databases.md#keeping-the-vectors-of-a-file-that-moved)",
+        "such as a page that does not find the same pictures in its new folder",
+        "`manifest.json` has the new key `pictures`",
     ):
         assert phrase in added, phrase
     for phrase in (
         "No version of the reading, of the trust rules or of the chunking is raised",
         f"the first run of {VERSION} on a folder of {STAYS} reads, judges and cuts no file again",
-        f"{STAYS} cannot read the index of a folder that holds copies",
-        "One without copies it reads as before",
+        f"{STAYS} cannot read the index of a folder that holds copies, or a page that shows pictures",
+        "it refuses the keys `duplicate_of` and `pictures`",
+        "An index without these two keys it reads as before",
         "(docs/upgrading.md#upgrading-from-073)",
     ):
         assert phrase in changed, phrase
@@ -522,8 +525,22 @@ def test_the_changelog_of_0_7_4_says_what_it_added_and_changed():
         f"A server of {STAYS} or older that is running stays silent",
     ):
         assert phrase in fixed, phrase
-    for phrase in ("once for each copy", "when only a picture that it shows was added or changed"):
+    # the pictures of a page: the words of a run, and the flag of one that cannot be read
+    assert folder.PICTURES == "a picture that it shows was added, changed or removed"
+    assert "pictures" in folder.FileEntry.model_fields
+    for phrase in (
+        folder.PICTURES,
+        "`image.not-found`",
+        "is flagged `image.unreadable`",
+        "(docs/commands.md#pages-and-their-pictures)",
+    ):
+        assert phrase in fixed, phrase
+    for phrase in (
+        "once for each copy",
+        f"A page that {STAYS} or older read is not read again for its pictures",
+    ):
         assert phrase in limits, phrase
+    assert "is not read again when only a picture" not in limits  # the fault that this release mends
     assert "(docs/limits.md)" in section(entry(VERSION), "Known limits")
 
 
@@ -544,6 +561,10 @@ def test_the_changelog_of_0_7_4_gives_the_upgrade_as_it_was_measured():
         f"reused all {in_all} files that are read, named {copied - pictures - unreadable} as copies",
         f"it read all {in_all} files again, in 73 seconds",
         "reused them all, in 0.2 seconds, and wrote the same chunks",
+        # the pictures of a page: moved with them, one of them changed, and what going back then costs
+        f"moved once more, {VERSION} read 1 file and took the other {read - unreadable} as moved",
+        "had 1 page read again",
+        f"it read those {with_pictures} pages and reused the other {read - with_pictures} files",
     ):
         assert phrase in measured, phrase
     for phrase in (
@@ -551,6 +572,7 @@ def test_the_changelog_of_0_7_4_gives_the_upgrade_as_it_was_measured():
         f"{STAYS} read nothing, in 0.2 seconds",
         "In that folder with copies it took 73 seconds",
         "it read nothing there, in 0.2 seconds",
+        f"it read {with_pictures} pages and reused the other {read - with_pictures} files",
     ):
         assert phrase in block, phrase
 
@@ -1386,15 +1408,18 @@ def test_the_docs_say_how_to_upgrade_from_0_7_3_and_what_going_back_costs():
         "Restart every server",
         f"A server of {STAYS} or older that is running",
         "goes on answering from the chunks that it had, and does not say so",
-        f"{STAYS} cannot read the manifest of a folder that holds copies",
-        f"A folder without copies {STAYS} reads as before",
+        f"{STAYS} cannot read the manifest of a folder that holds copies, two files with the same content, or a page",
+        f"A folder with neither {STAYS} reads as before",
+        "seems to work, until the first copy is in its folder or the first such page is read",
+        # the pictures of a page: what an upgrade leaves, and how to have them recorded
+        "Pages that show pictures",
+        "(commands.md#pages-and-their-pictures)",
         # a store
-        "seems to work, until the first copy is in its folder",
         "is taken as moved by this run",
         "a store that leaves `moved` aside is still right",
         "(vector-databases.md#keeping-the-vectors-of-a-file-that-moved)",
         # going back
-        "A folder without copies goes back as it is",
+        "A folder without copies, in which no page that shows pictures was read since, goes back as it is",
         "reads every file again and lists every chunk in `chunks_added`, with `reset` `true`",
         "Remove `.ragnaroq/manifest.json` before that run",
         "takes over what is stored in `.ragnaroq/files/`",
