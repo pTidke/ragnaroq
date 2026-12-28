@@ -3,9 +3,14 @@ between documents, the glossary, and the chunking plan.
 
 Everything here is a function of the documents' entries and file mentions, made again on every
 run. Links are found by lookup (a dict of the paths, one of the base names, one of the normalised
-references in titles), so the time is linear in the files and their mentions."""
+references in titles), so the time is linear in the files and their mentions.
+
+The entries of all documents at once can be more than a machine has memory for: at 40 KB each, those of 20,000 files
+are 840 MB of JSON, and several times that as objects. So a run holds a `brief` of each, `master_json` writes the
+master file one document at a time, and `documents_in` reads it so."""
 
 from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import ConfigDict, Field
@@ -171,6 +176,10 @@ def _is_instrument(value: str) -> bool:
     return " act, " in value and value[-4:].isdigit()
 
 
+def _names_an_instrument(reference: Grounded | find.Match) -> bool:
+    return isinstance(reference.value, str) and _is_instrument(reference.value)
+
+
 def _title_references(documents: list[DocumentMetadata]) -> dict[str, list[str]]:
     """Normalised instrument reference to the paths of the documents whose title holds it."""
     found: dict[str, list[str]] = defaultdict(list)
@@ -178,7 +187,7 @@ def _title_references(documents: list[DocumentMetadata]) -> dict[str, list[str]]
         values = {
             match.value
             for match in find.references(document.title.text)
-            if isinstance(match.value, str) and _is_instrument(match.value)
+            if _names_an_instrument(match)
         }
         for value in values:
             found[value].append(document.path)
@@ -239,7 +248,7 @@ def folder_metadata(
             for target in ordered:
                 link(document.path, target, mention)
         for reference in document.references:
-            if isinstance(reference.value, str) and _is_instrument(reference.value):
+            if _names_an_instrument(reference):
                 holders = by_reference.get(reference.value)
                 if holders is None:
                     continue
@@ -296,6 +305,56 @@ def folder_metadata(
         proposals=groups.proposals if groups is not None else [],
         confirm=groups.confirm if groups is not None else [],
     )
+
+
+def brief(document: DocumentMetadata) -> DocumentMetadata:
+    """The entry of a document with only what the rest of the folder's files are made from: without its dates,
+    periods and amounts, the references that can be no link, and what else is shown in its entry alone."""
+    links = [found for found in document.references if _names_an_instrument(found)]
+    left_out = {name: [] for name in ("dates", "periods", "amounts", "places", "scripts")}
+    return document.model_copy(update={"references": links, **left_out})
+
+
+_DOCUMENTS = b'\n  "documents": ['  # where they begin in `FolderMetadata` as JSON with an indent of 2
+_END = b"\n    }"  # of one of them
+
+
+def master_json(
+    master: FolderMetadata, whole: Callable[[str], DocumentMetadata] | None = None
+) -> Iterator[bytes]:
+    """`master` as JSON, the same to the byte as one dump of it with an indent of 2, in parts of a document each.
+    Its documents may be made from briefs: `whole` then gives, by path, the entry that each was made from. JSON
+    escapes a line break in a value, so a line of the file is always one of its layout."""
+    rest = master.model_copy(update={"documents": []}).model_dump_json(indent=2, by_alias=True).encode()
+    head, _, tail = rest.partition(_DOCUMENTS)
+    yield head + _DOCUMENTS
+    for number, made in enumerate(master.documents):
+        if whole is not None:
+            added = {name: getattr(made, name) for name in ("files", "flags", "issuers", "parties")}
+            made = whole(made.path).model_copy(update=added)
+        data = made.model_dump_json(indent=2, by_alias=True).encode()
+        yield (b",\n    " if number else b"\n    ") + data.replace(b"\n", b"\n    ")
+    yield (b"\n  " if master.documents else b"") + tail
+
+
+def documents_in(parts: Iterable[bytes]) -> Iterator[bytes]:
+    """The JSON of each document of a master file, one at a time, from the bytes of the file in parts of any size. A
+    file that ends before its documents do, or that is not laid out as `master_json` does it, raises ValueError."""
+    held, begun = b"", False
+    for part in parts:
+        held += part
+        if not begun:
+            before, begun, after = held.partition(_DOCUMENTS)
+            held = after if begun else before[-len(_DOCUMENTS) :]
+            if not begun:
+                continue
+        *ended, held = held.split(_END)
+        for one in ended:
+            if not (document := one.removeprefix(b",")).startswith(b"\n    {"):
+                return  # it belongs to what comes after the documents
+            yield document + _END
+    if not begun or not held.startswith((b"]", b"\n  ]")):
+        raise ValueError("its documents do not end, or are not laid out as ragnaroq index does it")
 
 
 def plan_entries(entries: list[DocumentMetadata]) -> list[PlanEntry]:

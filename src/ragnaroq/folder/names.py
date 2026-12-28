@@ -12,7 +12,7 @@ from ..config import Config
 from ..export.chunks import relabel_jsonl
 from ..model import Document, Flag
 from ..semantic.groups import Groups
-from ..semantic.model import DocumentMetadata, Grounded
+from ..semantic.model import DocumentMetadata
 from ..semantic.overrides import Settings, nfc
 from ..semantic.rules import CHUNK_LIST_LIMIT
 from ..semantic.stage import (
@@ -24,6 +24,7 @@ from ..semantic.stage import (
     result_key,
     run_stage,
 )
+from .outputs import _Outputs
 from .state import (
     FileEntry,
     _existing_dir,
@@ -110,7 +111,7 @@ def _stamp(held: _State, entry: FileEntry, value: str) -> None:
 def _name_files(
     held: _State,
     entries: list[FileEntry],
-    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
+    outputs: _Outputs,
     chosen: Settings,
     namer: NameReader | None,
     identity: list[str] | None,
@@ -140,7 +141,7 @@ def _name_files(
         failed). Tier 3: every other RETRY."""
         if entry.names != RETRY:
             return 0
-        rules = {flag.rule for flag in outputs[entry.file_id][0].flags if flag.rule.startswith("names.")}
+        rules = {flag.rule for flag in outputs.brief(entry.file_id).flags if flag.rule.startswith("names.")}
         return 1 if rules == {"names.budget"} else 2
 
     todo = [e for e in entries if e.status in ("ok", "review") and e.file_id in outputs]
@@ -205,7 +206,7 @@ def _carries_the_keys(held: _State, entry: FileEntry) -> bool:
 def _relabel(
     held: _State,
     entries: list[FileEntry],
-    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
+    outputs: _Outputs,
     groups: Groups,
     before: dict[str, FileEntry],
     carried: set[str],
@@ -225,7 +226,7 @@ def _relabel(
     for entry in entries:
         if entry.status not in ("ok", "review") or entry.file_id not in outputs or not entry.chunk_ids:
             continue
-        issuer, parties, digest = _labels_of(groups, outputs[entry.file_id][0])
+        issuer, parties, digest = _labels_of(groups, outputs.brief(entry.file_id))
         try:
             if entry.labels != digest or (digest == "" and not _carries_the_keys(held, entry)):
                 folder = _existing_dir(entry.file_id, held.files)
@@ -268,14 +269,13 @@ def _mark_failed(held, entry, outputs, error: Exception) -> bool:
     """After a failure while naming `entry`, record it in `metadata.json` as best it can: the names go and
     a `names.failed` flag says why, so the next run puts the file in the last tier (R22 b) even when its
     `names.json` can never be written. The stamp stays `RETRY`. True when the flag was written."""
-    meta, found = outputs[entry.file_id]
     reason = error.strerror if isinstance(error, OSError) and error.strerror else str(error)
     flag = Flag(
         rule="names.failed",
         severity="review",
         message=f"The names could not be stored ({type(error).__name__}: {reason}); they are tried again next run.",
     )
-    keep = [f for f in meta.flags if not f.rule.startswith("names.")]
+    keep = [f for f in outputs.brief(entry.file_id).flags if not f.rule.startswith("names.")]
     update = {
         "issuers": [],
         "parties": [],
@@ -284,12 +284,12 @@ def _mark_failed(held, entry, outputs, error: Exception) -> bool:
         "places": [],
         "flags": [*keep, flag],
     }
-    renewed = meta.model_copy(update=update)
     try:
+        renewed = outputs.whole(entry).model_copy(update=update)
         _rewrite_at(held, entry.file_id, "metadata.json", renewed.model_dump_json(indent=2).encode("utf8"))
     except OSError:
         return False
-    outputs[entry.file_id] = (renewed, found)
+    outputs.keep(entry.file_id, renewed, outputs.mentions(entry.file_id))
     return True
 
 
@@ -299,7 +299,7 @@ def _name_one(held, entry, outputs, chosen, namer, key, expected, config, budget
     changed), then `entry.json` with the final value, so an interruption anywhere leaves `RETRY`. `answers`
     has the answers for the files with the same bytes, by names key, and gets this one."""
     confirm, reject = chosen.confirm.get(nfc(entry.path)), chosen.reject.get(nfc(entry.path))
-    meta, found = outputs[entry.file_id]
+    meta = outputs.whole(entry)
     keep = [flag for flag in meta.flags if not flag.rule.startswith("names.")]
     _stamp(held, entry, RETRY)
     final = True
@@ -350,7 +350,7 @@ def _name_one(held, entry, outputs, chosen, namer, key, expected, config, budget
     renewed = meta.model_copy(update=update)
     if renewed != meta:
         _rewrite_at(held, entry.file_id, "metadata.json", renewed.model_dump_json(indent=2).encode("utf8"))
-        outputs[entry.file_id] = (renewed, found)
+        outputs.keep(entry.file_id, renewed, outputs.mentions(entry.file_id))
     if final:
         _stamp(held, entry, expected)
     return renewed.flags

@@ -36,7 +36,8 @@ from ..folder import MANIFEST_VERSION, STATE, Manifest, marked, other_folder, st
 from ..jsonl import rows
 from ..keyword import Damaged, Held, Place, Stored, open_stored
 from ..model import Document
-from ..semantic.folder import FolderMetadata
+from ..semantic.folder import FolderMetadata, documents_in
+from ..semantic.model import DocumentMetadata
 from .filters import Filters
 
 if TYPE_CHECKING:
@@ -205,6 +206,27 @@ def _documents(root: Path, state_dir: Path | None, data: bytes) -> list[dict]:
     return [document.model_dump(mode="json") for document in master.documents]
 
 
+_LISTED = {"path", "title", "kind", "issuers", "parties", "dates"}
+
+
+def _listing(document: dict) -> dict:
+    """What a list of the documents says of one of them. The values of its names and dates come once each, in
+    order; a value that could not be written is left out."""
+
+    def values(grounded: list[dict]) -> list[str]:
+        found = (item["value"] for item in grounded)
+        return list(dict.fromkeys(value for value in found if isinstance(value, str) and value))
+
+    return {
+        "path": document["path"],
+        "title": document["title"]["text"],
+        "kind": document["kind"]["value"],
+        "issuer": values(document["issuers"]),
+        "parties": values(document["parties"]),
+        "dates": values(document["dates"]),
+    }
+
+
 class _InMemory:
     """What `keyword.Stored` answers from the disk, answered from the chunks and the BM25 of a served folder."""
 
@@ -259,13 +281,14 @@ class ServedFolder:
     """An indexed folder as it was when it was opened; `stamp` is the SHA-256 of the bytes of its
     `manifest.json`. A chunk is named by its place in `chunks.jsonl`, from 0.
 
-    `allowed`, `top`, `walk`, `row`, `place_of`, `near`, `same` and `counts` answer from the keyword index on disk while there is
-    one (`on_disk`), else from `chunks`, all the rows of `chunks.jsonl` in file order. Whoever asks for `chunks`,
-    `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder answers from them from then
-    on. `documents` are the documents of the folder's `metadata.json`, and `vector_index` gives the vectors of
-    an embedding model's index. `state` is the folder that holds the index: `state_dir`, or when that is None the
-    `.ragnaroq` of the folder `root`. `behind` is None, or why the last `fresh` kept this load although the
-    folder has changed: one line, which `search` puts in its note. It is None too while a run may be writing."""
+    `allowed`, `top`, `walk`, `row`, `place_of`, `near`, `same` and `counts` answer from the keyword index on
+    disk while there is one (`on_disk`), else from `chunks`, all the rows of `chunks.jsonl` in file order.
+    Whoever asks for `chunks`, `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder
+    answers from them from then on. `documents` are the documents of the folder's `metadata.json`, `listed` is
+    what a list says of them, and `vector_index` gives the vectors of an embedding model's index. `state` is the
+    folder that holds the index: `state_dir`, or when that is None the `.ragnaroq` of the folder `root`. `behind`
+    is None, or why the last `fresh` kept this load although the folder has changed: one line, which `search`
+    puts in its note. It is None too while a run may be writing."""
 
     behind: str | None = None
 
@@ -467,6 +490,22 @@ class ServedFolder:
         except OSError as error:
             raise _unreadable(self.root, self.state_dir, "metadata.json", error) from None
         return _documents(self.root, self.state_dir, data)
+
+    @cached_property
+    def listed(self) -> list[dict]:
+        """The path, title, kind, issuer, parties and dates of each document, in path order: what `documents` says
+        of it that a list shows. It is read one document at a time, so it takes little memory in a folder of many."""
+        if "documents" not in vars(self):
+            try:
+                found = []
+                for data in documents_in(self._metadata.parts()):
+                    document = DocumentMetadata.model_validate_json(data)
+                    found.append(_listing(document.model_dump(mode="json", include=_LISTED)))
+                if self._metadata.whole():
+                    return found
+            except (OSError, ValueError):
+                pass  # damaged, or written anew by another tool: `documents` reads it whole, or says what is wrong
+        return [_listing(document) for document in self.documents]
 
     def vector_index(self, key: str) -> "VectorIndex | None":
         """The vector index of the embedding model `key` in the folder, None when there is none (see

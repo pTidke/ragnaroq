@@ -317,9 +317,13 @@ class Held:
         """`size` bytes from `start`, or all from there."""
         return b"".join(self._parts(start, self._size - start if size is None else size, 1 << 30))
 
+    def parts(self) -> Iterator[bytes]:
+        """All of it, a part at a time."""
+        return self._parts(0, self._size, 1 << 20)
+
     def sha256(self) -> str:
         found = hashlib.sha256()
-        for part in self._parts(0, self._size, 1 << 20):
+        for part in self.parts():
             found.update(part)
         return found.hexdigest()
 

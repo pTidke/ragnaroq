@@ -1072,6 +1072,8 @@ Start long runs so that a closed terminal does not end them (`nohup`, a service 
 
 **Memory.** Each job may use up to `--page-memory-mb` (2,048 MB), so four jobs can reach about 8 GB in the worst case. Over A4 scans, four jobs took about 1.3 GB in all. On a host with less than 2 GB the default is fewer jobs, one for each 512 MB. In a container, the memory that counts is the container's.
 
+**Large folders.** What `ragnaroq` itself holds grows with the folder: a run over 20,000 small Office, HTML and Markdown files took 0.6 to 0.7 GiB, and its index 15.8 GB on disk. The first run took 12 minutes, a run with nothing to do 47 seconds, and one with a single edited file 159 seconds, most of it for the keyword index, which is made again as a whole ([measured](../references/results/2026-12-large-folder.md)). A run holds only a short form of each document's metadata, and writes the folder's `metadata.json` one document at a time.
+
 **Processes and files.** Four jobs are up to 17 processes. A run that could open fewer than 20 files stops before it reads anything: raise `ulimit -n`.
 
 **Time limits are clock time.** On a host that is busy, or with more jobs than processors, a page takes longer and can reach its limit. Then it is read once more by the next run.
