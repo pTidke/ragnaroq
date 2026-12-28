@@ -315,7 +315,7 @@ def _copy_chunks(held: _State, entries: list[FileEntry]):
 
 class _Outputs:
     """The metadata and the file mentions of the ok and review files whose metadata can be read, by file id. A run
-    has those of every file in the end, and with 20,000 files it took 6.4 GiB of memory for them. So of each only its
+    has those of every file in the end, and with 20,000 files it took 6.3 GiB of memory. So of each only its
     `brief` is kept, and `whole` reads the rest again from the file's own `metadata.json`, which a run that changes them
     writes first."""
 

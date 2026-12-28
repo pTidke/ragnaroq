@@ -3,8 +3,10 @@ The numbers are in references/results/2026-12-large-folder.md."""
 
 import gc
 import json
+import statistics
 import sys
 import weakref
+from pathlib import Path
 
 import pytest
 from folder_parts import inside, patch_inside
@@ -216,3 +218,26 @@ def test_a_list_from_a_broken_metadata_json_says_run_index(root):
         path.write_bytes(broken)
         with pytest.raises(FolderNotIndexed, match="metadata.json cannot be read"):
             ServedFolder.open(root).listed  # noqa: B018
+
+
+# --- the report ------------------------------------------------------------------------------------
+
+REPORT = Path(__file__).parent.parent / "references" / "results" / "2026-12-large-folder.md"
+
+
+def test_the_report_on_large_folders_copies_its_numbers():
+    text, numbers = REPORT.read_text("utf8"), json.loads(REPORT.with_suffix(".json").read_text("utf8"))
+    steps = numbers["steps"]
+    for size in ("200", "2000", "20000"):
+        table = text.split(f"### {int(size):,} files, {numbers['chunks'][size]:,} chunks\n")[1].split("\n#")[0]
+        for step in steps["0.7.5"][size][0]:
+            cells = [f"`{step}`"]
+            for version in ("0.7.5", "after 0.7.5"):
+                runs = [run[step] for run in steps[version][size]]
+                seconds, memory = (statistics.mean(column) for column in zip(*runs, strict=True))
+                cells += [f"{seconds:.2f}", f"{memory:,.0f}"]
+            assert f"| {' | '.join(cells)} |" in table
+    for name, size in numbers["bytes"]["20000"].items():
+        if size > 1e6:
+            sizes = [f"{numbers['bytes'][files][name] / 1e6:,.1f}" for files in ("200", "2000", "20000")]
+            assert f"| `{name}` | {' | '.join(sizes)} |" in text

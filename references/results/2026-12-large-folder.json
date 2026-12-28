@@ -1,0 +1,377 @@
+{
+ "date": "2026-12-28",
+ "machine": "4 CPUs (Intel Xeon @ 2.30GHz), 15 GiB RAM, no GPU, Linux 6.18.44-fc-v5796 x86_64, Python 3.13.18",
+ "commits": {
+  "0.7.5": "bbc2342",
+  "after 0.7.5": "c2a2f3d"
+ },
+ "unit": "[seconds, MiB of the largest process at its peak], one list a run",
+ "chunks": {
+  "200": 4272,
+  "2000": 42796,
+  "20000": 428314
+ },
+ "steps": {
+  "0.7.5": {
+   "200": [
+    {
+     "first run": [
+      7.58,
+      123
+     ],
+     "nothing to do": [
+      0.95,
+      109
+     ],
+     "one file edited": [
+      1.87,
+      124
+     ],
+     "dry run": [
+      0.54,
+      69
+     ],
+     "status": [
+      0.35,
+      69
+     ],
+     "search": [
+      0.37,
+      69
+     ],
+     "list_documents": [
+      0.96,
+      169
+     ],
+     "search, served": [
+      0.63,
+      88
+     ]
+    }
+   ],
+   "2000": [
+    {
+     "first run": [
+      60.97,
+      730
+     ],
+     "nothing to do": [
+      6.32,
+      687
+     ],
+     "one file edited": [
+      15.61,
+      743
+     ],
+     "dry run": [
+      2.47,
+      69
+     ],
+     "status": [
+      1.17,
+      71
+     ],
+     "search": [
+      0.46,
+      72
+     ],
+     "list_documents": [
+      3.67,
+      925
+     ],
+     "search, served": [
+      0.86,
+      119
+     ]
+    },
+    {
+     "first run": [
+      58.76,
+      732
+     ],
+     "nothing to do": [
+      6.74,
+      687
+     ],
+     "one file edited": [
+      17.4,
+      744
+     ],
+     "dry run": [
+      2.48,
+      69
+     ],
+     "status": [
+      1.18,
+      71
+     ],
+     "search": [
+      0.48,
+      72
+     ],
+     "list_documents": [
+      3.99,
+      925
+     ],
+     "search, served": [
+      0.89,
+      119
+     ]
+    }
+   ],
+   "20000": [
+    {
+     "first run": [
+      663.62,
+      6373
+     ],
+     "nothing to do": [
+      78.23,
+      6433
+     ],
+     "one file edited": [
+      174.67,
+      6462
+     ],
+     "dry run": [
+      25.64,
+      293
+     ],
+     "status": [
+      10.8,
+      220
+     ],
+     "search": [
+      2.35,
+      325
+     ],
+     "list_documents": [
+      37.05,
+      8476
+     ],
+     "search, served": [
+      2.99,
+      441
+     ]
+    }
+   ]
+  },
+  "after 0.7.5": {
+   "200": [
+    {
+     "first run": [
+      7.82,
+      101
+     ],
+     "nothing to do": [
+      0.65,
+      69
+     ],
+     "one file edited": [
+      1.5,
+      71
+     ],
+     "dry run": [
+      0.58,
+      69
+     ],
+     "status": [
+      0.34,
+      69
+     ],
+     "search": [
+      0.3,
+      69
+     ],
+     "list_documents": [
+      0.75,
+      94
+     ],
+     "search, served": [
+      0.63,
+      88
+     ]
+    }
+   ],
+   "2000": [
+    {
+     "first run": [
+      61.15,
+      251
+     ],
+     "nothing to do": [
+      4.36,
+      106
+     ],
+     "one file edited": [
+      12.39,
+      259
+     ],
+     "dry run": [
+      2.28,
+      69
+     ],
+     "status": [
+      1.25,
+      71
+     ],
+     "search": [
+      0.48,
+      72
+     ],
+     "list_documents": [
+      1.55,
+      107
+     ],
+     "search, served": [
+      0.9,
+      119
+     ]
+    },
+    {
+     "first run": [
+      66.16,
+      253
+     ],
+     "nothing to do": [
+      4.48,
+      106
+     ],
+     "one file edited": [
+      15.99,
+      259
+     ],
+     "dry run": [
+      2.31,
+      69
+     ],
+     "status": [
+      1.21,
+      71
+     ],
+     "search": [
+      0.48,
+      72
+     ],
+     "list_documents": [
+      1.55,
+      107
+     ],
+     "search, served": [
+      0.88,
+      120
+     ]
+    }
+   ],
+   "20000": [
+    {
+     "first run": [
+      733.45,
+      662
+     ],
+     "nothing to do": [
+      47.25,
+      609
+     ],
+     "one file edited": [
+      158.53,
+      731
+     ],
+     "dry run": [
+      26.76,
+      292
+     ],
+     "status": [
+      10.71,
+      220
+     ],
+     "search": [
+      2.41,
+      325
+     ],
+     "list_documents": [
+      11.22,
+      256
+     ],
+     "search, served": [
+      3.0,
+      441
+     ]
+    }
+   ]
+  }
+ },
+ "bytes": {
+  "200": {
+   "chunks.jsonl": 15096218,
+   "metadata.json": 8406670,
+   "index/keyword.sqlite": 6086656,
+   "manifest.json": 398069,
+   "chunking-plan.json": 81752,
+   "chunking-plan.md": 52085,
+   "changes.json": 2399,
+   "lock": 0,
+   "files/": 127873496
+  },
+  "2000": {
+   "chunks.jsonl": 150937397,
+   "metadata.json": 84195805,
+   "index/keyword.sqlite": 58638336,
+   "manifest.json": 3973251,
+   "chunking-plan.json": 817502,
+   "chunking-plan.md": 519637,
+   "changes.json": 2399,
+   "lock": 0,
+   "files/": 1278669302
+  },
+  "20000": {
+   "chunks.jsonl": 1509997410,
+   "metadata.json": 842561599,
+   "index/keyword.sqlite": 590950400,
+   "manifest.json": 39739447,
+   "chunking-plan.json": 8175002,
+   "chunking-plan.md": 5195139,
+   "changes.json": 2399,
+   "lock": 0,
+   "files/": 12788168458
+  }
+ },
+ "first runs in turns, 1,000 files, wall and processor seconds": {
+  "0.7.5": [
+   [
+    33.02,
+    105.69
+   ],
+   [
+    33.24,
+    104.83
+   ],
+   [
+    32.03,
+    102.27
+   ],
+   [
+    35.46,
+    112.6
+   ]
+  ],
+  "after 0.7.5": [
+   [
+    29.54,
+    95.81
+   ],
+   [
+    32.62,
+    103.25
+   ],
+   [
+    33.43,
+    108.42
+   ],
+   [
+    34.76,
+    110.21
+   ]
+  ]
+ }
+}
