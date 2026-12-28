@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.7.4 — 28 December 2026
+
+For a folder whose files move. A file that was renamed or moved, or that is a copy of another, is not read again and need not be embedded again, and a server that cannot read the folder's new index says so. What is read, judged and cut is the same as in 0.7.3, and the first run on a folder of 0.7.3 reads no file again. Restart every server when you upgrade: one of 0.7.3 or older does not say when it is behind.
+
+### Added
+
+- **Files that move, and copies.** A file whose content was at another path in the last run, or is at another path of the folder too, is not read again, OCR included: its metadata and its chunks are made from the reading that is stored there, and are what a new reading would give. A run and `--dry-run` count these files as `moved` and `copied` and name the other path, and the JSON of both has the new counts. With `--semantic`, the names model is asked once for all copies, and not again for a file that moved. A few files are read all the same, such as a page with pictures that is in another folder now ([docs/commands.md](docs/commands.md#files-that-moved-and-copies)).
+- **The vectors of a file that moved can be kept.** The ids of its chunks change with its path. `changes.json` has the new key `moved`: the old path, the new one, and the old and the new id of each chunk that says the same. The other lists are as they were, so a store that leaves `moved` aside is still right. [docs/vector-databases.md](docs/vector-databases.md#keeping-the-vectors-of-a-file-that-moved) has the lines that keep the vectors in Qdrant, Chroma, Pinecone and pgvector.
+- **Copies are named.** `manifest.json` has the new key `duplicate_of` in the entry of a copy: the path of the first file with the same content.
+
+### Changed
+
+- **0.7.3 cannot read the index of a folder that holds copies,** once 0.7.4 has written it: it refuses the key `duplicate_of`, as every version refuses a key that it does not know. Its `search` and `status` stop with an error, and so does its server when it is started. One without copies it reads as before. 0.7.2 and older can read neither ([docs/upgrading.md](docs/upgrading.md#upgrading-from-073)).
+- **The package version is 0.7.4, and the format stamps stay:** `document.json` `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. No version of the reading, of the trust rules or of the chunking is raised, so the first run of 0.7.4 on a folder of 0.7.3 reads, judges and cuts no file again, and lists nothing.
+
+### Fixed
+
+- **A server that cannot read the new index of its folder** goes on with the last one that it could read, and says so now. It did so in silence, and after an upgrade of the runs alone it answered for good with the text from before an edit. The reason, and what to do, are in the `note` of the answers of all four tools, in their errors and on stderr. In Python, `ServedFolder.behind` has the reason. Nothing is said while a run is writing. A server of 0.7.3 or older that is running stays silent: restart it ([docs/serving.md](docs/serving.md#the-tools)).
+- **An index that a later version wrote is named as one.** `search`, `status` and `serve` give both versions and say to upgrade. They said to run `ragnaroq index`, which in the older version reads every file again.
+
+### Measured
+
+- **An upgrade.** The folder of 110 files of the measurement of 0.7.3, indexed by 0.7.3 with Tesseract. The first run of 0.7.4 reused all 108 files that it had read, in 0.3 seconds on 4 CPUs, listed nothing, and left the 1,791 chunks and the metadata the same to the byte. The other 2 files are pictures, which both skip.
+- **A folder that was renamed.** Every file of that folder moved into another one: 0.7.4 took 2.3 seconds. It took 105 files as moved and read 3, two pages with pictures and an XML file that cannot be read. 0.7.3 read all 108, in 73 seconds. The two indexes are the same to the byte, but for the times and versions of the two runs and for `changes.json`. Its `moved` paired 1,790 of the 1,791 chunks, and the vector index embedded one text; the text of the chunk that is left names its file.
+- **Copies.** The same folder with copies of 17 of its files, indexed by 0.7.3: the first run of 0.7.4 reused all 123 files that are read, named 14 as copies (the other 3 are two pictures and the file that cannot be read) and listed nothing.
+- **Going back.** On the index that 0.7.4 had written, 0.7.3 read nothing, in 0.2 seconds. On that of the folder with copies it read all 123 files again, in 73 seconds. With `manifest.json` removed first it reused them all, in 0.2 seconds, and wrote the same chunks.
+- **Random histories.** Over 747 random histories of small folders, in which files were renamed, copied, swapped, edited and removed and runs were killed, each run left what an index made from nothing holds.
+
+### Known limits
+
+What is read is the same as in 0.7.3, and so are the limits of the reading ([docs/limits.md](docs/limits.md)). Those of what is new, and one that is older and was found with it:
+
+- **A search can give the same text once for each copy.** Each copy keeps chunks of its own, with its own path.
+- **A file that was moved and edited in the same run is read** as a new one: its content is new.
+- **A Markdown file or a web page is not read again when only a picture that it shows was added or changed.** Edit the page, or use `--fresh`.
+
 ## 0.7.3 — 25 December 2026
 
 For a folder that is indexed again and again. Its settings can stay in a file, files can be left out, the index can lie outside the folder, a change of the trust rules no longer reads a file again, and a vector database can see that it missed a run. From Python, `index` indexes a folder and `convert` reads every format. What is read, judged and cut is the same as in 0.7.2, and the first run on a folder of 0.7.2 reads no file again. 0.7.2 and older cannot read an index that 0.7.3 has written, so upgrade a server together with the runs that index its folder.
