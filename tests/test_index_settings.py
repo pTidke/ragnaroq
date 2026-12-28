@@ -398,7 +398,7 @@ def test_what_a_run_did_before_it_was_killed_is_not_counted(root, monkeypatch, c
 
 
 def test_what_a_run_judged_before_it_was_killed_is_not_counted(root, monkeypatch):
-    (root / "second.pdf").write_bytes((root / "register.pdf").read_bytes())
+    (root / "second.pdf").write_bytes((root / "register.pdf").read_bytes() + b"% another\n")
     run(root)
     real = an_interrupt_after_installing(monkeypatch, {"register.pdf"})
     with pytest.raises(KeyboardInterrupt):

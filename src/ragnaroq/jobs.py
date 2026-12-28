@@ -615,6 +615,11 @@ class Line:
                 return
             self._finish(ended)
 
+    def wait(self) -> None:
+        """Finish all the work that was given."""
+        while self._running:
+            self._finish(self._pool.first(self._running))
+
     def add(self, work: Callable, finish: Callable) -> None:
         """Let a thread do `work()`. Then `finish`, called here with what it returned, gives the result. When memory
         ran out so far that the thread could not end the work, `finish` is called with a MemoryError."""
@@ -632,8 +637,7 @@ class Line:
     def narrow(self, jobs: int) -> None:
         """Wait for all the work that runs, and from then on do less than `jobs` pieces at once. For a `finish`
         that is told that the system had no room for its work: it can do it again now, with nothing beside it."""
-        while self._running:
-            self._finish(self._pool.first(self._running))
+        self.wait()
         if self._slots.jobs < jobs:
             return  # for the work of another file, while this one waited or before
         self._slots.narrow()

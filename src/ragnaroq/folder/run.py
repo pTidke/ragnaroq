@@ -7,6 +7,7 @@ import os
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from ..config import Config
@@ -19,7 +20,7 @@ from ..semantic.groups import group
 from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import IndexValue, Settings
 from ..semantic.stage import NameReader, reader_identity
-from .files import Found, _left_out, _load_options, _load_overrides, walk
+from .files import Found, _left_out, _load_options, _load_overrides, _reopened, walk
 from .keys import _as_the_engines_allow, _settings
 from .names import (
     _kept_answer,
@@ -30,8 +31,17 @@ from .names import (
     _unapplied_notes,
     _under_its_key,
 )
-from .outputs import Changes, _last_number, _says_otherwise, _write_chunks, _write_folder_files, compare
-from .planner import LOST, Plan, Step, _exclude_notes, _Planner, _Todo, _unmatched_notes
+from .outputs import (
+    Changes,
+    _last_number,
+    _mark_copies,
+    _moved,
+    _says_otherwise,
+    _write_chunks,
+    _write_folder_files,
+    compare,
+)
+from .planner import LATER, Plan, Step, _exclude_notes, _Planner, _Todo, _unmatched_notes, _Waiting
 from .reading import _Context, _Contexts, _Done, _make_again, _Private, _read_again, _read_one, _Task
 from .settings import _changed, _is_there, _recorded
 from .state import (
@@ -202,8 +212,9 @@ def plan(
 ) -> Plan:
     """What `index` with the same options would do with each file of the folder `root`, and why. It reads every
     file, to tell whether it changed, and writes nothing: a folder that was never indexed gets no `.ragnaroq`,
-    and a run that is under way goes on. Two things it cannot tell: that the stored reading of a file to be cut
-    again is damaged, so that the file is read after all, and how much there is to name."""
+    and a run that is under way goes on. Three things it cannot tell: that the stored reading of a file to be cut
+    again or moved is damaged, so that the file is read after all; that a file fails, so that each copy of it is read
+    by itself; and how much there is to name."""
     if not supported():
         raise FolderError(UNSUPPORTED)
     _check_room()
@@ -240,7 +251,9 @@ def plan(
         steps = []
         for found in walk(root_fd, config.exclude):
             todo = planner.todo(found)
-            steps.append(Step(path=found.path, action=todo.action, why=todo.why))
+            if todo.action != LATER:
+                steps.append(Step(path=found.path, action=todo.action, why=todo.why))
+        steps += [step for _, step in planner.rest()]
         steps.sort(key=lambda step: step.path)
         indexed = {step.path for step in steps if step.action != "skipped"}
         was = sorted(entry.path for entry in before.values())
@@ -345,6 +358,9 @@ def _run(
     kept: set[str] = set()  # files carried from the last run, neither read, judged nor cut again
     altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
     said: dict[str, list[str]] = {}  # by file id, what to note of a file
+    # By file id, of a file that has moved, or is a copy: the names model's answer that is stored with the reading it
+    # takes, and the `entry.json` beside that.
+    answers: dict[str, tuple[bytes, bytes | None]] = {}
     crowded: list[tuple[int, str]] = []  # how many jobs the system had no room for, and what it said
     undescribed = 0  # images the describer failed on
 
@@ -393,9 +409,11 @@ def _run(
             if was is not None and not _differs(was, entry):
                 if _says_otherwise(held, was, entry, out):
                     altered.add(entry.file_id)
-            answer = _kept_answer(held, entry.file_id)
-            if answer is not None:
+            if entry.file_id in answers:
+                answer, beside = answers.pop(entry.file_id)
+            elif (answer := _kept_answer(held, entry.file_id)) is not None:
                 beside = _kept(held, entry.file_id, "entry.json", 1 << 26)
+            if answer is not None:
                 (out / "names.json").write_bytes(_under_its_key(answer, entry, beside))
             _install(held, out, entry)
             private.drop(out)
@@ -447,8 +465,10 @@ def _run(
             return timed(step, work), lambda made: install_read(step, made, out)
 
         def made_again(
-            task: _Task, step: Step, carried: FileEntry, data: bytes, out: Path
+            todo: _Todo, step: Step, carried: FileEntry, data: bytes, out: Path
         ) -> tuple[Callable[[], _Done], Callable]:
+            task = todo.task
+
             def finish(made: _Done) -> tuple[FileEntry, Step]:
                 if made.stored:
                     try:
@@ -464,8 +484,8 @@ def _run(
                 else:  # it was read
                     fresh = out
                 step.action = "read"
-                if made.damaged:
-                    step.why = LOST
+                if made.damaged or step.source:
+                    step.why, step.source = todo.otherwise, ""
                 return install_read(step, made, fresh)
 
             return timed(step, lambda context: _make_again(context, task, carried, data, out)), finish
@@ -473,7 +493,7 @@ def _run(
         def begun(path: str, todo: _Todo) -> tuple[Callable[[], _Done] | None, object]:
             """Or None and the result, when the file needs no work."""
             identity, task, carried = file_id(path), todo.task, todo.carried
-            step = Step(path=path, action=todo.action, why=todo.why)
+            step = Step(path=path, action=todo.action, why=todo.why, source=todo.source)
             said.pop(identity, None)  # of an earlier try, which found no room
             if todo.action == "skipped":
                 size = todo.read.size
@@ -485,6 +505,12 @@ def _run(
                 if todo.action != "reused":
                     out = private.new()
                     data = _copy_stored(held, carried, out)
+                    if todo.source:
+                        stored = carried.file_id, carried.sha256
+                        if (answer := _kept_answer(held, *stored)) is not None:
+                            beside = _kept(held, stored[0], "entry.json", 1 << 26, stored[1])
+                            answers[identity] = answer, beside
+                        carried = carried.model_copy(update={"path": path, "file_id": identity})
                 else:
                     if todo.loaded is not None:
                         outputs[identity] = todo.loaded
@@ -493,10 +519,10 @@ def _run(
                         altered.add(identity)  # by a run that was interrupted before it could list it
             except Exception as error:  # its stored output cannot be used: the file is read again
                 _unless_short(error)
-                step.action, step.why = "read", LOST
+                step.action, step.why, step.source = "read", todo.otherwise, ""
                 return reading(task, step)
             if todo.action != "reused":
-                return made_again(task, step, carried, data, out)
+                return made_again(todo, step, carried, data, out)
             return None, (carried, step)
 
         def begin(path: str, todo: _Todo) -> tuple[Callable[[], _Done] | None, object]:
@@ -548,25 +574,48 @@ def _run(
                         raise
                     make_room(slots.jobs, say(error))
 
-        def look_at(found: Found) -> _Todo:
+        def look_at(found: Found, ask: Callable[[Found], _Todo]) -> _Todo:
             while True:
                 try:
-                    return planner.todo(found)
+                    return ask(found)
                 except (MemoryError, OSError) as error:
                     if slots.jobs == 1 or not no_room(error):
                         raise
                     make_room(slots.jobs, say(error))
 
-        def start(found: Found) -> None:
-            work, finish = begin(found.path, look_at(found))
+        def start(path: str, todo: _Todo) -> None:
+            if todo.action == LATER:
+                return
+            work, finish = begin(path, todo)
             if work is None:
                 line.put(finish)
             else:
                 line.add(work, finish)
 
+        def after_the_walk(one: _Waiting, step: Step) -> _Todo:
+            """What to do with a file that waited. It is looked at once more: its bytes were let go, and may be
+            others by now."""
+
+            def once_more(found: Found) -> _Todo:
+                with _reopened(found, held.root) as opened:
+                    return planner.alone(opened)
+
+            todo = look_at(one.found, once_more)
+            entry = planner.reading_for(one, made)
+            if todo.action != "read" or todo.sha != one.sha or entry is None:
+                return todo
+            return replace(
+                todo, action=step.action, why=step.why, carried=entry, source=step.source, otherwise=todo.why
+            )
+
         for found in listed():
             line.room()  # before its bytes are read, so no more files are held than are worked on
-            start(found)
+            start(found.path, look_at(found, planner.todo))  # and no name here keeps them
+        line.wait()  # what the others are made from is in its place now
+        made = {entry.path: entry for entry in entries}
+        for one, step in planner.rest():
+            line.room()
+            start(step.path, after_the_walk(one, step))
 
     if crowded:
         most, why = crowded[0]
@@ -589,12 +638,15 @@ def _run(
         # interrupted upgrade still finds the old version here, and lists every chunk again, those it had
         # already relabelled too (their bytes no longer change). Listing a chunk twice is safe.
         relabelled |= {chunk_id for entry in entries for chunk_id in entry.chunk_ids}
+    _mark_copies(entries, before)
     manifest = Manifest(settings=recorded, files=entries)
     changes = compare(old, manifest, leftover, relabelled, altered)
+    changes.moved = _moved(held, before, entries)
     manifest.chunks_sha256 = changes.after = _write_chunks(held, entries, notes)
     changes.before = old.chunks_sha256 if old is not None else ""
     changes.run = _last_number(held) + 1
-    _write_file(held, "changes.json", lambda h: h.write(changes.model_dump_json(indent=2).encode()))
+    said_of_it = changes.model_dump_json(indent=2, by_alias=True).encode()
+    _write_file(held, "changes.json", lambda h: h.write(said_of_it))
     _write_folder_files(held, entries, outputs, groups)
     _write_file(held, "manifest.json", lambda h: h.write(manifest.model_dump_json(indent=2).encode()))
     _sweep(held, {entry.file_id for entry in entries if entry.status != "skipped"})

@@ -4,6 +4,7 @@ puts the names on the chunks. Both work from what is stored: no file is read her
 import errno
 import json
 import os
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
 
@@ -38,10 +39,10 @@ NAMES_LIMIT = 1 << 26  # a names.json larger than this is not one
 RETRY = "retry"  # `FileEntry.names` when the last attempt to name the file was not final, or was interrupted
 
 
-def _kept_answer(held: _State, file_id: str) -> bytes | None:
-    """The `names.json` of a file's last output: what the model said of the file, which a file that is read again
-    or cut again keeps."""
-    return _kept(held, file_id, "names.json", NAMES_LIMIT)
+def _kept_answer(held: _State, file_id: str, sha256: str = "") -> bytes | None:
+    """The `names.json` of a file's last output, or of its output that is of the bytes with this SHA-256: what the
+    model said of the file, which a file that is read again or cut again keeps."""
+    return _kept(held, file_id, "names.json", NAMES_LIMIT, sha256)
 
 
 def _under_its_key(answer: bytes, entry: FileEntry, beside: bytes | None) -> bytes:
@@ -126,6 +127,7 @@ def _name_files(
     Three tiers, path order within each: files not RETRY; RETRY files the budget skipped (their
     metadata holds only `names.budget`); every other RETRY file. A document that fails every run then
     alternates between the last two tiers and cannot spend the budget before the rest have been tried.
+    Of several files with the same bytes the model is asked for one, and its answer is kept with each.
     `identity` is the name and the version of `namer` (`reader_identity`)."""
     named = {entry.path for entry in entries if entry.status in ("ok", "review")}
     if namer is None:
@@ -144,9 +146,11 @@ def _name_files(
     todo = [e for e in entries if e.status in ("ok", "review") and e.file_id in outputs]
     todo.sort(key=turn)  # stable: path order within each turn
     budget = Budget(config.names.budget_seconds)
+    copies = Counter(entry.sha256 for entry in todo)
+    answers: dict[str, Cached] = {}  # by names key, what this run was told of files that have a copy
     unread = 0
     for entry in todo:
-        expected = ""
+        expected = key = ""
         if namer is not None:
             key = names_key(entry.sha256, entry.settings, identity)
             path = nfc(entry.path)
@@ -154,7 +158,10 @@ def _name_files(
         if entry.names == expected:
             continue
         try:
-            flags = _name_one(held, entry, outputs, chosen, namer, identity, expected, config, budget, notes)
+            shared = answers if copies[entry.sha256] > 1 else {}
+            flags = _name_one(
+                held, entry, outputs, chosen, namer, key, expected, config, budget, notes, shared
+            )
         except OSError as error:  # one file's names never stop the run
             notes.append(
                 f"the names of {entry.path} could not be written ({error.strerror or error}); "
@@ -286,10 +293,11 @@ def _mark_failed(held, entry, outputs, error: Exception) -> bool:
     return True
 
 
-def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, budget, notes) -> list:
+def _name_one(held, entry, outputs, chosen, namer, key, expected, config, budget, notes, answers) -> list:
     """Name one file (see `_name_files`); returns the flags its metadata now carries. The writes go in
     this order: `entry.json` with `RETRY`, then `names.json` and `metadata.json` (each only if it
-    changed), then `entry.json` with the final value, so an interruption anywhere leaves `RETRY`."""
+    changed), then `entry.json` with the final value, so an interruption anywhere leaves `RETRY`. `answers`
+    has the answers for the files with the same bytes, by names key, and gets this one."""
     confirm, reject = chosen.confirm.get(nfc(entry.path)), chosen.reject.get(nfc(entry.path))
     meta, found = outputs[entry.file_id]
     keep = [flag for flag in meta.flags if not flag.rule.startswith("names.")]
@@ -315,8 +323,8 @@ def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, b
             document,
             namer,
             config.names,
-            key=names_key(entry.sha256, entry.settings, identity),
-            cached=cached,
+            key=key,
+            cached=cached if cached is not None and cached.key == key else answers.get(key, cached),
             budget=budget,
             confirm=confirm,
             reject=reject,
@@ -335,8 +343,10 @@ def _name_one(held, entry, outputs, chosen, namer, identity, expected, config, b
             "flags": [*keep, *names.flags],
         }
         final = written is not None and written.failure is None
-        if written is not None and written != cached:
-            _rewrite_at(held, entry.file_id, "names.json", written.to_json())
+        if written is not None:
+            answers[key] = written
+            if written != cached:
+                _rewrite_at(held, entry.file_id, "names.json", written.to_json())
     renewed = meta.model_copy(update=update)
     if renewed != meta:
         _rewrite_at(held, entry.file_id, "metadata.json", renewed.model_dump_json(indent=2).encode("utf8"))

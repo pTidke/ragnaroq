@@ -15,6 +15,7 @@ import threading
 import time
 import tracemalloc
 import zlib
+from collections import Counter
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -181,7 +182,7 @@ def test_a_run_ends_whatever_threads_it_gets(threads, tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     for number in range(9):
-        (root / f"{number}.pdf").write_bytes(bars(3))
+        (root / f"{number}.pdf").write_bytes(bars(3, number))
         (root / f"{number}.md").write_text(f"# Note {number}\n\nThe harbour.\n", encoding="utf8")
     command = [sys.executable, "-c", SHORT, root, str(threads), Path(__file__).parent]
     ran = subprocess.run(command, capture_output=True, timeout=100)
@@ -334,9 +335,21 @@ def allow_programs(patched, most: int) -> None:
 def a_mixed_folder(root: Path) -> Path:
     root.mkdir()
     for number in range(6):
-        (root / f"{number}.pdf").write_bytes(bars(3))
+        (root / f"{number}.pdf").write_bytes(bars(3, number))
         (root / f"{number}.md").write_text(f"# Note {number}\n\nThe harbour.\n", encoding="utf8")
     pages_with_images(root, 2)
+    return root
+
+
+def with_moves(root: Path, *engines) -> Path:
+    """An indexed folder in which files have moved, and have copies, since."""
+    index(a_mixed_folder(root), ONE, engines)
+    (root / "sub").mkdir()
+    for old, new in (("0.pdf", "sub/0.pdf"), ("1.md", "sub/1.md"), ("2.pdf", "z.pdf")):
+        (root / old).rename(root / new)
+    (root / "2.pdf").write_bytes(bars(2))
+    for old, new in (("3.pdf", "sub/3.pdf"), ("2.pdf", "sub/2.pdf")):
+        (root / new).write_bytes((root / old).read_bytes())
     return root
 
 
@@ -1214,6 +1227,43 @@ def test_what_is_stored_is_not_lost_for_want_of_descriptors(name, tmp_path, monk
     after, path = state(root), f"{folder.STATE}/changes.json"
     first, second = json.loads(before.pop(path)), json.loads(after.pop(path))
     assert after == before and second == {**first, "run": first["run"] + 1}
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("threads, programs", [(8, 99), (99, 3), (99, 6)])
+def test_files_that_moved_and_copies_where_there_is_little_room(threads, programs, tmp_path, monkeypatch):
+    whole, root = (with_moves(tmp_path / name, a_program_engine()) for name in ("whole", "root"))
+    wanted = [(step.path, step.action, step.source) for step in index(whole, ONE, [a_program_engine()]).steps]
+    assert Counter(action for _, action, _ in wanted)["moved"] == 3
+    with monkeypatch.context() as patched:
+        allow(patched, threads)
+        allow_programs(patched, programs)
+        report = index(root, FOUR, [a_program_engine()])
+    assert [(step.path, step.action, step.source) for step in report.steps] == wanted
+    assert state(root) == state(whole)
+
+
+@pytest.mark.parametrize("time", [1, 2], ids=["in the walk", "when their turn comes"])
+def test_the_folder_of_files_that_moved_is_not_taken_for_gone_for_want_of_descriptors(
+    time, tmp_path, monkeypatch
+):
+    """The folder is opened once more for a file that waited until the walk was over, beside the other jobs."""
+    whole, root = with_moves(tmp_path / "whole"), with_moves(tmp_path / "root")
+    wanted = [(step.path, step.action, step.source) for step in index(whole, ONE).steps]
+    real, opened = os.open, []
+
+    def open_(name, *args, **named):
+        if name == "sub":
+            opened.append(name)
+            if len(opened) == time:
+                raise OSError(errno.EMFILE, "Too many open files")
+        return real(name, *args, **named)
+
+    monkeypatch.setattr(os, "open", open_)
+    report = index(root, FOUR)
+    assert "The system had no room for 4 jobs" in report.notes[0]
+    assert [(step.path, step.action, step.source) for step in report.steps] == wanted
+    assert state(root) == state(whole)
 
 
 def short_of(patched, name: str, error: Exception) -> list:

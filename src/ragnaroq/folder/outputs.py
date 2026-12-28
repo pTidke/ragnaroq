@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
-from pydantic import TypeAdapter
+from pydantic import ConfigDict, Field, TypeAdapter
 
 from .. import keyword
 from ..export.chunks import NAME_KEYS
@@ -19,11 +19,13 @@ from ..model import Model
 from ..semantic.folder import CatalogueEntry, PlanEntry, folder_metadata, plan_entries, plan_markdown
 from ..semantic.groups import Groups
 from ..semantic.model import DocumentMetadata, Grounded
+from .files import _moves, _walk_order
 from .state import (
     FileEntry,
     Manifest,
     _differs,
     _existing_dir,
+    _kept,
     _one_reading,
     _open_dir,
     _open_file,
@@ -36,11 +38,24 @@ from .state import (
 )
 
 
+class Move(Model):
+    """A file whose bytes are at another path than in the last run, and not at the old one any more. `chunks` has a
+    pair for each chunk that says the same as before, its old id and its new one: `text`, `embedding_text` and
+    `anchors` are the same, so its vector is."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    from_: str = Field(alias="from")
+    to: str
+    chunks: list[tuple[str, str]] = []
+
+
 class Changes(Model):
     """What differs from the last run. A vector database upserts `chunks_added` and
     `chunks_changed` (ids that stay, in files whose content or verdict changed), and deletes
     `chunks_removed`. On a `reset` there was no usable last run: keep only what is in
-    chunks.jsonl.
+    chunks.jsonl. The file ids and chunk ids of a file in `moved` are in the other lists too, so a database that
+    does not know of moves is right: it only embeds again what it could have kept.
 
     The lists lead from the chunks of the last run (`before`, the SHA-256 of its chunks.jsonl) to those of this one
     (`after`). So a database that keeps the `after` it applied last sees whether it missed a run: then `before` is
@@ -56,6 +71,7 @@ class Changes(Model):
     chunks_added: list[str] = []
     chunks_changed: list[str] = []
     chunks_removed: list[str] = []
+    moved: list[Move] = []
     reset: bool = False
 
 
@@ -116,6 +132,64 @@ def compare(
         chunks_removed=sorted(old_ids - new_ids),
         reset=old is None,
     )
+
+
+def _moved(held: _State, before: dict[str, FileEntry], entries: list[FileEntry]) -> list[Move]:
+    """The files that are at another path than in the last run (`before`), however this run came to what it has of
+    them, and which of their chunks say the same. The last output of each is still there: `_sweep` comes later."""
+    was = {entry.path: entry for entry in before.values()}
+    now = {entry.path: entry for entry in entries if entry.status != "skipped" and entry.sha256}
+    moves = _moves(before.values(), {path: entry.sha256 for path, entry in now.items()})
+    return [
+        Move(from_=old, to=new, chunks=_same_chunks(held, was[old], now[new]))
+        for new, old in sorted(moves.items())
+    ]
+
+
+def _same_chunks(held: _State, was: FileEntry, now: FileEntry) -> list[tuple[str, str]]:
+    """The ids of the chunks of two outputs of the same bytes that say the same, in pairs, in the order of `now`. Of
+    several chunks that say the same, the first is taken for the first. Nothing when one of the two is not there
+    any more, which costs no more than to embed them again."""
+
+    def said(entry: FileEntry) -> list[tuple[str, str]]:
+        data = _kept(held, entry.file_id, "chunks.jsonl", 1 << 30, entry.sha256) or b""
+        rows = [json.loads(line) for line in data.split(b"\n") if line]
+        ids = set(entry.chunk_ids)  # a killed run may have cut it in another way than the last run
+        return [
+            (json.dumps([row["text"], row["embedding_text"], row["anchors"]], sort_keys=True), row["id"])
+            for row in rows
+            if row["id"] in ids
+        ]
+
+    try:
+        last: dict[str, list[str]] = {}
+        for text, chunk_id in reversed(said(was)):
+            last.setdefault(text, []).append(chunk_id)
+        return [(last[text].pop(), chunk_id) for text, chunk_id in said(now) if last.get(text)]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return []
+
+
+def _mark_copies(entries: list[FileEntry], before: dict[str, FileEntry]) -> None:
+    """Record of each file that has the bytes and the format of another which of them is the first (`duplicate_of`).
+    The first stays the first as long as it is there, so nothing that is stored of it has to change when a copy
+    comes; else it is the one that the walk comes to first."""
+
+    def later(entry: FileEntry) -> tuple:
+        last = before.get(entry.file_id)
+        first = last is not None and last.sha256 == entry.sha256 and not last.duplicate_of
+        return not first, _walk_order(entry.path)
+
+    alike: dict[tuple[str, str], list[FileEntry]] = {}
+    for entry in entries:
+        entry.duplicate_of = ""
+        if entry.status in ("ok", "review"):
+            alike.setdefault((entry.sha256, entry.format), []).append(entry)
+    for same in alike.values():
+        first = min(same, key=later)
+        for entry in same:
+            if entry is not first:
+                entry.duplicate_of = first.path
 
 
 class _Hashed:

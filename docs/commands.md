@@ -33,7 +33,7 @@ review   generated/consultancy-rao.pdf
 48 files in 8.7 s: 48 read.
 25 need review: ragnaroq status ./my-folder says why.
 192 pages read were not cross-checked: no second reader read them.
-{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "chunks_added": 899, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
+{"files": {"ok": 23, "review": 25, "failed": 0, "skipped": 0}, "changes": {"added": 48, "changed": 0, "removed": 0, "moved": 0, "chunks_added": 899, "chunks_changed": 0, "chunks_removed": 0}, "out": "my-folder/.ragnaroq"}
 ```
 
 [output.md](output.md#the-ragnaroq-folder) says what each status means and what `.ragnaroq/` holds. Each file of the folder is in exactly one of the counts of the first line:
@@ -41,6 +41,8 @@ review   generated/consultancy-rao.pdf
 - **read**: it is new, or it changed, or a setting did.
 - **judged again**: it was not read. Its lines got new verdicts from its stored `document.json`, and its chunks were made again.
 - **cut again**: only its chunks were made again, from its stored `document.json`.
+- **moved**: it was not read. Its content was at another path in the last run, and its metadata and chunks were made from the `document.json` of that path ([below](#files-that-moved-and-copies)).
+- **copied**: the same, from another file of the folder that has the same content.
 - **reused**: none of these, because what the last run made of it still holds. That run may be one that was killed: the files it finished are not read again.
 - **skipped**, by reason, such as `hidden`, `excluded` (by [`--exclude`](#files-left-out---exclude)), `empty`, `unsupported` (a type it does not read) or `over the size limit` (100 MiB).
 
@@ -55,15 +57,19 @@ The last line counts the PDF pages that only one reader has read, so nothing con
 ragnaroq index ./my-folder --dry-run
 ```
 
-It says which files the run would read, or only judge or cut again, and why, and changes nothing:
+It says which files the run would read, or only judge or cut again, or make from the reading of another path, and why, and changes nothing:
 
 ```
+copied   deck-copy.pptx (from deck.pptx)
+moved    guide-2026.docx (from guide.docx)
 cut      notice.html (the chunking settings or rules changed)
 read     readme.md (its content changed)
 remove   rates.csv
-24 files: 1 would be read, 1 would be cut again, 7 would be reused, 15 skipped (13 unsupported, 1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.
-{"dry_run": {"read": 1, "judged": 0, "cut": 1, "reused": 7, "skipped": 15, "removed": 1}, "why": {"the chunking settings or rules changed": 1, "its content changed": 1}}
+25 files: 1 would be read, 1 would be cut again, 1 would be moved, 1 would be copied, 6 would be reused, 15 skipped (13 unsupported, 1 hidden, 1 empty), the chunks of 1 file would be removed. Nothing was written.
+{"dry_run": {"read": 1, "judged": 0, "cut": 1, "moved": 1, "copied": 1, "reused": 6, "skipped": 15, "removed": 2}, "why": {"its content is at another path too": 1, "its content was at another path": 1, "the chunking settings or rules changed": 1, "its content changed": 1}}
 ```
+
+In the JSON, `removed` counts the old path of a file that moved too, as `changes.json` does.
 
 When a setting is not what it was in the last run, the first lines say which, and how many files that makes the run read, judge or cut again ([below](#settings-that-stay-index)). It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
 
@@ -78,6 +84,23 @@ A file is read for one of these reasons:
 | `something in it was left unread last time` | A page or its OCR ran out of time, or the system had no room for it ([below](#what-was-left-unread)) |
 | `its stored output is missing or damaged` | Something changed or removed files in `.ragnaroq/` |
 | `--fresh` | |
+
+### Files that moved, and copies
+
+A file is known by its path, but it is not read again because of its path. When a file is new at its path, or changed there, and its content is stored already, the run takes that reading, OCR included, and makes the metadata and the chunks from it. What it writes is what reading the file would have given.
+
+- **A file that moved**: the content was at another path in the last run, and is not there any more. It may be renamed, moved to another folder, or have taken the name of another file. `changes.json` names it in `moved`, with the ids that its chunks had, so a vector database can [keep their vectors](vector-databases.md#keeping-the-vectors-of-a-file-that-moved).
+- **A copy**: the content is at another path of the folder too. The files with the same content are read once. Each keeps chunks of its own, so a search can find the text once for each. In `manifest.json`, `duplicate_of` names the first of them in the entry of each of the others.
+
+With `--semantic`, the names model is not asked again for a file that moved, and once for all copies.
+
+Some files are read all the same:
+
+- a file whose new name tells another format, such as `list.md` renamed to `list.csv`;
+- a Markdown file or a web page that shows pictures, in another folder than before: its pictures are looked for from there. So is a web page whose title holds the path that the other file has;
+- a file of which something was left unread, which is due [another try](#what-was-left-unread), and a copy of a file that failed;
+- a file that was edited as well: its content is new;
+- every file, with `--fresh`.
 
 ### Options
 

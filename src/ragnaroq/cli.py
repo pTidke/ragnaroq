@@ -846,7 +846,10 @@ def _status(args) -> int:
 
 
 # What was done with a file, by `Step.action`, in the order in which a run counts them.
-_DID = {"read": "read", "judged": "judged again", "cut": "cut again", "reused": "reused"}
+_DID = {
+    **{"read": "read", "judged": "judged again", "cut": "cut again"},
+    **{"moved": "moved", "copied": "copied", "reused": "reused"},
+}
 
 
 def _file_done(entry, step, args) -> None:
@@ -858,7 +861,9 @@ def _file_done(entry, step, args) -> None:
     line = f"{entry.status:8} {entry.path}"
     if args.verbose:
         said = step.why or step.action
-        if step.action not in ("reused", "skipped"):
+        if step.source:
+            said = f"{_DID[step.action]} from {step.source} in {step.seconds:.1f} s"
+        elif step.action not in ("reused", "skipped"):
             said = f"{_DID[step.action]} in {step.seconds:.1f} s: {step.why}"
         if step.unchecked_pages:
             said += f"; {_pages(step.unchecked_pages)} not cross-checked"
@@ -908,20 +913,23 @@ def _run_lines(report, root, state_dir=None) -> list[str]:
 
 def _planned(plan, args) -> int:
     """Say what a run would do (`--dry-run`): a line on stderr for each file that would be read, judged again, cut
-    again or removed, then how many there are, as JSON on stdout too."""
+    again, moved, copied or removed, then how many there are, as JSON on stdout too."""
     did = Counter(step.action for step in plan.steps)
     work = [step for step in plan.steps if step.action not in ("reused", "skipped")]
     why = Counter(step.why for step in work)
     lines = [*plan.changed_settings, *plan.notes]
+    moved = {step.source for step in work if step.action == "moved"}
+    removed = [path for path in plan.removed if path not in moved]
     if not args.quiet:
         for step in plan.steps if args.verbose else work:
-            lines.append(f"{step.action:8} {step.path}{f' ({step.why})' if step.why else ''}")
-        lines += [f"{'remove':8} {path}" for path in plan.removed]
+            said = f"from {step.source}" if step.source else step.why
+            lines.append(f"{step.action:8} {step.path}{f' ({said})' if said else ''}")
+        lines += [f"{'remove':8} {path}" for path in removed]
         parts = [f"{did[action]:,} would be {said}" for action, said in _DID.items() if did[action]]
         if did["skipped"]:
             parts.append(_skipped(plan.steps))
-        if plan.removed:
-            parts.append(f"the chunks of {_files(len(plan.removed))} would be removed")
+        if removed:
+            parts.append(f"the chunks of {_files(len(removed))} would be removed")
         lines.append(
             f"{_files(len(plan.steps))}: {', '.join(parts) or 'nothing to do'}. Nothing was written."
         )
@@ -981,6 +989,7 @@ def _summary(report, out: Path, update=None) -> None:
                     "added": len(changes.added),
                     "changed": len(changes.changed),
                     "removed": len(changes.removed),
+                    "moved": len(changes.moved),
                     "chunks_added": len(changes.chunks_added),
                     "chunks_changed": len(changes.chunks_changed),
                     "chunks_removed": len(changes.chunks_removed),
