@@ -281,13 +281,14 @@ class ServedFolder:
     """An indexed folder as it was when it was opened; `stamp` is the SHA-256 of the bytes of its
     `manifest.json`. A chunk is named by its place in `chunks.jsonl`, from 0.
 
-    `allowed`, `top`, `walk`, `row`, `place_of`, `near`, `same` and `counts` answer from the keyword index on disk while there is
-    one (`on_disk`), else from `chunks`, all the rows of `chunks.jsonl` in file order. Whoever asks for `chunks`,
-    `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder answers from them from then
-    on. `documents` are the documents of the folder's `metadata.json`, `listed` what a list says of them, and `vector_index` gives the vectors of
-    an embedding model's index. `state` is the folder that holds the index: `state_dir`, or when that is None the
-    `.ragnaroq` of the folder `root`. `behind` is None, or why the last `fresh` kept this load although the
-    folder has changed: one line, which `search` puts in its note. It is None too while a run may be writing."""
+    `allowed`, `top`, `walk`, `row`, `place_of`, `near`, `same` and `counts` answer from the keyword index on
+    disk while there is one (`on_disk`), else from `chunks`, all the rows of `chunks.jsonl` in file order.
+    Whoever asks for `chunks`, `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder
+    answers from them from then on. `documents` are the documents of the folder's `metadata.json`, `listed` is
+    what a list says of them, and `vector_index` gives the vectors of an embedding model's index. `state` is the
+    folder that holds the index: `state_dir`, or when that is None the `.ragnaroq` of the folder `root`. `behind`
+    is None, or why the last `fresh` kept this load although the folder has changed: one line, which `search`
+    puts in its note. It is None too while a run may be writing."""
 
     behind: str | None = None
 

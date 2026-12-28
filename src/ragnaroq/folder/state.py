@@ -593,20 +593,33 @@ def _load_pictures(held: _State, entry: FileEntry) -> dict[str, str] | None:
     return states if sound else None
 
 
-def _load_outputs(held: _State, entry: FileEntry) -> tuple[DocumentMetadata, list[Grounded]] | None:
-    """A file's metadata and file mentions, from its folder; None if either is missing or not valid."""
+_METADATA = TypeAdapter(DocumentMetadata)
+_MENTIONS = TypeAdapter(list[Grounded])  # made once, not for each file
+
+
+def _load_output(held: _State, entry: FileEntry, name: str, form: TypeAdapter):
+    """What the file `name` in a file's folder holds; None if it is missing or not valid."""
     folder = _existing_dir(entry.file_id, held.files)
     if folder is None:
         return None
     try:
-        meta = DocumentMetadata.model_validate_json(_read_at("metadata.json", folder, 1 << 28))
-        found = TypeAdapter(list[Grounded]).validate_json(_read_at("mentions.json", folder, 1 << 28))
+        return form.validate_json(_read_at(name, folder, 1 << 28))
     except (OSError, ValidationError, ValueError) as error:
         _unless_full(error)
         return None
     finally:
         os.close(folder)
-    return meta, found
+
+
+def _load_metadata(held: _State, entry: FileEntry) -> DocumentMetadata | None:
+    return _load_output(held, entry, "metadata.json", _METADATA)
+
+
+def _load_outputs(held: _State, entry: FileEntry) -> tuple[DocumentMetadata, list[Grounded]] | None:
+    """A file's metadata and file mentions, from its folder; None if either is missing or not valid."""
+    meta = _load_metadata(held, entry)
+    found = None if meta is None else _load_output(held, entry, "mentions.json", _MENTIONS)
+    return None if found is None else (meta, found)
 
 
 def _copy_into(source: str, destination: int) -> None:

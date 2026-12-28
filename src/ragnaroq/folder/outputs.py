@@ -34,7 +34,7 @@ from .state import (
     _differs,
     _existing_dir,
     _kept,
-    _load_outputs,
+    _load_metadata,
     _one_reading,
     _open_dir,
     _open_file,
@@ -315,8 +315,8 @@ def _copy_chunks(held: _State, entries: list[FileEntry]):
 
 class _Outputs:
     """The metadata and the file mentions of the ok and review files whose metadata can be read, by file id. A run
-    has those of every file in the end, and in a folder of 20,000 files they took 7 GB. So of each only its `brief`
-    is kept, and `whole` reads the rest again from the file's own `metadata.json`, which a run that changes them
+    has those of every file in the end, and with 20,000 files it took 6.4 GiB of memory for them. So of each only its
+    `brief` is kept, and `whole` reads the rest again from the file's own `metadata.json`, which a run that changes them
     writes first."""
 
     def __init__(self, held: _State) -> None:
@@ -336,10 +336,10 @@ class _Outputs:
         return self._kept[file_id][1]
 
     def whole(self, entry: FileEntry) -> DocumentMetadata:
-        loaded = _load_outputs(self._held, entry)
-        if loaded is None:
+        meta = _load_metadata(self._held, entry)
+        if meta is None:
             raise OSError(errno.ENOENT, f"the metadata of {entry.path} is gone")
-        return loaded[0]
+        return meta
 
 
 def _write_folder_files(

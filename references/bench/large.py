@@ -10,7 +10,7 @@ does what a user does, each step a command line of its own, timed as in `run.py`
 - `nothing to do`: `index` once more;
 - `one file edited`: `index` after a line was added to one Markdown file;
 - `dry run`, `status` and `search`: the last by keyword, the median of five questions;
-- `list_documents` and `search, served`: the first call of a server, which holds the folder open after it.
+- `list_documents` and `search, served`: a server from its start to the answer to its first call.
 
 20,000 files take about 16 GB of disk space. Run it with nothing else running.
 """
@@ -38,10 +38,13 @@ A_FOLDER = 100
 SERVED = """
 import json, resource, sys, time
 started = time.perf_counter()
-from ragnaroq.serve import ServedFolder
-from ragnaroq.serve.search import search
-served = ServedFolder.open(sys.argv[1])
-served.documents if sys.argv[2] == "list" else search(served, sys.argv[2], retriever="bm25")
+import anyio
+from mcp import Client
+from ragnaroq.serve.mcp import build_server
+async def call():
+    async with Client(build_server(sys.argv[1])) as client:
+        return await client.call_tool(sys.argv[2], json.loads(sys.argv[3]))
+assert not anyio.run(call).is_error
 print(json.dumps([time.perf_counter() - started, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024]))
 """
 
@@ -61,11 +64,9 @@ def make(out: Path, files: int) -> None:
         list(pool.map(_some, [out] * len(parts), parts))
 
 
-def served(root: Path, what: str) -> tuple[float, float]:
-    done = subprocess.run(
-        [sys.executable, "-c", SERVED, str(root), what], check=True, capture_output=True, text=True
-    )
-    return tuple(json.loads(done.stdout))
+def served(root: Path, tool: str, **arguments) -> tuple[float, float]:
+    call = [sys.executable, "-c", SERVED, str(root), tool, json.dumps(arguments)]
+    return tuple(json.loads(subprocess.run(call, check=True, capture_output=True, text=True).stdout))
 
 
 def sizes(root: Path) -> dict[str, int]:
@@ -98,8 +99,8 @@ def measure(root: Path) -> dict[str, tuple[float, float]]:
     step("status", *timed(["status", str(root)]))
     runs = [timed(["search", str(root), question, "--retriever", "bm25", "--json"]) for question in QUESTIONS]
     step("search", *(statistics.median(column) for column in zip(*runs, strict=True)))
-    step("list_documents", *served(root, "list"))
-    step("search, served", *served(root, QUESTIONS[0]))
+    step("list_documents", *served(root, "list_documents"))
+    step("search, served", *served(root, "search", query=QUESTIONS[0]))
     return steps
 
 

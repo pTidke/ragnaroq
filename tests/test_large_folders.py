@@ -101,18 +101,18 @@ def test_a_brief_leaves_out_what_only_the_entry_shows_and_the_folder_is_the_same
 def test_a_run_holds_the_whole_metadata_of_few_documents_at_once(root, monkeypatch, again):
     if again:
         folder.index(root, Config(), engines=[])
-    real, held, most = inside._load_outputs, [], []
+    real, held, most = inside._load_metadata, [], []
 
     def loading(*args):
         loaded = real(*args)
-        held.extend(weakref.ref(date) for date in loaded[0].dates)
+        held.extend(weakref.ref(date) for date in loaded.dates)
         gc.collect()
         most.append(sum(date() is not None for date in held))
         return loaded
 
-    patch_inside(monkeypatch, "_load_outputs", loading)
+    patch_inside(monkeypatch, "_load_metadata", loading)
     folder.index(root, Config(), engines=[])
-    assert len(held) >= 18  # each document is read once when it is done, and once more to be written
+    assert len(most) == 18  # each document is read when it is done, and once more to be written
     assert max(most) <= 3 * max(len(one.dates) for one in documents(root))
 
 
