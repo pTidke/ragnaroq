@@ -17,7 +17,6 @@ from ..jobs import count as jobs_for
 from ..model import Model
 from ..ocr import LineReader, OcrEngine, available
 from ..semantic.groups import group
-from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import IndexValue, Settings
 from ..semantic.stage import NameReader, reader_identity
 from .files import Found, _left_out, _load_options, _load_overrides, _reopened, walk
@@ -36,6 +35,7 @@ from .outputs import (
     _last_number,
     _mark_copies,
     _moved,
+    _Outputs,
     _says_otherwise,
     _write_chunks,
     _write_folder_files,
@@ -354,7 +354,7 @@ def _run(
     planner = _Planner(held, real_root, config, settings, chosen, before, fresh, resumes)
     entries: list[FileEntry] = []
     steps: list[Step] = []
-    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}  # of the ok and review files
+    outputs = _Outputs(held)  # of the ok and review files
     kept: set[str] = set()  # files carried from the last run, neither read, judged nor cut again
     altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
     said: dict[str, list[str]] = {}  # by file id, what to note of a file
@@ -380,7 +380,7 @@ def _run(
         if entry.status in ("ok", "review"):
             loaded = _load_outputs(held, entry)
             if loaded is not None:
-                outputs[entry.file_id] = loaded
+                outputs.keep(entry.file_id, *loaded)
             elif required:
                 raise OSError(errno.EIO, f"the metadata of {entry.path} cannot be read")
             else:
@@ -513,7 +513,7 @@ def _run(
                         carried = carried.model_copy(update={"path": path, "file_id": identity})
                 else:
                     if todo.loaded is not None:
-                        outputs[identity] = todo.loaded
+                        outputs.keep(identity, *todo.loaded)
                     kept.add(identity)
                     if carried.chunk_ids and todo.newer:
                         altered.add(identity)  # by a run that was interrupted before it could list it
@@ -630,7 +630,7 @@ def _run(
     notes += _exclude_notes(chosen, config.exclude, steps) + _unmatched_notes(chosen, steps)
     _name_files(held, entries, outputs, chosen, namer, identity, config, notes)
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
-    ordered = [outputs[entry.file_id][0] for entry in entries if entry.file_id in outputs]
+    ordered = [outputs.brief(entry.file_id) for entry in entries if entry.file_id in outputs]
     groups = group(ordered, chosen.names if namer is not None else {})
     relabelled = _relabel(held, entries, outputs, groups, before, kept, notes)
     if old is not None and old.schema_version != MANIFEST_VERSION:

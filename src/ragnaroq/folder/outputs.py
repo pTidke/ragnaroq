@@ -16,7 +16,15 @@ from pydantic import ConfigDict, Field, TypeAdapter
 from .. import keyword
 from ..export.chunks import NAME_KEYS
 from ..model import Model
-from ..semantic.folder import CatalogueEntry, PlanEntry, folder_metadata, plan_entries, plan_markdown
+from ..semantic.folder import (
+    CatalogueEntry,
+    PlanEntry,
+    brief,
+    folder_metadata,
+    master_json,
+    plan_entries,
+    plan_markdown,
+)
 from ..semantic.groups import Groups
 from ..semantic.model import DocumentMetadata, Grounded
 from .files import _moves, _walk_order
@@ -26,6 +34,7 @@ from .state import (
     _differs,
     _existing_dir,
     _kept,
+    _load_outputs,
     _one_reading,
     _open_dir,
     _open_file,
@@ -304,27 +313,55 @@ def _copy_chunks(held: _State, entries: list[FileEntry]):
     return write_to
 
 
+class _Outputs:
+    """The metadata and the file mentions of the ok and review files whose metadata can be read, by file id. A run
+    has those of every file in the end, and in a folder of 20,000 files they took 7 GB. So of each only its `brief`
+    is kept, and `whole` reads the rest again from the file's own `metadata.json`, which a run that changes them
+    writes first."""
+
+    def __init__(self, held: _State) -> None:
+        self._held = held
+        self._kept: dict[str, tuple[DocumentMetadata, list[Grounded]]] = {}
+
+    def __contains__(self, file_id: str) -> bool:
+        return file_id in self._kept
+
+    def keep(self, file_id: str, meta: DocumentMetadata, mentions: list[Grounded]) -> None:
+        self._kept[file_id] = brief(meta), mentions
+
+    def brief(self, file_id: str) -> DocumentMetadata:
+        return self._kept[file_id][0]
+
+    def mentions(self, file_id: str) -> list[Grounded]:
+        return self._kept[file_id][1]
+
+    def whole(self, entry: FileEntry) -> DocumentMetadata:
+        loaded = _load_outputs(self._held, entry)
+        if loaded is None:
+            raise OSError(errno.ENOENT, f"the metadata of {entry.path} is gone")
+        return loaded[0]
+
+
 def _write_folder_files(
-    held: _State,
-    entries: list[FileEntry],
-    outputs: dict[str, tuple[DocumentMetadata, list[Grounded]]],
-    groups: Groups | None = None,
+    held: _State, entries: list[FileEntry], outputs: _Outputs, groups: Groups | None = None
 ) -> None:
     """`metadata.json`, `chunking-plan.json` and `chunking-plan.md`, from every ok and review file's
     entry and file mentions. A failed or skipped file is in the catalogue only."""
     documents, mentions, catalogue = [], {}, []
+    by_path = {entry.path: entry for entry in entries}
     for entry in entries:  # in path order
-        loaded = outputs.get(entry.file_id)
         title, kind = "", ""
-        if loaded is not None:
-            meta, found = loaded
+        if entry.file_id in outputs:
+            meta = outputs.brief(entry.file_id)
             documents.append(meta)
-            mentions[meta.path] = found
+            mentions[meta.path] = outputs.mentions(entry.file_id)
             title, kind = meta.title.text, meta.kind.value
         catalogue.append(CatalogueEntry(path=entry.path, title=title, kind=kind, status=entry.status))
     master = folder_metadata(documents, mentions, catalogue, groups)
     _write_file(
-        held, "metadata.json", lambda h: h.write(master.model_dump_json(indent=2, by_alias=True).encode())
+        held,
+        "metadata.json",
+        lambda h: h.writelines(master_json(master, lambda path: outputs.whole(by_path[path]))),
     )
     plan = TypeAdapter(list[PlanEntry]).dump_json(plan_entries(documents), indent=2)
     _write_file(held, "chunking-plan.json", lambda h: h.write(plan))

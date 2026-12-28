@@ -143,14 +143,6 @@ def _shown(chunk: dict) -> dict:
     return {"id": chunk["id"], **{key: metadata[key] for key in keys}, "text": chunk["text"]}
 
 
-def _values(grounded: list[dict]) -> list[str]:
-    """The values of grounded names or dates, each once, in order; a value that could not be written is
-    left out."""
-    return list(
-        dict.fromkeys(item["value"] for item in grounded if isinstance(item["value"], str) and item["value"])
-    )
-
-
 def _search(
     served: ServedFolder, query: str, k: int, given: dict[str, str | list[str] | None], embedder: "Embedder"
 ) -> dict:
@@ -195,16 +187,8 @@ def _documents(served: ServedFolder, given: dict[str, str | list[str] | None]) -
     filters = _filters(given)
     counts = served.counts()
     listed = []
-    for document in served.documents:
-        row = {
-            "path": document["path"],
-            "title": document["title"]["text"],
-            "kind": document["kind"]["value"],
-            "issuer": _values(document["issuers"]),
-            "parties": _values(document["parties"]),
-            "dates": _values(document["dates"]),
-            "chunks": {status: counts[document["path"], status] for status in STATUSES},
-        }
+    for document in served.listed:
+        row = {**document, "chunks": {status: counts[document["path"], status] for status in STATUSES}}
         if (
             (filters.path is None or _path_matches(filters.path, row["path"]))
             and (not filters.kind or row["kind"] in filters.kind)
