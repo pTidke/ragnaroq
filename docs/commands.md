@@ -20,7 +20,7 @@
 ragnaroq index ./my-folder
 ```
 
-It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again, and files of which [something was left unread](#what-was-left-unread). A change of the trust rules, or of `--trust-native` or `--same-letters`, judges the files again from the stored `document.json`, without reading them: it gives what a new reading would, in seconds. A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
+It reads every file it supports and writes `.ragnaroq/` inside the folder. Your files are only ever opened for reading. Run it again after the folder changes: only files whose content, reader or settings changed are read again, pages [whose pictures changed](#pages-and-their-pictures), and files of which [something was left unread](#what-was-left-unread). A change of the trust rules, or of `--trust-native` or `--same-letters`, judges the files again from the stored `document.json`, without reading them: it gives what a new reading would, in seconds. A change of `--chunk-chars`, of `ragnaroq.toml` or of the chunking rules makes the chunks again from the stored `document.json`, without reading the file again.
 
 `ragnaroq index` works on Linux and macOS only (POSIX). On Windows it exits with code `1`. `ragnaroq convert` works anywhere.
 
@@ -71,7 +71,7 @@ remove   rates.csv
 
 In the JSON, `removed` counts the old path of a file that moved too, as `changes.json` does.
 
-When a setting is not what it was in the last run, the first lines say which, and how many files that makes the run read, judge or cut again ([below](#settings-that-stay-index)). It reads every file, to compare its content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
+When a setting is not what it was in the last run, the first lines say which, and how many files that makes the run read, judge or cut again ([below](#settings-that-stay-index)). It reads every file and the pictures that pages show, to compare their content, but runs no OCR and fetches no model. It loads none either, except EasyOCR's where that is installed, to see whether the run could use it. When a library or the files of a model are missing, it stops with the same error as the run. What `--semantic` and `--embed` do after the files are read is not part of the plan, but it says so when a run without `--semantic` would take names off the chunks. `--verbose` lists the files that would be reused or skipped too, and `--quiet` leaves out every line but the JSON and what is wrong.
 
 A file is read for one of these reasons:
 
@@ -79,11 +79,18 @@ A file is read for one of these reasons:
 | --- | --- |
 | `new` | The last run did not have it, or skipped it |
 | `its content changed` | |
+| `a picture that it shows was added, changed or removed` | Of a Markdown file or a web page ([below](#pages-and-their-pictures)) |
 | `an option, an OCR engine or a reader changed` | An option that changes what is read from this format, the version of an engine or its [language data](ocr.md#tesseract), the version of the library that reads the format (for CSV and JSON, Python itself), or an engine that is new or gone |
 | `it failed last time` | And it may not fail again: it ran out of time, the system had no room for its reader, or its library was missing |
 | `something in it was left unread last time` | A page or its OCR ran out of time, or the system had no room for it ([below](#what-was-left-unread)) |
 | `its stored output is missing or damaged` | Something changed or removed files in `.ragnaroq/` |
 | `--fresh` | |
+
+### Pages and their pictures
+
+A Markdown file or a web page is read together with the pictures that it names beside it or in a folder below it, so it is read again when one of them is added, changed or removed, though the page itself is the same. A picture is compared by its content, like any file. Pictures that are on another site, or outside the page's folder, are not opened and do not count.
+
+What the pictures were is recorded when a page is read. 0.7.3 and older did not record it, and their pages are not read again only for that: a page that they indexed is read again for its pictures only after something else, such as an edit, an option or `--fresh`, had it read once. Without that record a page that shows pictures is also read when it is [in another folder](#files-that-moved-and-copies).
 
 ### Files that moved, and copies
 
@@ -97,7 +104,8 @@ With `--semantic`, the names model is not asked again for a file that moved, and
 Some files are read all the same:
 
 - a file whose new name tells another format, such as `list.md` renamed to `list.csv`;
-- a Markdown file or a web page that shows pictures, in another folder than before: its pictures are looked for from there. So is a web page whose title holds the path that the other file has;
+- a Markdown file or a web page that shows pictures, in another folder than the other file, unless it is known to find [the same pictures](#pages-and-their-pictures) there, as when both were moved;
+- a web page whose title holds the path that the other file has;
 - a file of which something was left unread, which is due [another try](#what-was-left-unread), and a copy of a file that failed;
 - a file that was edited as well: its content is new;
 - every file, with `--fresh`.
@@ -221,7 +229,7 @@ On a busy machine OCR may run out of time on a page, a page may reach a limit of
 report.pdf: OCR ran out of time on pages 2-4 and 9 (--ocr-timeout is 120 seconds). The next run tries again; a longer --ocr-timeout or fewer --jobs can help.
 ```
 
-The next run reads the file once more. The new reading replaces the last one unless it has less of some page or image, so a second try on a busier machine takes nothing away. If something is left unread again, the file stays as it is until its content, a setting or the limit changes.
+The next run reads the file once more. The new reading replaces the last one unless it has less of some page or image, so a second try on a busier machine takes nothing away. If something is left unread again, the file stays as it is until its content, a picture that it shows, a setting or the limit changes.
 
 - `--ocr-timeout SECONDS` is the time Tesseract may take for one page or image, 120 by default. A longer one reads again only the files that reached the old one. Under a shorter one they are not tried again.
 - `--page-timeout` and `--page-memory-mb` are the limits of a PDF page. A new value reads every PDF again.

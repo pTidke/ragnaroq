@@ -666,4 +666,4 @@ def read(data: bytes, name: str, config: Config, base: Path | None = None) -> Re
     for flag in _limit_flags(parser):
         if all(flag.rule != f.rule for f in page.flags):
             page.flags.append(flag)
-    return ReadResult(document, reader.images)
+    return ReadResult(document, reader.images, reader.loader.states)
