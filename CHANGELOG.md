@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.7.5 — 28 December 2026
+
+For a folder that holds the same text more than once: a report saved in three places, or the menu of every page of a web site. A search gives such a text once and names the other places, so ten hits are ten different texts. What is read, judged and cut is the same as in 0.7.4, and the first run on a folder of 0.7.4 reads no file again and lists nothing. Restart every server when you upgrade: 0.7.4 and 0.7.5 answer from each other's index, but slowly.
+
+### Added
+
+- **The other places of a text.** Each hit has `also_at`: the `id`, `cite`, `status` and `path` of every other place of its text that the filters let through, whether it ranks or not. `ragnaroq search` names three of them after `also at:` and counts the rest ([docs/serving.md](docs/serving.md#copies-and-repeated-text)).
+- **`--all-copies`,** and `all_copies=True` in Python, give each place as a hit of its own, as 0.7.4 did.
+- **Lines that do the same for your own store.** A vector database holds every copy. [docs/vector-databases.md](docs/vector-databases.md#showing-a-repeated-text-once) has a few lines that keep the best of the hits with the same text; the tests run them.
+
+### Changed
+
+- **A search gives a repeated text once.** Of the chunks with the same text under the same headings, whichever files they are in, the one that ranks best is the hit, and the search goes on until it has `k` different texts. The same words under other headings stay hits of their own, since they can answer another question. The score and the ranks of a hit are what they were.
+- **The server's `search` does so too.** It gives at most 10 places, and `also_at_more` says how many more there are. A hit without other places has neither key.
+- **The keyword index has another format, `2`:** it holds which chunks say the same. The first run writes it again, once. Until then each search reads every chunk, with the same answer, and `ragnaroq status` says that the index is of another version.
+- **The package version is 0.7.5, and the format stamps stay:** `document.json` `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. No version of the reading, of the trust rules or of the chunking is raised, so the first run of 0.7.5 on a folder of 0.7.4 reads, judges and cuts no file again, and lists nothing ([docs/upgrading.md](docs/upgrading.md#upgrading-from-074)).
+
+### Fixed
+
+- **The source archive on PyPI held the held-out data:** the pages and the questions that are kept to judge a release once, which nobody who works on the rules should see before. It leaves them out now, and a test fails when a held-out set is added and not left out. The wheel, which `pip install` takes, never held them. The archives of 0.7.4 and older hold it still, and so does the public repository.
+- **The tests in the source archive pass where it is unpacked.** 11 of them read `.github/`, which it did not carry.
+
+### Measured
+
+- **An upgrade.** The folder of 110 files of the measurement of 0.7.4, indexed by 0.7.4 with Tesseract. The first run of 0.7.5 reused all 108 files that are read, in 0.8 seconds on 4 CPUs, 0.25 of them for the keyword index, listed nothing, and left the 1,791 chunks and the metadata the same to the byte. So it did in that folder with copies of 17 of its files. A vector index made by 0.7.4 was reused whole.
+- **Going back.** On the index that 0.7.5 had written, 0.7.4 read nothing, in 0.8 seconds, listed nothing, and wrote the same chunks.
+- **A folder with every document in it twice.** The 77 questions of the retrieval tuning set were asked by keyword, with ten hits each, of its 48 documents and a copy of each. 0.7.4 gave 385 different texts in 770 hits, and 0.7.5 gave 770. The answer was among the ten hits for 40 of the questions with 0.7.4 and for 44 with 0.7.5, and among the first three for 32 and for 37. Without the copies both find it for 44 and for 37, so the copies no longer cost an answer.
+- **Speed.** Over 50,000 chunks a keyword search took 48 ms where 0.7.4 took 44, the median of 30, a whole `ragnaroq search` 0.46 seconds and 88 MiB where it took 0.44 seconds and 83 MiB, and the keyword index 42.5 MB where it took 40.0.
+- **Against a search that looks at every chunk.** Over 25 made-up folders and 450 searches, by keyword, by vector and hybrid, with filters and without, both gave the same hits and the same other places, from the keyword index and from memory.
+
+### Known limits
+
+The limits of the reading are those of 0.7.4 ([docs/limits.md](docs/limits.md)). Those of what is new:
+
+- **Texts that differ in a single character are two hits,** such as those of an older version of a file, or of a scan of it.
+- **The summary of a copied table is a hit of its own,** because it begins with the path of its file.
+- **A vector database that you fill from `chunks.jsonl` holds every copy,** and gives each until you fold its hits.
+
 ## 0.7.4 — 28 December 2026
 
 For a folder whose files move. A file that was renamed or moved, or that is a copy of another, is not read again and need not be embedded again. A page is read again when a picture that it shows changed, and a server that cannot read the folder's new index says so. What a reading gives is the same as in 0.7.3, but for a picture whose bytes cannot be read, and the first run on a folder of 0.7.3 reads no file again. Restart every server when you upgrade: one of 0.7.3 or older does not say when it is behind.
