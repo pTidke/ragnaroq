@@ -498,7 +498,7 @@ def test_the_changelog_of_0_7_5_says_what_it_added_changed_and_fixed():
     assert keyword.FORMAT == "2"
     for phrase in (
         "the same text under the same headings",
-        f"at most {serve_mcp.PLACES_LIMIT} places, and `also_at_more`",
+        f"at most {serve_mcp.PLACES_LIMIT} places, each with its `id`, `cite` and `status`, and `also_at_more`",
         f"The keyword index has another format, `{keyword.FORMAT}`",
         "with the same answer",
         "No version of the reading, of the trust rules or of the chunking is raised",
@@ -1470,7 +1470,7 @@ def test_the_docs_say_how_to_upgrade_from_0_7_4_and_what_going_back_costs():
         "`--all-copies`",
         "(serving.md#copies-and-repeated-text)",
         # the keyword index: both versions answer from the index of the other, but slowly
-        "The keyword index is written again, once",
+        "The keyword index is written again, once, which takes 5 to 7 seconds for 50,000 chunks",
         "Restart every server",
         f"{MOVES} and {VERSION} read each other's index",
         "neither uses the other's keyword index",

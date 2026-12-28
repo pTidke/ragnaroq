@@ -13,7 +13,7 @@ For a folder that holds the same text more than once: a report saved in three pl
 ### Changed
 
 - **A search gives a repeated text once.** Of the chunks with the same text under the same headings, whichever files they are in, the one that ranks best is the hit, and the search goes on until it has `k` different texts. The same words under other headings stay hits of their own, since they can answer another question. The score and the ranks of a hit are what they were.
-- **The server's `search` does so too.** It gives at most 10 places, and `also_at_more` says how many more there are. A hit without other places has neither key.
+- **The server's `search` does so too.** It gives at most 10 places, each with its `id`, `cite` and `status`, and `also_at_more` says how many more there are. A hit without other places has neither key.
 - **The keyword index has another format, `2`:** it holds which chunks say the same. The first run writes it again, once. Until then each search reads every chunk, with the same answer, and `ragnaroq status` says that the index is of another version.
 - **The package version is 0.7.5, and the format stamps stay:** `document.json` `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. No version of the reading, of the trust rules or of the chunking is raised, so the first run of 0.7.5 on a folder of 0.7.4 reads, judges and cuts no file again, and lists nothing ([docs/upgrading.md](docs/upgrading.md#upgrading-from-074)).
 
