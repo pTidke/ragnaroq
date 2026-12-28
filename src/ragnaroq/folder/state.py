@@ -8,6 +8,7 @@ which folder it is the index of."""
 
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -28,6 +29,7 @@ from ..semantic.model import DocumentMetadata, Grounded
 MANIFEST_VERSION = "0.4.2"
 READABLE_MANIFESTS = ("0.3.0", "0.4.0", "0.4.1", MANIFEST_VERSION)  # an older one is upgraded in place
 STATE = ".ragnaroq"
+PICTURES_FILE = "pictures.json"  # of a page: what the pictures beside it were (`FileEntry.pictures`)
 MARK = "folder.json"  # in an index that is not in its folder: `{"folder": the path of that folder}`
 _MARK_PART = f".{MARK}.part"
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -57,6 +59,9 @@ class FileEntry(Model):
     # entry of a version before this key.
     judging: str = ""
     chunking: str = ""  # the chunking key: what its metadata and chunks depend on; "" for a 0.3 entry
+    # Of a page that names pictures beside it: the SHA-256 of its `pictures.json`, which says what they were when it
+    # was read. "" for any other file, and for a page that a version before this key read.
+    pictures: str = ""
     strategy: str = ""  # the strategy that cut its chunks
     status: str  # ok, review, failed or skipped
     counts: dict[str, int] = {}
@@ -79,10 +84,10 @@ class FileEntry(Model):
 
     @model_serializer(mode="wrap")
     def _leave_out_empty_keys(self, handler):
-        """A file with no names and no labels, of which nothing was left unread, that is judged as 0.7 did by
-        default, and that is a copy of no other, is written as it was before these keys existed."""
+        """A file with no names, no labels and no pictures beside it, of which nothing was left unread, that is judged
+        as 0.7 did by default, and that is a copy of no other, is written as it was before these keys existed."""
         data = handler(self)
-        for key in ("judging", "retry", "ocr_limit", "names", "labels", "duplicate_of"):
+        for key in ("judging", "pictures", "retry", "ocr_limit", "names", "labels", "duplicate_of"):
             if data.get(key) in ("", 0):
                 del data[key]
         return data
@@ -548,15 +553,17 @@ def _copy_down(source: int, target: Path) -> None:
 
 
 def _copy_stored(held: _State, entry: FileEntry, out: Path) -> bytes:
-    """Copy the images of a file's output into `out`, a new private folder, and return its stored `document.json`: a
-    job judges it again, or only makes its metadata and chunks again, for this file or for another one with the same
-    bytes. Raises if it is missing."""
+    """Copy the images of a file's output, and the record of those beside it, into `out`, a new private folder, and
+    return its stored `document.json`: a job judges it again, or only makes its metadata and chunks again, for this
+    file or for another one with the same bytes. Raises if one is missing."""
     folder = _output_of(held, entry.file_id, entry.sha256)
     if folder is None:
         raise FileNotFoundError(errno.ENOENT, f"the output of {entry.path} is gone")
     try:
         data = _read_at("document.json", folder)
         out.mkdir()
+        if entry.pictures:
+            (out / PICTURES_FILE).write_bytes(_read_at(PICTURES_FILE, folder))
         images = _existing_dir("images", folder)
         if images is not None:
             try:
@@ -567,6 +574,23 @@ def _copy_stored(held: _State, entry: FileEntry, out: Path) -> bytes:
         return data
     finally:
         os.close(folder)
+
+
+def _load_pictures(held: _State, entry: FileEntry) -> dict[str, str] | None:
+    """What the pictures beside a page were when it was read (`Images.states`): {} when its entry has no record of
+    them. None if that is missing or not the one that the entry tells of."""
+    if not entry.pictures:
+        return {}
+    data = _kept(held, entry.file_id, PICTURES_FILE, 1 << 30, entry.sha256)
+    if data is None or hashlib.sha256(data).hexdigest() != entry.pictures:
+        return None
+    try:
+        states = TypeAdapter(dict[str, str]).validate_json(data)
+    except (ValidationError, ValueError):
+        return None
+    # The names are opened, so none may lead out of the page's folder, whoever wrote both files.
+    sound = all("\0" not in name and not {"", ".", ".."} & {*name.split("/")} for name in states)
+    return states if sound else None
 
 
 def _load_outputs(held: _State, entry: FileEntry) -> tuple[DocumentMetadata, list[Grounded]] | None:
@@ -671,6 +695,6 @@ def _one_reading(was: FileEntry, now: FileEntry) -> bool:
     again because something was left unread has another number of tries."""
 
     def told(entry: FileEntry) -> tuple:
-        return entry.judging, entry.retry, entry.attempts, entry.ocr_limit, entry.counts
+        return entry.judging, entry.pictures, entry.retry, entry.attempts, entry.ocr_limit, entry.counts
 
     return told(was) == told(now) and not _differs(was, now)

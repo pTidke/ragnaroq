@@ -1329,8 +1329,8 @@ def test_the_docs_say_how_to_upgrade_from_0_7_2_and_what_going_back_costs():
 
 def test_an_entry_of_a_run_with_the_default_rules_holds_no_key_that_0_7_2_does_not_know(tmp_path):
     """So 0.7.2 takes over what is stored when the manifest is removed, as the upgrade page says of going back. It
-    refuses a key that it does not know, and `judging` came after it. So did `duplicate_of`, which only the manifest
-    holds."""
+    refuses a key that it does not know, and `judging` came after it. So did `pictures`, which only a page that names
+    a picture beside it has, and `duplicate_of`, which only the manifest holds."""
     root = tmp_path / "folder"
     root.mkdir()
     (root / "harbours.pdf").write_bytes(harbours())
@@ -1339,7 +1339,7 @@ def test_an_entry_of_a_run_with_the_default_rules_holds_no_key_that_0_7_2_does_n
         "attempts bytes chunk_ids chunking counts error file_id format labels limit names ocr_limit path reader "
         "retry rule settings sha256 skipped status strategy".split()
     )
-    assert folder.FileEntry.model_fields.keys() - known == {"judging", "duplicate_of"}
+    assert folder.FileEntry.model_fields.keys() - known == {"judging", "pictures", "duplicate_of"}
     for config, new in (
         (Config(), set()),
         (Config(policy=Policy(accept_native_without_crosscheck=True)), {"judging"}),
@@ -1350,6 +1350,19 @@ def test_an_entry_of_a_run_with_the_default_rules_holds_no_key_that_0_7_2_does_n
         assert len(stored) == 2
         for path in stored:
             assert json.loads(path.read_bytes()).keys() - known == new
+    (root / "plain.md").write_text("Berth 4 is closed.\n\n![Far](https://example.org/x.png)\n")
+    (root / "page.md").write_text("Berth 4 is closed.\n\n![Plan](plan.png)\n")
+    folder.index(root, Config(), engines=[])
+    keys = {
+        path: json.loads((root / ".ragnaroq" / "files" / folder.file_id(path) / "entry.json").read_bytes()).keys()
+        for path in ("harbours.pdf", "same.pdf", "plain.md", "page.md")
+    }
+    assert {path: found - known for path, found in keys.items()} == {
+        "harbours.pdf": set(),
+        "same.pdf": set(),
+        "plain.md": set(),
+        "page.md": {"pictures"},
+    }
 
 
 def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():

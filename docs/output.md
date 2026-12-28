@@ -17,7 +17,7 @@ my-folder/
     lock              stops two runs at once
     folder.json       with --state-dir only: the path of the folder that this is the index of
     files/<file-id>/  document.json, document.md, chunks.jsonl, metadata.json, mentions.json, entry.json, images/,
-                      and names.json with --semantic
+                      names.json with --semantic, and pictures.json for a page that names pictures beside it
     index/keyword.sqlite  the keyword index of chunks.jsonl, which ragnaroq search and ragnaroq serve read
     index/<key>/      with --embed: the vector index of one embedding model (vectors.f32, rows.jsonl, index.json)
 ```
@@ -27,6 +27,8 @@ A file's id is a UUID made from its path, so an edited file keeps its place. The
 The exit code is `1` when any file failed, else `2` when anything needs a person, else `0`. One file's failure never stops a run.
 
 When a limit or OCR left something of a file unread, the next run [tries again](commands.md#what-was-left-unread), and the file's entry in `manifest.json` says so: `retry` is `page` when a page reached its time or memory limit or the system had no room for its reader, and `ocr` when OCR did not read a page or an image; `ocr_limit` is the OCR time limit, in seconds, that was not enough; and `attempts` is how many times in a row the file has been read under the same limits, the last try included. The count stays when a try has read everything. It is `0` for a file that was read whole the first time, and for one that had failed at a time or memory limit and was read whole once the limit was raised.
+
+A Markdown file or a web page is [read again when a picture that it shows changes](commands.md#pages-and-their-pictures). Its `pictures.json` says what each picture beside it was when the page was read, by its path from the page's folder: the SHA-256 of its content, or the rule that says why it was not read. `pictures` in the page's entry is the SHA-256 of that file. An entry without the key is of a file that names no such picture, or of a page that 0.7.3 or older read.
 
 `.ragnaroq/` is private: its folders are made `0700` and its files `0600`. So is a folder that `--state-dir` makes; one that was there before keeps its mode. A run that is killed may leave private `ragnaroq-*` folders in `TMPDIR`, one for each file it was working on; they hold nothing the next run needs.
 

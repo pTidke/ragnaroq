@@ -25,14 +25,14 @@ from test_folder import (
     file_folder,
     run,
 )
-from test_folder_retry import Late, a_root, outputs, register, tried
+from test_folder_retry import Late, a_picture, a_root, outputs, register, tried
 from test_folder_steps import steps_of, told
 from test_judging import texts
 from test_third_stage import BOX_A, BOX_B, DUE, TITLE
 
 from ragnaroq import Config
 from ragnaroq.config import Policy
-from ragnaroq.folder import CHANGED, COPIED, FRESH, MOVED, NEW, PARTLY, STATE, file_id
+from ragnaroq.folder import CHANGED, COPIED, FRESH, LOST, MOVED, NEW, PARTLY, PICTURES, STATE, file_id
 
 ONE = Config(jobs=1)
 FOUR = Config(jobs=4)
@@ -293,7 +293,7 @@ def test_a_name_that_tells_another_format_has_the_file_read(tmp_path):
         ("a.md", '# A page\n\n<p><img src="logo.png" alt="The mark"></p>\n'),
     ],
 )
-def test_a_page_with_pictures_is_read_again_in_another_folder_only(tmp_path, name, text):
+def test_a_page_with_pictures_is_read_again_where_it_does_not_find_them(tmp_path, name, text):
     root = a_root(tmp_path)
     write(root, name, text)
     shutil.copy(PNG, root / "logo.png")
@@ -308,6 +308,188 @@ def test_a_page_with_pictures_is_read_again_in_another_folder_only(tmp_path, nam
     assert (old, new) == (f"b-{name}", f"sub/{name}")
     copy(root, f"sub/{name}", name)
     assert steps_of(root, engines=[])[name] == ("read", NEW)
+    assert written(root) == from_nothing(root, engines=[])
+
+
+PAGE = "# A page\n\n![The mark](x.png)\n"
+READ_AGAIN = ("read", PICTURES)
+
+
+def a_folder_with(tmp_path, *names, picture=1, text=PAGE):
+    """A folder that is indexed, with the same page in each of the folders `names`, each with the same picture."""
+    root = a_root(tmp_path)
+    for name in names:
+        (root / name).mkdir(parents=True, exist_ok=True)
+        write(root, f"{name}page.md", text)
+        if picture:
+            a_picture(root / f"{name}x.png", picture)
+    run(root, ONE)
+    return root
+
+
+def pages_of(root, config=ONE) -> dict[str, tuple[str, str]]:
+    """What the plan and the run after it do with the pages. It leaves what an index made from nothing holds, and the
+    next run finds nothing to do."""
+    steps = steps_of(root, config, engines=[])
+    assert written(root) == from_nothing(root, engines=[])
+    again = steps_of(root, config, engines=[])
+    assert all(step == REUSED or step[0] == "skipped" for step in again.values())
+    return {path: step for path, step in steps.items() if path.endswith("page.md")}
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["1 job", "4 jobs"])
+@pytest.mark.parametrize("change", ["added", "changed", "removed"])
+def test_two_copies_of_a_page_beside_one_picture_that_changes(tmp_path, change, config):
+    root = a_folder_with(tmp_path, "", picture=0 if change == "added" else 1)
+    copy(root, "page.md", "b-page.md")
+    assert pages_of(root)["b-page.md"] == ("copied", COPIED)
+    if change == "removed":
+        (root / "x.png").unlink()
+    else:
+        a_picture(root / "x.png", 2)
+    assert pages_of(root, config) == {"b-page.md": READ_AGAIN, "page.md": ("copied", COPIED)}
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["1 job", "4 jobs"])
+def test_a_page_that_moves_with_its_pictures_is_not_read_again(tmp_path, config, monkeypatch):
+    root, reads = a_folder_with(tmp_path, "one/"), count_reads(monkeypatch)
+    rename(root, "one", "two/deep")
+    assert steps_of(root, config, engines=[])["two/deep/page.md"] == ("moved", MOVED) and reads.paths == []
+    assert paths(root) == [("one/page.md", "two/deep/page.md")]
+    assert written(root) == from_nothing(root, engines=[])
+    a_picture(root / "two/deep/x.png", 2)  # its record went with it
+    assert pages_of(root, config) == {"two/deep/page.md": READ_AGAIN}
+
+
+@pytest.mark.parametrize("there", ["another picture", "none"])
+def test_a_page_that_moves_without_its_picture_is_read(tmp_path, there):
+    root = a_folder_with(tmp_path, "one/")
+    rename(root, "one/page.md", "two/page.md")
+    if there != "none":
+        a_picture(root / "two/x.png", 2)
+    assert pages_of(root) == {"two/page.md": ("read", NEW)}
+
+
+def test_a_copy_of_a_page_in_another_folder(tmp_path):
+    root = a_folder_with(tmp_path, "one/")
+    for name in ("same", "other"):
+        copy(root, "one/page.md", f"{name}/page.md")
+    a_picture(root / "same/x.png", 1)
+    a_picture(root / "other/x.png", 2)
+    assert pages_of(root) == {
+        "one/page.md": REUSED,
+        "other/page.md": ("read", NEW),
+        "same/page.md": ("copied", COPIED),
+    }
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["1 job", "4 jobs"])
+def test_the_same_page_in_folders_with_pictures_of_their_own_moves_with_each(tmp_path, config):
+    root = a_folder_with(tmp_path, "docs/a/", "docs/b/", "docs/c/")
+    for number, name in enumerate("abc", 1):
+        a_picture(root / f"docs/{name}/x.png", number)
+    run(root, ONE)
+    rename(root, "docs", "papers")
+    assert pages_of(root, config) == dict.fromkeys((f"papers/{n}/page.md" for n in "abc"), ("moved", MOVED))
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["1 job", "4 jobs"])
+@pytest.mark.parametrize("name", ["a/", "z/"])  # the walk comes to it before the other page, or after it
+def test_a_page_whose_picture_changes_while_a_copy_with_the_old_one_comes(tmp_path, name, config):
+    """The reading that the copy could take is replaced in the same run."""
+    root = a_folder_with(tmp_path, "m/")
+    shutil.copytree(root / "m", root / name)
+    a_picture(root / "m/x.png", 2)
+    assert pages_of(root, config) == {"m/page.md": READ_AGAIN, f"{name}page.md": ("read", NEW)}
+
+
+@pytest.mark.parametrize("config", [ONE, FOUR], ids=["1 job", "4 jobs"])
+def test_two_pages_that_change_their_pictures_for_each_others(tmp_path, config):
+    root = a_folder_with(tmp_path, "a/", "b/")
+    a_picture(root / "b/x.png", 2)
+    run(root, ONE)
+    for old, new in (("a/x.png", "x"), ("b/x.png", "a/x.png"), ("x", "b/x.png")):
+        rename(root, old, new)
+    assert pages_of(root, config) == {"a/page.md": READ_AGAIN, "b/page.md": READ_AGAIN}
+
+
+def test_a_page_that_finds_the_picture_of_a_copy_takes_its_reading(tmp_path):
+    root = a_folder_with(tmp_path, "a/", "b/")
+    a_picture(root / "b/x.png", 2)
+    run(root, ONE)
+    copy(root, "b/x.png", "a/x.png")
+    assert pages_of(root) == {"a/page.md": ("copied", COPIED), "b/page.md": REUSED}
+
+
+def test_a_copy_takes_the_reading_that_has_its_pictures(tmp_path):
+    root = a_folder_with(tmp_path, "a/", "b/")
+    a_picture(root / "b/x.png", 2)
+    run(root, ONE)
+    shutil.copytree(root / "b", root / "c")
+    assert pages_of(root) == {"a/page.md": REUSED, "b/page.md": REUSED, "c/page.md": ("copied", COPIED)}
+
+
+def without_records(root):
+    """The index as 0.7.3 writes it, which does not say what the pictures of a page were."""
+    for listed in (root / STATE / "manifest.json", *(root / STATE / "files").glob("*/entry.json")):
+        listed.write_text(re.sub(r' *"pictures": "\w+",\n', "", listed.read_text()))
+
+
+def test_a_page_without_a_record_of_its_pictures_is_read_in_another_folder(tmp_path):
+    root = a_folder_with(tmp_path, "one/")
+    without_records(root)
+    rename(root, "one/page.md", "one/b-page.md")
+    assert steps_of(root, engines=[])["one/b-page.md"] == ("moved", MOVED)
+    rename(root, "one", "two")
+    assert pages_of(root) == {"two/b-page.md": ("read", NEW)}
+
+
+def test_a_page_without_a_record_may_have_been_a_link(tmp_path):
+    """Then the pictures that it showed are those beside the page that it led to."""
+    root = a_folder_with(tmp_path, "one/")
+    (root / "a-page.md").symlink_to("one/page.md")
+    run(root, ONE)
+    without_records(root)
+    copy(root, "one/page.md", "b-page.md")
+    steps = steps_of(root, engines=[])
+    assert steps["b-page.md"] == ("read", NEW) and steps["a-page.md"] == steps["one/page.md"] == REUSED
+    own = f"{STATE}/files/{file_id('b-page.md')}/document.json"
+    assert written(root)[own] == from_nothing(root, engines=[])[own] and b"image.not-found" in written(root)[own]
+
+
+def test_a_page_that_a_killed_run_read_with_an_older_picture(tmp_path, monkeypatch):
+    root = a_folder_with(tmp_path, "one/")
+    without_records(root)
+    an_interrupt_after_installing(monkeypatch, {"one/page.md"})
+    with pytest.raises(KeyboardInterrupt):
+        run(root, ONE, fresh=True)
+    monkeypatch.undo()
+    a_picture(root / "one/x.png", 2)
+    rename(root, "one/page.md", "one/b-page.md")
+    assert pages_of(root) == {"one/b-page.md": ("read", NEW)}
+
+
+def test_a_damaged_record_of_pictures_does_not_spoil_a_sound_one(tmp_path):
+    root = a_folder_with(tmp_path, "b/", "c/")  # with the same pictures, and so the same record
+    (root / STATE / "files" / file_id("b/page.md") / "pictures.json").write_text("{")
+    shutil.copytree(root / "b", root / "a")
+    assert pages_of(root) == dict.fromkeys(("a/page.md", "b/page.md"), ("copied", COPIED)) | {"c/page.md": REUSED}
+
+
+def test_a_picture_that_changes_while_the_run_works_is_not_that_of_the_copies(tmp_path, monkeypatch):
+    root = a_folder_with(tmp_path, "a/", "b/")
+    for name in ("a/", "b/"):
+        a_picture(root / f"{name}x.png", 2)
+    real = inside._read_one
+
+    def then(context, task, out):
+        if task.found.path == "a/page.md":
+            a_picture(root / "a/x.png", 3)
+        return real(context, task, out)
+
+    patch_inside(monkeypatch, "_read_one", then)
+    run(root, ONE)
+    monkeypatch.undo()
     assert written(root) == from_nothing(root, engines=[])
 
 
@@ -419,6 +601,14 @@ def test_a_stored_output_that_cannot_be_used_has_the_file_read(root, damage):
     report = run(root, ONE, engines=[Late()])
     assert told(report.steps)["a.pdf"] == ("read", NEW)
     assert written(root) == from_nothing(root) and paths(root) == [("register.pdf", "a.pdf")]
+
+
+def test_a_copy_that_comes_before_a_file_whose_output_is_damaged_takes_its_new_reading(root, monkeypatch):
+    (root / STATE / "files" / file_id("register.pdf") / "metadata.json").write_text("{")
+    copy(root, "register.pdf", "a.pdf")
+    reads = count_reads(monkeypatch)
+    assert steps_of(root) == {"a.pdf": ("copied", COPIED), "note.md": REUSED, "register.pdf": ("read", LOST)}
+    assert reads.paths == ["register.pdf"] and written(root) == from_nothing(root)
 
 
 def test_fresh_reads_every_file_and_every_copy(root, monkeypatch):

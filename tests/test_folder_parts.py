@@ -73,7 +73,8 @@ def test_the_package_gives_what_the_module_gave_to_the_rest_of_the_program():
         "Setting",
         "options_line",
     )
-    reasons = ("NEW", "CHANGED", "OTHER_SETTINGS", "FRESH", "LOST", "FAILED", "PARTLY", "RECUT", "MOVED", "COPIED")
+    reasons = ("NEW", "CHANGED", "PICTURES", "OTHER_SETTINGS", "FRESH", "LOST", "FAILED", "PARTLY", "RECUT")
+    reasons += ("MOVED", "COPIED")
     for name in (*folder.__all__, *used, *reasons):
         assert getattr(folder, name) is getattr(inside, name), name
 

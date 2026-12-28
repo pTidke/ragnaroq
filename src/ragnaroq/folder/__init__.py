@@ -9,7 +9,8 @@ document's entry, the links between documents and the glossary), `chunking-plan.
 reading). `index/keyword.sqlite` is made from `chunks.jsonl`, for search (keyword.py).
 
 One file's failure never stops the run. A file that is unchanged since the last run, read with the same
-reading key, is not read again; when its judging key changed (a trust rule, or a setting of one) it is judged
+reading key, is not read again, unless it is a page and a picture beside it is not what it was then
+(`FileEntry.pictures`); when its judging key changed (a trust rule, or a setting of one) it is judged
 again from the `document.json` it already has, and cut, and when only its chunking key changed (the chunk size,
 the override that applies to it, a new chunking rule) its metadata and chunks are made again from that. A file
 whose bytes were at another path in the last run, or are at another path of the folder too, is not read either:
@@ -62,6 +63,7 @@ from .planner import (  # noqa: F401
     NEW,
     OTHER_SETTINGS,
     PARTLY,
+    PICTURES,
     RECUT,
     REJUDGED,
     Plan,
