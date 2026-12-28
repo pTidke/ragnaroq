@@ -48,6 +48,7 @@ from .serve.index import update_index
 from .serve.search import HYBRID_DEFAULT, MAX_K, RETRIEVERS, search
 
 _SHOWN_CHARS = 300  # the characters of a hit's text that `search` prints without --json
+_SHOWN_PLACES = 3  # how many of the other places of a hit's text it names then
 
 
 def _chunk_chars(text: str) -> int:
@@ -239,6 +240,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     seek.add_argument(
         "--json", action="store_true", help="Print one JSON object, with each chunk's whole text"
+    )
+    seek.add_argument(
+        "--all-copies",
+        action="store_true",
+        help="Give a text that stands in several places, as in copies of a file, as a hit for each of them. By "
+        "default it is one hit, which names the other places",
     )
     serving = sub.add_parser(
         "serve", help="Serve an indexed folder, read-only, to a local MCP host over stdio (ragnaroq[serve])"
@@ -1094,9 +1101,18 @@ def _layout(args, config) -> int:
     return 0
 
 
+def _also_at(hit) -> str:
+    """The line that names the other places of a hit's text, _SHOWN_PLACES at most; "" when there is none."""
+    if not hit.also_at:
+        return ""
+    named = [f"{_plain(place.cite)} [{place.status}]" for place in hit.also_at[:_SHOWN_PLACES]]
+    more = len(hit.also_at) - len(named)
+    return "\nalso at: " + "; ".join(named + [f"and {more:,} more"] * (more > 0))
+
+
 def _search(args) -> int:
-    """Each hit as `rank. cite [status]` and its text, whitespace collapsed and cut to _SHOWN_CHARS, with a
-    blank line between hits, and the note, and "no hits" when there are none, on stderr; or, with --json,
+    """Each hit as `rank. cite [status]` and its text, whitespace collapsed and cut to _SHOWN_CHARS, and where the
+    same text stands too, with a blank line between hits, and the note, and "no hits" when there are none, on stderr; or, with --json,
     the whole result. The embedding model's files come from --embed-models or the Hugging Face cache, and
     are fetched only with --embed-download, when a vector index needs them."""
     embedder = LocalEmbedder(
@@ -1111,6 +1127,7 @@ def _search(args) -> int:
             retriever=args.retriever,
             embedder=embedder,
             state_dir=args.state_dir,
+            all_copies=args.all_copies,
         )
     except (FolderNotIndexed, ValueError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
@@ -1126,7 +1143,7 @@ def _search(args) -> int:
     for rank, hit in enumerate(result.hits, start=1):
         text = " ".join(hit.text.split())
         shown = text if len(text) <= _SHOWN_CHARS else text[: _SHOWN_CHARS - 1] + "…"
-        blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}")
+        blocks.append(f"{rank}. {_plain(hit.cite)} [{hit.status}]\n{_plain(shown)}{_also_at(hit)}")
     if blocks:
         _print("\n\n".join(blocks))
     return 0

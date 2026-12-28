@@ -35,7 +35,7 @@ from ..ocr import EngineUnavailable
 from .embed import LocalEmbedder
 from .filters import STATUSES, Filters, _path_matches, parse_filters
 from .folder import FolderNotIndexed, ServedFolder, _cut
-from .search import MAX_K, MAX_QUERY_CHARS, search
+from .search import MAX_K, MAX_QUERY_CHARS, Hit, search
 
 if TYPE_CHECKING:
     from mcp.server import MCPServer
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from .embed import Embedder
 
 HIT_CHARS = 2_000  # a hit's text is cut to this, ending with a note of what is left out
+PLACES_LIMIT = 10  # the most of the other places of a hit's text that search gives
 LIST_LIMIT = 500  # the most documents list_documents gives
 CONTEXT_LIMIT = 20  # the most chunks of context get_chunk gives
 MAX_PAGE_CHARS = 20_000  # get_document's max_chars is capped at this
@@ -71,6 +72,9 @@ SEARCH = (
     "`heading_path` (the headings it stands under), `parent_id` (its section), `kind`, `score` (higher ranks "
     "first) and `text`; a text longer than {hit_chars} characters is cut, ending with a note, and get_chunk "
     "gives it whole. "
+    "A text that stands in several places under the same headings, as in copies of a file, is one hit, the "
+    "place that ranks best: `also_at` then gives the `id` and `cite` of the others, each with its own `status`, "
+    "at most {places_limit}, and `also_at_more` says how many more there are. "
     "`retriever` is the ranking that ran (bm25, or hybrid when the vector index was used), `note` says why, "
     "and what the search changed (a query is cut to {query_chars} characters), `total` counts the chunks "
     "searched and `covered` those the vector index ranked; the others rank by keyword only. "
@@ -105,6 +109,7 @@ def _described(text: str) -> str:
         "max_k": MAX_K,
         "query_chars": MAX_QUERY_CHARS,
         "hit_chars": HIT_CHARS,
+        "places_limit": PLACES_LIMIT,
         "list_limit": LIST_LIMIT,
         "page_chars": MAX_PAGE_CHARS,
         "context_limit": CONTEXT_LIMIT,
@@ -161,6 +166,7 @@ def _search(
             "kind": hit.kind,
             "score": hit.score,
             "text": hit.text if len(hit.text) <= HIT_CHARS else _cut(hit.text, HIT_CHARS),
+            **_other_places(hit),
         }
         for hit in result.hits
     ]
@@ -171,6 +177,18 @@ def _search(
         "total": result.total,
         "hits": hits,
     }
+
+
+def _other_places(hit: Hit) -> dict:
+    """What a hit says of the other places of its text: nothing when there is none. A host reads all of it, so of
+    many it gets the first and how many more there are."""
+    if not hit.also_at:
+        return {}
+    shown = [
+        {"id": place.id, "cite": place.cite, "status": place.status} for place in hit.also_at[:PLACES_LIMIT]
+    ]
+    more = len(hit.also_at) - len(shown)
+    return {"also_at": shown, **({"also_at_more": more} if more else {})}
 
 
 def _documents(served: ServedFolder, given: dict[str, str | list[str] | None]) -> dict:

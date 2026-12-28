@@ -1,5 +1,6 @@
 """BM25's top k through its postings: the same scores and order as `rank`, over any subset of the docs."""
 
+import itertools
 import random
 from pathlib import Path
 
@@ -52,6 +53,20 @@ def test_top_respects_allowed():
         assert bm25.top(query, 2, allowed) == kept[:2]  # k counts the allowed docs only
         assert bm25.top(query, len(docs), tuple(allowed)) == kept
         assert bm25.top(query, len(docs), []) == []
+
+
+def test_walk_gives_what_top_gives_as_far_as_it_is_read():
+    for seed in range(5):
+        docs = texts(seed)
+        bm25 = BM25(docs)
+        allowed = random.Random(seed).sample(range(len(docs)), 25)
+        for query in ("tax", "the rent of the lease", "tax tax year", "missing", ""):
+            for some in (None, allowed, []):
+                whole = bm25.top(query, len(docs), some)
+                assert list(bm25.walk(query, some)) == whole  # the scores equal to the bit
+                assert list(itertools.islice(bm25.walk(query, some), 3)) == whole[:3]
+    same = BM25(["tax year", "year tax", "rent", "tax year"])  # equal scores: the lower index first
+    assert [index for index, _ in same.walk("tax")] == [0, 1, 3]
 
 
 def test_generated_set_still_scores_0_830():

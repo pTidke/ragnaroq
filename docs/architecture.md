@@ -400,6 +400,7 @@ The names key of a file is its content, its reading, the model and `NAMES_VERSIO
 
 ```
 chunks.jsonl ─▶ tokens of each embedding_text [chunkeval/bm25.py] ─▶ index/keyword.sqlite [keyword.py]
+             which chunks say the same
                                                                      stamped with the SHA-256 of chunks.jsonl,
                                                                      the format, the tokens version, the
                                                                      Unicode version and a checksum
@@ -439,8 +440,11 @@ query, k, filters, retriever
                  vector ─▶ embed the query, compare with vectors.f32                [serve/index.py, embed.py]
                  hybrid ─▶ both, joined by reciprocal rank fusion with k = 20       [serve/fusion.py]
    ▼
- H4 result       each hit: id, text, cite, status, path, heading_path, kind, score  [serve/search.py]
-                 and its place in each retriever's ranking
+ H4 fold         of the chunks with the same text and headings only the best stays
+                 a hit, until there are k                                           [serve/search.py]
+   ▼
+ H5 result       each hit: id, text, cite, status, path, heading_path, kind, score, [serve/search.py]
+                 its place in each retriever's ranking, and also_at, the other places
 ```
 
 The server offers four tools: `search`, `list_documents`, `get_document` and `get_chunk` ([the tools](serving.md#the-tools)). Before each call it looks at `manifest.json`, so it serves a new run without a restart. It never downloads a model and never returns a blocked chunk from `get_chunk`.
@@ -665,7 +669,7 @@ A version constant is raised by the change that it describes, in the same commit
 | `MANIFEST_VERSION`, `READABLE_MANIFESTS` | `folder/state.py` | `0.4.2`; reads `0.3.0` to `0.4.2` | The form of the manifest. An older one in the list is upgraded in place; one that is not in the list stops the run |
 | `NAMES_VERSION` | `semantic/stage.py` | `1` | The names model is asked again about every file |
 | `BACKING_VERSION` | `semantic/stage.py` | `2` | Every name is backed again from the stored answer. The model is not asked |
-| `FORMAT` of the keyword index | `keyword.py` | `1` | The keyword index is made again by the next run |
+| `FORMAT` of the keyword index | `keyword.py` | `2` | The keyword index is made again by the next run |
 | `TOKENS_VERSION` | `chunkeval/bm25.py` | `2` | The same: the words of a text are cut in another way |
 | `INDEX_VERSION` of the vector index | `serve/index.py` | `1` | The vector index is made again by the next `--embed` |
 

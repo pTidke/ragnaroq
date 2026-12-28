@@ -153,6 +153,8 @@ def test_the_stored_index_gives_the_scores_of_bm25(tmp_path):
     for question in questions:
         ranked = disk.top(question, 50, everything)
         assert ranked == whole.top(question, 50, everything)  # the scores equal to the bit, not only close
+        assert list(itertools.islice(disk.walk(question, everything), 50)) == ranked
+        assert list(memory.walk(question, everything[::3])) == list(disk.walk(question, everything[::3]))
         assert search(disk, question, 50, retriever="bm25") == search(memory, question, 50, retriever="bm25")
         found += len(ranked)
     assert len(questions) > 20 and found > 1000  # the comparison means something

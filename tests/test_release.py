@@ -1182,6 +1182,7 @@ def test_serving_md_names_the_four_tools_as_the_server_registers_them():
     assert all(f"`{name}`" in search_block for name in (*hit, *result))
     assert f"1 to {serve_search.MAX_K}" in search_block
     assert f"{serve_mcp.HIT_CHARS:,} characters" in search_block
+    assert f"others, at most {serve_mcp.PLACES_LIMIT}, and `also_at_more`" in search_block
     assert f"{serve_search.MAX_QUERY_CHARS:,} characters" in search_block
     assert f"at most {serve_mcp.LIST_LIMIT}" in flat(section(part, "`list_documents`"))
     assert f"at most {serve_mcp.MAX_PAGE_CHARS:,}" in flat(section(part, "`get_document`"))

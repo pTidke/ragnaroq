@@ -113,7 +113,7 @@ def lines(status: Status, now: float | None = None) -> list[str]:
     skipped = f" ({_counted(status.skipped)})" if status.skipped else ""
     keyword = {
         "whole": "covers every chunk",
-        "stale": f"damaged, or not of these chunks, so each search reads them all; run: {again}",
+        "stale": f"of another version, damaged, or not of these chunks, so each search reads them all; run: {again}",
         "missing": f"none, so each search reads every chunk; run: {again}",
     }
     settings = (

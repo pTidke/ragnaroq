@@ -21,7 +21,7 @@ import re
 import shlex
 import stat
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -34,7 +34,7 @@ from ..chunkeval.bm25 import BM25
 from ..export.citing import citation
 from ..folder import MANIFEST_VERSION, STATE, Manifest, marked, other_folder, state_of
 from ..jsonl import rows
-from ..keyword import Damaged, Held, Stored, open_stored
+from ..keyword import Damaged, Held, Place, Stored, open_stored
 from ..model import Document
 from ..semantic.folder import FolderMetadata
 from .filters import Filters
@@ -219,6 +219,9 @@ class _InMemory:
     def top(self, query: str, k: int, allowed: Sequence[int] | None = None) -> list[tuple[int, float]]:
         return self._served.bm25.top(query, k, allowed)
 
+    def walk(self, query: str, allowed: Sequence[int] | None = None) -> Iterator[tuple[int, float]]:
+        return self._served.bm25.walk(query, allowed)
+
     def row(self, place: int) -> dict:
         return self._served.chunks[place]
 
@@ -234,6 +237,9 @@ class _InMemory:
             and chunk["metadata"][key] == wanted
             and chunk["metadata"]["status"] != "blocked"
         ]
+
+    def same(self, place: int) -> dict[int, Place]:
+        return self._served._alike[keyword.says(self._served.chunks[place])]
 
     def counts(self) -> Counter[tuple[str, str]]:
         return Counter(
@@ -253,7 +259,7 @@ class ServedFolder:
     """An indexed folder as it was when it was opened; `stamp` is the SHA-256 of the bytes of its
     `manifest.json`. A chunk is named by its place in `chunks.jsonl`, from 0.
 
-    `allowed`, `top`, `row`, `place_of`, `near` and `counts` answer from the keyword index on disk while there is
+    `allowed`, `top`, `walk`, `row`, `place_of`, `near`, `same` and `counts` answer from the keyword index on disk while there is
     one (`on_disk`), else from `chunks`, all the rows of `chunks.jsonl` in file order. Whoever asks for `chunks`,
     `by_id` (the place of each chunk id) or `bm25` has them all read, and the folder answers from them from then
     on. `documents` are the documents of the folder's `metadata.json`, and `vector_index` gives the vectors of
@@ -378,6 +384,10 @@ class ServedFolder:
         `BM25.top` gives them: (place, score)."""
         return self._ask(lambda index: index.top(query, k, allowed))
 
+    def walk(self, query: str, allowed: Sequence[int] | None = None) -> Iterator[tuple[int, float]]:
+        """What `top` gives with no limit, put in order only as far as it is read."""
+        return self._ask(lambda index: index.walk(query, allowed))
+
     def row(self, place: int) -> dict:
         """The chunk at `place`."""
         return self._ask(lambda index: index.row(place))
@@ -390,6 +400,11 @@ class ServedFolder:
         """The places of the other chunks with the `key` (`parent_id` or `path`) of the one at `place`, blocked
         ones left out, in order."""
         return self._ask(lambda index: index.near(place, key))
+
+    def same(self, place: int) -> dict[int, Place]:
+        """The chunks with the text of the one at `place` under the same headings, itself and blocked ones among
+        them, by their places, in order."""
+        return self._ask(lambda index: index.same(place))
 
     def counts(self) -> Counter[tuple[str, str]]:
         """How many chunks each path has with each status, by (path, status)."""
@@ -425,6 +440,16 @@ class ServedFolder:
     @cached_property
     def by_id(self) -> dict[str, int]:
         return {chunk["id"]: place for place, chunk in enumerate(self.chunks)}
+
+    @cached_property
+    def _alike(self) -> dict[tuple[str, str], dict[int, Place]]:
+        """What `same` gives, by what the chunks say."""
+        alike: dict[tuple[str, str], dict[int, Place]] = {}
+        for place, chunk in enumerate(self.chunks):
+            metadata = chunk["metadata"]
+            found = Place(chunk["id"], metadata["cite"], metadata["status"], metadata["path"])
+            alike.setdefault(keyword.says(chunk), {})[place] = found
+        return alike
 
     @cached_property
     def bm25(self) -> BM25:

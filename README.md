@@ -223,6 +223,8 @@ ragnaroq search ./my-docs "penalty for late filing" --filter file_type=pdf --fil
 ragnaroq search ./my-docs "penalty for late filing" --json      # the whole result, each hit's whole text
 ```
 
+A text that stands in several places, as in copies of a file, is one hit, and the line `also at:` names the others. `--all-copies` gives each as a hit.
+
 `--filter KEY=VALUE` narrows the search by `status` (accepted and flagged by default; `status=all` adds blocked text), `path` (exact, a folder prefix ending in `/`, or a glob), `file_type`, `kind` (the chunk's kind: `text`, `table`, `image`, `definition` or `summary`), `issuer` and `parties` (filled only by the names stage, which is off by default: see [Find who issued each document](#find-who-issued-each-document-and-its-parties)), `references` and `terms` (both without regard to case), and a date range, `date_from` and `date_to` (chunks whose dates overlap it; a chunk with no date never passes). Repeat a key to match any of its values (all but `path`, `date_from` and `date_to`, which take one). [docs/serving.md](https://github.com/pTidke/ragnaroq/blob/main/docs/serving.md) has the details.
 
 ### Vector and hybrid search

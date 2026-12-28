@@ -21,12 +21,13 @@ import weakref
 import zlib
 from array import array
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-from .chunkeval.bm25 import TOKENS_VERSION, best, idf, norms, tokens, weight
+from .chunkeval.bm25 import TOKENS_VERSION, best, idf, in_turn, norms, tokens, weight
 from .jsonl import has_lone_surrogate
 from .serve.filters import ANY_CASE, LIST_KEYS, Filters, _path_matches
 
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 
 INDEX = "index"  # in .ragnaroq/: what is made from `chunks.jsonl` for search
 NAME = "keyword.sqlite"
-FORMAT = "1"  # raise it when the tables, or what is in them, change
+FORMAT = "2"  # raise it when the tables, or what is in them, change
 HELD = 4_000_000  # how many (word, chunk) counts are held in memory before they are written
 # Where the file keeps the CRC-32 of itself: the four bytes of SQLite's header that are left to the program
 # that makes it (`user_version`). They count as zeros in it.
@@ -44,8 +45,11 @@ TABLES = (
     "CREATE TABLE about (name TEXT, value)",
     # `place` counts from 0 in the order of chunks.jsonl; the chunk's row is `size` bytes from `start`.
     "CREATE TABLE chunk (place INTEGER PRIMARY KEY, id TEXT, start INTEGER, size INTEGER, text_sha256 BLOB, "
-    "path TEXT, file_type TEXT, status TEXT, kind TEXT, parent_id TEXT, date_first INTEGER, date_last INTEGER)",
+    "path TEXT, file_type TEXT, status TEXT, kind TEXT, parent_id TEXT, date_first INTEGER, date_last INTEGER, "
+    # `first` is the place of the first chunk that says the same (`says`): its own, when none before it does.
+    "cite TEXT, first INTEGER)",
     "CREATE INDEX chunk_id ON chunk (id)",
+    "CREATE INDEX chunk_first ON chunk (first)",
     # Each value of the lists a filter looks in; `references` and `terms` casefolded, as `Filters` compares them.
     "CREATE TABLE label (name TEXT, value TEXT, place INTEGER, PRIMARY KEY (name, value, place)) WITHOUT ROWID",
     # The chunks that hold a word and how often, as numbers of 4 bytes. A common word has several parts.
@@ -74,6 +78,22 @@ if hasattr(os, "register_at_fork"):  # Windows has no fork
 
 class Damaged(Exception):
     """The index, or the `chunks.jsonl` it is of, is not what it was made as, or cannot be read."""
+
+
+def says(chunk: dict) -> tuple[str, str]:
+    """What a chunk says: two with the same text under the same headings say the same. The same words under other
+    headings can answer another question."""
+    return chunk["metadata"].get("heading_path", ""), chunk["text"]
+
+
+@dataclass(frozen=True)
+class Place:
+    """A chunk, and where it stands."""
+
+    id: str
+    cite: str
+    status: str
+    path: str
 
 
 def _facts(chunks_sha256: str, ids_sha256: str) -> dict[str, str]:
@@ -123,6 +143,7 @@ def write(chunks: IO[bytes], target: Path) -> None:
         raise ImportError("this Python has no sqlite3") from None
     whole, ids, lengths = hashlib.sha256(), [], array("I")
     held: dict[str, tuple[array, array]] = {}
+    firsts: dict[bytes, int] = {}  # by a digest of what a chunk says, the first place that says it
     start = waiting = part = 0
     with contextlib.closing(sqlite3.connect(target, isolation_level=None)) as base:
         # Nobody reads the file before it is whole, and whoever moves it into place syncs it.
@@ -137,8 +158,9 @@ def write(chunks: IO[bytes], target: Path) -> None:
                 chunk, place = json.loads(line.decode("utf8")), len(lengths)
                 text, metadata = chunk["embedding_text"], chunk["metadata"]
                 ids.append(chunk["id"])
+                said = json.dumps(says(chunk)).encode()
                 base.execute(
-                    "INSERT INTO chunk VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO chunk VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         place,
                         chunk["id"],
@@ -152,6 +174,8 @@ def write(chunks: IO[bytes], target: Path) -> None:
                         metadata.get("parent_id"),
                         metadata.get("date_first", 0),
                         metadata.get("date_last", 0),
+                        metadata.get("cite", ""),
+                        firsts.setdefault(hashlib.sha256(said).digest(), place),
                     ),
                 )
                 base.executemany("INSERT INTO label VALUES (?, ?, ?)", _labels(metadata, place))
@@ -439,6 +463,16 @@ class Stored:
 
     def top(self, query: str, k: int, allowed: Sequence[int] | None = None) -> list[tuple[int, float]]:
         """What `BM25.top` gives over the chunks' `embedding_text`."""
+        with self._asking() as base:
+            return best(query, k, self._weights(base), allowed)
+
+    def walk(self, query: str, allowed: Sequence[int] | None = None) -> Iterator[tuple[int, float]]:
+        """What `BM25.walk` gives over them. The index is asked for all of it here, and not as it is read."""
+        with self._asking() as base:
+            return in_turn(query, self._weights(base), allowed)
+
+    def _weights(self, base: "sqlite3.Connection") -> Callable[[str], list[tuple[int, float]]]:
+        """What each chunk's score gets from a word, as `BM25` has it."""
 
         def weights(word: str) -> list[tuple[int, float]]:
             places, counts = array("I"), array("I")
@@ -452,8 +486,7 @@ class Stored:
                 for place, count in zip(places, counts, strict=True)
             ]
 
-        with self._asking() as base:
-            return best(query, k, weights, allowed)
+        return weights
 
     def row(self, place: int) -> dict:
         """The chunk at `place`, read from `chunks.jsonl`."""
@@ -485,6 +518,16 @@ class Stored:
                 (place, place),
             )
             return [other for (other,) in rows]
+
+    def same(self, place: int) -> dict[int, Place]:
+        """The chunks that say the same as the one at `place` (`says`), itself among them, in order."""
+        with self._asking() as base:
+            rows = base.execute(
+                "SELECT place, id, cite, status, path FROM chunk "
+                "WHERE first = (SELECT first FROM chunk WHERE place = ?) ORDER BY place",
+                (place,),
+            )
+            return {other: Place(*found) for other, *found in rows}
 
     def counts(self) -> Counter[tuple[str, str]]:
         """How many chunks each path has with each status, by (path, status)."""
