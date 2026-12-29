@@ -19,7 +19,7 @@ from ragnaroq.model import (
     Source,
     Table,
 )
-from ragnaroq.policy import decide, needs_review, review_reasons
+from ragnaroq.policy import decide, needs_review, review_reasons, unchecked_pages
 from ragnaroq.structure import scripts_of, title
 
 SHA = "ab" * 32
@@ -423,3 +423,10 @@ def test_no_decisions_change_nothing():
     before = document.model_dump_json()
     assert decide(document, Policy(), Decisions(SHA)) == []
     assert document.model_dump_json() == before
+
+
+def test_a_person_is_no_second_reader_of_a_page():
+    document = ruled(doc(line(1, "OX2 0EL"), line(2, "Oxford")))
+    assert unchecked_pages(document) == 1
+    assert by_a_person(document, 'p1-l1 = { read = "OX2 0EL", page = true }') == []
+    assert unchecked_pages(document) == 1  # nobody has read the other line

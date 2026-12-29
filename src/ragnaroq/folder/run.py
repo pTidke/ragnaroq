@@ -43,16 +43,7 @@ from .outputs import (
     _write_folder_files,
     compare,
 )
-from .planner import (
-    LATER,
-    Plan,
-    Step,
-    _exclude_notes,
-    _Planner,
-    _Todo,
-    _unmatched_notes,
-    _Waiting,
-)
+from .planner import LATER, Plan, Step, _exclude_notes, _Planner, _Todo, _unmatched_notes, _Waiting
 from .reading import _Context, _Contexts, _Done, _make_again, _Private, _read_again, _read_one, _Task
 from .settings import _changed, _is_there, _recorded
 from .state import (

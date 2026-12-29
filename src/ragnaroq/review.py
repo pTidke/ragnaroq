@@ -4,6 +4,7 @@ Each item is an entry behind a `#`, so the text decides nothing until a person t
 `ragnaroq index` wrote and what `ragnaroq-review.toml` says now, never the documents, and writes nothing."""
 
 import json
+import os
 import re
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Literal
 
 from . import decisions, folder, policy
 from .anchors import cite
-from .decisions import REVIEW, Decisions, plain
+from .decisions import REVIEW, Decisions, Reviewed, plain
 from .export import table_markdown
 from .folder import FolderError
 from .model import Document, Figure, Flag, Line, Model, Table
@@ -55,11 +56,14 @@ def look(root: Path | str, state_dir: Path | str | None = None, patterns: Sequen
     FolderNotIndexed when it has no index that this version can read, and FolderError when a pattern matches no file
     or `ragnaroq-review.toml` has a mistake."""
     served, manifest = ServedFolder.with_manifest(root, state_dir)
-    reviewed, notes = folder.decisions_of(root, state_dir)
+    reviewed, notes = folder.decisions_of(root, state_dir) if folder.supported() else (Reviewed(), [])
     entries = [entry for entry in manifest.files if entry.status in ("ok", "review")]
     for pattern in patterns:
         if not any(matches(pattern, entry.path) for entry in entries):
             raise FolderError(f"No indexed file matches {pattern}.")
+    paths: dict[str, list[str]] = {}
+    for entry in entries:
+        paths.setdefault(entry.sha256, []).append(entry.path)
     found: dict[str, OpenFile] = {}
     unapplied: list[str] = []
     others = 0
@@ -67,9 +71,6 @@ def look(root: Path | str, state_dir: Path | str | None = None, patterns: Sequen
         decided = reviewed.files.get(entry.sha256) or Decisions(entry.sha256)
         others += entry.judging.partition("+")[2] != (decided.key() if decided else "")
         if entry.sha256 in found:
-            one = found[entry.sha256]
-            if not patterns or any(matches(pattern, entry.path) for pattern in patterns):
-                one.same.append(entry.path)
             continue
         if entry.status != "review" and not decided.items:
             continue
@@ -92,7 +93,8 @@ def look(root: Path | str, state_dir: Path | str | None = None, patterns: Sequen
             continue
         settled = {key for key, why in unfit.items() if not why}
         if still := [item for item in _items(document, out) if item.key not in settled]:
-            found[entry.sha256] = OpenFile(path=entry.path, sha256=entry.sha256, items=still)
+            same = [path for path in paths[entry.sha256] if path != entry.path]
+            found[entry.sha256] = OpenFile(path=entry.path, sha256=entry.sha256, same=same, items=still)
     notes += folder.undecided_notes(reviewed, {entry.path: entry.sha256 for entry in entries})
     notes += folder.unapplied_notes(unapplied)
     if others:
@@ -198,8 +200,9 @@ def as_toml(review: Review) -> str:
         return NOTHING
     files = len(review.files)
     kept = Path(review.folder) / REVIEW
-    if review.state_dir and not kept.exists() and (beside := Path(review.state_dir) / REVIEW).exists():
-        kept = beside
+    if review.state_dir and not kept.exists():
+        beside = Path(review.state_dir) / REVIEW
+        kept = beside if beside.exists() or not os.access(review.folder, os.W_OK) else kept
     said = [
         _remark(
             f"What needs a person in {folder_arguments(review.folder, review.state_dir)}: {files:,} "
@@ -213,7 +216,7 @@ def as_toml(review: Review) -> str:
         ),
         _remark("seen = true closes a whole file: what was not compared stays flagged in the search."),
         _remark(f"Then add this to the end of {kept}"),
-        _remark(f"and run: {_index(review.folder, review.state_dir)}"),
+        _remark(f"and run, with your usual options: {_index(review.folder, review.state_dir)}"),
     ]
     for one in review.files:
         said.append(f"\n[[{_string(one.path)}]]\nsha256 = {_string(one.sha256)}\n#seen = true\n")

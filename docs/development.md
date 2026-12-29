@@ -54,6 +54,7 @@ src/ragnaroq/
   chunkeval/      evaluate --chunking, BM25, 0.3's chunker as the baseline
   keyword.py      the keyword index: made by ragnaroq index, read by search
   jobs.py         files and pages read at the same time    status.py   what ragnaroq status says
+  decisions.py    ragnaroq-review.toml, what a person decided   review.py  ragnaroq review, what is still open
   properties.py   what a PDF says about itself: title, author, dates and more
   nameeval/       evaluate --names: the issuer and parties on the chunks against hand-written labels
   layouteval.py   evaluate --layout: the order of the lines and the headings against labelled pages

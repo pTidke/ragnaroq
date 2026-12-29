@@ -35,10 +35,10 @@ p4-t1 = { read = "4 rows, 3 columns, 1f2e3d4c", page = true }
 "docx.comments" = { read = "The document has 2 comments.", page = true }
 ```
 
-- **The header** is the file's path, for the person who reads it. `[["…"]]` may be repeated, so more can be added at the end; `["…"]` works once for each path. A later entry for the same item replaces an earlier one.
+- **The header** is the file's path, for the person who reads it. `[["…"]]` may be repeated, so more can be added at the end. A later entry for the same item replaces an earlier one, and so does a later `seen`.
 - **`sha256`** is what counts. An entry is for the files with this content, wherever they are: it follows a renamed file, and holds for its copies.
 - **`read`** is what was read. The entry is applied only while the item still reads so: one of the readings of the line is that text, the table has the same cells, the picture has the same description, the notes say the same.
-- **`page`** is what stands on the page: the text of the line, `true` for "as it was read", `false` for "not readable, or not there". A table, a picture and a note of the file take `true` or `false`, a note only `true`.
+- **`page`** is what stands on the page: the text of the line, `true` for "as `read` has it", `false` for "not readable, or not there". A table and a picture take `true` or `false`, a note only `true`.
 - **A mistake** (text that is not TOML, an unknown key, a missing `sha256`, `read` or `page`) stops the run before anything is written, and names the line, as for `ragnaroq.toml`.
 - **With `--state-dir`**, the file is read from that place when the folder holds none: a folder that cannot be written to cannot be given one.
 
@@ -51,11 +51,11 @@ Only `policy.decide` sets a verdict. It clears earlier decisions first, applies 
 | Line | `accepted` | `accepted`, with that text | `excluded` with the reason `person.unreadable`: kept in `document.json`, in no chunk |
 | Table | It and all its lines are `accepted` | Refused | It and its lines are `blocked` by `person.unreadable`: in no chunk |
 | Picture | `accepted` | Refused | `blocked` by `person.unreadable` |
-| Note (a flag of the file or of a page) | It no longer asks | Refused | Refused |
+| Note (a flag of the file or of a page) | It no longer asks. Refused for a note that something was not read (a blocking flag): only `seen` closes that | Refused | Refused |
 
 - **Nothing is silent.** A line keeps `raw` and its other readings, gains a reading whose source is `person`, and a `resolution` with the rule `person.read`. A table, a picture or a note that a person closed is named in a flag of the document, `person.checked:p4-t1`. A file marked as seen has the flag `person.seen`. No field is new, so the schema of `document.json` does not change.
 - **A flag that a reader set** stays on an accepted item: no rule could make it again when the entry is taken out.
-- **A line of a table** is settled with its table: its cells hold the text apart, and would keep the wrong one.
+- **A line of a table** is settled with its table, and an entry for one is refused: the cells hold the text apart, and would keep the wrong one. An entry for a line that is in no chunk anyway (a page number) is refused too.
 - **What needs a person** (`review_reasons`) leaves out what is `accepted`, what a person could not read, the notes that a person closed, and every reason of a file that was seen.
 
 ## When it is applied
@@ -69,6 +69,12 @@ A run says, with the line of the file: which entries are for content that no fil
 It prints what is open as text for `ragnaroq-review.toml`: for each item its place, the reasons with the other readings, and an entry. **Every entry is commented out:** appended as it is, it does nothing, and the person takes the `#` off once the item was compared with the page. So no line can be accepted by accident. An item that the file settles already, and that the next run will close, is left out. `--json` gives the same as data. Like `ragnaroq status`, it only reads, and exits `0`.
 
 `ragnaroq status` gains a line with the number of decisions and of files marked as seen, and names `ragnaroq review` when a file needs a person.
+
+## Changed while it was built
+
+- The design allowed the header `["…"]` beside `[["…"]]`. Only the second is taken, and the first is refused with a message that shows the right form: TOML refuses a file that holds both for one path, so adding to a file that began with the first would have broken it.
+- A note that something was not read cannot be closed by an entry of its own, only by `seen`. All notes of a PDF that need a person are of this kind.
+- What the lines, tables and pictures of a file read is in `decisions.py`, the verdicts are in `policy.py`, and where the file is read from is in `folder/decided.py`.
 
 ## Limits
 

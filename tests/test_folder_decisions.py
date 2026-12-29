@@ -11,8 +11,9 @@ import pytest
 if sys.platform == "win32":
     pytest.skip("ragnaroq index works on Linux and macOS only", allow_module_level=True)
 
-from conftest import FakeLineReader
+from conftest import FakeLineReader, FakeNamer, reply
 from folder_parts import inside
+from pdf_cases import headings, labels
 from test_folder import an_interrupt_after_installing, changes, count_reads, entries, run
 from test_folder_retry import a_root, outputs, register
 from test_folder_steps import steps_of, told
@@ -100,6 +101,59 @@ def test_a_first_run_and_a_fresh_one_give_what_a_later_one_gives(root, jobs):
     run(root, config, fresh=True)
     fresh = outputs(root)
     assert judged.keys() == fresh.keys() and [name for name in fresh if fresh[name] != judged[name]] == []
+
+
+def test_the_level_of_a_heading_follows_what_a_person_read(tmp_path):
+    data = headings("numbered")
+    root = a_root(tmp_path, notice_pdf=data)
+    entry = entries(run(root, ONE))["notice.pdf"]
+    before = outputs(root)
+    numbered = {one["text"]: one for one in lines_of(root, entry) if one["role"] == "heading"}
+    text, one = next((text, one) for text, one in numbered.items() if one["level"] == 2)
+    decide(root, block(data, right(one["id"], text, "1. " + text.split(" ", 1)[1]), "notice.pdf"))
+    run(root, ONE)
+    judged = outputs(root)
+    (heading,) = [now for now in lines_of(root, entry) if now["id"] == one["id"]]
+    assert heading["level"] == 1
+    run(root, ONE, fresh=True)
+    assert outputs(root) == judged
+    (root / REVIEW).unlink()
+    run(root, ONE)
+    assert outputs(root) == before
+
+
+def test_a_name_on_a_line_that_a_person_settled_reaches_the_chunks(tmp_path):
+    data = labels(
+        "Services Agreement",
+        "This Agreement is made between Acme Ltd and Bela Corp.",
+        "IN WITNESS WHEREOF the parties have signed this Agreement.",
+    )
+    root = a_root(tmp_path, contract_pdf=data)
+
+    def names(config=ONE):
+        namer = FakeNamer(lambda text: reply(parties=[n for n in ("Acme Ltd", "Beta Corp") if n in text]))
+        entry = entries(run(root, config, namer=namer))["contract.pdf"]
+        rows = (root / STATE / "chunks.jsonl").read_text("utf8").splitlines()
+        found = [json.loads(one)["metadata"] for one in rows]
+        return entry, {tuple(one["parties"]) for one in found if one["path"] == "contract.pdf"}, namer.calls
+
+    entry, parties, asked = names()
+    assert parties == {("",)} and asked
+    lines = {one["id"]: one["text"] for one in lines_of(root, entry)}
+    as_read = [right(key, text, text) for key, text in lines.items()]
+    decide(root, block(data, "\n".join(as_read), "contract.pdf"))
+    _, parties, asked = names()
+    assert parties == {("Acme Ltd",)} and not asked  # it was shown the same text
+    corrected = [
+        one.replace(
+            'page = "This Agreement is made between Acme Ltd and Bela',
+            'page = "This Agreement is made between Acme Ltd and Beta',
+        )
+        for one in as_read
+    ]
+    decide(root, block(data, "\n".join(corrected), "contract.pdf"))
+    _, parties, asked = names()
+    assert parties == {("Acme Ltd", "Beta Corp")} and asked
 
 
 def test_a_decision_that_is_taken_out_leaves_the_folder_as_it_was(root, monkeypatch):

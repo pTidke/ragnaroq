@@ -304,8 +304,12 @@ def _judge(document: Document, config: Config, decisions: Decisions | None) -> t
 
     before = for_a_third()
     unapplied = policy.decide(document, config.policy, decisions)
-    # A line that a third reading settles may now carry other text, and so may one that a person read.
+    # A line that a third reading settles may now carry other text, and so may one that a person read. The title is
+    # made from that, and in a PDF the level of a heading, from its number: `describe` gives one to each without.
     document.title = structure.title(document)
+    if document.source.format == "pdf":
+        for line in document.lines():
+            line.level = 0
     document.engine.policy_version, document.engine.config_sha256 = config.policy.version, config.sha256()
     return len(for_a_third() - before), unapplied
 

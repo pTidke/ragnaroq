@@ -9,6 +9,7 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | Output contract and JSON schema | Working, versioned `0.7.0`; a 0.1 to 0.6.2 `document.json` still loads. The chunks and the metadata are versioned `0.4.2` |
 | `ragnaroq index`: a folder made ready for retrieval, with incremental runs | Working (0.3), on Linux and macOS only. Several files, and pages of a PDF, are read at once (0.6.2) |
 | What a run did and would do: a summary, `--dry-run`, and `ragnaroq status` for the state of a folder and why its files need review | Working (0.6.2), see [Commands](commands.md#ragnaroq-status) |
+| `ragnaroq review` and `ragnaroq-review.toml`: what a person decided on a flagged line, table, picture or note is kept beside the files, and closes it | Working (after 0.7.5), see [Commands](commands.md#ragnaroq-review). The screen for it is planned ([roadmap.md](roadmap.md#review-ui-forseti)) |
 | Files that were renamed or moved, and copies: not read again, with `moved` in `changes.json` for a vector database | Working (0.7.4), see [Commands](commands.md#files-that-moved-and-copies) |
 | Pages that are read again when a picture that they show changed | Working (0.7.4), see [Commands](commands.md#pages-and-their-pictures) |
 | Files left out of the index (`--exclude`), and an index outside its folder, for one that cannot be written to (`--state-dir`) | Working (0.7.3), see [Commands](commands.md#files-left-out---exclude) |

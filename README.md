@@ -211,7 +211,7 @@ exclude = ["drafts/", "*.tmp"]     # files to leave out
 
 What the command line gives wins over the file. A run without `--lang` reads the files it affects again without it, a run without `--trust-native` judges the PDFs again, which takes seconds, and a run without `--semantic` takes the names off the chunks: when a setting is not what it was in the last run, the run says which one, and how many files that reads or judges again, before it reads any. Without `--embed`, new and changed chunks stay out of the vector index and rank by keyword only until the next `--embed` run. Only files whose content or settings changed are read again, and `.ragnaroq/changes.json` lists the chunks added, changed and removed. `--fresh` reads every file again.
 
-**A folder that cannot be written to**, such as a read-only share, keeps its index elsewhere: add `--state-dir DIR` to `index`, and the same to `search`, `serve` and `status`.
+**A folder that cannot be written to**, such as a read-only share, keeps its index elsewhere: add `--state-dir DIR` to `index`, and the same to `review`, `search`, `serve` and `status`.
 
 [docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#ragnaroq-index) has every option.
 
@@ -358,6 +358,14 @@ write(document, "out/")                    # the files that `ragnaroq convert` w
 ```
 
 `convert` raises `ConversionError` for a file that cannot be read, and its message says why.
+
+### Settle what needs a person
+
+```bash
+ragnaroq review ./my-docs
+```
+
+It lists every flagged line, table, picture and note, with the place and the reason, as entries for `ragnaroq-review.toml`, a file that you keep beside your documents. Compare an item with its page, correct the text if it is wrong, take away the `#` before the entry, add it to that file and run `ragnaroq index` again: the line is `accepted`, without reading the file again. When everything is settled the run exits `0`. [docs/commands.md](https://github.com/pTidke/ragnaroq/blob/main/docs/commands.md#ragnaroq-review) explains the file.
 
 ### Choose how files are cut: `ragnaroq.toml`
 

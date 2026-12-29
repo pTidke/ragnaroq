@@ -5,6 +5,7 @@ import re
 import sys
 import tomllib
 import unicodedata
+from pathlib import Path
 
 import pytest
 
@@ -184,6 +185,8 @@ def test_files_with_the_same_content_are_listed_once(root):
     (only,) = review.look(root).files
     assert (only.path, only.same) == ("copy.pdf", ["register.pdf"])
     assert "# The same content: register.pdf\n" in shown(root)
+    (only,) = review.look(root, patterns=["reg*"]).files
+    assert (only.path, only.same) == ("register.pdf", ["copy.pdf"])  # its entries hold for that one too
 
 
 def test_patterns_choose_the_files(root):
@@ -256,6 +259,14 @@ def test_the_command_takes_an_index_that_is_elsewhere(root, tmp_path, capsys):
 
 
 # ---- status
+
+
+def test_it_names_the_file_that_a_person_can_write(root, tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    run(root, ONE, state_dir=state)
+    assert f"end of {root / REVIEW}" in review.as_toml(review.look(root, state))
+    monkeypatch.setattr(review.os, "access", lambda path, mode: Path(path) != root)
+    assert f"end of {state / REVIEW}" in review.as_toml(review.look(root, state))
 
 
 def test_status_counts_the_decisions_and_names_the_command(root):

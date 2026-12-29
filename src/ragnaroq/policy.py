@@ -60,8 +60,9 @@ def _flag(line: Line | Figure, rule: str, message: str, severity="review") -> No
 
 def _others(line: Line) -> list[Reading]:
     """What the other readers made of a line. A third reading does not count: it settles what two readers
-    disagree on, and confirms nothing."""
-    return [r for r in line.readings if r.source != line.source and not r.source.startswith(VLM)]
+    disagree on, and confirms nothing. Nor does a person's: it is no second reader of the page."""
+    readers = [r for r in line.readings if r.source not in (line.source, PERSON)]
+    return [r for r in readers if not r.source.startswith(VLM)]
 
 
 def _wrong_map(page: Page) -> bool:

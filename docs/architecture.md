@@ -100,13 +100,13 @@ These decide every design choice below. The plan of action in `docs/superpowers/
 
 Four jobs are up to 17 processes with some 70 threads. The number of jobs changes nothing that is written: `Config.jobs` is in no key and in no hash.
 
-`ragnaroq serve` is one process that reads `.ragnaroq/` and answers over stdio. `ragnaroq search` and `ragnaroq status` are short single processes.
+`ragnaroq serve` is one process that reads `.ragnaroq/` and answers over stdio. `ragnaroq search`, `ragnaroq status` and `ragnaroq review` are short single processes.
 
 ### What is stored where
 
 | Place | Holds | Written by |
 | --- | --- | --- |
-| Your folder | Your files, and an optional `ragnaroq.toml` at its root | You. RAGnaroq only reads them |
+| Your folder | Your files, and at its root an optional `ragnaroq.toml` and an optional `ragnaroq-review.toml` with [what a person decided](#what-a-person-decided) | You. RAGnaroq only reads them |
 | `FOLDER/.ragnaroq/` | Everything RAGnaroq makes of the folder ([layout](#the-ragnaroq-folder)) | `ragnaroq index` |
 | `DIR`, with `--state-dir DIR` | The same, in place of `FOLDER/.ragnaroq/`, for a folder that cannot be written to ([Commands](commands.md#an-index-outside-the-folder---state-dir)). Nothing is written in the folder then. Where this document says `.ragnaroq/`, it is `DIR` | `ragnaroq index --state-dir DIR` |
 | `FOLDER/.ragnaroq/index/<key>/` | The vector index of one embedding model | `ragnaroq index --embed` |
@@ -129,7 +129,7 @@ ragnaroq index FOLDER [options]
      ▼
  A1  check       POSIX? room for 20 open files? is FOLDER a folder?      ── no ───▶ exit 1, nothing written
  A2  settings    ragnaroq.toml: [index] [chunking] [names] [confirm]     ── wrong ▶ exit 1, nothing written
-                 [reject]
+                 [reject]; ragnaroq-review.toml
  A3  lock        .ragnaroq/lock                                          ── held ─▶ exit 1
                  with --state-dir: is DIR new, or the index of this folder? ── no ▶ exit 1, nothing changed
  A4  engines     which OCR engines, third reader, describer and names model can run
@@ -329,12 +329,24 @@ Document
    ▼
  D5 each figure: accepted when its description is the file's own, or every line read from it is accepted
    ▼
+ D5b a person's decisions [policy._settle]: an entry of ragnaroq-review.toml that still fits its item
+      settles it, whatever the rules say
+   ▼
  D6 summary: pages, lines, accepted, flagged, blocked, excluded, tables, figures
 ```
 
 **Critical tokens** are anything with a digit, and negations. Two readings that differ on one never agree, however alike they are.
 
 **The file's status** follows from this (`policy.needs_review`): `ok` when nothing needs a person, `review` when a line, table or figure is not accepted or a flag says that something was not read. [How it decides](how-it-works.md#how-it-decides) has every rule with its measured effect.
+
+### What a person decided
+
+`ragnaroq-review.toml` holds what a person found on the page, by the SHA-256 of the file's content and the id of the item ([Commands](commands.md#ragnaroq-review)). `decisions.py` reads it, `folder/decided.py` finds it for a folder, and only `policy.decide` applies it, after the rules:
+
+- **It adds, and never overwrites.** A line keeps `raw` and the readings of every engine. It gains a reading whose source is `person` and a `resolution` with the rule `person.read`, and a line that cannot be read is `excluded` as `person.unreadable`. A table, a picture or a note that a person closed is named by a flag of the document, `person.checked:p4-t1`, and a file that was marked as seen has the flag `person.seen`.
+- **It is taken back as easily.** `decide` clears it first, as it clears every verdict, so the document without the entry is the one that the rules give, to the byte.
+- **It never applies to something else.** The entry holds what was read. When none of the item's readings is that text now, the entry is not applied, and the run names its line in the file.
+- **`review_reasons` leaves it out.** What a person settled does not count for the status of the file.
 
 ### Graph E: describing, cutting and exporting
 
@@ -521,7 +533,7 @@ On a push to `main`, a first job, `already`, asks whether the commit is the merg
 | `Figure` | `id`, `anchor`, `path`, `description`, `description_source`, `model_description`, `ocr_lines`, `status`, `flags` | An image, what describes it and what OCR read in it |
 | `Flag` | `rule`, `severity`, `message` | Why something is not accepted. `severity` is `review` or `blocking` |
 
-`Line.source` is `native` for a PDF's text layer, `ocr:<engine>` for a reading of a picture, `pdf-form` for a value typed into a form, and the format's name (`docx`, `xlsx`, `pptx`, `html`, `md`, `json`, `xml`, `csv`) for exact text. `Line.excluded` says why a line is in no chunk: `furniture:header`, `furniture:footer`, `furniture:page-number`, or `script:<names>`.
+`Line.source` is `native` for a PDF's text layer, `ocr:<engine>` for a reading of a picture, `pdf-form` for a value typed into a form, and the format's name (`docx`, `xlsx`, `pptx`, `html`, `md`, `json`, `xml`, `csv`) for exact text. A reading's `source` can also be `person`. `Line.excluded` says why a line is in no chunk: `furniture:header`, `furniture:footer`, `furniture:page-number`, `script:<names>`, or `person.unreadable` when a person could not read it.
 
 ### Anchors
 
@@ -573,8 +585,9 @@ A flag's `rule` is `family.name`. The family says which stage raised it and so w
 | `chunk.` | Graph E | `chunk.long-sentence`, `chunk.joined-word`, `chunk.anchors-truncated` |
 | `names.` | Graph F | `names.timeout`, `names.budget`, `names.unquoted` |
 | `third-reader.` | Graph D, the optional model | `third-reader.budget`, `third-reader.unread` |
+| `person.` | Graph D, [`ragnaroq-review.toml`](#what-a-person-decided) | `person.unreadable`, `person.seen`, `person.checked:p4-t1` |
 
-Each flag's `message` says in a sentence what is wrong. `ragnaroq status FOLDER` counts the rules that hold each file back.
+Each flag's `message` says in a sentence what is wrong. `ragnaroq status FOLDER` counts the rules that hold each file back, and `ragnaroq review FOLDER` lists each item with its messages.
 
 ### Settings
 
@@ -621,7 +634,7 @@ Each file has three keys in its manifest entry. They are what makes a run increm
 | Key | Entry field | Made of | When it changes |
 | --- | --- | --- | --- |
 | Reading key | `settings` | The format; the library that reads it, with its version; `READING_VERSIONS[format]`; the settings that change what is read from that format; for a format with pictures, each OCR engine with its version and language data; for a PDF, the third reader | The file is read again, OCR included |
-| Judging key | `judging` | `RULE_VERSIONS` for the kinds of text that the format may hold, and the settings of those rules | The file is judged again from its stored `document.json`, and cut. Nothing is read |
+| Judging key | `judging` | `RULE_VERSIONS` for the kinds of text that the format may hold, and the settings of those rules; after a `+`, what `ragnaroq-review.toml` decides on this content | The file is judged again from its stored `document.json`, and cut. Nothing is read |
 | Chunking key | `chunking` | `chunk_chars`, the file's override, `CHUNKING_VERSION` | The file is cut again from its stored `document.json`. Nothing is read |
 
 A document that is judged again is what a fresh reading would give, but for `created_at`: `policy.decide` clears every earlier verdict and works from the stored readings.
@@ -650,7 +663,7 @@ The settings of the trust rules are the fields of `Policy`, and `_JUDGES` there 
 
 The last row of each table is a trap for the person who adds a setting: a new field of `Config` that is in none of the lists makes every file be read again, even at its default, and a new field of `Policy` makes every file be judged again.
 
-Up to 0.7.2 the reading key held the rules too. Their versions of 0.7 and their defaults stay in it for good (`_FIRST_RULES`), so the keys of an index of 0.7.2 still hold. An entry whose judging key is that of these rules has no `judging`, as in 0.7.2. An index that 0.7.2 made with `--trust-native` or `--same-letters`, and that a run with the same switch upgrades, is judged once and not read. Without the switch those files are read again, once.
+Up to 0.7.2 the reading key held the rules too. Their versions of 0.7 and their defaults stay in it for good (`_FIRST_RULES`), so the keys of an index of 0.7.2 still hold. An entry whose judging key is that of these rules, and on which a person decided nothing, has no `judging`, as in 0.7.2. An index that 0.7.2 made with `--trust-native` or `--same-letters`, and that a run with the same switch upgrades, is judged once and not read. Without the switch those files are read again, once.
 
 ### Versions
 
@@ -727,7 +740,7 @@ FOLDER/.ragnaroq/
 | `sha256`, `bytes` | The content the entry was made from |
 | `format`, `reader` | What it was read as, and by which library and version |
 | `settings` | The reading key |
-| `judging` | The judging key. Left out under the trust rules of 0.7 with their defaults |
+| `judging` | The judging key. Left out under the trust rules of 0.7 with their defaults, when nobody decided on the file |
 | `chunking`, `strategy` | The chunking key, and the strategy that cut it |
 | `pictures` | The SHA-256 of the page's `pictures.json` ([The pictures of a page](#the-pictures-of-a-page)). Left out for a file that names no picture beside it |
 | `status` | `ok`, `review`, `failed` or `skipped` |
@@ -749,7 +762,7 @@ What the last run did to the chunks, for a vector database or any other store th
 | `before`, `after` | The SHA-256 of `chunks.jsonl` as the last run left it, which the lists start from, and as this run left it. `before` is `""` when it is not known: on a `reset`, and in the first run after one of 0.7.2 or older |
 | `added`, `changed`, `removed` | Ids of files |
 | `chunks_added` | Ids that are new: embed and insert them |
-| `chunks_changed` | Ids that were there before and whose record differs: update them, and embed again only when `embedding_text` differs |
+| `chunks_changed` | Ids that were there before, of the files in `changed`, and of chunks whose names differ: update them, and embed again only when `embedding_text` differs |
 | `chunks_removed` | Ids that are gone: delete them |
 | `moved` | The files whose content was at another path in the last run and is not there any more: `from`, `to`, and `chunks`, a pair of the old id and the new one for each chunk whose `text`, `embedding_text` and `anchors` stayed the same. These ids are in the lists above as well, so a store may leave `moved` aside; one that uses it [keeps the vectors](vector-databases.md#keeping-the-vectors-of-a-file-that-moved). A chunk that names its file in `embedding_text`, such as a table with no title, has no pair |
 | `reset` | `true` when there was no usable last run to compare with. Then drop every chunk whose id is not in `chunks.jsonl` |
@@ -777,7 +790,7 @@ The metadata keys are `schema_version`, `file_id`, `path`, `file_type`, `file_sh
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `0` | Everything was accepted by rule; for `index`, every file is `ok` | Nothing |
-| `2` | The files were written, and something needs a person. Also: the command line was wrong, and then nothing is on stdout | `ragnaroq status FOLDER`; for a usage error, read stderr |
+| `2` | The files were written, and something needs a person. Also: the command line was wrong, and then nothing is on stdout | `ragnaroq review FOLDER`; for a usage error, read stderr |
 | `1` | A file could not be processed, or the run could not start, or `--embed` could not make its index | Read stderr; `ragnaroq status FOLDER` lists each failed file with its error |
 | `3` | `evaluate` only: more critical errors were let through than `--max-critical-false-accepts` allows | Treat as a failed gate |
 | `130` | `serve` only: Ctrl-C | Nothing |
@@ -877,10 +890,10 @@ echo $?
 | Exit | State of `.ragnaroq/` | Do |
 | --- | --- | --- |
 | `0` | New and whole; every file `ok` | Apply `changes.json` to your stores |
-| `2` with JSON on stdout | New and whole; some files `review` | Apply `changes.json`. Then `ragnaroq status FOLDER` for the list a person should look at |
+| `2` with JSON on stdout | New and whole; some files `review` | Apply `changes.json`. Then `ragnaroq review FOLDER` for the list a person should look at |
 | `2` with nothing on stdout | Untouched | The command line was wrong: read stderr and fix the script |
 | `1` with JSON on stdout | New and whole, for every file but those that failed | Apply `changes.json`. Then `ragnaroq status FOLDER` for each failed file and its error |
-| `1` with nothing on stdout | As the last good run left it | The run did not start, or was stopped: read stderr. Typical causes are a mistake in `ragnaroq.toml`, another run on the folder, missing model files, or too few open files |
+| `1` with nothing on stdout | As the last good run left it | The run did not start, or was stopped: read stderr. Typical causes are a mistake in `ragnaroq.toml` or `ragnaroq-review.toml`, another run on the folder, missing model files, or too few open files |
 
 `--quiet` names only what went wrong on stderr. The JSON on stdout is the same with every option:
 
@@ -890,7 +903,7 @@ echo $?
  "out": "my-folder/.ragnaroq"}
 ```
 
-A file that is `review` is still searched: its flagged chunks are found, each marked with its status, and only blocked chunks are held back. So exit `2` is a normal state for a folder with scans or tables. Decide once whether your alerts treat it as a warning or as nothing.
+A file that is `review` is still searched: its flagged chunks are found, each marked with its status, and only blocked chunks are held back. So exit `2` is a normal state for a folder with scans or tables that nobody has looked at. Decide once whether your alerts treat it as a warning or as nothing, or [settle what is open](#settling-what-is-open): then `2` means that something is new.
 
 ### Change control with `--dry-run`
 
@@ -908,6 +921,13 @@ Use it before any change that could read files again: a new option, a new versio
 5. If the count is not what you expected, find the reason before you run: `an option, an OCR engine or a reader changed` on every file of one format means that the reading key of that format changed.
 
 `--dry-run` exits `0` whatever it finds, and `1` when the folder cannot be indexed. It does not plan what `--semantic` and `--embed` do after the files are read.
+
+### Settling what is open
+
+1. List it: `ragnaroq review FOLDER`, or only some files with a pattern.
+2. Compare each item with its page, and add the entries that you checked to `FOLDER/ragnaroq-review.toml`. [Commands](commands.md#ragnaroq-review) says how an entry is written, and how a whole file is closed with `seen = true`.
+3. Run the routine command. It judges the files with new entries again and reads none. Apply `changes.json`: the chunks of each file that was settled are in `chunks_changed`, and where a line was left out, some are in `chunks_added` and `chunks_removed`.
+4. Put `ragnaroq-review.toml` under version control or into your backup. It is the one thing about a folder that cannot be made again.
 
 ### Triage with `status`
 
@@ -1052,7 +1072,7 @@ To roll back, install the older version and run its `ragnaroq index`: it reads e
 | The folder moved to another path or host | File ids hold, because they are made from the path inside the folder | Run `--dry-run`: with the same versions everything is reused |
 | The share that holds the folder was not mounted, with `--state-dir` | Untouched: a run on an empty folder stops when its index holds files | Mount it and run again |
 
-To back up, copy `.ragnaroq/` while no run is working on the folder. To restore, put it back and run: files whose content and keys still fit are reused.
+To back up, copy `.ragnaroq/` while no run is working on the folder, and `ragnaroq-review.toml`, which cannot be made again. To restore, put it back and run: files whose content and keys still fit are reused.
 
 **What a killed run costs.** The files that it was reading when it was killed, and little more. The next run takes over each file that the killed run finished: its output is whole in `.ragnaroq/files/`, and says which content and which settings it was made from. So:
 
