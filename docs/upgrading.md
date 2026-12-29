@@ -2,17 +2,28 @@
 
 How to move a folder indexed by an earlier version to this one, newest first. In every case you run `ragnaroq index` on the same folder; the sections say what that run reads again, which chunks it lists in `changes.json`, and what to do in your vector database. [vector-databases.md](vector-databases.md) has the lines for each store, and [CHANGELOG.md](../CHANGELOG.md) every change of each release.
 
+## Upgrading from 0.7.5
+
+Run `ragnaroq index` on the same folder, with the options of your last run, and restart its server when it suits you. That run reads, judges and cuts no file again. Nothing needs deleting first, and the format stamps stay: `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`.
+
+- **How long it takes.** A folder of 110 files took 0.5 seconds. `ragnaroq index FOLDER --dry-run` says beforehand what the run would read.
+- **Files that need a person.** You can now settle what a run leaves for a person, in `ragnaroq-review.toml` ([`ragnaroq review`](commands.md#ragnaroq-review)). Until you write that file, every verdict is the one that you had, and the run exits as it did.
+- **Servers and searches of an older version.** 0.7.5 and 0.7.6 read each other's index, the keyword index and the vector index among it. A server of 0.7.5 goes on with the right answers, also in a folder with decisions. Restart it to have `list_documents` take less memory: 0.25 GiB in a folder of 20,000 files, where it took 8.3. Do not let 0.7.5 index a folder with decisions in turn with 0.7.6, since 0.7.5 judges its files again without them.
+- **What `changes.json` lists.** Nothing, unless the folder changed too. A run that finds new entries in `ragnaroq-review.toml` lists their files in `changed`, and each chunk of those files in `chunks_changed`, or in `chunks_added` or `chunks_removed` where a decision moved the cut.
+- **Your vector database.** Go on as before. After a decision, some of the chunks that are listed have another `status`, and others are what they were. Embed again only those whose `embedding_text` differs ([Payload-only updates](vector-databases.md#payload-only-updates)).
+- **Your own code.** Where a person decided, a reading in `document.json` can have the `source` `person`, a line can be `excluded` as `person.unreadable`, and flags can begin with `person.` ([What a person decided](output.md#what-a-person-decided)). The JSON of `ragnaroq status` has the new keys `decisions` and `decisions_error`.
+- **Names.** The names model is asked nothing again, and the vector index stays as it is.
+- **Going back.** Run the `ragnaroq index` of 0.7.5: in that folder 0.7.5 read nothing, in 0.6 seconds, listed nothing, and wrote the same chunks. In a folder with decisions, take `ragnaroq-review.toml` away and run the `ragnaroq index` of 0.7.6 once more first, which took 1.8 seconds, or give 0.7.5 `--fresh`, which reads every file again, OCR included. With either, 0.7.5 gave the chunks that it had given at first, to the byte. With neither, it judges those files again but goes on leaving out the lines that a person left out, and does not say so.
+
 ## Upgrading from 0.7.4
 
-Run `ragnaroq index` on the same folder, with the options of your last run, and restart its server. That run reads, judges and cuts no file again. Nothing needs deleting first, and the format stamps stay: `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`.
+As from 0.7.5 (above): that run reads, judges and cuts no file again. 0.7.5 brought these changes, too:
 
-- **How long it takes.** A folder of 110 files took 0.8 seconds. The keyword index is written again, once, which takes 5 to 7 seconds for 50,000 chunks. `ragnaroq index FOLDER --dry-run` says beforehand what the run would read.
+- **How long it takes.** A folder of 110 files took 0.8 seconds. The keyword index is written again, once, which takes 5 to 7 seconds for 50,000 chunks.
 - **What a search gives.** A text that stands in several places under the same headings, as in copies of a file, is one hit, and names the others ([Copies and repeated text](serving.md#copies-and-repeated-text)). So `k` hits are `k` different texts, and hits that a copy kept out come in. Where a script counts on a hit for each copy, give `--all-copies`, or `all_copies=True` in Python. The server's `search` has no such argument.
-- **Servers and searches of an older version.** Restart every server with 0.7.5, together with the runs that index its folder. 0.7.4 and 0.7.5 read each other's index, and each gives the answers that it gives on its own, but neither uses the other's keyword index: it reads every chunk into memory instead. Over 50,000 chunks a search then took 5 seconds and 940 MiB, where it took half a second and under 90 MiB. Do not let both index the same folder in turn, since each writes the keyword index anew.
-- **What `changes.json` lists.** Nothing, unless the folder changed too.
+- **Servers and searches of an older version.** Restart every server with the new version, together with the runs that index its folder. 0.7.4 and 0.7.5 read each other's index, and each gives the answers that it gives on its own, but neither uses the other's keyword index: it reads every chunk into memory instead. Over 50,000 chunks a search then took 5 seconds and 940 MiB, where it took half a second and under 90 MiB. Do not let both index the same folder in turn, since each writes the keyword index anew.
 - **Your vector database.** Go on as before. It holds the chunks of every copy, as it did: [Showing a repeated text once](vector-databases.md#showing-a-repeated-text-once) has the lines that fold its hits.
 - **Your own code.** A hit has the new field `also_at`, in Python and in the JSON of `ragnaroq search`. The answer of the server's `search` has `also_at` and `also_at_more` in the hits that need them. `total` counts the chunks searched, every copy among them, as before.
-- **Names.** The names model is asked nothing again, and the vector index stays as it is.
 - **Going back.** Run the `ragnaroq index` of 0.7.4: in that folder 0.7.4 read nothing, in 0.8 seconds, listed nothing, and wrote the same chunks. Until it has run, its searches read every chunk.
 
 ## Upgrading from 0.7.3

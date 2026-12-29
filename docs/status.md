@@ -1,6 +1,6 @@
 # Status
 
-Version 0.7.5: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
+Version 0.7.6: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
 
 The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [roadmap.md](roadmap.md) sets out the stages, the principles and the milestones. [chunking.md](chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later. 0.6.0 searches the folder and serves it over MCP on your machine ([serving.md](serving.md)); the review UI, 0.5 on the roadmap, is still to come.
 
@@ -9,7 +9,7 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | Output contract and JSON schema | Working, versioned `0.7.0`; a 0.1 to 0.6.2 `document.json` still loads. The chunks and the metadata are versioned `0.4.2` |
 | `ragnaroq index`: a folder made ready for retrieval, with incremental runs | Working (0.3), on Linux and macOS only. Several files, and pages of a PDF, are read at once (0.6.2) |
 | What a run did and would do: a summary, `--dry-run`, and `ragnaroq status` for the state of a folder and why its files need review | Working (0.6.2), see [Commands](commands.md#ragnaroq-status) |
-| `ragnaroq review` and `ragnaroq-review.toml`: what a person decided on a flagged line, table, picture or note is kept beside the files, and closes it | Working (after 0.7.5), see [Commands](commands.md#ragnaroq-review). The screen for it is planned ([roadmap.md](roadmap.md#review-ui-forseti)) |
+| `ragnaroq review` and `ragnaroq-review.toml`: what a person decided on a flagged line, table, picture or note is kept beside the files, and closes it | Working (0.7.6), see [Commands](commands.md#ragnaroq-review). The screen for it is planned ([roadmap.md](roadmap.md#review-ui-forseti)) |
 | Files that were renamed or moved, and copies: not read again, with `moved` in `changes.json` for a vector database | Working (0.7.4), see [Commands](commands.md#files-that-moved-and-copies) |
 | Pages that are read again when a picture that they show changed | Working (0.7.4), see [Commands](commands.md#pages-and-their-pictures) |
 | Files left out of the index (`--exclude`), and an index outside its folder, for one that cannot be written to (`--state-dir`) | Working (0.7.3), see [Commands](commands.md#files-left-out---exclude) |

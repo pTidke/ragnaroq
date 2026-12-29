@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.7.6 — 29 December 2026
+
+For a folder with scans or PDF tables, where every run ended with exit code `2` and nothing could change that. What a person found on the page is now kept in a file beside the documents, and an item that is settled there never asks again. And for a large folder: a run over 20,000 files takes about a tenth of the memory. What is read and cut is the same as in 0.7.5, and so is every verdict until a person decides otherwise. The first run on a folder of 0.7.5 reads no file again and lists nothing.
+
+### Added
+
+- **`ragnaroq review FOLDER`** lists every line, table, picture and note that a person still has to look at, with its place, what the rules say of it, and an entry for the file below. Each stands behind a `#`, so nothing is accepted by accident. A pattern after the folder lists only the files that match, and `--json` gives the same for a program ([docs/commands.md](docs/commands.md#ragnaroq-review)).
+- **`ragnaroq-review.toml`,** a file that you keep beside your documents, holds what the person decided: that an item is right as it was read, what stands on the page in its place, or that it cannot be read. `seen = true` closes a whole file, and leaves what was not compared `flagged` in the search. The next run judges the files with new entries again from what it stored, without reading them and without OCR. When every item is settled, the run exits `0`.
+- **No decision reaches another text.** They are kept by the SHA-256 of the file's content and the id of the item, and an entry is applied only while the item still reads as it did. So they follow a file that is renamed, hold for its copies, and end when the file changes. The run names each entry that it did not apply. Taking an entry out gives back what the rules say.
+- **The record of it.** In `document.json` a line that a person settled has a reading whose `source` is `person`, and every other reading stays. Flags name the tables, pictures and notes that a person closed ([docs/output.md](docs/output.md#what-a-person-decided)).
+- **`ragnaroq status` counts the decisions,** and names `ragnaroq review` when a file needs a person. Its `--json` has the new keys `decisions` and `decisions_error`.
+
+### Changed
+
+- **A run no longer holds the metadata of every document in memory,** only what the folder's own files are made from. It writes `metadata.json` one document at a time, the same to the byte. The numbers are under Measured.
+- **The server's `list_documents` reads `metadata.json` one document at a time,** and gives the same answer.
+- **The package version is 0.7.6, and the format stamps stay:** `document.json` `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. No version of the reading, of the trust rules, of the chunking or of the keyword index is raised, so the first run of 0.7.6 on a folder of 0.7.5 reads, judges and cuts no file again, and lists nothing ([docs/upgrading.md](docs/upgrading.md#upgrading-from-075)).
+
+### Measured
+
+- **An upgrade.** The folder of 110 files of the measurement of 0.7.4, indexed by 0.7.5 with Tesseract. The first run of 0.7.6 reused all 108 files that are read, in 0.5 seconds on 4 CPUs, listed nothing, and left the 1,791 chunks, the metadata and the keyword index the same to the byte. So it did in that folder with copies of 17 of its files. A vector index made by 0.7.5 was reused whole.
+- **Going back.** On the index that 0.7.6 had written, 0.7.5 read nothing, in 0.6 seconds, listed nothing, and wrote the same chunks.
+- **Decisions.** In that folder 45 of the 108 files need a person, with 522 items. With every entry taken as `ragnaroq review` prints it, the next run judged the 45 files in 1.7 seconds, read none and left nothing to look at: 1,791 chunks `accepted`, where 1,546 were, with the same ids and the same text to embed. With the file taken away, the run after it gave the first chunks and metadata again, to the byte. This shows that the entries work, not how long a person takes to compare 522 items.
+- **A folder of 20,000 files,** with 428,314 chunks: a run took 0.6 to 0.7 GiB of memory, where 0.7.5 took 6.2 to 6.3, and with nothing to do it took 47 seconds, where it took 78. The server's `list_documents` took 0.25 GiB, where it took 8.3, and a first run is neither faster nor slower ([references/results/2026-12-large-folder.md](references/results/2026-12-large-folder.md)).
+
+### Known limits
+
+The limits of the reading are those of 0.7.5 ([docs/limits.md](docs/limits.md)). Those of what is new:
+
+- **There is no screen for it yet.** You compare each item with its page yourself. The review screen of the roadmap will write the same file.
+- **A wrong cell of a table cannot be corrected.** `page = false` leaves the whole table out of the chunks.
+- **A later version can number its lines otherwise.** An entry whose line then reads otherwise is named and not applied, and the item is listed again. A file marked as seen stays so while its content is the same, also when a later version finds more in it.
+- **`chunks_changed` lists every chunk of a file that was judged again,** also those that say the same: 1,218 in the folder above, of which 245 differed. None needed a new embedding.
+- **0.7.5 and older do not know the file,** and keep part of what it did. [docs/upgrading.md](docs/upgrading.md#upgrading-from-075) says how to go back.
+- **One edited file still makes the whole keyword index again.** In the folder of 20,000 files that run takes 159 seconds.
+
 ## 0.7.5 — 28 December 2026
 
 For a folder that holds the same text more than once: a report saved in three places, or the menu of every page of a web site. A search gives such a text once and names the other places, so ten hits are ten different texts. What is read, judged and cut is the same as in 0.7.4, and the first run on a folder of 0.7.4 reads no file again and lists nothing. Restart every server when you upgrade: 0.7.4 and 0.7.5 answer from each other's index, but slowly.
