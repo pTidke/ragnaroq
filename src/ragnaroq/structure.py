@@ -10,6 +10,7 @@ from functools import lru_cache
 
 from . import forms, furniture, headings
 from .config import Config
+from .decisions import UNREADABLE
 from .model import Box, Document, Line, Page, Table
 
 SCRIPTS = {"LATIN": "Latn", "DEVANAGARI": "Deva"}
@@ -199,9 +200,10 @@ def _cut_by_the_page(table: Table, end: float, rest: Table, top: float) -> bool:
 
 def title(document: Document) -> str | None:
     """The first heading's text: all of its lines, in a PDF. Call it again after a decision that can change a
-    line's text (a third reading can), since `apply` runs before the decision."""
+    line's text (a third reading can, and a person), since `apply` runs before the decision."""
     for page in document.pages:
-        first = next((line for line in page.lines if line.role == "heading"), None)
+        lines = (line for line in page.lines if line.excluded != UNREADABLE)
+        first = next((line for line in lines if line.role == "heading"), None)
         if first and document.source.format == "pdf":
             whole = [n for n in page.lines if n.role == "heading" and n.paragraph == first.paragraph]
             return " ".join(line.text.strip() for line in whole)
