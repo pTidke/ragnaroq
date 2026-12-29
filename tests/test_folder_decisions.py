@@ -71,7 +71,7 @@ def test_a_decision_closes_a_file_without_reading_it(root, monkeypatch):
     (line,) = lines_of(root, entries(report)["register.pdf"])
     assert (line["status"], line["resolution"]["rule"]) == ("accepted", "person.read")
     chunks = [json.loads(one) for one in (root / STATE / "chunks.jsonl").read_text("utf8").splitlines()]
-    assert [one["status"] for one in chunks] == ["accepted"] * 2
+    assert [one["metadata"]["status"] for one in chunks] == ["accepted"] * 2
 
 
 def test_a_run_lists_the_chunks_that_a_decision_changed(root):
