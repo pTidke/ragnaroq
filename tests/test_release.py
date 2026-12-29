@@ -1555,6 +1555,9 @@ def test_the_docs_say_how_to_upgrade_from_0_7_5_and_what_going_back_costs():
         "That run reads, judges and cuts no file again",
         f"`document.json` stays `{DOCUMENT_FORMAT}`, and the chunks, the metadata and the manifest `{FORMAT}`",
         "`ragnaroq index FOLDER --dry-run` says beforehand",
+        # a newer reading library is in the reading key, so a new environment can have files read again
+        "as long as the libraries that read your files keep their versions",
+        "`pip install --upgrade ragnaroq` leaves them as they are",
         # no verdict changes until a person decides
         "(commands.md#ragnaroq-review)",
         "Until you write that file, every verdict is the one that you had",
