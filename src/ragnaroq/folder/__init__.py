@@ -56,6 +56,7 @@ from .outputs import Changes, Move, compare
 from .planner import (  # noqa: F401
     CHANGED,
     COPIED,
+    DECIDED,
     FAILED,
     FRESH,
     LOST,

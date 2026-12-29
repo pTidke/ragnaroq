@@ -173,7 +173,7 @@ def _changed(
             entry.path
             for entry, stored in there
             if entry.format in moved and entry.status != "failed" and entry.path not in whole
-            if stored.judging != _judging_key(settings, entry.format)
+            if stored.judging != _judging_key(settings, entry.format, entry.sha256)
         }
 
     read = {name: again(name) for name in names if name not in rules}

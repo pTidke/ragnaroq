@@ -180,10 +180,23 @@ def _hash_of_0_7(settings: dict, fmt: str) -> str:
     return _sha(_body(settings, fmt, settings["policy"]))
 
 
-def _judging_key(settings: dict, fmt: str) -> str:
-    """What the verdicts on a file of format `fmt` depend on, besides its reading: the trust rules for the kinds of
-    text that it may hold, by version, and their settings. When it changes, the file is judged again from its stored
-    document. It is "" under the rules of 0.7 with the defaults, as in an entry of 0.7.2 or older, which has none."""
+def _judging_key(settings: dict, fmt: str, sha: str = "") -> str:
+    """What the verdicts on a file of format `fmt` with the content `sha` depend on, besides its reading: the trust
+    rules for the kinds of text that it may hold, by version, and their settings; then, after a "+", what a person
+    decided on that content, if anything (`decided` in the settings). When it changes, the file is judged again from
+    its stored document. It is "" under the rules of 0.7 with the defaults and with nothing decided, as in an entry
+    of 0.7.2 or older, which has none."""
+    decided = settings.get("decided", {}).get(sha)
+    return _rules_key(settings, fmt) + (f"+{decided.key()}" if decided else "")
+
+
+def _same_rules(one: str, other: str) -> bool:
+    """Whether two judging keys differ in nothing but what a person decided."""
+    return one.partition("+")[0] == other.partition("+")[0]
+
+
+def _rules_key(settings: dict, fmt: str) -> str:
+    """The part of a judging key that the trust rules make."""
     kinds = ["text layer" if fmt == "pdf" else "exact"]
     if settings["ocr"] and fmt not in _WITHOUT_IMAGES:
         kinds.append("image")
