@@ -66,6 +66,8 @@ def test_status_of_an_indexed_folder(demo):
         "vector_indexes": [],
         "failed": {"bomb.xml": BOMB},
         "review": REVIEW,
+        "decisions": {"entries": 0, "seen": 0},
+        "decisions_error": "",
     }
 
 
@@ -83,7 +85,7 @@ def test_status_in_words(demo):
     assert lines[7:] == [
         f"review   {path}: {', '.join(f'{rule} {count}' for rule, count in rules.items())}"
         for path, rules in REVIEW.items()
-    ]
+    ] + [f"ragnaroq review {demo} lists what to compare with the page"]
 
 
 @pytest.mark.parametrize(

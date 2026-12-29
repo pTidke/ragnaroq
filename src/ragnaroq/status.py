@@ -9,7 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from .folder import FileEntry, Setting, options_line
+from .decisions import REVIEW, Reviewed
+from .folder import FileEntry, FolderError, Setting, decisions_of, options_line, supported
 from .keyword import INDEX, NAME
 from .model import Document, Model
 from .policy import review_reasons
@@ -44,6 +45,10 @@ class Status(Model):
     # back. None when its document.json cannot be read, and empty when a run that has not ended read the file
     # again and nothing holds it back now.
     review: dict[str, dict[str, int] | None] = {}
+    # What a person decided, in `ragnaroq-review.toml` as it is now: how many "entries" on items, and how many
+    # files are marked as "seen"; and why it cannot be read, if it cannot.
+    decisions: dict[str, int] = {"entries": 0, "seen": 0}
+    decisions_error: str = ""
 
 
 def look(root: Path | str, state_dir: Path | str | None = None) -> Status:
@@ -60,6 +65,7 @@ def look(root: Path | str, state_dir: Path | str | None = None) -> Status:
         keyword_index = "whole"
     else:
         keyword_index = "stale" if (state / INDEX / NAME).exists() else "missing"
+    decisions, error = _decisions(root, state_dir)
     return Status(
         folder=str(Path(root)),
         state_dir=None if served.state_dir is None else str(served.state_dir),
@@ -73,7 +79,20 @@ def look(root: Path | str, state_dir: Path | str | None = None) -> Status:
         vector_indexes=_vector_indexes(served),
         failed={entry.path: entry.error for entry in manifest.files if entry.status == "failed"},
         review={entry.path: _reasons(state, entry) for entry in manifest.files if entry.status == "review"},
+        decisions=decisions,
+        decisions_error=error,
     )
+
+
+def _decisions(root: Path | str, state_dir: Path | str | None) -> tuple[dict[str, int], str]:
+    found, error = Reviewed(), ""
+    if supported():
+        try:
+            found, _ = decisions_of(root, state_dir)
+        except FolderError as mistake:
+            error = str(mistake).removeprefix(f"{REVIEW}: ")
+    entries = sum(len(one.items) for one in found.files.values())
+    return {"entries": entries, "seen": sum(one.seen for one in found.files.values())}, error
 
 
 def _vector_indexes(served: ServedFolder) -> list[VectorIndexStatus]:
@@ -127,6 +146,7 @@ def lines(status: Status, now: float | None = None) -> list[str]:
         f"keyword index: {keyword[status.keyword_index]}",
     ]
     said += [_vectors_said(status, index) for index in status.vector_indexes] or ["vector index: none"]
+    said += _decisions_said(status)
     said += [f"{'failed':8} {path}: {why}" for path, why in status.failed.items()]
     for path, rules in status.review.items():
         if rules is None:
@@ -136,7 +156,19 @@ def lines(status: Status, now: float | None = None) -> list[str]:
         else:
             why = ", ".join(f"{rule} {count:,}" for rule, count in rules.items())
         said.append(f"{'review':8} {path}: {why}")
+    if status.review:
+        command = f"ragnaroq review {folder_arguments(root, status.state_dir)}"
+        said.append(f"{command} lists what to compare with the page")
     return said
+
+
+def _decisions_said(status: Status) -> list[str]:
+    if status.decisions_error:
+        return [f"decisions: {REVIEW} cannot be read: {status.decisions_error}"]
+    entries, seen = status.decisions["entries"], status.decisions["seen"]
+    parts = [f"{entries:,} entr{'y' if entries == 1 else 'ies'}"] if entries else []
+    parts += [f"{seen:,} file{'' if seen == 1 else 's'} marked as seen"] if seen else []
+    return [f"decisions: {' and '.join(parts)} in {REVIEW}"] if parts else []
 
 
 def _vectors_said(status: Status, index: VectorIndexStatus) -> str:

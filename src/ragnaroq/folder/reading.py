@@ -16,6 +16,7 @@ from pydantic import TypeAdapter
 
 from .. import figures, isolation, policy, structure
 from ..config import Config
+from ..decisions import Decisions
 from ..isolation import (
     KILLED,
     NO_ROOM,
@@ -38,7 +39,7 @@ from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import Override
 from ..third import candidates
 from .files import Found, Read
-from .keys import TIMEOUT_TRIES, _chunking_key, _hash, _judging_key, _reader_name, _waits
+from .keys import TIMEOUT_TRIES, _chunking_key, _hash, _judging_key, _reader_name, _same_rules, _waits
 from .state import PICTURES_FILE, FileEntry, _copy_stored, _ids_in, _State, _unless_short, file_id
 
 # The flags of a page or an image that another try may read, and what they say stopped this one. A page that
@@ -76,6 +77,11 @@ class _Context:
     slots: Slots = field(default_factory=lambda: Slots(1))
     writer: Writer | None = None  # None: every document is written in this process
     written: int = 0  # documents
+
+    def decided(self, data: bytes) -> Decisions | None:
+        """What a person decided on a file with these bytes."""
+        decided = self.settings.get("decided")
+        return decided.get(hashlib.sha256(data).hexdigest()) if decided else None
 
     @property
     def models(self) -> list:
@@ -153,6 +159,7 @@ class _Made:
     # Of a document that was judged again: the lines that only these rules leave to a third reader, which it has
     # not seen.
     unsettled: int = 0
+    unapplied: list[str] = field(default_factory=list)  # what a person decided that does not hold for it, and why
 
 
 def _crowded_out(document: Document) -> str:
@@ -217,10 +224,26 @@ def _retry(unread: Mapping[str, object]) -> str:
 
 
 def _write_document(
-    document: Document, out: Path, config: Config, override: Override | None, path: str, failed: bool = False
+    document: Document,
+    out: Path,
+    config: Config,
+    override: Override | None,
+    path: str,
+    failed: bool = False,
+    decisions: Decisions | None = None,
 ) -> _Made:
-    """Write what is made from a document into `out`, chunked as `override` (the one that matches its path, or
-    None) says."""
+    """Write what is made from a document that was just read into `out`, chunked as `override` (the one that matches
+    its path, or None) says, once what a person decided on its content is applied: no reader knows of that."""
+    _, unapplied = _judge(document, config, decisions) if decisions else (0, [])
+    made = _write_judged(document, out, config, override, path, failed)
+    made.unapplied = unapplied
+    return made
+
+
+def _write_judged(
+    document: Document, out: Path, config: Config, override: Override | None, path: str, failed: bool
+) -> _Made:
+    """The same from a document that has its last verdicts."""
     write(document, out, config, override=override, path=path, parents=False)
     if failed:
         (out / "metadata.json").unlink()  # a file that was not read has no metadata of its own
@@ -251,7 +274,13 @@ def _write_pictures(states: Mapping[str, str], out: Path) -> str:
 
 
 def _write_packed(
-    packed: Packed, out: Path, config: Config, override: Override | None, path: str, seconds: float
+    packed: Packed,
+    out: Path,
+    config: Config,
+    override: Override | None,
+    path: str,
+    decisions: Decisions | None,
+    seconds: float,
 ) -> _Made:
     """The same from what a reader sent, when no model is to read its images. `seconds` are left of the file's
     time limit."""
@@ -260,25 +289,29 @@ def _write_packed(
         deadline = time.monotonic() + seconds
         figures.describe(result, [], config, deadline=deadline)
         figures.save(result, out, config, deadline=deadline, parents=False)
-    made = _write_document(result.document, out, config, override, path)
+    made = _write_document(result.document, out, config, override, path, decisions=decisions)
     made.pictures = _write_pictures(result.pictures, out)
     return made
 
 
-def _judge(document: Document, config: Config) -> int:
-    """Judge a stored document again, so that it is what a fresh reading under the rules of now would give. Returns
-    how many of its lines only these rules leave to a third reader: it reads what two readers disagree on, so it
-    has not seen them."""
+def _judge(document: Document, config: Config, decisions: Decisions | None) -> tuple[int, list[str]]:
+    """Judge a stored document again, so that it is what a fresh reading under the rules of now would give, with what
+    a person decided on it. Returns how many of its lines only these rules leave to a third reader: it reads what two
+    readers disagree on, so it has not seen them; and what a person decided that does not hold for it."""
 
     def for_a_third() -> set[str]:
         return {line.id for lines in candidates(document).values() for line in lines}
 
     before = for_a_third()
-    policy.decide(document, config.policy)
-    if document.source.format == "pdf":  # a line that a third reading settles may now carry other text
-        document.title = structure.title(document)
+    unapplied = policy.decide(document, config.policy, decisions)
+    # A line that a third reading settles may now carry other text, and so may one that a person read. The title is
+    # made from that, and in a PDF the level of a heading, from its number: `describe` gives one to each without.
+    document.title = structure.title(document)
+    if document.source.format == "pdf":
+        for line in document.lines():
+            line.level = 0
     document.engine.policy_version, document.engine.config_sha256 = config.policy.version, config.sha256()
-    return len(for_a_third() - before)
+    return len(for_a_third() - before), unapplied
 
 
 def _renamed(document: Document, path: str) -> None:
@@ -294,19 +327,26 @@ def _renamed(document: Document, path: str) -> None:
 
 
 def _write_stored(
-    data: bytes, out: Path, config: Config, override: Override | None, path: str, failed: bool, judge: bool
+    data: bytes,
+    out: Path,
+    config: Config,
+    override: Override | None,
+    path: str,
+    failed: bool,
+    judge: bool,
+    decisions: Decisions | None,
 ) -> _Made:
     """The same from a stored `document.json`, perhaps of a file with the same bytes at another path, which is judged
-    again first if `judge` says so. Raises if it is not valid."""
+    again first if `judge` says so, with what a person decided on it. Raises if it is not valid."""
     document = Document.model_validate_json(data)
     empty = [table for page in document.pages for table in page.tables if not table.cells]
     if any(max(table.rows, table.columns) > _MOST_ROWS for table in empty):
         raise ValueError("a table is larger than a file can hold")  # to lay it out would take all the memory
     if document.source.filename != path:
         _renamed(document, path)
-    unsettled = _judge(document, config) if judge else 0
-    made = _write_document(document, out, config, override, path, failed)
-    made.unsettled = unsettled
+    unsettled, unapplied = _judge(document, config, decisions) if judge else (0, [])
+    made = _write_judged(document, out, config, override, path, failed)
+    made.unsettled, made.unapplied = unsettled, unapplied
     return made
 
 
@@ -333,6 +373,7 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
     path, or None) says. Returns what was made, or the (rule, message) it failed with."""
     config, slots, worker = context.config, context.slots, context.worker
     started, undescribed, pictures = time.monotonic(), 0, {}
+    decisions = context.decided(read.data)
     try:
         if read.fmt == "pdf":
             document = convert(
@@ -350,7 +391,7 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
                 if not (result.images and context.models):
                     left = started + config.file_timeout_seconds - time.monotonic()
                     done = context.write(
-                        _write_packed, result, out, override, found.path, left, lines=result.lines
+                        _write_packed, result, out, override, found.path, decisions, left, lines=result.lines
                     )
                     return done, None
                 result = result.load()
@@ -358,7 +399,9 @@ def _make(context: _Context, found: Found, read: Read, out: Path, override: Over
             if any(page.figures for page in document.pages):
                 undescribed = _read_images(context, result, out, started)
         lines = sum(len(page.lines) for page in document.pages)
-        made = context.write(_write_document, document, out, override, found.path, lines=lines)
+        made = context.write(
+            _write_document, document, out, override, found.path, False, decisions, lines=lines
+        )
         made.undescribed, made.pictures = undescribed, _write_pictures(pictures, out)
         return made, None
     except ReaderRefused as error:
@@ -454,6 +497,7 @@ class _Done:
     note: str = ""  # what the run says of it
     unchecked: int = 0  # pages that no second reader read
     undescribed: int = 0  # images the describer failed on
+    unapplied: Sequence[str] = ()  # what a person decided that does not hold for it, and why
     # What the system had no room for, perhaps only because of the other jobs: the run then does the file again,
     # by itself.
     crowded: str = ""
@@ -482,7 +526,7 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     if made is not None:  # what the reader that read it says it was, not its name
         used = made.format
         entry.format, entry.reader, entry.settings = used, _reader_name(used), _hash(settings, used)
-        entry.judging, entry.pictures = _judging_key(settings, used), made.pictures
+        entry.judging, entry.pictures = _judging_key(settings, used, entry.sha256), made.pictures
     limits = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
     if entry.rule in limits:
         entry.limit = float(limits[entry.rule])
@@ -497,7 +541,14 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
     note = _partly_read(entry, unread, config, context.slots.jobs) if unread else ""
     if made is None:
         return _Done(entry, note=note, crowded=crowded)
-    return _Done(entry, note=note, unchecked=made.unchecked, undescribed=made.undescribed, crowded=crowded)
+    return _Done(
+        entry,
+        note=note,
+        unchecked=made.unchecked,
+        undescribed=made.undescribed,
+        unapplied=made.unapplied,
+        crowded=crowded,
+    )
 
 
 def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Done:
@@ -518,7 +569,7 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
             why = f"read less of {_places(lost)}" if lost else ""
         if not why:
             return done
-        entry, _ = _from_stored(context, last, data, aside, task.override)
+        entry, again = _from_stored(context, last, data, aside, task.override)
     except Exception as error:
         context.slots.check()
         if no_room(error) or getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
@@ -532,7 +583,7 @@ def _read_again(context: _Context, held: _State, task: _Task, out: Path) -> _Don
     why = f"This try {why}, so the earlier reading is kept."
     unread = _unread_in(document)
     note = _partly_read(entry, unread, config, context.slots.jobs, last.ocr_limit, why)
-    return _Done(entry, note=note, unchecked=unchecked_pages(document))
+    return _Done(entry, note=note, unchecked=unchecked_pages(document), unapplied=again.unapplied)
 
 
 def _make_again(context: _Context, task: _Task, carried: FileEntry, data: bytes, out: Path) -> _Done:
@@ -540,9 +591,9 @@ def _make_again(context: _Context, task: _Task, carried: FileEntry, data: bytes,
     when the rules now leave a line to the third reader that it has not seen."""
     damaged = False
     try:
-        entry, unsettled = _from_stored(context, carried, data, out, task.override)
-        if not unsettled or context.third_reader is None:
-            return _Done(entry, stored=True)
+        entry, made = _from_stored(context, carried, data, out, task.override)
+        if not made.unsettled or context.third_reader is None:
+            return _Done(entry, stored=True, unapplied=made.unapplied)
     except Exception as error:
         context.slots.check()
         _unless_short(error)
@@ -664,15 +715,18 @@ def _partly_read(
 
 def _from_stored(
     context: _Context, entry: FileEntry, data: bytes, out: Path, override: Override | None
-) -> tuple[FileEntry, int]:
+) -> tuple[FileEntry, _Made]:
     """Make a file's metadata and chunks again in `out` from its stored `document.json` (`data`), without reading
-    the file, and first its verdicts, when it was judged under other rules than those of now. Raises if that is not
-    valid: the file is then read again. Returns the entry with its new keys, status, strategy, chunk ids and counts,
-    and how many lines the rules leave to a third reader that has not seen them."""
+    the file, and first its verdicts, when it was judged under other rules, or with other decisions of a person, than
+    those of now. Raises if that is not valid: the file is then read again. Returns the entry with its new keys,
+    status, strategy, chunk ids and counts, and what was made."""
     failed, lines = entry.status == "failed", entry.counts.get("lines", 0)
-    judging = _judging_key(context.settings, entry.format)
+    judging = _judging_key(context.settings, entry.format, entry.sha256)
+    decisions = context.settings.get("decided", {}).get(entry.sha256)
     judge = entry.judging != judging and not failed  # a file that was not read has nothing to judge
-    made = context.write(_write_stored, data, out, override, entry.path, failed, judge, lines=lines)
+    made = context.write(_write_stored, data, out, override, entry.path, failed, judge, decisions, lines=lines)
+    if _same_rules(entry.judging, judging):
+        made.unsettled = 0  # what a person had decided is not of the rules: a third reader has seen all it is to see
     renewed = entry.model_copy(deep=True)
     renewed.names = renewed.labels = ""  # the new metadata has no names: the pass runs again
     renewed.settings = _hash(context.settings, entry.format)  # 0.7.2 had the rules in it
@@ -683,4 +737,4 @@ def _from_stored(
         renewed.status = "review" if made.review else "ok"
         renewed.strategy = made.strategy
         renewed.counts = {**made.counts, "chunks": len(made.chunk_ids)}
-    return renewed, made.unsettled
+    return renewed, made

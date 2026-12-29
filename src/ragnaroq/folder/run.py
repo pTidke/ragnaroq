@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..config import Config
+from ..decisions import Reviewed
 from ..isolation import FileReader, Writer, no_room, say
 from ..jobs import FILES_A_JOB, Line, Slots, free_files
 from ..jobs import count as jobs_for
@@ -19,6 +20,7 @@ from ..ocr import LineReader, OcrEngine, available
 from ..semantic.groups import group
 from ..semantic.overrides import IndexValue, Settings
 from ..semantic.stage import NameReader, reader_identity
+from .decided import load_decisions, unapplied_notes, undecided_notes
 from .files import Found, _left_out, _load_options, _load_overrides, _reopened, walk
 from .keys import _as_the_engines_allow, _settings
 from .names import (
@@ -168,6 +170,7 @@ def index(
         root_fd = stack.enter_context(_opened(root))
         chosen = _load_overrides(root_fd, config)  # a mistake stops the run before anything is written
         place = _place_of(state_dir, root)
+        reviewed, aside = load_decisions(root_fd, place)  # and so does one in what a person decided
         with _writable(place, root):
             state = _open_state(root_fd) if place is None else _open_place(place, root)
             stack.callback(os.close, state)
@@ -194,8 +197,9 @@ def index(
             chosen,
             namer,
             notice,
+            reviewed,
         )
-        report.notes += _beside(held, place)
+        report.notes += aside + _beside(held, place)
         return report
 
 
@@ -224,6 +228,7 @@ def plan(
         chosen = _load_overrides(root_fd, config)
         held, old, noted = _State(root_fd, -1, -1, -1), None, len(notes)
         place = _place_of(state_dir, root)
+        reviewed, aside = load_decisions(root_fd, place)
         if place is None:
             state = _open_state(root_fd, make=False)
         else:
@@ -243,7 +248,7 @@ def plan(
             engines = available(config.languages, timeout=config.ocr_timeout_seconds)
         engines = list(engines)
         config = _as_the_engines_allow(config, engines)
-        settings = _settings(config, engines, third_reader, describer)
+        settings = {**_settings(config, engines, third_reader, describer), "decided": reviewed.files}
         before = _present(old)
         recorded = _recorded(config, settings, reader_identity(namer) if namer is not None else None)
         changed = _changed(held, old, recorded, settings, before.values(), config)
@@ -258,13 +263,14 @@ def plan(
         indexed = {step.path for step in steps if step.action != "skipped"}
         was = sorted(entry.path for entry in before.values())
         notes += _exclude_notes(chosen, config.exclude, steps) + _unmatched_notes(chosen, steps)
+        notes += undecided_notes(reviewed, planner.shas)
         if namer is not None:
             _unapplied_notes(chosen, indexed, notes)
         else:
             _stage_off_note(chosen, notes)
             if go := _names_go_note(entry for entry in before.values() if entry.path in indexed):
                 notes.append(go)
-        notes += _beside(held, place)
+        notes += aside + _beside(held, place)
     removed = [path for path in was if path not in indexed]
     return Plan(steps=steps, removed=removed, changed_settings=changed, notes=notes)
 
@@ -326,6 +332,7 @@ def _run(
     chosen: Settings,
     namer: NameReader | None = None,
     notice: Callable[[str], None] | None = None,
+    reviewed: Reviewed | None = None,
 ) -> IndexReport:
     started, notes = time.monotonic(), []
     if engines is None:
@@ -339,7 +346,9 @@ def _run(
     before = _present(old)
     readers = [reader for reader in (*engines, third_reader, describer) if reader is not None]
     slots = Slots(jobs_for(config, readers))
+    reviewed = reviewed or Reviewed()
     settings = _settings(config, engines, third_reader, describer, slots.data)
+    settings["decided"] = reviewed.files
     identity = reader_identity(namer) if namer is not None else None
     recorded = _recorded(config, settings, identity)
     changed = _changed(held, old, recorded, settings, before.values(), config)
@@ -358,6 +367,7 @@ def _run(
     kept: set[str] = set()  # files carried from the last run, neither read, judged nor cut again
     altered: set[str] = set()  # files whose chunks say something else than the last run's (see `compare`)
     said: dict[str, list[str]] = {}  # by file id, what to note of a file
+    unapplied: set[str] = set()  # what a person decided that does not hold for a file that was judged
     # By file id, of a file that has moved, or is a copy: the names model's answer that is stored with the reading it
     # takes, and the `entry.json` beside that.
     answers: dict[str, tuple[bytes, bytes | None]] = {}
@@ -449,6 +459,7 @@ def _run(
             if done.note:
                 said[done.entry.file_id] = [done.note]
             entry = install(done.entry, out)
+            unapplied.update(done.unapplied)
             undescribed += done.undescribed
             return entry, step
 
@@ -472,7 +483,9 @@ def _run(
             def finish(made: _Done) -> tuple[FileEntry, Step]:
                 if made.stored:
                     try:
-                        return install(made.entry, out, required=True), step
+                        entry = install(made.entry, out, required=True)
+                        unapplied.update(made.unapplied)
+                        return entry, step
                     except Exception as error:
                         _unless_short(error)
                         # what was just written cannot be used: read the file, here and now
@@ -628,6 +641,7 @@ def _run(
     entries.sort(key=lambda entry: entry.path)
     steps.sort(key=lambda step: step.path)
     notes += _exclude_notes(chosen, config.exclude, steps) + _unmatched_notes(chosen, steps)
+    notes += undecided_notes(reviewed, planner.shas) + unapplied_notes(unapplied)
     _name_files(held, entries, outputs, chosen, namer, identity, config, notes)
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
     ordered = [outputs.brief(entry.file_id) for entry in entries if entry.file_id in outputs]

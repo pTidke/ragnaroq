@@ -6,6 +6,7 @@
 | --- | --- |
 | [`ragnaroq index FOLDER`](#ragnaroq-index) | Reads every file of a folder and writes `.ragnaroq/` inside it: the chunks, the metadata and a manifest. Run it again after the folder changes |
 | [`ragnaroq status FOLDER`](#ragnaroq-status) | Says how the files of an indexed folder are, why some need a person, and what its search indexes cover |
+| [`ragnaroq review FOLDER`](#ragnaroq-review) | Lists the lines, tables, pictures and notes that a person still has to look at, as text for `ragnaroq-review.toml`, where the decisions are kept |
 | [`ragnaroq search FOLDER QUERY`](#ragnaroq-search) | Searches an indexed folder |
 | [`ragnaroq serve FOLDER`](#ragnaroq-serve) | Serves an indexed folder to an AI assistant on the same machine, over MCP |
 | [`ragnaroq convert FILE --out DIR`](#ragnaroq-convert) | Reads one file and writes `document.json`, `document.md`, `chunks.jsonl` and `metadata.json` into `DIR` |
@@ -169,7 +170,7 @@ ragnaroq search /mnt/share/reports "when are returns due" --state-dir ~/indexes/
 ragnaroq serve /mnt/share/reports --state-dir ~/indexes/reports
 ```
 
-For a folder that cannot be written to, or that should stay as it is: `DIR` takes the place of `.ragnaroq/` and holds the same files, and nothing is written in the folder. `DIR` is made when it is not there. Give it to `status`, `search` and `serve` as well: without it they look for `.ragnaroq/` in the folder.
+For a folder that cannot be written to, or that should stay as it is: `DIR` takes the place of `.ragnaroq/` and holds the same files, and nothing is written in the folder. `DIR` is made when it is not there. Give it to `status`, `review`, `search` and `serve` as well: without it they look for `.ragnaroq/` in the folder.
 
 `DIR` must be a folder of its own for each indexed folder. Its `folder.json` says which one it is the index of. A command stops, and changes nothing, when `DIR`:
 
@@ -180,7 +181,7 @@ For a folder that cannot be written to, or that should stay as it is: `DIR` take
 
 An index that is in the folder already can be moved: `mv my-folder/.ragnaroq DIR`, where `DIR` is not there yet and nothing uses the index, and the next run with `--state-dir DIR` reads nothing again. A folder that was moved, or that has another path in a container, keeps its index too.
 
-`--state-dir` is not a key of `[index]`. A folder that cannot be written to can still hold a `ragnaroq.toml` that its owner put there; without one, give every option on the command line.
+`--state-dir` is not a key of `[index]`. A folder that cannot be written to can still hold a `ragnaroq.toml` that its owner put there; without one, give every option on the command line. What a person decided can be kept in `DIR/ragnaroq-review.toml` then ([below](#where-the-file-is)).
 
 ### Settings that stay: `[index]`
 
@@ -286,13 +287,63 @@ review   guide.docx: docx.comments 1, docx.tracked-changes 1
 ```
 
 - **Every file that failed**, with the error, and **every file that needs a person**, with the rules that hold it back and how many of its lines, tables, images and flags each one concerns. The file's `document.json` has every flag with a message that says what is wrong, beside its line ([how it decides](how-it-works.md#how-it-decides)).
+- **What a person decided** in [`ragnaroq-review.toml`](#ragnaroq-review), when it holds anything: how many entries, and how many files are marked as seen. When a file needs a person, the last line names `ragnaroq review`, which lists what to look at.
 - **The settings of the last run** that are not the defaults, as options, and the OCR engines that read. A setting that only Python can set is shown by the name of its field.
 - **The keyword index.** Without one that fits the chunks, search still works, but each search reads every chunk first ([serving.md](serving.md#limits)).
 - **Each vector index**, with how many of the chunks have a vector. The others rank by keyword only.
 
-`--json` prints one JSON object with the same: `folder`, `state_dir` (`null` when the index is in the folder), `indexed_at`, `ragnaroq`, `settings` (all of them, the defaults too; empty after a run of a version that recorded none), `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error) and `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read).
+`--json` prints one JSON object with the same: `folder`, `state_dir` (`null` when the index is in the folder), `indexed_at`, `ragnaroq`, `settings` (all of them, the defaults too; empty after a run of a version that recorded none), `files`, `skipped`, `chunks`, `keyword_index` (`whole`, `stale` or `missing`), `vector_indexes`, `failed` (each path with its error), `review` (each path with its rules and their counts, or with `null` when its `document.json` cannot be read), `decisions` (the number of `entries` in `ragnaroq-review.toml`, and of files marked as `seen`) and `decisions_error` (the mistake in that file, or `""`).
 
 It cannot tell whether files changed since the last run: `ragnaroq index ./my-folder --dry-run` can.
+
+## `ragnaroq review`
+
+```bash
+ragnaroq review ./my-folder
+ragnaroq review ./my-folder "contracts/*"
+```
+
+A run that exits `2` has files that a person should look at. This command lists what to look at, and `ragnaroq-review.toml`, a file at the root of the folder, keeps what the person decided. A line that was compared with its page is then `accepted`, and never asks again. When every file is settled, `ragnaroq index` exits `0`, and a later `2` means that something new needs a look.
+
+The command prints each open item with its place, what the rules say of it, and an entry for the file:
+
+```toml
+[["contracts/hosting.pdf"]]
+sha256 = "9f2c…"
+#seen = true
+
+# p. 1: crosscheck.disagreement. ocr:tesseract reads "OX2 OEL" (differs on 0el, oel).
+#p1-l23 = { read = "OX2 0EL", page = "OX2 0EL" }
+```
+
+1. Compare the item with its page. `read` is what RAGnaroq read, and `page` is what stands on the page.
+2. Where it is right, take away the `#` before the entry. Where a line is wrong, correct the text after `page` first. Where it cannot be read, or is no text at all, write `page = false`: it is left out of the chunks.
+3. Add the text to the end of `ragnaroq-review.toml`. What still has its `#` decides nothing, so nothing is accepted by accident, and the same text can be added twice.
+4. Run `ragnaroq index ./my-folder` again, with its usual options. It judges the files with new entries again, from what it stored: no file is read again, and no OCR runs. `changes.json` lists the chunks of those files as changed. Most keep their ids; where a line is left out or much longer than it was, the text can be cut at other places, and some chunks are new.
+
+It reads what `index` wrote and what `ragnaroq-review.toml` says now, not your documents, and writes nothing. An item that the file settles already is left out, also before the next run. Copies of a file are listed once. A pattern is matched as in [`ragnaroq.toml`](chunking.md#overrides-ragnaroqtoml), against the path from the root. Notes, such as an entry that no longer holds, are on stderr. `--json` prints one JSON object with the same: `folder`, `state_dir`, `notes`, and `files`, each with its `path`, its `sha256`, the paths of its copies (`same`) and its `items`.
+
+### What an entry can say
+
+| Item | Entry | `page = true` | `page = "text"` | `page = false` |
+| --- | --- | --- | --- | --- |
+| A line | `p1-l23` | It is right as `read` has it: `accepted` | `accepted`, with this text | It is in no chunk; `document.json` keeps it |
+| A table | `p4-t1`; `read` is its size and a mark of its cells | It and all its lines are `accepted` | Not possible: a cell cannot be corrected | The table is in no chunk |
+| A picture | `p2-f1`; `read` is its description | `accepted` | Not possible | The picture is in no chunk |
+| A note of the file, or of a page | `"docx.comments"`, `"p3:xlsx.hidden"`; `read` is its message | It no longer asks | Not possible | Not possible |
+
+- **`seen = true`** closes the whole file. It stops asking, and what was not compared stays `flagged` in the search. Use it for a file with hundreds of flagged lines that you accept as they are, and for a note that something was not read (`ocr.unavailable`, `md.too-deep`): no comparison can settle that, so it has no entry of its own.
+- **`sha256`** says which content the entries are for. They follow a file that is renamed or moved, and hold for its copies. When the file changes, they are not applied any more, and the run says so. The path in the header is only for you to read.
+- **`read`** guards the entry. It is applied only while the item still reads so. When a new version of RAGnaroq reads the line otherwise, the entry is not applied, and the run names its line in the file.
+- **The header** can be repeated, so new text can always go to the end. A later entry for the same item replaces an earlier one.
+- **Taking an entry out** gives back what the rules say of the item, with the next run.
+- **A mistake** in the file stops the run before anything is written, with a message that names the line.
+
+In `document.json`, a line that a person settled keeps what each reader read, and has a reading whose `source` is `person` ([output.md](output.md#what-a-person-decided)).
+
+### Where the file is
+
+`ragnaroq-review.toml` lies at the root of the folder, beside `ragnaroq.toml`, and not in `.ragnaroq/`, which can be removed and made again. Keep it with your files, in version control if you use it. RAGnaroq never writes it and never indexes it. For a folder that cannot be written to, put it into the folder of [`--state-dir`](#an-index-outside-the-folder---state-dir): it is read there when the indexed folder holds none. `convert` does not read it.
 
 ## `ragnaroq search`
 
@@ -343,9 +394,10 @@ ragnaroq evaluate refs/ --out results/            # how often an accepted line i
 | Command | `0` | `2` | `1` | Other |
 | --- | --- | --- | --- | --- |
 | `convert` | Nothing needs a person: every line, table and image was accepted by rule, and the file carries no flag that needs a person | The files were written, and something needs a person | The file could not be processed | |
-| `index` | Every file is `ok` | The files were written, and something needs a person (a file is `review`) | A file failed; or, with `--embed`, the model is missing or the vector index could not be made; or the folder cannot be indexed (not a folder, Windows, a mistake in `ragnaroq.toml`, the model files of `--semantic` missing) | |
+| `index` | Every file is `ok` | The files were written, and something needs a person (a file is `review`) | A file failed; or, with `--embed`, the model is missing or the vector index could not be made; or the folder cannot be indexed (not a folder, Windows, a mistake in `ragnaroq.toml` or `ragnaroq-review.toml`, the model files of `--semantic` missing) | |
 | `index --dry-run` | It said what the run would do, whatever that is | | The folder cannot be indexed | |
 | `status` | It said how the folder is, whatever that is | | The folder is not indexed, or by another version of the format | |
+| `review` | It listed what is open, also when that is nothing | | The folder is not indexed, or by another version of the format; a pattern matches no indexed file; or a mistake in `ragnaroq-review.toml` | |
 | `search` | The search ran, with or without hits | | The folder is not indexed; the query, `--k` or a filter is not valid; or vector or hybrid, asked for, cannot run | |
 | `serve` | The host closed the connection | | The folder is not indexed, or `ragnaroq[serve]` is not installed | Ctrl-C ends it at once (130 in a shell) |
 | `evaluate` | Every file with an answer key scored `ok`; with `--layout`, the set was scored, whatever the scores are | | A file with an answer key did not score `ok`; with `--chunking`, a passage held whole by no chunk or a file not read; with `--names`, a wrong value on a chunk or a labelled file not read; with `--layout`, a set that cannot be scored | `3`: more critical errors let through than `--max-critical-false-accepts` allows |

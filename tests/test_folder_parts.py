@@ -9,7 +9,7 @@ from folder_parts import PARTS, inside, patch_inside
 from ragnaroq import folder
 
 # Each part may import from those before it, so there is no ring.
-ORDER = ["state", "files", "keys", "settings", "reading", "planner", "outputs", "names", "run"]
+ORDER = ["state", "files", "decided", "keys", "settings", "reading", "planner", "outputs", "names", "run"]
 
 
 def imported(part) -> set[str]:

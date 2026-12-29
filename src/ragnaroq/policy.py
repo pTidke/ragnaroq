@@ -5,13 +5,16 @@ Each line ends as:
   flagged   a rule wants a person to compare it with the page
   blocked   unusable until something is fixed
 
-Every outcome other than "accepted" carries the rule that caused it.
+Every outcome other than "accepted" carries the rule that caused it. The rules come first; what a person decided
+(decisions.py) then takes the place of their verdict.
 """
 
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterator
 
+from . import decisions as by_a_person
 from . import validators
 from .config import Policy
 from .crosscheck import (
@@ -26,10 +29,12 @@ from .crosscheck import (
     shares_words,
     without_marks,
 )
+from .decisions import CHECKED, PERSON, READ, SEEN, UNREADABLE, Decision, Decisions, Item
 from .forms import EMPTY, SHOWN_OTHERWISE
 from .forms import SOURCE as FORM
-from .model import Document, Figure, Flag, Line, Page, Reading, Resolution
+from .model import Document, Figure, Flag, Line, Page, Reading, Resolution, Table
 from .plausible import implausible
+from .structure import scripts_of
 
 # Text read straight from a file's content: no second reader exists, and none is needed.
 EXACT_SOURCES = {"docx", "xlsx", "pptx", "html", "md", "json", "xml", "csv"}
@@ -55,8 +60,9 @@ def _flag(line: Line | Figure, rule: str, message: str, severity="review") -> No
 
 def _others(line: Line) -> list[Reading]:
     """What the other readers made of a line. A third reading does not count: it settles what two readers
-    disagree on, and confirms nothing."""
-    return [r for r in line.readings if r.source != line.source and not r.source.startswith(VLM)]
+    disagree on, and confirms nothing. Nor does a person's: it is no second reader of the page."""
+    readers = [r for r in line.readings if r.source not in (line.source, PERSON)]
+    return [r for r in readers if not r.source.startswith(VLM)]
 
 
 def _wrong_map(page: Page) -> bool:
@@ -246,8 +252,8 @@ def _decide_figure(figure: Figure, policy: Policy) -> None:
         line.text = unicodedata.normalize("NFC", line.raw)
         line.resolution = None
         line.flags = []
-    # The two verdicts below are this function's own; any other flag was set by the reader.
-    figure.flags = [flag for flag in figure.flags if flag.rule not in _FIGURE_RULES]
+    # The two verdicts below are this function's own, and one is a person's; any other flag was set by the reader.
+    figure.flags = [flag for flag in figure.flags if flag.rule not in (*_FIGURE_RULES, UNREADABLE)]
     _decide_lines(figure.ocr_lines, True, False, policy)
     if figure.description_source == "ocr" and figure.description:
         # A figure past the document's line cap keeps its description and has no lines: unsettled.
@@ -258,9 +264,105 @@ def _decide_figure(figure: Figure, policy: Policy) -> None:
     figure.status = "flagged" if figure.flags else "accepted"
 
 
-def decide(document: Document, policy: Policy) -> None:
+def _without_a_person(document: Document) -> None:
+    """Take out what an earlier decision by a person has left, but for the flags of its tables and pictures, which
+    are cleared with the others."""
+    document.flags = [flag for flag in document.flags if not flag.rule.startswith(f"{PERSON}.")]
+    for line in document.lines():
+        if line.excluded == UNREADABLE:
+            line.excluded = None
+        if any(reading.source == PERSON for reading in line.readings):
+            line.readings = [reading for reading in line.readings if reading.source != PERSON]
+            line.scripts = scripts_of(unicodedata.normalize("NFC", line.raw))
+
+
+def _of_readers(flags: list[Flag]) -> list[Flag]:
+    """The flags of a line that its reader set: no rule could make them again."""
+    return [flag for flag in flags if flag.rule.startswith(READER_RULES)]
+
+
+def _settle(document: Document, decisions: Decisions) -> list[str]:
+    """Apply what a person decided to a document that the rules have judged. Returns what to say of each entry that
+    does not hold for it: that is not applied."""
+    items, said = by_a_person.items(document), []
+    members: dict[str, list[Line]] = {}  # each table's lines
+    for line in document.lines():
+        if line.table_id:
+            members.setdefault(line.table_id, []).append(line)
+    for key, one in decisions.items.items():
+        item = items.get(key)
+        if why := unfit(item, one, items):
+            said.append(f"line {one.line}: {key} was not applied: {why}")
+        elif isinstance(item, Line):
+            _read_by_a_person(item, one)
+        else:
+            if isinstance(item, Table | Figure):
+                _checked(item, members.get(item.id, []), right=bool(one.page))
+            document.flags.append(
+                Flag(rule=f"{CHECKED}{key}", severity="review", message="A person compared it with the file.")
+            )
+    if decisions.seen:
+        message = "A person has seen this file: it needs nobody, and what was not checked stays flagged."
+        document.flags.append(Flag(rule=SEEN, severity="review", message=message))
+    return said
+
+
+def unfit(item: Item | None, one: Decision, items: dict[str, Item]) -> str:
+    """Why an entry does not hold for an item of a document, which has these `items`; "" when it does."""
+    if item is None:
+        return "the file has no such item now."
+    read = by_a_person.plain(one.read)
+    if isinstance(item, Line):
+        if item.table_id in items:
+            return f"it is in the table {item.table_id}, which is decided on as a whole."
+        if item.excluded and item.excluded != UNREADABLE:
+            return f"it is left out already ({item.excluded})."
+        fits = read in by_a_person.readings(item).values()
+    else:
+        fits = read == by_a_person.read_as(item)
+    if not fits:
+        return f"it reads {_quoted(by_a_person.read_as(item))} now, and not {_quoted(read)}."
+    if isinstance(item, list) and any(flag.severity == "blocking" for flag in item):
+        return "it says that something was not read. If that is all right, write seen = true for the file."
+    return ""
+
+
+def _quoted(text: str) -> str:
+    return f'"{text if len(text) <= 80 else text[:79] + "…"}"'
+
+
+def _read_by_a_person(line: Line, one: Decision) -> None:
+    if one.page is False:
+        line.excluded, line.status, line.flags = UNREADABLE, "accepted", _of_readers(line.flags)
+        return
+    text = unicodedata.normalize("NFC", one.read if one.page is True else one.page)
+    agreed = [who for who, read in by_a_person.readings(line).items() if read == by_a_person.plain(text)]
+    line.readings.append(Reading(source=PERSON, text=text))
+    line.text, line.scripts = text, scripts_of(text)
+    line.resolution = Resolution(rule=READ, agreed=[*agreed, PERSON], text_from=PERSON)
+    line.status, line.flags = "accepted", _of_readers(line.flags)
+
+
+def _checked(item: Table | Figure, lines: list[Line], right: bool) -> None:
+    """A table with its lines, or a picture, that a person found right, or not to be used."""
+    gone = Flag(rule=UNREADABLE, severity="blocking", message="A person found it not to be usable.")
+    for one in (item, *lines):
+        if isinstance(one, Line):
+            one.flags = _of_readers(one.flags)
+        elif isinstance(one, Figure):
+            one.flags = [flag for flag in one.flags if flag.rule not in _FIGURE_RULES]
+        else:
+            one.flags = []  # all of them are the rules' own
+        one.status = "accepted" if right else "blocked"
+        if not right:
+            one.flags.append(gone.model_copy())
+
+
+def decide(document: Document, policy: Policy, decisions: Decisions | None = None) -> list[str]:
     """Decide every line and table. Only this decides, so any earlier verdict is
-    cleared first: a stored reading can be decided again under new rules."""
+    cleared first: a stored reading can be decided again under new rules. What a person decided comes last, and
+    wins; the list says which of it was not applied, and why."""
+    _without_a_person(document)
     for page in document.pages:
         image_backed = any(flag.rule == "native.image-backed" for flag in page.flags)
         for table in page.tables:
@@ -269,7 +371,7 @@ def decide(document: Document, policy: Policy) -> None:
         for line in page.lines:
             line.text = unicodedata.normalize("NFC", line.raw)
             line.resolution = None
-            line.flags = [f for f in line.flags if f.rule.startswith(READER_RULES)]
+            line.flags = _of_readers(line.flags)
             if line.table_id:
                 members.setdefault(line.table_id, []).append(line)
         for table in page.tables:
@@ -302,6 +404,7 @@ def decide(document: Document, policy: Policy) -> None:
                 )
         for figure in page.figures:
             _decide_figure(figure, policy)
+    said = _settle(document, decisions) if decisions else []
     figures = [figure for page in document.pages for figure in page.figures]
     counted = [line for line in document.lines() if not line.excluded]
     document.summary = {
@@ -318,6 +421,7 @@ def decide(document: Document, policy: Policy) -> None:
         "figures_flagged": sum(f.status == "flagged" for f in figures),
         "figures_blocked": sum(f.status == "blocked" for f in figures),
     }
+    return said
 
 
 # Document and page flags of a file that is not a PDF that only inform: nothing was misread or
@@ -330,18 +434,42 @@ def review_reasons(document: Document) -> Counter[str]:
     accepted for it, and how many of its flags say that something was not read, or not with certainty.
 
     For a PDF only blocking document and page flags count, as before. For any other file every
-    document and page flag counts except the INFORMATIONAL ones."""
-    pdf, found, bare = document.source.format == "pdf", Counter(), Counter()
+    document and page flag counts except the INFORMATIONAL ones. What a person decided on counts no more, and
+    nothing does in a file that a person has seen."""
+    decided = {flag.rule for flag in document.flags if flag.rule.startswith(f"{PERSON}.")}
+    if SEEN in decided:
+        return Counter()
+    found, bare = Counter(), Counter()
+    for item in open_items(document):
+        found.update({flag.rule for flag in item.flags})
+        bare[item.status] += not item.flags  # a table that is not accepted because of its lines
+    for key, flags in open_notes(document).items():
+        found[key.rpartition(":")[2]] += len(flags)
+    return found or +bare
+
+
+def open_items(document: Document) -> Iterator[Line | Table | Figure]:
+    """The lines, tables and pictures that a person still has to look at, in their order."""
     for page in document.pages:
         lines = (line for line in page.lines if not line.excluded)
         for item in (*lines, *page.tables, *page.figures):
-            if item.status != "accepted":
-                found.update({flag.rule for flag in item.flags})
-                bare[item.status] += not item.flags  # a table that is not accepted because of its lines
-    for flag in (*document.flags, *(flag for page in document.pages for flag in page.flags)):
-        if flag.severity == "blocking" if pdf else flag.rule not in INFORMATIONAL:
-            found[flag.rule] += 1
-    return found or +bare
+            if item.status != "accepted" and all(flag.rule != UNREADABLE for flag in item.flags):
+                yield item
+
+
+def open_notes(document: Document) -> dict[str, list[Flag]]:
+    """The flags of the file and of its pages that still ask for a person, by the key of the note that they are."""
+    pdf = document.source.format == "pdf"
+    decided = {flag.rule for flag in document.flags}
+    found: dict[str, list[Flag]] = {}
+    pages = ((f"p{page.number}:", page.flags) for page in document.pages)
+    for before, flags in (("", document.flags), *pages):
+        for flag in flags:
+            asks = flag.severity == "blocking" if pdf else flag.rule not in INFORMATIONAL
+            key = before + flag.rule
+            if asks and not flag.rule.startswith(f"{PERSON}.") and f"{CHECKED}{key}" not in decided:
+                found.setdefault(key, []).append(flag)
+    return found
 
 
 def needs_review(document: Document) -> bool:

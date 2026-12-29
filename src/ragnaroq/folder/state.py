@@ -21,6 +21,7 @@ from pathlib import Path
 from pydantic import TypeAdapter, ValidationError, model_serializer
 
 from .. import __version__
+from ..decisions import REVIEW
 from ..export.chunks import NAMESPACE
 from ..isolation import no_room
 from ..model import Model
@@ -250,7 +251,7 @@ def _check_place(state: int, where: Path, root: Path) -> None:
     `tmp/`, and what it does not know in `files/`."""
     if other := other_folder(where, root):
         raise _of_another(where, other, root)
-    foreign = sorted(set(os.listdir(state)) - {"lock", _MARK_PART})
+    foreign = sorted(set(os.listdir(state)) - {"lock", _MARK_PART, REVIEW})
     if foreign and marked(where) is None and not _is_an_index(state):
         raise FolderError(
             f"--state-dir {where} holds files that are not of an index ({_shown_name(foreign[0])}), and a run could "

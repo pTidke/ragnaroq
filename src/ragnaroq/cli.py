@@ -26,7 +26,7 @@ from collections import Counter
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from . import __version__, evaluate, folder, reference, status
+from . import __version__, evaluate, folder, reference, review, status
 from .chunkeval import RETRIEVERS as SCORED_RETRIEVERS
 from .config import Config, NamesSettings
 from .jobs import MEMORY_A_JOB, MOST, says_parallel
@@ -204,6 +204,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     state.add_argument("folder")
     state.add_argument("--json", action="store_true", help="Print one JSON object")
+    asks = sub.add_parser(
+        "review",
+        help="List what a person still has to look at in an indexed folder, as text for ragnaroq-review.toml, "
+        "where the decisions are kept",
+    )
+    asks.add_argument("folder")
+    asks.add_argument(
+        "files",
+        nargs="*",
+        metavar="GLOB",
+        help='Only the files whose path from the root of the folder matches, such as "contracts/*"',
+    )
+    asks.add_argument("--json", action="store_true", help="Print one JSON object")
     seek = sub.add_parser(
         "search",
         help="Search the chunks of an indexed folder by keyword (BM25), and by the vectors of their meaning "
@@ -251,13 +264,13 @@ def main(argv: list[str] | None = None) -> int:
         "serve", help="Serve an indexed folder, read-only, to a local MCP host over stdio (ragnaroq[serve])"
     )
     serving.add_argument("folder")
-    for command in (idx, state, seek, serving):
+    for command in (idx, state, asks, seek, serving):
         command.add_argument(
             "--state-dir",
             type=_place,
             metavar="DIR",
             help="Keep the index in DIR, a folder of its own outside FOLDER, instead of in FOLDER/.ragnaroq: for a "
-            "folder that cannot be written to. Give it to status, search and serve too"
+            "folder that cannot be written to. Give it to status, review, search and serve too"
             if command is idx
             else "The folder that holds the index, when index was given one (--state-dir)",
         )
@@ -533,6 +546,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "status":
         return _status(args)
+    if args.command == "review":
+        return _review(args)
     if args.command == "search":
         return _search(args)
     if args.command == "serve":
@@ -849,6 +864,19 @@ def _status(args) -> int:
         _print(json.dumps(found.model_dump()))
     else:
         _print("\n".join(map(_plain, status.lines(found))))
+    return 0
+
+
+def _review(args) -> int:
+    try:
+        found = review.look(args.folder, args.state_dir, args.files)
+    except (FolderNotIndexed, folder.FolderError, OSError) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    for note in found.notes:
+        _say(note)
+    with _may_close(sys.stdout):
+        print(json.dumps(found.model_dump()) + "\n" if args.json else review.as_toml(found), end="")
     return 0
 
 

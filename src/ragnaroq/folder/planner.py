@@ -10,12 +10,13 @@ from dataclasses import dataclass, field, replace
 from pydantic import ValidationError
 
 from ..config import Config
+from ..decisions import REVIEW
 from ..model import Model
 from ..semantic import overrides
 from ..semantic.model import DocumentMetadata, Grounded
 from ..semantic.overrides import Override, Settings, matches, nfc
 from .files import HEAD, OVERRIDES, Found, Pictures, Read, _kind, _leaves_out, _moves, _read_file, _walk_order
-from .keys import _chunking_key, _hash, _hash_of_0_7, _judging_key, _tries, _try_again
+from .keys import _chunking_key, _hash, _hash_of_0_7, _judging_key, _same_rules, _tries, _try_again
 from .reading import _Task
 from .state import (
     FileEntry,
@@ -41,6 +42,7 @@ LOST = "its stored output is missing or damaged"
 FAILED = "it failed last time"
 PARTLY = "something in it was left unread last time"
 REJUDGED = "the trust rules or their settings changed"
+DECIDED = f"{REVIEW} holds other decisions on it"
 RECUT = "the chunking settings or rules changed"
 # Why a file is not read, but takes the reading that is stored of another path.
 MOVED = "its content was at another path"
@@ -285,7 +287,7 @@ class _Planner:
     def alone(self, found: Found) -> _Todo:
         """What to do with a file when no other one is there that has its bytes."""
         config, settings = self.config, self.settings
-        if found.path == OVERRIDES:  # the settings file is not a document
+        if found.path in (OVERRIDES, REVIEW):  # neither the settings nor the decisions are a document
             read = Read(skip="unsupported")
         elif found.skipped:
             read = Read(skip=found.skipped)
@@ -328,8 +330,10 @@ class _Planner:
                 return again(FAILED)
             task.last = carried
             return again(PARTLY)
-        if carried.status != "failed" and carried.judging != _judging_key(settings, carried.format):
-            return _Todo("judged", REJUDGED, read, task, carried, newer, sha=sha)
+        judging = _judging_key(settings, carried.format, sha)
+        if carried.status != "failed" and carried.judging != judging:
+            why = DECIDED if _same_rules(carried.judging, judging) else REJUDGED
+            return _Todo("judged", why, read, task, carried, newer, sha=sha)
         if carried.chunking != _chunking_key(config, override):
             return _Todo("cut", RECUT, read, task, carried, newer, sha=sha)
         loaded = None
@@ -359,7 +363,7 @@ class _Planner:
         carried = _stored(self.held, found.path, sha, task.hashed)
         if carried is None or _try_again(carried, self.config) or self._not_as_read(carried, read.base[1]):
             return None
-        if carried.judging != _judging_key(self.settings, carried.format) and carried.status != "failed":
+        if carried.judging != _judging_key(self.settings, carried.format, sha) and carried.status != "failed":
             return None
         if carried.chunking != _chunking_key(self.config, override):
             return None

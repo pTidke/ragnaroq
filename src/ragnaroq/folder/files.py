@@ -330,28 +330,28 @@ class Pictures:
             return "image.unreadable"
 
 
-def _settings_text(root: int) -> str | None:
-    """The text of `ragnaroq.toml` at the folder's root, opened from the folder's descriptor and never through a
-    link. None when there is no such file; a link, anything that is not a plain file, or text that is not UTF-8
-    stops the run."""
+def _settings_text(root: int, name: str = OVERRIDES, most: int = OVERRIDES_LIMIT) -> str | None:
+    """The text of `ragnaroq.toml` (or `name`) at the folder's root, opened from the folder's descriptor and never
+    through a link. None when there is no such file; a link, anything that is not a plain file, or text that is not
+    UTF-8 stops the run."""
     try:
-        fd = _open_file(OVERRIDES, root)
+        fd = _open_file(name, root)
     except FileNotFoundError:
         return None
     except OSError as error:
         if error.errno in (errno.ELOOP, errno.EMLINK):
             raise FolderError(
-                f"{OVERRIDES} is a symbolic link, so it was not read. Replace it with the file itself."
+                f"{name} is a symbolic link, so it was not read. Replace it with the file itself."
             ) from None
-        raise FolderError(f"{OVERRIDES} is not a plain file, so it was not read.") from None
+        raise FolderError(f"{name} is not a plain file, so it was not read.") from None
     with os.fdopen(fd, "rb") as handle:
-        data = handle.read(OVERRIDES_LIMIT + 1)
-    if len(data) > OVERRIDES_LIMIT:
-        raise FolderError(f"{OVERRIDES} is larger than {OVERRIDES_LIMIT} bytes.")
+        data = handle.read(most + 1)
+    if len(data) > most:
+        raise FolderError(f"{name} is larger than {most} bytes.")
     try:
         return data.decode("utf-8-sig")  # a byte-order mark, as some editors write, is not text
     except UnicodeDecodeError:
-        raise FolderError(f"{OVERRIDES} is not UTF-8 text.") from None
+        raise FolderError(f"{name} is not UTF-8 text.") from None
 
 
 def _load_overrides(root: int, config: Config) -> Settings:

@@ -42,6 +42,7 @@ The parts, each of which imports only from those above it:
 
     state.py     what is kept: `.ragnaroq`, by descriptor, and the entry of each file
     files.py     the files of the folder: the walk, their bytes, and `ragnaroq.toml`
+    decided.py   what a person decided on them: `ragnaroq-review.toml`
     keys.py      when a file is read, judged or cut again: its three keys, and the limits it reached
     settings.py  the settings of a run as the manifest records them, and which of them changed
     reading.py   one file, read or cut again in a job
@@ -51,11 +52,13 @@ The parts, each of which imports only from those above it:
     run.py       `index` and `plan`
 """
 
+from .decided import decisions_of, unapplied_notes, undecided_notes  # noqa: F401
 from .names import RETRY  # noqa: F401
 from .outputs import Changes, Move, compare
 from .planner import (  # noqa: F401
     CHANGED,
     COPIED,
+    DECIDED,
     FAILED,
     FRESH,
     LOST,

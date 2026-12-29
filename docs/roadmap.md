@@ -52,7 +52,6 @@ my-folder/
     files/<id>/        document.json, document.md, chunks.jsonl, images/     (0.3)
     metadata.json      the master metadata file for the whole folder         (0.4)
     chunking-plan.json, chunking-plan.md   each document's strategy and why   (0.4)
-    review.json        decisions made by people in the review UI             (0.5)
     index/             the keyword index and the vector index                (0.6)
 ```
 
@@ -106,7 +105,7 @@ Chunking is chosen per document from `metadata.json`: fixed rules first, then a 
 
 A lightweight local web app, `ragnaroq review ./folder`, shows each flagged line beside the crop of the original. The user accepts it, fixes it or marks it unreadable.
 
-Decisions are written to `review.json` and become readings by a person. They also grow the reference set used to measure accuracy.
+The command and the store are done: `ragnaroq review` lists what is open as text, and the decisions are kept in `ragnaroq-review.toml` beside the files, not in `.ragnaroq/`, which can be made again ([Commands](commands.md#ragnaroq-review)). They become readings by a person. The app will write the same file. They also grow the reference set used to measure accuracy.
 
 ## Milestones
 
