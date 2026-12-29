@@ -81,4 +81,4 @@ It prints what is open as text for `ragnaroq-review.toml`: for each item its pla
 - A wrong cell cannot be corrected: `false` leaves the whole table out of search.
 - A new version of a reader can number lines otherwise. An entry whose line then reads otherwise is reported and not applied.
 - "Seen" holds while the content of the file stays the same, also when a later version finds more in it.
-- A version before this one knows no decisions. It judges such a file again and ignores the file, but not what is left of the decisions in `document.json`: going back needs `--fresh`.
+- A version before this one knows no decisions. It judges such a file again and ignores the file, but not what is left of the decisions in `document.json`: going back needs `--fresh`, or one run of this version without the file first.
