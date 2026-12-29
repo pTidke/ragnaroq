@@ -60,6 +60,20 @@ def unless_no_memory(error: BaseException) -> None:
         seen = seen.__cause__ or seen.__context__
 
 
+def raised_in(package: str, error: BaseException) -> bool:
+    """Whether the library `package` raised `error`, or something that it called, and not this package's own code. A
+    library that opens a file reads some of it only when it is asked for a slide or a cell, and raises errors of any
+    kind for what is damaged there. Those are of the file; the same error out of our own code is a fault of ours, and
+    must not be told as one of the file."""
+    found, trace = False, error.__traceback__
+    while trace is not None:
+        name = trace.tb_frame.f_globals.get("__name__", "").partition(".")[0]
+        if name in (package, __name__.partition(".")[0]):
+            found = name == package
+        trace = trace.tb_next
+    return found
+
+
 def start(data: bytes, name: str, fmt: str, config: Config, components: dict[str, str]) -> Document:
     """An empty document with one body page named after the file."""
     return Document(

@@ -9,7 +9,7 @@ import pytest
 from ragnaroq import evaluate, readers
 from ragnaroq.anchors import cite
 from ragnaroq.config import Config
-from ragnaroq.readers import ReaderRefused, detect, read_bytes, refused_document
+from ragnaroq.readers import ReaderRefused, _zip, detect, read_bytes, refused_document
 
 DEMO = Path(__file__).parent.parent / "references" / "demo"
 BOMB = (DEMO / "bomb.xml").read_bytes()
@@ -133,6 +133,18 @@ def test_an_xml_entity_is_refused():
     assert e.value.rule == "xml.entities"
 
 
+@pytest.mark.parametrize(
+    "encoding", ["GBK", "Shift_JIS", "nope", "utf-88", "hex", "idna", "undefined", "ISO-10646-UCS-4"]
+)
+def test_an_xml_file_in_an_encoding_that_is_not_read_is_refused_and_says_what_to_do(encoding):
+    data = f'<?xml version="1.0" encoding="{encoding}"?><notice>Berth 4 is closed.</notice>'.encode("ascii")
+    with pytest.raises(ReaderRefused) as refused:
+        read_bytes(data, "notice.xml", Config())
+    assert refused.value.rule == "xml.encoding"
+    assert "notice.xml declares an encoding that is not read" in refused.value.message
+    assert "save it as UTF-8" in refused.value.message
+
+
 def test_a_refused_document_carries_the_blocking_flag():
     error = ReaderRefused("xml.entities", "Entities are not read.")
     doc = refused_document("bomb.xml", BOMB, error)
@@ -172,6 +184,43 @@ def test_detect_zip_formats_need_their_main_part(tmp_path):
     assert detect("a.xlsx", build("[Content_Types].xml", "xl/workbook.xml")) == "xlsx"
     assert detect("a.pptx", build("[Content_Types].xml", "ppt/presentation.xml")) == "pptx"
     assert detect("a.docx", build("[Content_Types].xml")) is None
+
+
+def rules(item) -> set[str]:
+    return {flag.rule for flag in item.flags}
+
+
+def cut_short(data: bytes) -> bytes:
+    return data[: len(data) * 2 // 3]
+
+
+def newer(data: bytes) -> bytes:
+    """The archive, as if the version 25.5 of the format were needed for its first part: Python reads up to 6.3."""
+    at = data.index(b"PK\x01\x02") + 6
+    return data[:at] + b"\xff" + data[at + 1 :]
+
+
+def misnamed(data: bytes) -> bytes:
+    """The archive, with a name in it that says it is UTF-8 and is not."""
+    at = data.index(b"PK\x01\x02")
+    return data[: at + 9] + bytes([data[at + 9] | 0x08]) + data[at + 10 : at + 46] + b"\xff" + data[at + 47 :]
+
+
+@pytest.mark.parametrize("name", ["guide.docx", "rates.xlsx", "deck.pptx"])
+@pytest.mark.parametrize("damage", [cut_short, newer, misnamed])
+def test_an_office_file_whose_archive_cannot_be_opened_is_called_damaged(name, damage):
+    """It was "not a format RAGnaroq reads", or an error of the module that opens archives."""
+    data = damage((DEMO / name).read_bytes())
+    assert detect(name, data) is None
+    with pytest.raises(ReaderRefused) as refused:
+        read_bytes(data, name, Config())
+    assert refused.value.rule == "file.zip-invalid"
+    assert refused.value.message.startswith(f"{name} is damaged or cut short")
+    assert refused_document(name, data, refused.value).source.format == name.rpartition(".")[2]
+    with pytest.raises(ReaderRefused, match="not a format RAGnaroq reads"):
+        read_bytes(data, "archive.zip", Config())
+    with pytest.raises(ReaderRefused, match="is not a readable zip archive"):
+        _zip.check(data, Config())
 
 
 def test_reader_versions_names_the_core_readers():
@@ -264,6 +313,53 @@ def test_a_huge_json_integer_is_refused_cleanly():
     with pytest.raises(ReaderRefused) as e:
         read_bytes(b'{"a": ' + b"9" * 5000 + b"}", "big.json", Config())
     assert e.value.rule == "json.invalid"
+
+
+@pytest.mark.parametrize("written", ["1e99999999999999999999", "-2.50E-99999999999999999999"])
+def test_a_json_number_with_an_exponent_that_no_number_holds_is_read_as_it_is_written(written):
+    data = f'{{"mass": {written}, "rows": [{{"m": {written}}}], "limit": 1.50}}'.encode()
+    document = read_bytes(data, "big.json", Config()).document
+    assert [line.text for line in document.pages[0].lines] == [
+        f"mass: {written}",
+        "rows",
+        "m",
+        written,
+        "limit: 1.50",
+    ]
+    assert document.pages[0].tables[0].cells[1].text == written
+
+
+def test_half_a_character_in_json_is_marked_and_its_line_flagged():
+    """A program that cuts a text between the two halves of an emoji writes one half. It is no character, and
+    nothing can be saved of it: the whole file failed."""
+    data = rb"""{"note": "Berth 4 is closed \ud83d", "\ude00": {"open": "Berth 5 \ud83d\ude00"},
+        "rows": [{"id": 1, "\udc00": "a"}, {"id": 2, "\udc00": "b \ud800"}]}"""
+    document = read_bytes(data, "export.json", Config()).document
+    lines = document.pages[0].lines
+    marked = [(line.text, cite(line.anchor)) for line in lines if "json.half-character" in rules(line)]
+    assert marked == [
+        ("note: Berth 4 is closed \ufffd", "/note"),
+        ("\ufffd", "/\ufffd"),
+        ("\ufffd", "/rows/0/\ufffd"),
+        ("b \ufffd", "/rows/1/\ufffd"),
+    ]
+    assert [line.text for line in lines if line.status == "accepted"] == [
+        "open: Berth 5 \U0001f600",
+        "rows",
+        "id",
+        "1",
+        "a",
+        "2",
+    ]
+    assert [cell.text for cell in document.pages[0].tables[0].cells] == [
+        "id",
+        "\ufffd",
+        "1",
+        "a",
+        "2",
+        "b \ufffd",
+    ]
+    assert type(document).model_validate_json(document.model_dump_json()) == document
 
 
 def test_a_truncated_utf16_csv_is_refused_cleanly():

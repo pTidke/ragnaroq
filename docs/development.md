@@ -37,6 +37,18 @@ python -m pytest -n 4 --dist worksteal -m "not timing"
 python -m pytest -m timing
 ```
 
+### Damaged files
+
+`tests/test_fuzz_readers.py` damages a file of every format in 200 ways: other bytes, a missing end, a value that is out of all bounds, a part of a Word file in the place of another. Whatever the bytes, `read_bytes` gives a document that can be saved, or raises `ReaderRefused` with a rule and a reason (for a PDF, a `ConversionError`). The damage is made from a number, so every machine reads the same files, and a failure names the file and the number that give it again.
+
+After a change to a reader, look further than the suite does. This reads 14,000 damaged files, in about 20 seconds on 4 CPUs:
+
+```bash
+RAGNAROQ_FUZZ=1000 python -m pytest -n 4 tests/test_fuzz_readers.py
+```
+
+Give each fault that it finds a small test of its own, beside the other tests of that reader. Where a library raises an error of its own kind on a damaged file, refuse the file; where the error is out of our own code, mend the code, and do not catch it (`_build.raised_in` tells the two apart).
+
 ## Layout
 
 ```

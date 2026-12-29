@@ -289,7 +289,7 @@ bytes and name
  Document  ─▶ Graph D
 ```
 
-**Failure handling.** A file that cannot be read gets a `Document` with no page and one document flag that says why (`readers.refused_document`), and its entry is `failed`. The rules are `<format>.invalid`, `file.zip-invalid`, `file.zip-limits`, `xml.entities`, `json.too-deep`, `xml.too-deep`, `file.timeout`, `file.memory`, `file.crashed`, and `reader.unavailable` when the library of the `formats` extra is missing. A file that ran out of time is tried once more by the next run, and one whose library was missing is tried by every run until the library is there.
+**Failure handling.** A file that cannot be read gets a `Document` with no page and one document flag that says why (`readers.refused_document`), and its entry is `failed`. The rules are `<format>.invalid`, `file.zip-invalid`, `file.zip-limits`, `xml.entities`, `xml.encoding`, `json.too-deep`, `xml.too-deep`, `file.timeout`, `file.memory`, `file.crashed`, and `reader.unavailable` when the library of the `formats` extra is missing. A file that ran out of time is tried once more by the next run, and one whose library was missing is tried by every run until the library is there.
 
 [Files you did not choose](how-it-works.md#files-you-did-not-choose) has every guard.
 
@@ -942,7 +942,7 @@ It reads only what `index` wrote. It cannot tell whether your files changed sinc
 
 | It says | Meaning | Do |
 | --- | --- | --- |
-| `failed  NAME: message` | The file is in no chunk | By rule: `reader.unavailable` → install the extra that the message names. `file.timeout`, `file.memory` → raise `--file-timeout` or `--page-memory-mb`. `<format>.invalid`, `xml.entities`, `file.zip-limits` → the file itself; repair or replace it |
+| `failed  NAME: message` | The file is in no chunk | By rule: `reader.unavailable` → install the extra that the message names. `file.timeout`, `file.memory` → raise `--file-timeout` or `--page-memory-mb`. `<format>.invalid`, `file.zip-invalid`, `xml.entities`, `xml.encoding`, `file.zip-limits` → the file itself; repair or replace it |
 | `review  NAME: crosscheck.not-run N` | No second reader read N lines | Install Tesseract; or, for PDFs that you trust, `--trust-native` |
 | `review  NAME: crosscheck.disagreement N` | The readers differ on N lines | A person compares them with the page; `--third-reader` settles part of them on scans |
 | `review  NAME: table.structure-unverified N` | A PDF table: never accepted by rule | A person checks the table; this is the rule's design, not a fault |

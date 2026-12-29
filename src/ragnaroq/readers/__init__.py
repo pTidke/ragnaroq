@@ -106,6 +106,9 @@ EXTENSIONS = (
     "tsv",
 )
 
+# What Python raises when it opens a damaged archive: one that is cut short, one that says it needs a newer version of
+# the format, and one with a name that is not in the encoding that it says.
+ZIP_ERRORS = (zipfile.BadZipFile, NotImplementedError, ValueError)
 _MAIN_PARTS = {"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml"}
 _BOMS = {b"\xef\xbb\xbf": "utf-8", b"\xff\xfe": "utf-16", b"\xfe\xff": "utf-16"}
 
@@ -131,17 +134,22 @@ def _blank(data: bytes) -> bool:
     return not data.removeprefix(b"\xef\xbb\xbf").strip(b" \t\r\n\x0b\x0c")
 
 
+def _members(data: bytes) -> set[str] | None:
+    """The names in an archive, or None when it cannot be opened."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return set(archive.namelist())
+    except ZIP_ERRORS:
+        return None
+
+
 def detect(name: str, data: bytes) -> str | None:
     """One of `FORMATS`, or None. Content decides first; the extension picks among text formats."""
     if data[:1024].lstrip().startswith(b"%PDF-"):
         return "pdf"
     if data.startswith(b"PK\x03\x04"):
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                names = set(archive.namelist())
-        except zipfile.BadZipFile:
-            return None
-        if "[Content_Types].xml" not in names:
+        names = _members(data)
+        if names is None or "[Content_Types].xml" not in names:
             return None
         suffix = Path(name).suffix.lower().lstrip(".")
         found = [fmt for fmt, part in _MAIN_PARTS.items() if part in names]
@@ -204,10 +212,17 @@ def read_bytes(
     base: Path | None = None,
 ) -> ReadResult:
     """Read one file, one that is not a PDF in this process and with no limit of time or memory (`convert` reads it
-    in a worker, within the limits). Raises `ReaderRefused` for a file that must not be read, and
-    `ReaderUnavailable` when the format's library is missing."""
+    in a worker, within the limits). Raises `ReaderRefused` for a file that must not or cannot be read, and
+    `ReaderUnavailable` when the format's library is missing; for a PDF, what `convert` raises. Any other error is a
+    fault of this package (`tests/test_fuzz_readers.py`), or a `MemoryError`."""
     fmt = detect(name, data)
     if fmt is None:
+        suffix = Path(name).suffix.lower().lstrip(".")
+        if suffix in _MAIN_PARTS and data.startswith(b"PK\x03\x04") and _members(data) is None:
+            raise ReaderRefused(
+                "file.zip-invalid",
+                f"{name} is damaged or cut short: a .{suffix} file is a zip archive, and this one cannot be opened.",
+            )
         raise ReaderRefused("format.unknown", f"{name} is not a format RAGnaroq reads.")
     if len(data) > config.max_bytes:
         raise ReaderRefused("file.too-large", f"{name} is larger than {config.max_bytes} bytes.")

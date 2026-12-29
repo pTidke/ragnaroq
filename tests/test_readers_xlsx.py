@@ -197,6 +197,40 @@ def test_a_broken_workbook_is_refused_not_a_crash():
     assert refused.value.rule == "xlsx.invalid"
 
 
+def test_a_workbook_whose_cells_the_library_cannot_read_is_refused():
+    """openpyxl looks up a number format only when it is asked for the one of a cell. Here the file has none of
+    those that its cells name."""
+    data = _patched(
+        (DEMO / "rates.xlsx").read_bytes(),
+        "xl/styles.xml",
+        lambda xml: xml[: xml.index(b"<numFmts")] + xml[xml.index(b"</numFmts>") + 10 :],
+    )
+    with pytest.raises(ReaderRefused) as refused:
+        read_xlsx(data)
+    assert refused.value.rule == "xlsx.invalid" and "could not be read as a workbook" in refused.value.message
+
+
+def test_a_fault_of_our_own_in_a_sheet_is_not_told_as_one_of_the_file(monkeypatch):
+    def boom(*args, **kwargs):
+        raise IndexError("bug")
+
+    monkeypatch.setattr("ragnaroq.readers.numformat.render", boom)
+    with pytest.raises(IndexError, match="bug"):
+        demo("rates.xlsx")
+
+
+def test_a_workbook_that_names_an_encoding_nobody_knows_is_read_when_its_library_reads_it():
+    """The parser of openpyxl sees that the part is UTF-16, whatever it says. The one that counts the drawn objects
+    does not, and says so with another error than for a part that is broken."""
+    data = _patched(
+        workbook_bytes(_with_picture),
+        "xl/workbook.xml",
+        lambda xml: ('<?xml version="1.0" encoding="nope"?>' + xml.decode()).encode("utf-16"),
+    )
+    page = read_xlsx(data).document.pages[0]
+    assert page.lines[0].text == "Rates" and len(page.figures) == 1
+
+
 def test_zip_and_cell_limits_do_not_change_the_pdf_reading_key():
     changed = replace(Config(), max_unzipped_bytes=5, max_zip_entries=3)
     assert Config().reading_sha256() == changed.reading_sha256()
