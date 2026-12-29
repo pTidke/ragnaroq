@@ -4,13 +4,13 @@ import hashlib
 import html
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from pydantic import ValidationError
 
 from ..config import Config
-from ..decisions import REVIEW, Reviewed
+from ..decisions import REVIEW
 from ..model import Model
 from ..semantic import overrides
 from ..semantic.model import DocumentMetadata, Grounded
@@ -401,37 +401,6 @@ def _stored(held: _State, path: str, sha: str, settings: str) -> FileEntry | Non
     finally:
         os.close(folder)
     return entry
-
-
-_MOST_NOTES = 10  # on the decisions of a person: a new version of a reader can end hundreds of them
-
-
-def _undecided_notes(reviewed: Reviewed, shas: Mapping[str, str]) -> list[str]:
-    """A note for each header of `ragnaroq-review.toml` whose decisions are for content that no file has now (`shas`
-    has the files of this run, by path). Not for one whose file was decided on again since."""
-    there = set(shas.values())
-    again = {block.path for block in reviewed.blocks if block.sha256 in there}
-    notes = []
-    for block in reviewed.blocks:
-        if not block.decisions or block.sha256 in there or block.path in again:
-            continue
-        if block.path in shas:
-            why = f"{block.path} has changed since: what was decided on it is not applied."
-        else:
-            why = f"no file has the content that this is for ({block.path})."
-        notes.append(f"{REVIEW} line {block.line}: {why}")
-    return _shortened(notes, "headers are for content that no file has now")
-
-
-def _unapplied_decisions(said: Iterable[str]) -> list[str]:
-    """A note for each entry of `ragnaroq-review.toml` that did not hold for a file (`said` of it, by `decide`)."""
-    in_order = sorted(set(said), key=lambda one: (int(one.split(" ", 2)[1].rstrip(":")), one))
-    return _shortened([f"{REVIEW} {one}" for one in in_order], "entries were not applied")
-
-
-def _shortened(notes: list[str], what: str) -> list[str]:
-    more = len(notes) - _MOST_NOTES
-    return [*notes[:_MOST_NOTES], *([f"{REVIEW}: {more:,} more {what}."] if more > 0 else [])]
 
 
 def _unmatched_notes(chosen: Settings, steps: Sequence[Step]) -> list[str]:

@@ -20,7 +20,8 @@ from ..ocr import LineReader, OcrEngine, available
 from ..semantic.groups import group
 from ..semantic.overrides import IndexValue, Settings
 from ..semantic.stage import NameReader, reader_identity
-from .files import Found, _left_out, _load_options, _load_overrides, _reopened, load_decisions, walk
+from .decided import load_decisions, unapplied_notes, undecided_notes
+from .files import Found, _left_out, _load_options, _load_overrides, _reopened, walk
 from .keys import _as_the_engines_allow, _settings
 from .names import (
     _kept_answer,
@@ -49,8 +50,6 @@ from .planner import (
     _exclude_notes,
     _Planner,
     _Todo,
-    _unapplied_decisions,
-    _undecided_notes,
     _unmatched_notes,
     _Waiting,
 )
@@ -273,7 +272,7 @@ def plan(
         indexed = {step.path for step in steps if step.action != "skipped"}
         was = sorted(entry.path for entry in before.values())
         notes += _exclude_notes(chosen, config.exclude, steps) + _unmatched_notes(chosen, steps)
-        notes += _undecided_notes(reviewed, planner.shas)
+        notes += undecided_notes(reviewed, planner.shas)
         if namer is not None:
             _unapplied_notes(chosen, indexed, notes)
         else:
@@ -651,7 +650,7 @@ def _run(
     entries.sort(key=lambda entry: entry.path)
     steps.sort(key=lambda step: step.path)
     notes += _exclude_notes(chosen, config.exclude, steps) + _unmatched_notes(chosen, steps)
-    notes += _undecided_notes(reviewed, planner.shas) + _unapplied_decisions(unapplied)
+    notes += undecided_notes(reviewed, planner.shas) + unapplied_notes(unapplied)
     _name_files(held, entries, outputs, chosen, namer, identity, config, notes)
     # Confirmed values and [names] only; with no namer there are no values, and [names] does nothing.
     ordered = [outputs.brief(entry.file_id) for entry in entries if entry.file_id in outputs]

@@ -290,7 +290,7 @@ def _settle(document: Document, decisions: Decisions) -> list[str]:
             members.setdefault(line.table_id, []).append(line)
     for key, one in decisions.items.items():
         item = items.get(key)
-        if why := _unfit(item, one):
+        if why := unfit(item, one, items):
             said.append(f"line {one.line}: {key} was not applied: {why}")
         elif isinstance(item, Line):
             _read_by_a_person(item, one)
@@ -306,15 +306,15 @@ def _settle(document: Document, decisions: Decisions) -> list[str]:
     return said
 
 
-def _unfit(item: Item | None, one: Decision) -> str:
-    """Why an entry does not hold for an item; "" when it does."""
+def unfit(item: Item | None, one: Decision, items: dict[str, Item]) -> str:
+    """Why an entry does not hold for an item of a document, which has these `items`; "" when it does."""
     if item is None:
         return "the file has no such item now."
     read = by_a_person.plain(one.read)
     if isinstance(item, Line):
-        if item.table_id:
+        if item.table_id in items:
             return f"it is in the table {item.table_id}, which is decided on as a whole."
-        if item.excluded:
+        if item.excluded and item.excluded != UNREADABLE:
             return f"it is left out already ({item.excluded})."
         fits = read in by_a_person.readings(item).values()
     else:

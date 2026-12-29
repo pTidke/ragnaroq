@@ -1,6 +1,5 @@
-"""The files of a folder: the walk, the bytes of each file, the settings in its `ragnaroq.toml`, and what a person
-decided in its `ragnaroq-review.toml`. The originals are only ever opened for reading, relative to the descriptor of
-the folder, and never through a link."""
+"""The files of a folder: the walk, the bytes of each file, and the settings in its `ragnaroq.toml`. The originals
+are only ever opened for reading, relative to the descriptor of the folder, and never through a link."""
 
 import contextlib
 import errno
@@ -10,9 +9,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .. import decisions
 from ..config import Config
-from ..decisions import REVIEW, DecisionError, Reviewed
 from ..readers import detect
 from ..readers._images import TOO_LARGE, NotOpened, open_beside, state_by_content, state_by_size
 from ..semantic import overrides
@@ -30,7 +27,6 @@ from .state import (
 
 OVERRIDES = "ragnaroq.toml"
 OVERRIDES_LIMIT = 1 << 20  # a ragnaroq.toml larger than this is not a settings file
-REVIEW_LIMIT = 1 << 24  # nor is a ragnaroq-review.toml, with room for more than 100,000 entries
 READ_TRIES = 3  # a file that keeps changing while it is read is given up on
 HEAD = 64 * 1024  # what is read to tell what a file is
 # Extensions whose files, when they are not what they say, fail instead of being "unsupported".
@@ -356,27 +352,6 @@ def _settings_text(root: int, name: str = OVERRIDES, most: int = OVERRIDES_LIMIT
         return data.decode("utf-8-sig")  # a byte-order mark, as some editors write, is not text
     except UnicodeDecodeError:
         raise FolderError(f"{name} is not UTF-8 text.") from None
-
-
-def load_decisions(root: int, place: Path | None = None) -> tuple[Reviewed, list[str]]:
-    """What a person decided, as `ragnaroq-review.toml` at the folder's root says it, or the one in `place`, the
-    folder of an index that is kept elsewhere, when the folder has none: perhaps nothing can be written in it. With
-    it come the notes on that. A mistake stops the run, naming the line."""
-    text, beside = _settings_text(root, REVIEW, REVIEW_LIMIT), None
-    if place is not None:
-        with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-            folder = os.open(place, os.O_RDONLY | _DIRECTORY)
-            try:
-                beside = _settings_text(folder, REVIEW, REVIEW_LIMIT)
-            finally:
-                os.close(folder)
-    notes = []
-    if text is not None and beside is not None:
-        notes.append(f"{place / REVIEW} was not read, as the folder has a {REVIEW} of its own.")
-    try:
-        return decisions.load((beside if text is None else text) or ""), notes
-    except DecisionError as error:
-        raise FolderError(f"{REVIEW}: {error}") from None
 
 
 def _load_overrides(root: int, config: Config) -> Settings:
