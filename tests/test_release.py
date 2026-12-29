@@ -1,7 +1,7 @@
-"""Release 0.7.5, a repeated text once in a search, and a source archive without the held-out data. The version, and
-the documents that describe the release, checked against the code and the stored reports they quote. The changelog keeps
-the entries of 0.7.4, 0.7.3, 0.7.2, 0.7.1, 0.7.0, 0.6.2, 0.6.1, 0.6.0.post1, 0.6.0, 0.4.2, 0.4.1 and 0.4.0, and their
-tests stay below."""
+"""Release 0.7.6, what a person decided on a flagged item, and large folders in less memory. The version, and the
+documents that describe the release, checked against the code and the stored reports they quote. The changelog keeps the
+entries of 0.7.5, 0.7.4, 0.7.3, 0.7.2, 0.7.1, 0.7.0, 0.6.2, 0.6.1, 0.6.0.post1, 0.6.0, 0.4.2, 0.4.1 and 0.4.0, and
+their tests stay below."""
 
 import ast
 import dataclasses
@@ -24,7 +24,19 @@ import test_readers_pptx
 from reportlab.pdfgen import canvas
 
 import ragnaroq
-from ragnaroq import Config, Policy, folder, footnotes, furniture, jobs, keyword, native, pipeline
+from ragnaroq import (
+    Config,
+    Policy,
+    decisions,
+    folder,
+    footnotes,
+    furniture,
+    jobs,
+    keyword,
+    native,
+    pipeline,
+    status,
+)
 from ragnaroq.chunkeval import bm25 as serve_bm25
 from ragnaroq.cli import main
 from ragnaroq.config import RULE_VERSIONS, NamesSettings
@@ -42,7 +54,8 @@ from ragnaroq.serve import mcp as serve_mcp
 from ragnaroq.serve import search as serve_search
 from ragnaroq.validators import check_dates
 
-VERSION = "0.7.5"  # the package version, and the version the README and the status page give
+VERSION = "0.7.6"  # the package version, and the version the README and the status page give
+ONCE = "0.7.5"  # a repeated text once in a search; its entry is kept as history
 MOVES = "0.7.4"  # files that move, copies, and the pictures of a page; its entry is kept as history
 STAYS = "0.7.3"  # settings that stay, files left out, rules that judge again; its entry is kept as history
 LOWERED = "0.7.2"  # the font Symbol and lowered numbers, not in PDFs; its entry is kept as history
@@ -108,7 +121,7 @@ def flat(text: str) -> str:
 # --- the version ---------------------------------------------------------------------------------------------
 
 
-def test_the_version_is_0_7_5_everywhere_the_package_version_appears():
+def test_the_version_is_0_7_6_everywhere_the_package_version_appears():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["version"] == ragnaroq.__version__ == VERSION
     # what records the version that wrote it: a document's engine, the manifest, a vector index and the server
@@ -121,7 +134,7 @@ def test_the_version_is_0_7_5_everywhere_the_package_version_appears():
     )
     assert Manifest().ragnaroq == VERSION
     assert f"Version {VERSION}:" in README
-    for version in (VERSION, MOVES, STAYS, LOWERED, RAISED, LAYOUT, FASTER, FIXES, POST, RELEASE):
+    for version in (VERSION, ONCE, MOVES, STAYS, LOWERED, RAISED, LAYOUT, FASTER, FIXES, POST, RELEASE):
         assert entry(version).startswith(f"## {version} — ")
 
 
@@ -145,8 +158,9 @@ def test_a_format_is_stamped_anew_only_when_it_changes():
             f"**The package version is {version}, and no format changes:** `document.json` stays "
             f"`{DOCUMENT_FORMAT}`, and the chunks, the metadata and the manifest `{FORMAT}`." in changed
         )
-    # 0.7.3 and 0.7.4 added keys to the manifest and kept the stamp, as 0.6.2 did; 0.7.5 changed the keyword index only
-    for version in (VERSION, MOVES, STAYS):
+    # 0.7.3 and 0.7.4 added keys to the manifest and kept the stamp, as 0.6.2 did; 0.7.5 changed the keyword index
+    # only, and 0.7.6 no form at all
+    for version in (VERSION, ONCE, MOVES, STAYS):
         changed = flat(section(entry(version), "Changed"))
         assert (
             f"**The package version is {version}, and the format stamps stay:** `document.json` "
@@ -480,9 +494,85 @@ def test_the_changelog_of_0_7_1_gives_the_upgrade_as_it_was_measured():
     )
 
 
+def test_the_changelog_of_0_7_6_says_what_it_added_and_changed():
+    added, changed, limits = (
+        flat(section(entry(VERSION), title)) for title in ("Added", "Changed", "Known limits")
+    )
+    for phrase in (
+        "`ragnaroq review FOLDER`",
+        f"`{decisions.REVIEW}`",
+        "Each stands behind a `#`, so nothing is accepted by accident",
+        "`seen = true`",
+        "an entry is applied only while the item still reads as it did",
+        f"a reading whose `source` is `{decisions.PERSON}`",
+        "every other reading stays",
+        "`decisions` and `decisions_error`",
+        "(docs/commands.md#ragnaroq-review)",
+        "(docs/output.md#what-a-person-decided)",
+    ):
+        assert phrase in added, phrase
+    assert {"decisions", "decisions_error"} <= status.Status.model_fields.keys()
+    for phrase in (
+        "one document at a time",
+        "to the byte",
+        "`list_documents`",
+        "No version of the reading, of the trust rules, of the chunking or of the keyword index is raised",
+        f"the first run of {VERSION} on a folder of {ONCE} reads, judges and cuts no file again",
+        "(docs/upgrading.md#upgrading-from-075)",
+    ):
+        assert phrase in changed, phrase
+    for phrase in (
+        "A wrong cell of a table cannot be corrected",
+        "can number its lines otherwise",
+        "`chunks_changed` lists every chunk of a file",
+        f"{ONCE} and older do not know the file",
+        "There is no screen for it yet",
+    ):
+        assert phrase in limits, phrase
+    assert "(docs/limits.md)" in section(entry(VERSION), "Known limits")
+
+
+def test_the_changelog_of_0_7_6_gives_the_upgrade_as_it_was_measured():
+    measured, block = flat(section(entry(VERSION), "Measured")), flat(_upgrade(ONCE))
+    for phrase in (
+        f"The folder of 110 files of the measurement of {MOVES}",
+        "reused all 108 files that are read, in 0.5 seconds on 4 CPUs",
+        "left the 1,791 chunks, the metadata and the keyword index the same to the byte",
+        f"{ONCE} read nothing, in 0.6 seconds",
+        # every entry taken as `ragnaroq review` prints it
+        "45 of the 108 files need a person, with 522 items",
+        "judged the 45 files in 1.7 seconds, read none",
+        "1,791 chunks `accepted`, where 1,546 were",
+        "gave the first chunks and metadata again, to the byte",
+    ):
+        assert phrase in measured, phrase
+    for phrase in ("A folder of 110 files took 0.5 seconds", f"{ONCE} read nothing, in 0.6 seconds"):
+        assert phrase in block, phrase
+
+
+def test_the_changelog_of_0_7_6_copies_the_report_on_a_folder_of_20000_files():
+    report = json.loads((RESULTS / "2026-12-large-folder.json").read_text(encoding="utf8"))["steps"]
+    measured = flat(section(entry(VERSION), "Measured"))
+    before, after = (report[version]["20000"][0] for version in (ONCE, f"after {ONCE}"))  # seconds and MiB
+    runs = ("first run", "nothing to do", "one file edited")
+    for costs, low, high in ((before, 6.2, 6.3), (after, 0.6, 0.7)):
+        memory = [round(costs[step][1] / 1024, 1) for step in runs]
+        assert (min(memory), max(memory)) == (low, high)
+    assert round(before["list_documents"][1] / 1024, 1) == 8.3 and after["list_documents"][1] / 1024 == 0.25
+    idle = [f"{costs['nothing to do'][0]:.0f}" for costs in (after, before)]
+    for phrase in (
+        f"a run took 0.6 to 0.7 GiB of memory, where {ONCE} took 6.2 to 6.3",
+        f"with nothing to do it took {idle[0]} seconds, where it took {idle[1]}",
+        "`list_documents` took 0.25 GiB, where it took 8.3",
+        "(references/results/2026-12-large-folder.md)",
+    ):
+        assert phrase in measured, phrase
+    assert f"{after['one file edited'][0]:.0f} seconds" in flat(section(entry(VERSION), "Known limits"))
+
+
 def test_the_changelog_of_0_7_5_says_what_it_added_changed_and_fixed():
     added, changed, fixed, limits = (
-        flat(section(entry(VERSION), title)) for title in ("Added", "Changed", "Fixed", "Known limits")
+        flat(section(entry(ONCE), title)) for title in ("Added", "Changed", "Fixed", "Known limits")
     )
     places = [field.name for field in dataclasses.fields(keyword.Place)]
     assert places == ["id", "cite", "status", "path"]
@@ -502,7 +592,7 @@ def test_the_changelog_of_0_7_5_says_what_it_added_changed_and_fixed():
         f"The keyword index has another format, `{keyword.FORMAT}`",
         "with the same answer",
         "No version of the reading, of the trust rules or of the chunking is raised",
-        f"the first run of {VERSION} on a folder of {MOVES} reads, judges and cuts no file again",
+        f"the first run of {ONCE} on a folder of {MOVES} reads, judges and cuts no file again",
         "(docs/upgrading.md#upgrading-from-074)",
     ):
         assert phrase in changed, phrase
@@ -514,11 +604,11 @@ def test_the_changelog_of_0_7_5_says_what_it_added_changed_and_fixed():
         assert phrase in fixed, phrase
     for phrase in ("differ in a single character", "holds every copy", "begins with the path of its file"):
         assert phrase in limits, phrase
-    assert "(docs/limits.md)" in section(entry(VERSION), "Known limits")
+    assert "(docs/limits.md)" in section(entry(ONCE), "Known limits")
 
 
 def test_the_changelog_of_0_7_5_gives_the_upgrade_as_it_was_measured():
-    measured, block = flat(section(entry(VERSION), "Measured")), flat(_upgrade(MOVES))
+    measured, block = flat(section(entry(ONCE), "Measured")), flat(_upgrade(MOVES))
     for phrase in (
         f"The folder of 110 files of the measurement of {MOVES}",
         "reused all 108 files that are read, in 0.8 seconds on 4 CPUs",
@@ -1459,12 +1549,36 @@ def test_a_release_runs_every_command_of_the_ci_test_jobs():
     assert limit >= ci_limit
 
 
-def test_the_docs_say_how_to_upgrade_from_0_7_4_and_what_going_back_costs():
-    block = flat(_upgrade(MOVES))
+def test_the_docs_say_how_to_upgrade_from_0_7_5_and_what_going_back_costs():
+    block = flat(_upgrade(ONCE))
     for phrase in (
         "That run reads, judges and cuts no file again",
         f"`document.json` stays `{DOCUMENT_FORMAT}`, and the chunks, the metadata and the manifest `{FORMAT}`",
         "`ragnaroq index FOLDER --dry-run` says beforehand",
+        # a newer reading library is in the reading key, so a new environment can have files read again
+        "as long as the libraries that read your files keep their versions",
+        "`pip install --upgrade ragnaroq` leaves them as they are",
+        # no verdict changes until a person decides
+        "(commands.md#ragnaroq-review)",
+        "Until you write that file, every verdict is the one that you had",
+        f"{ONCE} and {VERSION} read each other's index, the keyword index and the vector index among it",
+        "(vector-databases.md#payload-only-updates)",
+        "`person.unreadable`",
+        "the vector index stays as it is",
+        # and the way back, with decisions in the folder and without
+        "Run the `ragnaroq index` of 0.7.5",
+        f"take `{decisions.REVIEW}` away and run the `ragnaroq index` of {VERSION} once more first",
+        "or give 0.7.5 `--fresh`",
+        "goes on leaving out the lines that a person left out",
+    ):
+        assert phrase in block, phrase
+
+
+def test_the_docs_say_how_to_upgrade_from_0_7_4_and_what_going_back_costs():
+    block = flat(_upgrade(MOVES))
+    for phrase in (
+        f"As from {ONCE} (above)",
+        "that run reads, judges and cuts no file again",
         # what a search gives, and how to have what it gave
         "is one hit",
         "`--all-copies`",
@@ -1472,12 +1586,11 @@ def test_the_docs_say_how_to_upgrade_from_0_7_4_and_what_going_back_costs():
         # the keyword index: both versions answer from the index of the other, but slowly
         "The keyword index is written again, once, which takes 5 to 7 seconds for 50,000 chunks",
         "Restart every server",
-        f"{MOVES} and {VERSION} read each other's index",
+        f"{MOVES} and {ONCE} read each other's index",
         "neither uses the other's keyword index",
         # a store, and code
         "(vector-databases.md#showing-a-repeated-text-once)",
         "`also_at_more`",
-        "the vector index stays as it is",
         "Run the `ragnaroq index` of 0.7.4",
     ):
         assert phrase in block, phrase
@@ -1577,7 +1690,7 @@ def test_an_entry_of_a_run_with_the_default_rules_holds_no_key_that_0_7_2_does_n
 
 def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():
     older = (
-        *(MOVES, STAYS, LOWERED, RAISED, LAYOUT, FASTER, FIXES),
+        *(ONCE, MOVES, STAYS, LOWERED, RAISED, LAYOUT, FASTER, FIXES),
         *(f"{RELEASE} or {POST}", PREVIOUS, NAMES_RELEASE),
         *("0.4.0", "0.3"),
     )
@@ -1633,7 +1746,10 @@ def test_the_docs_say_how_to_upgrade_from_0_7_1_and_from_0_7_0():
         anchor = f"upgrading-from-{release.replace('.', '').replace(' ', '-')}"
         assert f"(upgrading.md#{anchor})" in guide, release
     assert f"# the first run of {VERSION} on a folder of an older release only\n" in guide
-    assert f"The first run of {VERSION} on a folder of {MOVES}, of {STAYS} or of {LOWERED} reads no file again" in guide
+    assert (
+        f"The first run of {VERSION} on a folder of {ONCE}, of {MOVES}, of {STAYS} or of {LOWERED} reads no file again"
+        in guide
+    )
 
 
 def test_the_docs_say_what_an_older_release_adds_to_the_upgrade():
@@ -2474,10 +2590,11 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 # --- the changelog: the 0.4.1 entry -------------------------------------------------------------------------
 
 
-def test_the_changelog_opens_with_0_7_5_and_keeps_the_entries_before_it():
+def test_the_changelog_opens_with_0_7_6_and_keeps_the_entries_before_it():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
-    assert headings[:13] == [
-        f"{VERSION} — 28 December 2026",
+    assert headings[:14] == [
+        f"{VERSION} — 29 December 2026",
+        f"{ONCE} — 28 December 2026",
         f"{MOVES} — 28 December 2026",
         f"{STAYS} — 25 December 2026",
         f"{LOWERED} — 25 December 2026",
@@ -2491,7 +2608,8 @@ def test_the_changelog_opens_with_0_7_5_and_keeps_the_entries_before_it():
         f"{NAMES_RELEASE} — 3 December 2026",
         "0.4.0 — 29 November 2026",
     ]
-    for version in (VERSION, MOVES, STAYS):
+    assert re.findall(r"^### (.*)$", entry(VERSION), re.M) == ["Added", "Changed", "Measured", "Known limits"]
+    for version in (ONCE, MOVES, STAYS):
         assert re.findall(r"^### (.*)$", entry(version), re.M) == [
             "Added",
             "Changed",
@@ -3077,10 +3195,10 @@ def test_the_upgrade_from_0_3_lands_on_the_0_4_2_format():
     assert f"one that holds any table other than {_listed(tables)} is refused" in block
 
 
-def test_the_readme_and_the_status_page_are_about_0_7_5():
+def test_the_readme_and_the_status_page_are_about_0_7_6():
     for text in (README, STATUS):
         assert f"Version {VERSION}:" in text
-        for version in (MOVES, STAYS, LOWERED, RAISED, LAYOUT, FASTER):
+        for version in (ONCE, MOVES, STAYS, LOWERED, RAISED, LAYOUT, FASTER):
             assert f"Version {version}:" not in text
         assert "versioned `0.4.0`" not in text and f"versioned `{NAMES_RELEASE}`" not in text
     assert f"versioned `{DOCUMENT_FORMAT}`; a 0.1 to {FASTER} `document.json` still loads" in STATUS
