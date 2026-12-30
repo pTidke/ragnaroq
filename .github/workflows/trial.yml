@@ -1,4 +1,4 @@
-# Temporary: the suite on macOS while package H1 is made. checks.yml takes this over, and this file goes.
+# Temporary: what macOS does when memory runs out, while package H1 is made. checks.yml takes over, and this file goes.
 name: Trial
 on:
   push:
@@ -9,25 +9,74 @@ concurrency:
   group: trial-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  macos:
+  probe:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { system: macos-latest, python: "3.12", part: "not timing" }
-          - { system: macos-latest, python: "3.14", part: "not timing" }
-          - { system: macos-15-intel, python: "3.13", part: "not timing" }
-          - { system: macos-latest, python: "3.14", part: "timing" }
+          - { system: macos-26, python: "3.12" }
+          - { system: macos-26, python: "3.13" }
+          - { system: macos-26, python: "3.14" }
+          - { system: macos-15, python: "3.14" }
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 60
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: Install Tesseract with English and Hindi data (macOS)
-        env:
-          HINDI: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/hin.traineddata
-        run: brew install --quiet tesseract && curl -sSfL -o "$(brew --prefix)/share/tessdata/hin.traineddata" "$HINDI"
+      - run: pip install -q -e ".[test]"
+      - name: Probe
+        shell: python {0}
+        run: |
+          import collections, os, platform, signal, subprocess, sys
+          print(platform.platform(), sys.version.split()[0], flush=True)
+          HEAD = "import sys\nfrom ragnaroq import isolation\nisolation._limit_memory(256)\n"
+          FILL = """
+          held = [None, None]
+          held[0] = held
+          for size in SIZES:
+              try:
+                  while True:
+                      held[1] = held[1], bytes(size)
+              except MemoryError:
+                  pass
+          print('filled', flush=True)
+          held = None
+          import gc; gc.collect()
+          print('went on', len([bytes(500) for _ in range(10000)]))
+          """.replace("\n          ", "\n")
+          CASES = {
+              "to the last gap": FILL.replace("SIZES", "(10**6, 10**4, *range(512, 0, -16))"),
+              "large and middle": FILL.replace("SIZES", "(10**6, 10**4)"),
+              "middle": FILL.replace("SIZES", "(10**4,)"),
+              "small": FILL.replace("SIZES", "(100,)"),
+              "600 bytes": FILL.replace("SIZES", "(600,)"),
+          }
+          ENVS = {
+              "as it is": {},
+              "MallocNanoZone=0": {"MallocNanoZone": "0"},
+              "MallocSecureAllocator=0": {"MallocSecureAllocator": "0"},
+              "both": {"MallocNanoZone": "0", "MallocSecureAllocator": "0"},
+              "PYTHONMALLOC=malloc": {"PYTHONMALLOC": "malloc"},
+          }
+          for env, more in ENVS.items():
+              for name, code in CASES.items():
+                  ends = collections.Counter()
+                  for _ in range(4):
+                      ran = subprocess.run([sys.executable, "-c", HEAD + code], capture_output=True, text=True, env=os.environ | more)
+                      end = "exit 0" if ran.returncode == 0 else signal.Signals(-ran.returncode).name if ran.returncode < 0 else "error"
+                      ends[end, ran.stdout.count("\n"), ran.stderr.strip()[-90:]] += 1
+                  print(f"--- {env} | {name}: {dict(ends)}", flush=True)
+      - if: ${{ !cancelled() }}
+        run: python -m pytest -q --tb=short -rf tests/test_safety.py tests/test_shortage.py -k "memory" 2>&1 | grep "^FAILED\|passed\|failed"
+  intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
       - run: pip install -e ".[test,serve]" numpy
-      - run: python -m pytest -q -n ${{ matrix.part == 'timing' && '0' || '4' }} --dist worksteal -m "${{ matrix.part }}" --tb=short -rfEs --durations=15
+      - run: python -m pytest -q -n 4 --dist worksteal -m "not timing" --tb=short -rfEs --durations=15
