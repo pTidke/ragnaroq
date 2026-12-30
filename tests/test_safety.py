@@ -56,8 +56,8 @@ def test_a_page_that_takes_too_long_is_stopped_and_the_rest_is_read(dense_then_p
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit of memory")
 def test_a_reader_out_of_memory_fails_the_document_plainly(dense_then_plain):
-    with pytest.raises(ConversionError):
-        convert(dense_then_plain, engines=[], config=replace(Config(), page_memory_mb=40))
+    with pytest.raises(ConversionError):  # 1 MB: on macOS it is beside what the worker has from the start
+        convert(dense_then_plain, engines=[], config=replace(Config(), page_memory_mb=1))
 
 
 class OnAMac:
