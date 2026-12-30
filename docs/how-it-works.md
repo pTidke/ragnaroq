@@ -103,7 +103,7 @@ The thresholds are starting values, now measured on synthetic scans ([references
 A crafted or broken PDF can make a parser spin for minutes, use memory until the machine stalls, or crash. Each page's text layer is therefore read, and the page drawn for OCR, in a worker process with limits:
 
 - **Time:** `--page-timeout`, 60 seconds by default.
-- **Memory:** `--page-memory-mb`, 2,048 MB by default, for each of the `--jobs` pages or files read at once.
+- **Memory:** `--page-memory-mb`, 2,048 MB by default, for each of the `--jobs` pages or files read at once. On Linux it counts all the address space of the worker, and on macOS what the worker takes beside the space that it has from the start. macOS can end a worker that reached the limit before it says so, which gives `reader.killed` in place of the limit's own flag. On Windows nothing limits it.
 - **Characters:** 200,000 per page (`Config.max_page_chars`).
 
 A page fails alone, and the rest of the document is read. One that breaks a limit is flagged with the limit (`budget.page-time`, `budget.page-memory`, `budget.page-glyphs`), one on which the parser itself breaks with `page.crashed`, and one whose reader the system killed, or had no room for, with `reader.killed` or `reader.not-started`. Tesseract has its own limit, `--ocr-timeout`, 120 seconds a page or image by default. A page that ran out of time or memory, or for which the system had no room, is [tried once more](commands.md#what-was-left-unread) by the next `ragnaroq index`. A PDF that cannot even be opened within the limits fails as a whole (`budget.open-time`, `budget.open-memory`), and is tried once more too. `--no-isolation` reads in the same process: quicker to start, with no time or memory limit.
@@ -115,7 +115,7 @@ A worker does not outlive its run: when the run is killed, the worker ends too, 
 A hostile file must not hang or crash a run, or run anything.
 
 - Each file is read in an isolated worker process, with a time limit (`--file-timeout`, 120 seconds by default) and a memory limit (`--page-memory-mb`, 2,048 MB by default). A PDF's pages also keep their own limits ([PDFs you did not choose](#pdfs-you-did-not-choose)).
-- A file that breaks a limit fails alone, flagged with the limit. It is read again when you raise that limit, and one that ran out of time is also tried once more by the next run that allows as much.
+- A file that breaks a limit fails alone, flagged with the limit. It is read again when you raise that limit, and one that ran out of time is also tried once more by the next run that allows as much. One whose reader the system killed (`reader.killed`) is tried once more too, and read again when you raise `--page-memory-mb`.
 - Word, Excel and PowerPoint files are zip files. Their size when unpacked (500 MiB) and entry count (10,000) are checked before any library opens them.
 - XML is read with defusedxml. A file that declares entities or a DTD is refused (`xml.entities`).
 - A damaged file is read as far as it says something, or refused with the reason: `file.zip-invalid` for a Word, Excel or PowerPoint file that is cut short, `docx.invalid` and its like for the rest. The test suite damages a file of every format in 200 ways and accepts nothing else ([Development](development.md#damaged-files)).

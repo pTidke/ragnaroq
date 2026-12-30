@@ -72,7 +72,7 @@ class FileEntry(Model):
     rule: str = ""  # for a failed file, the rule of its blocking flag
     # How many times in a row it was read, unchanged, under the same limits. 0: once, and nothing was left unread.
     attempts: int = 0
-    limit: float = 0  # for file.timeout the seconds, for file.memory the MB, it failed under
+    limit: float = 0  # for file.timeout the seconds, for file.memory and reader.killed the MB, it failed under
     # What was left unread of a file that was read: "page" when a page broke a time or memory limit, "ocr" when
     # OCR did not read a page or an image. `ocr_limit` is the OCR time limit in seconds, when it was not enough.
     retry: str = ""

@@ -1501,10 +1501,28 @@ def test_ci_installs_the_serve_extra_and_numpy_and_the_readme_says_so():
     workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
     test_job = workflow.split("\n  test:\n")[1].split("\n  timing:\n")[0]
     assert '- run: pip install -e ".[test,serve]" numpy' in test_job
-    assert 'python-version: "3.12"' in test_job
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     assert project["optional-dependencies"]["serve"] == ["mcp>=2.3,<3"]
     assert 'CI installs them with `pip install -e ".[test,serve]" numpy`' in flat(_readme_part("Development"))
+
+
+def test_ci_tests_every_system_and_every_python_that_the_package_names():
+    """A classifier says that a system or a version is supported, and only a run on it shows that."""
+    workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
+    test_job = workflow.split("\n  test:\n")[1].split("\n  timing:\n")[0]
+    tested = re.findall(r'- \{ system: (\w+)-latest, python: "([\d.]+)" \}', test_job)
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
+    named = project["classifiers"]
+    pythons = [version for one in named if (version := one.partition("Python :: ")[2]) and "." in version]
+    systems = {one.rpartition(" :: ")[2] for one in named if one.startswith("Operating System")}
+    assert sorted({python for _, python in tested}) == pythons == ["3.12", "3.13", "3.14"]
+    assert {{"ubuntu": "Linux", "macos": "MacOS"}[system] for system, _ in tested} == systems
+    assert project["requires-python"] == f">={pythons[0]}"  # the oldest that is tested
+    assert "runs-on: ${{ matrix.system }}" in test_job and "python-version: ${{ matrix.python }}" in test_job
+    said = flat((ROOT / "docs" / "architecture.md").read_text(encoding="utf8"))
+    for system, python in tested:
+        name = {"ubuntu": "Ubuntu", "macos": "macOS"}[system]
+        assert re.search(rf"{name}, Python [\d., and]*{re.escape(python)}", said), (system, python)
 
 
 def _commands(job: str) -> list[str]:
@@ -1525,8 +1543,9 @@ def _commands(job: str) -> list[str]:
 
 
 def test_a_release_runs_every_command_of_the_ci_test_jobs():
-    """A release is tested as a pull request is, with the same OCR program, extras, lint and tests, so the
-    server's tests and the vector index's are not skipped before an upload."""
+    """A release is tested as a pull request is on Linux, with the same OCR program, extras, lint and tests, so the
+    server's tests and the vector index's are not skipped before an upload. The other systems and versions of Python
+    were tested when what is released was merged."""
     checks = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
     release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf8")
     test, timing = checks.split("\n  test:\n")[1].split("\n  easyocr:\n")[0].split("\n  timing:\n")
@@ -1537,9 +1556,10 @@ def test_a_release_runs_every_command_of_the_ci_test_jobs():
     ]
     # between them, the two jobs run every test
     several = 'python -m pytest -q -n 4 --dist worksteal -m "not timing"'
-    assert _commands(test) == [*install, "ruff check .", several]
+    on_linux = [command for command in _commands(test) if not command.startswith("brew ")]
+    assert on_linux == [*install, "ruff check .", several]
     assert _commands(timing) == [*install, "python -m pytest -q -m timing"]
-    for command in {*_commands(test), *_commands(timing)}:
+    for command in {*on_linux, *_commands(timing)}:
         assert command in build, command
     # it does all that CI does and builds, so with less time it could be stopped where CI passed
     ci_limit, limit = (

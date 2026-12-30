@@ -249,6 +249,8 @@ def _waits(entry: FileEntry) -> bool:
 def _allows_more(entry: FileEntry, config: Config) -> bool:
     """Whether this run allows more than the limit that a file reached when it was read."""
     now = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
+    if entry.limit:  # a manifest of 0.7.6 or older names none for a reader that was killed
+        now[KILLED] = config.page_memory_mb
     if entry.status == "failed" and now.get(entry.rule, 0) > entry.limit:
         return True
     return 0 < entry.ocr_limit < config.ocr_timeout_seconds

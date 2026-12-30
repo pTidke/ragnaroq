@@ -650,9 +650,9 @@ def test_a_file_of_no_supported_format_names_the_formats(tmp_path, capsys):
 
 
 def test_a_non_pdf_file_is_read_in_the_worker_within_the_file_timeout(tmp_path, capsys):
-    code = main(
-        ["convert", str(GENERATED / "records.json"), "--out", str(tmp_path / "o"), "--file-timeout", "0.001"]
-    )
+    big = tmp_path / "big.json"  # a small file can be read before this process looks at the clock again
+    big.write_text(json.dumps([{"id": i, "note": "word " * 20} for i in range(40_000)]), encoding="utf8")
+    code = main(["convert", str(big), "--out", str(tmp_path / "o"), "--file-timeout", "0.05"])
     assert code == 1
     error = json.loads(capsys.readouterr().err)["error"]
     assert "took longer than" in error and "stopped" in error

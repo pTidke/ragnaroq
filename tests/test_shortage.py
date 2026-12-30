@@ -41,7 +41,7 @@ from test_jobs import (
     state,
     texts,
 )
-from test_safety import with_entry
+from test_safety import ended_by_macos, with_entry
 
 from ragnaroq import Config, ConversionError, convert, folder, isolation, jobs, pipeline
 from ragnaroq.isolation import FileReader, PageReader, Writer
@@ -487,7 +487,7 @@ def test_a_page_with_no_room_at_all_says_so():
         assert (pages[1].kind, flag.rule) == ("failed", "ocr.no-room")
         assert flag.message == (
             "The system had no room for ocr:bars to read this page: a limit on processes, open files or "
-            "memory was reached (BlockingIOError: [Errno 11] Resource temporarily unavailable)."
+            f"memory was reached (BlockingIOError: [Errno {errno.EAGAIN}] Resource temporarily unavailable)."
         )
 
 
@@ -916,14 +916,15 @@ def fills(*args):
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit of memory")
 def test_a_reader_that_filled_all_its_memory_with_a_pdf_can_still_say_so(monkeypatch, capsys):
     monkeypatch.setattr(
         isolation, "_BOOTSTRAP", SERVE + FILLS_ITS_MEMORY + "pdfplumber.open = fills; i._serve()"
     )
     with pytest.raises(ConversionError) as raised:
         convert(bars(1), engines=[], config=replace(ONE, page_memory_mb=256))
-    assert raised.value.rule == "budget.open-memory"
+    rule = raised.value.rule
+    assert rule == "budget.open-memory" or ended_by_macos(rule, str(raised.value))
     assert "Traceback" not in capsys.readouterr().err
 
 
@@ -1020,7 +1021,7 @@ startxref
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit of memory")
 def test_a_page_that_takes_too_much_memory_is_not_called_broken_and_costs_no_other():
     """The first of two is 300 MB of blanks, which take 1.3 MB of the file."""
     packing = zlib.compressobj(1)
@@ -1032,13 +1033,14 @@ def test_a_page_that_takes_too_much_memory_is_not_called_broken_and_costs_no_oth
     assert document.pages[1].kind == "blank"
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit of memory")
 def test_a_reader_that_filled_all_its_memory_with_a_page_can_still_say_so(monkeypatch, capsys):
     one = "real = i.read_one; i.read_one = lambda pdf, n, *a: fills() if n == 1 else real(pdf, n, *a); "
     monkeypatch.setattr(isolation, "_BOOTSTRAP", SERVE + FILLS_ITS_MEMORY + one + "i._serve()")
     document = convert(bars(3), engines=[], config=replace(ONE, page_memory_mb=256))
     why = "Reading the page needed more than 256 MB; it was stopped."
-    assert failures(document) == [(1, "budget.page-memory", why)]
+    [(page, rule, said)] = failures(document)
+    assert page == 1 and ((rule, said) == ("budget.page-memory", why) or ended_by_macos(rule, said))
     assert "Traceback" not in capsys.readouterr().err
 
 

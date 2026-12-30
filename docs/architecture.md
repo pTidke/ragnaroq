@@ -499,10 +499,11 @@ A held-out set that has been opened, by a person, a script or a search, is devel
  pull request, or push to main                         a GitHub release is published
         │                                                        │
         ▼                                                        ▼
- job test  (Ubuntu, Python 3.12)                       the tag equals "v" + the version of pyproject.toml?
-   install Tesseract with English and Hindi              ── no ─▶ stop
-   pip install -e ".[test,serve]" numpy                         ▼
-   ruff check .                                         the same install, ruff and tests as jobs test and timing
+ job test  (Ubuntu, Python 3.12, 3.13 and 3.14;        the tag equals "v" + the version of pyproject.toml?
+            macOS, Python 3.12 and 3.14)                 ── no ─▶ stop
+   install Tesseract with English and Hindi                     ▼
+   pip install -e ".[test,serve]" numpy                 the same install, ruff and tests as jobs test and timing,
+   ruff check .                                         on Ubuntu with Python 3.12
    every test but the timing ones, on 4 workers                 ▼
  job timing  (Ubuntu, Python 3.12)                      python -m build, twine check dist/*
    the tests that measure time, one after another               │
@@ -963,7 +964,7 @@ On a busy machine a page or its OCR can run out of time, or the system can have 
    | Flag | Option that helps |
    | --- | --- |
    | `ocr.timeout` | A longer `--ocr-timeout`. It reads again only the files that reached the old one |
-   | `ocr.no-room`, `reader.not-started`, `reader.killed` | Fewer `--jobs`, or more memory for the host |
+   | `ocr.no-room`, `reader.not-started`, `reader.killed` | Fewer `--jobs`, or more memory for the host. On macOS `reader.killed` can also mean that the file reached `--page-memory-mb` |
    | `budget.page-time` | A longer `--page-timeout`. It reads every PDF again |
    | `budget.page-memory` | A larger `--page-memory-mb`. It reads every PDF again |
 

@@ -550,7 +550,6 @@ def test_a_file_that_takes_too_long_fails_alone(tmp_path, misbehaving):
     assert report.failed == 1
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
 def test_a_file_that_needs_too_much_memory_or_crashes_the_reader_fails_alone(tmp_path, misbehaving):
     root = mixed(tmp_path, "a.json", "crash.csv", "hungry.csv", "z.json", "ok.csv")
     found = entries(run(root, replace(Config(), page_memory_mb=700, file_timeout_seconds=30)))
@@ -657,19 +656,16 @@ def test_a_file_renamed_and_edited_in_one_run(demo):
 
 
 def test_a_file_that_changes_while_it_is_read_is_not_indexed_torn(demo, monkeypatch):
-    target = demo / "rates.csv"
+    target = (demo / "rates.csv").stat()
     real = os.fstat
     state = {"calls": 0}
 
     def growing(fd):
         info = real(fd)
-        try:
-            if os.readlink(f"/proc/self/fd/{fd}") == str(target):
-                state["calls"] += 1
-                if state["calls"] % 2 == 0:  # the after-read stat: it grew since the first
-                    return os.stat_result((*info[:6], info.st_size + 1, *info[7:]))
-        except OSError:
-            pass
+        if (info.st_dev, info.st_ino) == (target.st_dev, target.st_ino):
+            state["calls"] += 1
+            if state["calls"] % 2 == 0:  # the after-read stat: it grew since the first
+                return os.stat_result((*info[:6], info.st_size + 1, *info[7:]))
         return info
 
     monkeypatch.setattr(os, "fstat", growing)
@@ -833,11 +829,12 @@ def test_folders_that_cannot_be_opened_are_skipped_and_named_with_their_whole_pa
 FLIPPER = """
 import ctypes, os, sys, time
 libc = ctypes.CDLL(None, use_errno=True)
+here, exchange = (-2, libc.renameatx_np) if sys.platform == "darwin" else (-100, libc.renameat2)
 a, b = os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2])
 end = time.time() + float(sys.argv[3])
 while time.time() < end:
-    if libc.renameat2(-100, a, -100, b, 2) != 0:
-        raise OSError(ctypes.get_errno(), "renameat2")
+    if exchange(here, a, here, b, 2) != 0:
+        raise OSError(ctypes.get_errno(), "the exchange")
 """
 
 
@@ -931,7 +928,6 @@ def test_a_thread_swapping_the_state_folders_all_the_time_reaches_nothing_outsid
     assert contents(victim) == before
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="renameat2 exchange")
 def test_a_folder_swapped_with_a_link_while_it_is_read_never_gets_outside_text_in(tmp_path):
     root, outside = tmp_path / "root", tmp_path / "outside"
     root.mkdir()
@@ -1211,7 +1207,7 @@ def test_fresh_reads_every_file_again(demo, monkeypatch):
 
 def test_nested_folders_are_listed_in_path_order(tmp_path):
     root = tmp_path / "f"
-    for name in ("b", "a/b", "a", "B", "a-b"):
+    for name in ("b", "a/b", "a", "Z", "a-b"):  # no "B": macOS takes it for "b"
         (root / name).mkdir(parents=True, exist_ok=True)
         small(root / name, **{"z.json": '{"z": 1}', "A.json": '{"a": 1}'})
     small(root, **{"top.json": '{"t": 1}'})
@@ -1303,6 +1299,32 @@ def test_a_raised_limit_reads_a_file_again_that_failed_under_the_old_one(tmp_pat
     assert "hungry.csv" not in calls
     found = entries(run(root, replace(tight, file_timeout_seconds=4, page_memory_mb=3000)))
     assert "hungry.csv" in calls and found["hungry.csv"].status in ("ok", "review")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such signal")
+def test_a_raised_limit_reads_a_file_again_whose_reader_the_system_killed(tmp_path, monkeypatch):
+    """It may have been for memory: macOS ends a reader that has none left, before it can say so."""
+    root = mixed(tmp_path, "a.json")
+    config = replace(Config(), page_memory_mb=700)
+    with monkeypatch.context() as patched:
+        dies = "import json, os, sys; sys.path[:] = json.loads(sys.argv[1]); import ragnaroq.isolation as i; "
+        dies += "i._read_file = lambda *a: os.kill(os.getpid(), 9); i._serve(i._answer_files)"
+        patched.setattr(isolation, "_FILES_BOOTSTRAP", dies)
+        for _ in range(2):  # it is tried twice
+            [entry] = run(root, config).manifest.files
+    assert (entry.rule, entry.attempts, entry.limit) == ("reader.killed", 2, 700)
+    for limit in (700, 500):
+        assert run(root, replace(config, page_memory_mb=limit)).manifest.files == [entry]
+    manifest, beside = (
+        root / STATE / name for name in ("manifest.json", f"files/{entry.file_id}/entry.json")
+    )
+    whole = json.loads(manifest.read_bytes())
+    for limit, allowed, status in ((0, 701, "failed"), (700, 701, "ok")):  # 0.7.6 and older named no limit: 0
+        whole["files"][0]["limit"] = limit
+        manifest.write_text(json.dumps(whole), encoding="utf8")
+        beside.write_text(json.dumps(whole["files"][0]), encoding="utf8")
+        [entry] = run(root, replace(config, page_memory_mb=allowed)).manifest.files
+        assert entry.status == status and (status == "ok" or (entry.limit, entry.attempts) == (0, 2))
 
 
 def test_a_file_is_recorded_as_the_format_it_was_read_as_and_is_not_read_again(demo, monkeypatch):
