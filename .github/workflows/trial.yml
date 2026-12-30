@@ -1,0 +1,32 @@
+# Temporary: the suite on macOS while package H1 is made. checks.yml takes this over, and this file goes.
+name: Trial
+on:
+  push:
+    branches: [claude/loving-bardeen-lt5a1q]
+permissions:
+  contents: read
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: The machine
+        run: |
+          sw_vers; uname -a; sysctl -n hw.ncpu hw.memsize; ulimit -n; ulimit -u; df -h . | tail -1; python -V; echo "TMPDIR=$TMPDIR"
+          python -c 'import sqlite3, locale, sys; print(sqlite3.sqlite_version, sys.getfilesystemencoding(), locale.getlocale())'
+      - name: Install Tesseract with English and Hindi data
+        run: |
+          brew install --quiet tesseract
+          curl -sSfL -o "$(brew --prefix)/share/tessdata/hin.traineddata" https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/hin.traineddata
+          tesseract --version | head -1; tesseract --list-langs
+      - run: pip install -e ".[test,serve]" numpy
+      - run: python -m pytest -q -n 4 --dist worksteal -m "not timing" --tb=short -rfEs
+      - if: ${{ !cancelled() }}
+        run: python -m pytest -q -m timing --tb=short -rfEs
