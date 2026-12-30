@@ -1315,16 +1315,16 @@ def test_a_raised_limit_reads_a_file_again_whose_reader_the_system_killed(tmp_pa
     assert (entry.rule, entry.attempts, entry.limit) == ("reader.killed", 2, 700)
     for limit in (700, 500):
         assert run(root, replace(config, page_memory_mb=limit)).manifest.files == [entry]
-    stored = root / STATE / "manifest.json"
-    now = json.loads(stored.read_bytes())
-    now["files"][0]["limit"] = 0  # as an earlier version left it, which named none
-    stored.write_text(json.dumps(now), encoding="utf8")
-    [entry] = run(root, config).manifest.files
-    assert (entry.rule, entry.attempts, entry.limit) == ("reader.killed", 2, 0)
-    now["files"][0]["limit"] = 700
-    stored.write_text(json.dumps(now), encoding="utf8")
-    [entry] = run(root, replace(config, page_memory_mb=701)).manifest.files
-    assert entry.status == "ok"
+    manifest, beside = (
+        root / STATE / name for name in ("manifest.json", f"files/{entry.file_id}/entry.json")
+    )
+    whole = json.loads(manifest.read_bytes())
+    for limit, allowed, status in ((0, 701, "failed"), (700, 701, "ok")):  # 0.7.6 and older named no limit: 0
+        whole["files"][0]["limit"] = limit
+        manifest.write_text(json.dumps(whole), encoding="utf8")
+        beside.write_text(json.dumps(whole["files"][0]), encoding="utf8")
+        [entry] = run(root, replace(config, page_memory_mb=allowed)).manifest.files
+        assert entry.status == status and (status == "ok" or (entry.limit, entry.attempts) == (0, 2))
 
 
 def test_a_file_is_recorded_as_the_format_it_was_read_as_and_is_not_read_again(demo, monkeypatch):
