@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: trial-${{ github.ref }}
+  group: probe-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   probe:
@@ -19,7 +19,7 @@ jobs:
           - { system: macos-26, python: "3.14" }
           - { system: macos-15, python: "3.14" }
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -29,29 +29,27 @@ jobs:
       - name: Probe
         shell: python {0}
         run: |
-          import collections, os, platform, signal, subprocess, sys
+          import collections, os, platform, signal, subprocess, sys, textwrap
           print(platform.platform(), sys.version.split()[0], flush=True)
           HEAD = "import sys\nfrom ragnaroq import isolation\nisolation._limit_memory(256)\n"
-          FILL = """
-          held = [None, None]
-          held[0] = held
-          for size in SIZES:
-              try:
-                  while True:
-                      held[1] = held[1], bytes(size)
-              except MemoryError:
-                  pass
-          print('filled', flush=True)
-          held = None
-          import gc; gc.collect()
-          print('went on', len([bytes(500) for _ in range(10000)]))
-          """.replace("\n          ", "\n")
-          CASES = {
-              "to the last gap": FILL.replace("SIZES", "(10**6, 10**4, *range(512, 0, -16))"),
-              "large and middle": FILL.replace("SIZES", "(10**6, 10**4)"),
-              "middle": FILL.replace("SIZES", "(10**4,)"),
-              "small": FILL.replace("SIZES", "(100,)"),
-              "600 bytes": FILL.replace("SIZES", "(600,)"),
+          FILL = textwrap.dedent("""
+              held = [None, None]
+              held[0] = held
+              for size in SIZES:
+                  try:
+                      while True:
+                          held[1] = held[1], bytes(size)
+                  except MemoryError:
+                      pass
+              print('filled', flush=True)
+              import os; os._exit(0)
+          """)
+          SIZES = {
+              "to the last gap": "(10**6, 10**4, *range(512, 0, -16))",
+              "large and middle": "(10**6, 10**4)",
+              "middle": "(10**4,)",
+              "small": "(100,)",
+              "600 bytes": "(600,)",
           }
           ENVS = {
               "as it is": {},
@@ -61,22 +59,13 @@ jobs:
               "PYTHONMALLOC=malloc": {"PYTHONMALLOC": "malloc"},
           }
           for env, more in ENVS.items():
-              for name, code in CASES.items():
+              for name, sizes in SIZES.items():
                   ends = collections.Counter()
                   for _ in range(4):
-                      ran = subprocess.run([sys.executable, "-c", HEAD + code], capture_output=True, text=True, env=os.environ | more)
-                      end = "exit 0" if ran.returncode == 0 else signal.Signals(-ran.returncode).name if ran.returncode < 0 else "error"
-                      ends[end, ran.stdout.count("\n"), ran.stderr.strip()[-90:]] += 1
+                      command = [sys.executable, "-c", HEAD + FILL.replace("SIZES", sizes)]
+                      ran = subprocess.run(command, capture_output=True, text=True, env=os.environ | more)
+                      code = ran.returncode
+                      end = "exit 0" if code == 0 else signal.Signals(-code).name if code < 0 else "error"
+                      said = (ran.stderr.strip().splitlines() or [""])[-1][-80:]
+                      ends[f"{end}, {ran.stdout.count(chr(10))} of 1 steps {said}".strip()] += 1
                   print(f"--- {env} | {name}: {dict(ends)}", flush=True)
-      - if: ${{ !cancelled() }}
-        run: python -m pytest -q --tb=short -rf tests/test_safety.py tests/test_shortage.py -k "memory" 2>&1 | grep "^FAILED\|passed\|failed"
-  intel:
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.13"
-      - run: pip install -e ".[test,serve]" numpy
-      - run: python -m pytest -q -n 4 --dist worksteal -m "not timing" --tb=short -rfEs --durations=15
