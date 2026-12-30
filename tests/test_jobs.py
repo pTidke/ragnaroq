@@ -120,9 +120,11 @@ def ours() -> list[threading.Thread]:
 
 def children() -> list[str]:
     """The processes this one started that still run."""
-    ask = ["ps", "-ww", "-o", "stat=,args=", "--ppid", str(os.getpid())]  # -ww: whole lines, always
-    lines = subprocess.run(ask, capture_output=True).stdout.decode().splitlines()
-    return [line for line in lines if "ragnaroq" in line and not line.startswith("Z")]
+    ask = ["ps", "-A", "-ww", "-o", "ppid=", "-o", "stat=", "-o", "args="]  # -ww: whole lines, always
+    lines = subprocess.run(ask, capture_output=True, check=True).stdout.decode(errors="replace").splitlines()
+    found = [line.split(None, 2) for line in lines]
+    mine = [each[1:] for each in found if each[0] == str(os.getpid()) and len(each) == 3]
+    return [args for state, args in mine if "ragnaroq" in args and not state.startswith("Z")]
 
 
 # ---- Tesseract
@@ -301,7 +303,10 @@ def test_the_jobs_go_by_the_limits_of_every_group_around_the_process(
 ):
     a_machine(monkeypatch, tmp_path, groups=own)
     for name, limit in limits.items():
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        try:
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pytest.skip("this file system takes only names in UTF-8")
         (tmp_path / name).write_text(f"{limit}\n")
     assert jobs.count(Config()) == jobs_used
 

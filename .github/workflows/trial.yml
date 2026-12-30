@@ -1,4 +1,4 @@
-# Temporary: what macOS does with a limit of memory, while package H1 is made. checks.yml takes over, and this file goes.
+# Temporary: the suite on macOS while package H1 is made. checks.yml takes this over, and this file goes.
 name: Trial
 on:
   push:
@@ -9,53 +9,25 @@ concurrency:
   group: trial-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  probe:
+  macos:
     strategy:
       fail-fast: false
       matrix:
-        system: [macos-14, macos-15, macos-15-intel, macos-26, ubuntu-latest]
+        include:
+          - { system: macos-latest, python: "3.12", part: "not timing" }
+          - { system: macos-latest, python: "3.14", part: "not timing" }
+          - { system: macos-15-intel, python: "3.13", part: "not timing" }
+          - { system: macos-latest, python: "3.14", part: "timing" }
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
-      - name: Probe
-        shell: python {0}
-        run: |
-          import ctypes, os, platform, resource, struct, subprocess, sys, textwrap
-          print(platform.platform(), platform.machine(), sys.version.split()[0], flush=True)
-          HEAD = '''
-          import ctypes, resource, struct, os, sys, time
-          def took(limit):
-              try:
-                  resource.setrlimit(resource.RLIMIT_AS, (limit, resource.getrlimit(resource.RLIMIT_AS)[1])); return True
-              except (ValueError, OSError) as error:
-                  return False
-          def least():
-              low, high = 0, 1 << 47
-              while high - low > 1 << 20:
-                  middle = (low + high) // 2
-                  if took(middle): high = middle
-                  else: low = middle
-              return high
-          def held(pid):
-              room = ctypes.create_string_buffer(512)
-              code = ctypes.CDLL(None, use_errno=True).proc_pid_rusage(pid, 0, room)
-              return code, [n >> 20 for n in struct.unpack_from("10Q", room, 16)[5:8]]
-          '''
-          CASES = {
-            "2 GB as it is now": "print('taken', took(2 << 30)); x = bytes(3 << 30); print('got 3 GB zeros', len(x))",
-            "least": "t = time.time(); print('unlimited', resource.getrlimit(resource.RLIMIT_AS)); b = least(); print('least GB', b / 2**30, 'in', time.time() - t, 's')",
-            "zeros": "b = least(); print('set', took(b + (512 << 20))); x = bytes(1 << 30); print('got 1 GB of zeros')",
-            "small": "b = least(); print('set', took(b + (512 << 20))); x = [bytes(100) for _ in range(12_000_000)]; print('got 12 million small ones')",
-            "text": "b = least(); print('set', took(b + (512 << 20))); x = 'ab' * (400 << 20); print('got 800 MB of text')",
-            "fits": "b = least(); print('set', took(b + (512 << 20))); x = 'ab' * (150 << 20); print('300 MB fits')",
-            "after": "b = least(); print('set', took(b + (512 << 20)))\ntry:\n    x = bytes(1 << 30)\nexcept MemoryError:\n    print('MemoryError, and it goes on', len([bytes(1000) for _ in range(100000)]))",
-            "hard": "b = least(); resource.setrlimit(resource.RLIMIT_AS, (b + (512 << 20),) * 2); print(resource.getrlimit(resource.RLIMIT_AS)); x = bytes(1 << 30); print('got 1 GB')",
-            "thread": "import threading; b = least(); print('set', took(b + (512 << 20))); t = threading.Thread(target=print, args=('a thread',)); t.start(); t.join()",
-            "held": "print(held(os.getpid())); x = b'a' * (300 << 20); print(held(os.getpid())); y = bytes(300 << 20); print('zeros not touched', held(os.getpid()))",
-          }
-          for name, code in CASES.items():
-              ran = subprocess.run([sys.executable, "-c", textwrap.dedent(HEAD) + code], capture_output=True, text=True)
-              print(f"--- {name}: exit {ran.returncode}: {ran.stdout.strip()} | {ran.stderr.strip()[-160:]}", flush=True)
+          python-version: ${{ matrix.python }}
+      - name: Install Tesseract with English and Hindi data (macOS)
+        env:
+          HINDI: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/hin.traineddata
+        run: brew install --quiet tesseract && curl -sSfL -o "$(brew --prefix)/share/tessdata/hin.traineddata" "$HINDI"
+      - run: pip install -e ".[test,serve]" numpy
+      - run: python -m pytest -q -n ${{ matrix.part == 'timing' && '0' || '4' }} --dist worksteal -m "${{ matrix.part }}" --tb=short -rfEs --durations=15

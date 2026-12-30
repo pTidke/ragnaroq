@@ -267,15 +267,42 @@ def _read_page(whole, number: int, config: Config, crosscheck: bool) -> PageRead
 
 
 def _limit_memory(megabytes: int) -> None:
+    """Let this worker have no more address space than this. macOS refuses a limit below what a process has from the
+    start: 32 GB on an Intel processor and some 400 GB on one of Apple's own, nearly all of it only reserved. There it
+    may have this much beside that. A lower limit of the user's own stays."""
     if not megabytes:
         return
+    limit = megabytes * 1024 * 1024
     try:
         import resource
 
-        limit = megabytes * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        space, unlimited = resource.RLIMIT_AS, resource.RLIM_INFINITY
+        soft, hard = resource.getrlimit(space)
+        if hard == unlimited or limit <= hard:
+            try:
+                resource.setrlimit(space, (limit, limit))
+            except ValueError:
+                most = min(_lowest_limit(resource, soft, hard) + limit, soft, hard)
+                resource.setrlimit(space, (most, most))
     except (ImportError, ValueError, OSError):  # not on every platform
         pass
+
+
+def _lowest_limit(resource, soft: int, hard: int) -> int:
+    """The lowest limit on address space that the system takes, to within 1 MB: what this process has now. Raises
+    ValueError when it takes none. Each limit that it took is lifted at once, so that the search itself has room."""
+    low, high = 0, min(hard, 2**47)  # no process has more than that
+    resource.setrlimit(resource.RLIMIT_AS, (min(soft, high), hard))
+    while high - low > 2**20:
+        middle = (low + high) // 2
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (middle, hard))
+        except ValueError:
+            low = middle
+        else:
+            high = middle
+            resource.setrlimit(resource.RLIMIT_AS, (soft, hard))
+    return high
 
 
 _SPARE = 60  # seconds that a worker may compute beyond its time limit

@@ -103,7 +103,7 @@ The thresholds are starting values, now measured on synthetic scans ([references
 A crafted or broken PDF can make a parser spin for minutes, use memory until the machine stalls, or crash. Each page's text layer is therefore read, and the page drawn for OCR, in a worker process with limits:
 
 - **Time:** `--page-timeout`, 60 seconds by default.
-- **Memory:** `--page-memory-mb`, 2,048 MB by default, for each of the `--jobs` pages or files read at once.
+- **Memory:** `--page-memory-mb`, 2,048 MB by default, for each of the `--jobs` pages or files read at once. On Linux it counts all the address space of the worker, and on macOS what the worker takes beside the space that it has from the start. On Windows nothing limits it.
 - **Characters:** 200,000 per page (`Config.max_page_chars`).
 
 A page fails alone, and the rest of the document is read. One that breaks a limit is flagged with the limit (`budget.page-time`, `budget.page-memory`, `budget.page-glyphs`), one on which the parser itself breaks with `page.crashed`, and one whose reader the system killed, or had no room for, with `reader.killed` or `reader.not-started`. Tesseract has its own limit, `--ocr-timeout`, 120 seconds a page or image by default. A page that ran out of time or memory, or for which the system had no room, is [tried once more](commands.md#what-was-left-unread) by the next `ragnaroq index`. A PDF that cannot even be opened within the limits fails as a whole (`budget.open-time`, `budget.open-memory`), and is tried once more too. `--no-isolation` reads in the same process: quicker to start, with no time or memory limit.

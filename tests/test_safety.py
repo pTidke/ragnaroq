@@ -54,10 +54,59 @@ def test_a_page_that_takes_too_long_is_stopped_and_the_rest_is_read(dense_then_p
     assert second.kind == "native" and "1st day of April" in second.lines[0].text
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit of memory")
 def test_a_reader_out_of_memory_fails_the_document_plainly(dense_then_plain):
     with pytest.raises(ConversionError):
         convert(dense_then_plain, engines=[], config=replace(Config(), page_memory_mb=40))
+
+
+class OnAMac:
+    """`resource` as it is on macOS, which takes no limit below the address space that a process has from the start:
+    32 GB on an Intel processor and some 400 GB on one of Apple's own, nearly all of it only reserved."""
+
+    RLIMIT_AS, RLIM_INFINITY = 5, 2**63 - 1
+
+    def __init__(self, has: int, soft: int = RLIM_INFINITY, hard: int = RLIM_INFINITY):
+        self.has, self.limits = has, (soft, hard)
+
+    def getrlimit(self, which):
+        return self.limits
+
+    def setrlimit(self, which, limits):
+        if limits[0] > limits[1] or limits[0] < self.has:
+            raise ValueError("current limit exceeds maximum limit")
+        if limits[1] > self.limits[1]:
+            raise ValueError("not allowed to raise maximum limit")
+        self.limits = limits
+
+
+MB, GB = 2**20, 2**30
+
+
+@pytest.mark.parametrize("has", [32 * GB + 12_345, 415 * GB])
+def test_on_macos_the_memory_limit_counts_from_what_a_process_has(has, monkeypatch):
+    mac = OnAMac(has)
+    monkeypatch.setitem(sys.modules, "resource", mac)
+    isolation._limit_memory(2048)
+    soft, hard = mac.limits
+    assert soft == hard and has + 2048 * MB <= soft <= has + 2049 * MB
+
+
+@pytest.mark.parametrize(
+    "soft, hard", [(401 * GB, 402 * GB), (401 * GB, OnAMac.RLIM_INFINITY), (401 * GB,) * 2]
+)
+def test_on_macos_a_lower_limit_of_the_users_own_stays(soft, hard, monkeypatch):
+    mac = OnAMac(400 * GB, soft, hard)
+    monkeypatch.setitem(sys.modules, "resource", mac)
+    isolation._limit_memory(2048)
+    assert mac.limits == (401 * GB, 401 * GB)
+
+
+def test_a_system_that_takes_no_memory_limit_is_left_as_it_is(monkeypatch):
+    mac = OnAMac(2**63, soft=5 * GB)
+    monkeypatch.setitem(sys.modules, "resource", mac)
+    isolation._limit_memory(2048)
+    assert mac.limits == (5 * GB, OnAMac.RLIM_INFINITY)
 
 
 def test_no_command_loads_the_library_that_reads_pdfs_before_it_reads_one():
@@ -258,7 +307,7 @@ def test_a_pdf_that_cannot_be_opened_is_one_line_for_convert_and_a_failed_file_f
     assert (entry.status, entry.rule, entry.error) == ("failed", "pdf.unreadable", why)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit of memory")
 def test_a_pdf_that_takes_too_much_memory_to_open_is_not_called_damaged(capsys):
     """Its crop box holds a list of a thousand lists ten thousand times. pypdf does not look into it, and pdfplumber
     writes it out, which takes a gigabyte."""
@@ -531,7 +580,7 @@ def test_a_worker_that_its_own_limit_ended_ran_out_of_time(monkeypatch):
     assert stopped.value.rule == "file.timeout"
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="memory limits are enforced on Linux")
+@pytest.mark.skipif(sys.platform != "linux", reason="it reads /proc, and only glibc gives a thread a heap")
 def test_a_worker_keeps_its_memory_limit_for_what_it_reads():
     """The limit counts address space, of which a thread takes 72 MB unasked: 8 for its stack and, with glibc, 64 for
     a heap of its own. The one that watches the run does with less, and it alone."""
