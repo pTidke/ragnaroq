@@ -2,18 +2,33 @@
 
 How to move a folder indexed by an earlier version to this one, newest first. In every case you run `ragnaroq index` on the same folder; the sections say what that run reads again, which chunks it lists in `changes.json`, and what to do in your vector database. [vector-databases.md](vector-databases.md) has the lines for each store, and [CHANGELOG.md](../CHANGELOG.md) every change of each release.
 
-## Upgrading from 0.7.5
+## Upgrading from 0.7.6
 
-Run `ragnaroq index` on the same folder, with the options of your last run, and restart its server when it suits you. That run reads, judges and cuts no file again. Nothing needs deleting first, and the format stamps stay: `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`.
+Run `ragnaroq index` on the same folder, with the options of your last run. That run reads, judges and cuts no file again. Nothing needs deleting first, and the format stamps stay: `document.json` stays `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`.
 
 - **How long it takes.** A folder of 110 files took 0.5 seconds. `ragnaroq index FOLDER --dry-run` says beforehand what the run would read.
-- **Reading libraries.** That run reads nothing as long as the libraries that read your files keep their versions. `pip install --upgrade ragnaroq` leaves them as they are, but a new environment takes the newest ones, such as pypdfium2 5.16.1 of 26 December 2026. Every PDF is then read again, once, OCR included, and its chunks are in `chunks_changed`. The dry run says so beforehand. In the four PDFs tried, the chunks came out the same.
+- **Reading libraries.** That run reads nothing as long as the libraries that read your files keep their versions. `pip install --upgrade ragnaroq` leaves them as they are, but a new environment takes the newest ones, such as pypdfium2 5.16.1 of 26 December 2026. Every PDF is then read again, once, OCR included, and its chunks are in `chunks_changed`. The dry run says so beforehand. In a folder with 27 PDFs, the chunks came out the same to the byte.
+- **Another Python.** Python 3.13 and 3.14 are supported now, beside 3.12. The first run under another one reads the CSV and JSON files again, once, since Python itself reads those. It also writes the keyword index again, because each of the three knows another version of Unicode. Run the server on the Python that indexes the folder: under another of them it gives the same answers, but reads every chunk into memory first, and `ragnaroq status` says so. A new environment takes the newest libraries too, as above.
+- **Files that had failed.** A file that 0.7.6 failed over with `file.failed` or `format.unknown` is not read again by itself while it stays the same, though 0.7.7 may read it now, or say what is wrong with it. `ragnaroq status` lists such files. Edit or replace them, or leave them out for one run with `--exclude` and then run without it: that reads them and no other file. `--fresh` reads every file again, OCR included.
+- **On a Mac.** The memory limit now holds there. A page or a file that needs more than `--page-memory-mb`, 2,048 MB by default, fails with `budget.page-memory`, `file.memory` or `reader.killed`, where 0.7.6 read it. A file that is in the index and has not changed is not read again for this, so you can meet it later, when a large file is edited or added. If you do, raise `--page-memory-mb`: a new value reads every PDF again, once.
+- **Files whose reader was killed.** One that is no PDF is now read again when you raise `--page-memory-mb`. One that 0.7.6 or an older version left so after a second try stays as it is, until it changes or is left out for one run as above.
+- **Servers and searches of an older version.** 0.7.6 and 0.7.7 read each other's index, the keyword index and the vector index among it, and give the same answers. No server needs a restart.
+- **What `changes.json` lists.** Nothing, unless the folder changed too.
+- **Your vector database.** Go on as before.
+- **Your own code.** A failed file can name other rules than it did: `pptx.invalid`, `xlsx.invalid`, `file.zip-invalid` and the new `xml.encoding`, where it was `file.failed` or `format.unknown`. A line of a JSON file can have the new flag `json.half-character`.
+- **Names.** The names model is asked nothing again, and the vector index stays as it is.
+- **Going back.** Run the `ragnaroq index` of 0.7.6: in that folder 0.7.6 read nothing, in 0.5 seconds, listed nothing, and wrote the same chunks. It keeps what 0.7.7 made of the files that 0.7.6 could not read.
+
+## Upgrading from 0.7.5
+
+As from 0.7.6 (above): that run reads, judges and cuts no file again. 0.7.6 brought these changes, too:
+
+- **How long it takes.** A folder of 110 files took 0.5 seconds.
 - **Files that need a person.** You can now settle what a run leaves for a person, in `ragnaroq-review.toml` ([`ragnaroq review`](commands.md#ragnaroq-review)). Until you write that file, every verdict is the one that you had, and the run exits as it did.
 - **Servers and searches of an older version.** 0.7.5 and 0.7.6 read each other's index, the keyword index and the vector index among it. A server of 0.7.5 goes on with the right answers, also in a folder with decisions. Restart it to have `list_documents` take less memory: 0.25 GiB in a folder of 20,000 files, where it took 8.3. Do not let 0.7.5 index a folder with decisions in turn with 0.7.6, since 0.7.5 judges its files again without them.
-- **What `changes.json` lists.** Nothing, unless the folder changed too. A run that finds new entries in `ragnaroq-review.toml` lists their files in `changed`, and each chunk of those files in `chunks_changed`, or in `chunks_added` or `chunks_removed` where a decision moved the cut.
+- **What `changes.json` lists.** A run that finds new entries in `ragnaroq-review.toml` lists their files in `changed`, and each chunk of those files in `chunks_changed`, or in `chunks_added` or `chunks_removed` where a decision moved the cut.
 - **Your vector database.** Go on as before. After a decision, some of the chunks that are listed have another `status`, and others are what they were. Embed again only those whose `embedding_text` differs ([Payload-only updates](vector-databases.md#payload-only-updates)).
 - **Your own code.** Where a person decided, a reading in `document.json` can have the `source` `person`, a line can be `excluded` as `person.unreadable`, and flags can begin with `person.` ([What a person decided](output.md#what-a-person-decided)). The JSON of `ragnaroq status` has the new keys `decisions` and `decisions_error`.
-- **Names.** The names model is asked nothing again, and the vector index stays as it is.
 - **Going back.** Run the `ragnaroq index` of 0.7.5: in that folder 0.7.5 read nothing, in 0.6 seconds, listed nothing, and wrote the same chunks. In a folder with decisions, take `ragnaroq-review.toml` away and run the `ragnaroq index` of 0.7.6 once more first, which took 1.8 seconds, or give 0.7.5 `--fresh`, which reads every file again, OCR included. With either, 0.7.5 gave the chunks that it had given at first, to the byte. With neither, it judges those files again but goes on leaving out the lines that a person left out, and does not say so.
 
 ## Upgrading from 0.7.4

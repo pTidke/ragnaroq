@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.7.7 — 30 December 2026
+
+For a folder with damaged files, and for a Mac. A file that no reader can open now says what is wrong with it, where a run gave the name of a Python error, and some that failed are read. On macOS the memory limit of a page or a file now holds, where nothing held a reader before. What is read, judged and cut from a sound file is the same as in 0.7.6. The first run on a folder of 0.7.6 reads no file again and lists nothing. That goes for the files that had failed, too: Changed says how to have them read.
+
+### Added
+
+- **Python 3.13 and 3.14** are supported beside 3.12. Every change is now tested on Linux with all three, and on macOS with Python 3.12 and 3.14.
+- **A test that damages files.** `tests/test_fuzz_readers.py` damages 14 files of all nine formats in 200 ways each, always the same ones. Whatever the bytes are, a reader has to give a document or refuse the file with a rule.
+
+### Changed
+
+- **On a Mac, `--page-memory-mb` now holds.** macOS refused the limit that RAGnaroq asked for, and no message said so, so a crafted file could take all the memory of the machine. A page or a file that needs more than the limit, 2,048 MB by default, now fails there with `budget.page-memory`, `file.memory` or `reader.killed`, as it does on Linux. Raise the limit for a file that needs more ([docs/how-it-works.md](docs/how-it-works.md#pdfs-you-did-not-choose)).
+- **The package version is 0.7.7, and the format stamps stay:** `document.json` `0.7.0`, and the chunks, the metadata and the manifest `0.4.2`. No version of the reading, of the trust rules, of the chunking or of the keyword index is raised, so the first run of 0.7.7 on a folder of 0.7.6 reads, judges and cuts no file again, and lists nothing. A file that 0.7.6 failed over is therefore read again only when it changes, or when you leave it out for one run with `--exclude`, or with `--fresh` ([docs/upgrading.md](docs/upgrading.md#upgrading-from-076)).
+
+### Fixed
+
+Each of the first five gave `file.failed` with the name of a Python error in a run.
+
+- **A PowerPoint file with damaged parts** is refused with `pptx.invalid`, and an **Excel file whose cells name a number format that it does not hold** with `xlsx.invalid`.
+- **A Word, Excel or PowerPoint file whose archive asks for a newer version of the zip format** is refused with `file.zip-invalid`. `ragnaroq convert` ended with a traceback on it.
+- **XML in an encoding that is not read,** such as GBK, or that nobody knows, is refused with `xml.encoding`, and the message says to save the file as UTF-8.
+- **Half of an emoji in a JSON file,** which a program leaves when it cuts a text there, no longer fails the file. It is written as `�`, and its line is flagged `json.half-character`.
+- **A JSON number with a huge exponent,** such as `1e99999999999999999999`, is written as it stands in the file.
+- **A Word, Excel or PowerPoint file that is cut short** is called damaged or cut short. It was called "not a format RAGnaroq reads".
+- **A file that is no PDF and whose reader the system killed** (`reader.killed`) is no longer lost: raising `--page-memory-mb` reads it again, as it already did for a PDF.
+- **On macOS, a PDF whose reader the system ended for want of memory** is `reader.killed` and tried once more. It was `pdf.unreadable`, which is never tried again.
+
+### Measured
+
+- **An upgrade.** The folder of 110 files of the measurement of 0.7.4, indexed by 0.7.6 with Tesseract. The first run of 0.7.7 reused all 108 files that are read, in 0.5 seconds on 4 CPUs, listed nothing, and left the 1,791 chunks, the metadata and the keyword index the same to the byte. So it did in that folder with copies of 17 of its files. A vector index made by 0.7.6 was reused whole.
+- **The same readings.** With all of them read again with `--fresh`, OCR included, they came out the same to the byte. So they did in a new environment, with pypdfium2 5.16.1 in place of 5.16.0, where the 27 PDFs of the folder were read again.
+- **Another Python.** From Python 3.12 to 3.14, with the same libraries, the run read the one CSV and the one JSON file of that folder again and wrote the keyword index anew. The chunks and the answers of a search were the same.
+- **Going back.** On the index that 0.7.7 had written, 0.7.6 read nothing, in 0.5 seconds, listed nothing, and wrote the same chunks.
+- **Files that had failed.** A folder of 12 files, seven of them damaged, one for each fault of the readers above. 0.7.6 failed over all seven. The first run of 0.7.7 reused the seven as they were, and with `--fresh` read two of them and named the damage of the other five. Leaving the seven out for one run did the same, and read no other file.
+- **Damaged files.** 35,000 damaged files of all nine formats gave a document or a refusal with a rule, each of them, and so did 5,959 damaged PDFs in a trial of their own.
+- **macOS.** The whole test suite passed on macOS 26, on one of Apple's own processors, with Python 3.12, 3.13 and 3.14.
+
+### Known limits
+
+The limits of the reading are those of 0.7.6 but for what is fixed above ([docs/limits.md](docs/limits.md)). Those of what is new:
+
+- **A file that had failed stays failed** until it changes, is left out for one run, or is read with `--fresh`.
+- **Under Python 3.13 and 3.14, macOS 26 can end a reader at the limit before it says why.** The file is then `reader.killed`, not `file.memory` or `budget.page-memory`.
+- **Macs with an Intel processor are not in the checks of each change.** The suite ran there once, without Tesseract, and the one test that failed was wrong itself. It was corrected and not run there again.
+- **On Windows nothing limits the memory** of `ragnaroq convert`.
+- **XML in GBK or Shift_JIS is refused, not read.**
+- **A very long heading makes a very large index.** Every chunk repeats the headings above it, so the index grows with the square of its length: a JSON file with one key of 40,000 characters makes 125 MB. The fuzz test found it, and a later release will change it.
+
 ## 0.7.6 — 29 December 2026
 
 For a folder with scans or PDF tables, where every run ended with exit code `2` and nothing could change that. What a person found on the page is now kept in a file beside the documents, and an item that is settled there never asks again. And for a large folder: a run over 20,000 files takes about a tenth of the memory. What is read and cut is the same as in 0.7.5, and so is every verdict until a person decides otherwise. The first run on a folder of 0.7.5 reads no file again and lists nothing.
