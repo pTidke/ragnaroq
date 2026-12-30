@@ -499,10 +499,11 @@ A held-out set that has been opened, by a person, a script or a search, is devel
  pull request, or push to main                         a GitHub release is published
         │                                                        │
         ▼                                                        ▼
- job test  (Ubuntu, Python 3.12)                       the tag equals "v" + the version of pyproject.toml?
-   install Tesseract with English and Hindi              ── no ─▶ stop
-   pip install -e ".[test,serve]" numpy                         ▼
-   ruff check .                                         the same install, ruff and tests as jobs test and timing
+ job test  (Ubuntu, Python 3.12, 3.13 and 3.14;        the tag equals "v" + the version of pyproject.toml?
+            macOS, Python 3.12 and 3.14)                 ── no ─▶ stop
+   install Tesseract with English and Hindi                     ▼
+   pip install -e ".[test,serve]" numpy                 the same install, ruff and tests as jobs test and timing,
+   ruff check .                                         on Ubuntu with Python 3.12
    every test but the timing ones, on 4 workers                 ▼
  job timing  (Ubuntu, Python 3.12)                      python -m build, twine check dist/*
    the tests that measure time, one after another               │

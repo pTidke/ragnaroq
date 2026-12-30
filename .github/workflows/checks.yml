@@ -28,19 +28,37 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/already-tested.sh | tee -a "$GITHUB_OUTPUT"
+  # Each system and each Python that pyproject.toml names (`tests/test_release.py` compares them). macOS has the
+  # oldest and the newest Python, since its own code is what is tried there.
   test:
     needs: already
     if: ${{ !cancelled() && needs.already.outputs.tested != 'true' }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: ubuntu-latest, python: "3.12" }
+          - { system: ubuntu-latest, python: "3.13" }
+          - { system: ubuntu-latest, python: "3.14" }
+          - { system: macos-latest, python: "3.12" }
+          - { system: macos-latest, python: "3.14" }
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       # The real OCR test runs only when the program is present.
       - name: Install Tesseract with English and Hindi data
+        if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q tesseract-ocr tesseract-ocr-hin
+      # Homebrew has the other languages only all together, several hundred MB of them.
+      - name: Install Tesseract with English and Hindi data (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HINDI: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/hin.traineddata
+        run: brew install --quiet tesseract && curl -sSfL -o "$(brew --prefix)/share/tessdata/hin.traineddata" "$HINDI"
       # The MCP SDK (the serve extra), so the server's tests run, its round trip over stdio among them, and
       # numpy, for the vector index's tests with a stand-in embedding model.
       - run: pip install -e ".[test,serve]" numpy
