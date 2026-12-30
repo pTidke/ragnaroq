@@ -4,7 +4,7 @@ import io
 import zipfile
 
 from ..config import Config
-from . import ReaderRefused
+from . import ZIP_ERRORS, ReaderRefused
 
 
 def check(data: bytes, config: Config) -> None:
@@ -13,7 +13,7 @@ def check(data: bytes, config: Config) -> None:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             entries = archive.infolist()
-    except zipfile.BadZipFile as error:
+    except ZIP_ERRORS as error:
         raise ReaderRefused("file.zip-invalid", f"The file is not a readable zip archive: {error}") from error
     if len(entries) > config.max_zip_entries:
         raise ReaderRefused(

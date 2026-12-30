@@ -405,6 +405,11 @@ def _document_flags(reader: _Reader, names: list[str]) -> list[Flag]:
     return found
 
 
+def _refusal(name: str, error: Exception) -> ReaderRefused:
+    _build.unless_no_memory(error)  # of the moment and not of the file, though lxml calls it a syntax error
+    return ReaderRefused("pptx.invalid", f"{name} could not be read as a presentation: {error}")
+
+
 def read(data: bytes, name: str, config: Config) -> ReadResult:
     try:
         _zip.check(data, config)
@@ -416,8 +421,6 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         ) from None
     try:
         import pptx
-        from lxml import etree
-        from pptx.exc import PackageNotFoundError
     except ModuleNotFoundError as error:
         raise ReaderUnavailable(
             "The pptx reader needs python-pptx: pip install 'ragnaroq[formats]'"
@@ -425,18 +428,22 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
     document = _build.start(data, name, "pptx", config, {"reader:pptx": READER_VERSIONS["pptx"]})
     document.pages = []
     reader = _Reader(config, document)
-    try:  # only opening the package can show an invalid file; reading it afterwards is our own code
+    try:
         deck = pptx.Presentation(io.BytesIO(data))
         slides = list(deck.slides)
+        for slide in slides:  # python-pptx takes any XML for a slide
+            _ = slide.element.cSld.spTree
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = archive.namelist()
-    except (zipfile.BadZipFile, KeyError, etree.XMLSyntaxError, PackageNotFoundError, ValueError) as error:
-        _build.unless_no_memory(
-            error
-        )  # of the moment and not of the file, though lxml calls it a syntax error
-        raise ReaderRefused("pptx.invalid", f"{name} could not be read as a presentation: {error}") from error
+    except Exception as error:  # python-pptx raises many kinds, and none of our own code runs here
+        raise _refusal(name, error) from error
     for number, slide in enumerate(slides, 1):
-        reader.slide(number, slide)
+        try:
+            reader.slide(number, slide)
+        except Exception as error:
+            if _build.raised_in("pptx", error):  # it reads the notes, and some values of a shape, only here
+                raise _refusal(name, error) from error
+            raise
     document.source.pages = len(document.pages)
     document.flags.extend(_document_flags(reader, names))
     return ReadResult(document, reader.images)

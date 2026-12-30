@@ -86,7 +86,7 @@ _XDR = "{http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _ANCHORS = {_XDR + "twoCellAnchor", _XDR + "oneCellAnchor", _XDR + "absoluteAnchor"}
 _PLACING = {_XDR + "from", _XDR + "to", _XDR + "pos", _XDR + "ext", _XDR + "clientData"}
-_BROKEN = (KeyError, ValueError, zipfile.BadZipFile, SafeET.ParseError, DefusedXmlException)
+_BROKEN = (LookupError, ValueError, zipfile.BadZipFile, SafeET.ParseError, DefusedXmlException)
 
 
 def _related(archive, part: str) -> dict[str, tuple[str, str]]:
@@ -313,7 +313,15 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
             hidden.append(f"sheet {sheet.title}")
             continue
         page = Page(number=len(pages) + 1, kind="sheet", name=sheet.title)
-        hidden += _read_sheet(sheet, cached[sheet.title], page.number, page, config, images, utils)
+        try:
+            hidden += _read_sheet(sheet, cached[sheet.title], page.number, page, config, images, utils)
+        except Exception as error:
+            if _build.raised_in("openpyxl", error):  # it looks up a cell's number format only here
+                _build.unless_no_memory(error)
+                raise ReaderRefused(
+                    "xlsx.invalid", f"{name} could not be read as a workbook: {error}"
+                ) from error
+            raise
         if unread.get(sheet.title):
             _flag(
                 page,

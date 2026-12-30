@@ -3,7 +3,7 @@ RFC 6901 pointer; an array of objects with the same keys is one table."""
 
 import json
 import re
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from ..anchors import JsonAnchor
 from ..config import Config
@@ -13,12 +13,30 @@ from . import READER_VERSIONS, ReaderRefused, ReadResult, _build
 _MARKS = re.compile(r'[\[\]{}"\\]')
 
 
+# Half of a character that is written in two (`\ud83d` with no `\ude00` after it), as a program leaves it that cuts a
+# text inside an emoji. It stands for nothing, and no file can hold it.
+_HALF = re.compile("[\ud800-\udfff]")
+
+
 class _Full(Exception):
     """The file holds more values than the cell limit: reading stops here."""
 
 
+def _marked(text: str) -> str:
+    """The text with U+FFFD for each half of a character; `add` flags its line."""
+    return _HALF.sub("\ufffd", text)
+
+
 def _pointer(parts: tuple) -> str:
-    return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
+    return _marked("".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts))
+
+
+def _number(written: str) -> Decimal | str:
+    """The number, or its text as it is written when its exponent is larger than a `Decimal` holds."""
+    try:
+        return Decimal(written)
+    except InvalidOperation:
+        return written
 
 
 def _check_depth(text: str, limit: int) -> None:
@@ -82,7 +100,7 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         return dict(items)
 
     try:
-        root = json.loads(text, object_pairs_hook=pairs, parse_float=Decimal, parse_constant=str)
+        root = json.loads(text, object_pairs_hook=pairs, parse_float=_number, parse_constant=str)
     except (ValueError, RecursionError) as error:  # ValueError also covers over-long integers
         raise ReaderRefused("json.invalid", f"{name} is not valid JSON: {error}") from error
 
@@ -93,7 +111,16 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
     def add(text, parts, role="body", **kw):
         if len(page.lines) >= config.max_cells:
             raise _Full
-        return _build.add_line(page, text, "json", JsonAnchor(pointer=_pointer(parts)), role=role, **kw)
+        shown = _marked(text)
+        line = _build.add_line(page, shown, "json", JsonAnchor(pointer=_pointer(parts)), role=role, **kw)
+        if shown != text:
+            line.flags.append(
+                Flag(
+                    rule="json.half-character",
+                    severity="review",
+                    message="Half of a character stands here with nothing to complete it; it is written as U+FFFD.",
+                )
+            )
 
     def table(rows, parts):
         nonlocal tables
@@ -107,13 +134,14 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
             for c, column in enumerate(columns):
                 add(column, (*parts, 0, column), "table", table_id=table_id, paragraph=paragraph + 1)
                 anchor = JsonAnchor(pointer=_pointer((*parts, 0, column)))
-                cells.append(Cell(row=0, column=c, text=column, anchor=anchor))
+                cells.append(Cell(row=0, column=c, text=_marked(column), anchor=anchor))
             for r, record in enumerate(rows):
                 for c, column in enumerate(columns):
                     cell = (*parts, r, column)
                     add(_shown(record[column]), cell, "table", table_id=table_id, paragraph=paragraph + 2 + r)
                     anchor = JsonAnchor(pointer=_pointer(cell))
-                    cells.append(Cell(row=r + 1, column=c, text=_shown(record[column]), anchor=anchor))
+                    shown = _marked(_shown(record[column]))
+                    cells.append(Cell(row=r + 1, column=c, text=shown, anchor=anchor))
         finally:
             if cells:
                 rows_read = cells[-1].row + 1
@@ -147,7 +175,7 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
             )
         )
     if duplicates:
-        shown = ", ".join(sorted(set(duplicates))[:5])
+        shown = _marked(", ".join(sorted(set(duplicates))[:5]))
         document.flags.append(
             Flag(
                 rule="json.duplicate-key",

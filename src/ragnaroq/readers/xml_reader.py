@@ -28,6 +28,9 @@ def read(data: bytes, name: str, config: Config) -> ReadResult:
         raise ReaderRefused("xml.entities", message) from error
     except SafeET.ParseError as error:
         raise ReaderRefused("xml.invalid", f"{name} is not valid XML: {error}") from error
+    except (LookupError, ValueError) as error:  # of several bytes a letter, as GBK, or not known at all
+        message = f"{name} declares an encoding that is not read ({error}); save it as UTF-8."
+        raise ReaderRefused("xml.encoding", message) from error
     document = _build.start(data, name, "xml", config, {"reader:xml": READER_VERSIONS["xml"]})
     page = document.pages[0]
 

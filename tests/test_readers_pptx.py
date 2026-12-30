@@ -527,6 +527,75 @@ def test_l_a_broken_file_is_refused_as_invalid():
         assert refused.value.rule == "pptx.invalid"
 
 
+def with_part(data: bytes, name: str, change) -> bytes:
+    """The deck with one part changed, whose checksum then fits."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as target:
+        for item in source.infolist():
+            part = source.read(item.filename)
+            target.writestr(item.filename, change(part) if item.filename == name else part)
+    return out.getvalue()
+
+
+OTHER_XML = b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>'
+
+
+def packed(data: bytes) -> bytes:
+    """The deck with a byte changed in the middle of its longest packed part."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        longest = max(archive.infolist(), key=lambda item: item.compress_size)
+    assert longest.compress_type == zipfile.ZIP_DEFLATED
+    start = longest.header_offset + 30 + len(longest.filename)
+    return data[: start + 4] + b"\xff" * 24 + data[start + 28 :]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(packed, id="packed data"),
+        pytest.param(lambda d: with_part(d, "_rels/.rels", lambda _: b"<a/>"), id="relationships"),
+        pytest.param(lambda d: with_part(d, "[Content_Types].xml", lambda _: OTHER_XML), id="types"),
+        pytest.param(lambda d: with_part(d, "ppt/presentation.xml", lambda _: OTHER_XML), id="presentation"),
+        pytest.param(lambda d: with_part(d, "ppt/slides/slide1.xml", lambda _: OTHER_XML), id="slide"),
+        pytest.param(
+            lambda d: with_part(d, "ppt/slides/slide1.xml", lambda x: x.replace(b"p:spTree", b"p:spTre")),
+            id="shapes of a slide",
+        ),
+        pytest.param(
+            lambda d: with_part(d, "ppt/notesSlides/notesSlide1.xml", lambda _: OTHER_XML), id="notes"
+        ),
+        pytest.param(
+            lambda d: with_part(
+                d, "ppt/notesSlides/notesSlide1.xml", lambda x: x.replace(b'type="body"', b'type="b"')
+            ),
+            id="placeholder of the notes",
+        ),
+    ],
+)
+def test_l_a_deck_that_the_library_cannot_read_is_refused_whatever_it_raises(damage):
+    deck = new_deck("Slide")
+    deck.slides[0].notes_slide.notes_text_frame.text = "Say it slowly."
+    with pytest.raises(ReaderRefused) as refused:
+        read_pptx(damage(save(deck)))
+    assert refused.value.rule == "pptx.invalid" and "could not be read as a presentation" in str(
+        refused.value
+    )
+
+
+def test_l_a_deck_that_there_is_no_memory_for_on_a_slide_is_not_called_broken(monkeypatch):
+    from pptx.slide import NotesSlide
+
+    def full(self):
+        raise MemoryError
+
+    deck = new_deck("Slide")
+    deck.slides[0].notes_slide.notes_text_frame.text = "Say it slowly."
+    data = save(deck)
+    monkeypatch.setattr(NotesSlide, "notes_text_frame", property(full))
+    with pytest.raises(MemoryError):
+        read_pptx(data)
+
+
 def test_l_a_programming_error_is_not_turned_into_a_refusal(monkeypatch):
     from ragnaroq.readers import pptx_reader
 
