@@ -527,7 +527,8 @@ def _read_one(context: _Context, task: _Task, out: Path) -> _Done:
         used = made.format
         entry.format, entry.reader, entry.settings = used, _reader_name(used), _hash(settings, used)
         entry.judging, entry.pictures = _judging_key(settings, used, entry.sha256), made.pictures
-    limits = {"file.timeout": config.file_timeout_seconds, "file.memory": config.page_memory_mb}
+    memory = config.page_memory_mb
+    limits = {"file.timeout": config.file_timeout_seconds, "file.memory": memory, KILLED: memory}
     if entry.rule in limits:
         entry.limit = float(limits[entry.rule])
     unread = made.unread if made is not None else {}

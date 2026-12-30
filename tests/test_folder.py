@@ -1301,6 +1301,32 @@ def test_a_raised_limit_reads_a_file_again_that_failed_under_the_old_one(tmp_pat
     assert "hungry.csv" in calls and found["hungry.csv"].status in ("ok", "review")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such signal")
+def test_a_raised_limit_reads_a_file_again_whose_reader_the_system_killed(tmp_path, monkeypatch):
+    """It may have been for memory: macOS ends a reader that has none left, before it can say so."""
+    root = mixed(tmp_path, "a.json")
+    config = replace(Config(), page_memory_mb=700)
+    with monkeypatch.context() as patched:
+        dies = "import json, os, sys; sys.path[:] = json.loads(sys.argv[1]); import ragnaroq.isolation as i; "
+        dies += "i._read_file = lambda *a: os.kill(os.getpid(), 9); i._serve(i._answer_files)"
+        patched.setattr(isolation, "_FILES_BOOTSTRAP", dies)
+        for _ in range(2):  # it is tried twice
+            [entry] = run(root, config).manifest.files
+    assert (entry.rule, entry.attempts, entry.limit) == ("reader.killed", 2, 700)
+    for limit in (700, 500):
+        assert run(root, replace(config, page_memory_mb=limit)).manifest.files == [entry]
+    stored = root / STATE / "manifest.json"
+    now = json.loads(stored.read_bytes())
+    now["files"][0]["limit"] = 0  # as an earlier version left it, which named none
+    stored.write_text(json.dumps(now), encoding="utf8")
+    [entry] = run(root, config).manifest.files
+    assert (entry.rule, entry.attempts, entry.limit) == ("reader.killed", 2, 0)
+    now["files"][0]["limit"] = 700
+    stored.write_text(json.dumps(now), encoding="utf8")
+    [entry] = run(root, replace(config, page_memory_mb=701)).manifest.files
+    assert entry.status == "ok"
+
+
 def test_a_file_is_recorded_as_the_format_it_was_read_as_and_is_not_read_again(demo, monkeypatch):
     shutil.copy(DEMO / "guide.docx", demo / "really-a-docx.xlsx")
     first = run(demo)

@@ -41,7 +41,7 @@ from test_jobs import (
     state,
     texts,
 )
-from test_safety import with_entry
+from test_safety import ended_by_macos, with_entry
 
 from ragnaroq import Config, ConversionError, convert, folder, isolation, jobs, pipeline
 from ragnaroq.isolation import FileReader, PageReader, Writer
@@ -923,7 +923,8 @@ def test_a_reader_that_filled_all_its_memory_with_a_pdf_can_still_say_so(monkeyp
     )
     with pytest.raises(ConversionError) as raised:
         convert(bars(1), engines=[], config=replace(ONE, page_memory_mb=256))
-    assert raised.value.rule == "budget.open-memory"
+    rule = raised.value.rule
+    assert rule == "budget.open-memory" or ended_by_macos(rule, str(raised.value))
     assert "Traceback" not in capsys.readouterr().err
 
 
@@ -1038,7 +1039,8 @@ def test_a_reader_that_filled_all_its_memory_with_a_page_can_still_say_so(monkey
     monkeypatch.setattr(isolation, "_BOOTSTRAP", SERVE + FILLS_ITS_MEMORY + one + "i._serve()")
     document = convert(bars(3), engines=[], config=replace(ONE, page_memory_mb=256))
     why = "Reading the page needed more than 256 MB; it was stopped."
-    assert failures(document) == [(1, "budget.page-memory", why)]
+    [(page, rule, said)] = failures(document)
+    assert page == 1 and ((rule, said) == ("budget.page-memory", why) or ended_by_macos(rule, said))
     assert "Traceback" not in capsys.readouterr().err
 
 

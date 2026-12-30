@@ -964,7 +964,7 @@ On a busy machine a page or its OCR can run out of time, or the system can have 
    | Flag | Option that helps |
    | --- | --- |
    | `ocr.timeout` | A longer `--ocr-timeout`. It reads again only the files that reached the old one |
-   | `ocr.no-room`, `reader.not-started`, `reader.killed` | Fewer `--jobs`, or more memory for the host |
+   | `ocr.no-room`, `reader.not-started`, `reader.killed` | Fewer `--jobs`, or more memory for the host. On macOS `reader.killed` can also mean that the file reached `--page-memory-mb` |
    | `budget.page-time` | A longer `--page-timeout`. It reads every PDF again |
    | `budget.page-memory` | A larger `--page-memory-mb`. It reads every PDF again |
 

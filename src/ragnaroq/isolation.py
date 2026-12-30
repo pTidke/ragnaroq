@@ -582,8 +582,10 @@ def how_it_stopped(code: int | None, fault: str) -> str:
 
 def was_killed(code: int | None) -> bool:
     """Whether a program that gave this exit code was killed (SIGKILL), as the system does when memory runs out.
-    Windows has no such signal, and no such exit code."""
-    return hasattr(signal, "SIGKILL") and code == -signal.SIGKILL
+    macOS has a second way: from macOS 26 its allocator can end a program that gets no more memory, with SIGTRAP. A
+    fault in a library can end one so as well. Windows has no such signals, and no such exit codes."""
+    names = ("SIGKILL", "SIGTRAP") if sys.platform == "darwin" else ("SIGKILL",)
+    return code in [-getattr(signal, name) for name in names if hasattr(signal, name)]
 
 
 class _Worker:

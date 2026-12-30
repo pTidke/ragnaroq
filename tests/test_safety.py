@@ -60,6 +60,12 @@ def test_a_reader_out_of_memory_fails_the_document_plainly(dense_then_plain):
         convert(dense_then_plain, engines=[], config=replace(Config(), page_memory_mb=1))
 
 
+def ended_by_macos(rule: str, said: str) -> bool:
+    """Whether macOS ended a reader that had no memory left, before it could say so: with Python 3.13 and 3.14 the
+    allocator of macOS 26 does."""
+    return sys.platform == "darwin" and rule == "reader.killed" and "was killed by SIGTRAP" in said
+
+
 class OnAMac:
     """`resource` as it is on macOS, which takes no limit below the address space that a process has from the start:
     32 GB on an Intel processor and some 400 GB on one of Apple's own, nearly all of it only reserved."""
@@ -170,6 +176,27 @@ def test_a_worker_that_dies_on_a_page_fails_that_page_and_says_how(dense_then_pl
     document = convert(dense_then_plain, engines=[])
     assert _rules(document) == [["page.crashed"], ["page.crashed"]]  # started again for page 2
     assert "exited with code 3 while reading this page" in document.pages[0].flags[0].message
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such signal")
+@pytest.mark.parametrize(
+    "system, page, whole",
+    [("darwin", "reader.killed", "reader.killed"), ("linux", "page.crashed", "pdf.unreadable")],
+)
+def test_macos_ends_a_reader_that_is_out_of_memory_with_a_signal_of_its_own(
+    native_pdf, monkeypatch, system, page, whole
+):
+    """The allocator of macOS 26 does not answer that no memory is left: it ends the process, with SIGTRAP."""
+    monkeypatch.setattr(sys, "platform", system)
+    ended = "lambda *a: os.kill(os.getpid(), 5)"
+    monkeypatch.setattr(isolation, "_BOOTSTRAP", SETUP + f"i.read_one = {ended}; i._serve()")
+    [flag] = convert(native_pdf, engines=[]).pages[0].flags
+    why = "was killed by SIGTRAP, perhaps for running out of memory or by a fault in the PDF parser"
+    assert flag.rule == page and why in flag.message
+    monkeypatch.setattr(isolation, "_BOOTSTRAP", SETUP + f"i._open = {ended}; i._serve()")
+    with pytest.raises(ConversionError, match=why) as raised:
+        convert(native_pdf, engines=[])
+    assert raised.value.rule == whole
 
 
 def test_a_library_printing_in_the_worker_does_not_garble_the_pages(native_pdf, monkeypatch):
@@ -318,8 +345,10 @@ def test_a_pdf_that_takes_too_much_memory_to_open_is_not_called_damaged(capsys):
     assert [page.kind for page in convert(SOUND, engines=[], config=config).pages] == ["blank"]
     with pytest.raises(ConversionError) as raised:
         convert(data, engines=[], config=config)
-    assert raised.value.rule == "budget.open-memory"  # so the next run tries it again
-    assert str(raised.value) == "Opening the PDF needed more than 256 MB; it was stopped."
+    rule, said = raised.value.rule, str(raised.value)  # by either rule the next run tries it again
+    if not ended_by_macos(rule, said):
+        assert rule == "budget.open-memory"
+        assert said == "Opening the PDF needed more than 256 MB; it was stopped."
     assert "Traceback" not in capsys.readouterr().err
 
 

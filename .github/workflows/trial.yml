@@ -1,4 +1,4 @@
-# Temporary: what macOS does when memory runs out, while package H1 is made. checks.yml takes over, and this file goes.
+# Temporary: the suite on macOS while package H1 is made. checks.yml takes this over, and this file goes.
 name: Trial
 on:
   push:
@@ -6,66 +6,24 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: probe-${{ github.ref }}
+  group: suite-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  probe:
+  macos:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { system: macos-26, python: "3.12" }
-          - { system: macos-26, python: "3.13" }
-          - { system: macos-26, python: "3.14" }
-          - { system: macos-15, python: "3.14" }
-    runs-on: ${{ matrix.system }}
-    timeout-minutes: 15
+        python: ["3.12", "3.13", "3.14"]
+    runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -q -e ".[test]"
-      - name: Probe
-        shell: python {0}
-        run: |
-          import collections, os, platform, signal, subprocess, sys, textwrap
-          print(platform.platform(), sys.version.split()[0], flush=True)
-          HEAD = "import sys\nfrom ragnaroq import isolation\nisolation._limit_memory(256)\n"
-          FILL = textwrap.dedent("""
-              held = [None, None]
-              held[0] = held
-              for size in SIZES:
-                  try:
-                      while True:
-                          held[1] = held[1], bytes(size)
-                  except MemoryError:
-                      pass
-              print('filled', flush=True)
-              import os; os._exit(0)
-          """)
-          SIZES = {
-              "to the last gap": "(10**6, 10**4, *range(512, 0, -16))",
-              "large and middle": "(10**6, 10**4)",
-              "middle": "(10**4,)",
-              "small": "(100,)",
-              "600 bytes": "(600,)",
-          }
-          ENVS = {
-              "as it is": {},
-              "MallocNanoZone=0": {"MallocNanoZone": "0"},
-              "MallocSecureAllocator=0": {"MallocSecureAllocator": "0"},
-              "both": {"MallocNanoZone": "0", "MallocSecureAllocator": "0"},
-              "PYTHONMALLOC=malloc": {"PYTHONMALLOC": "malloc"},
-          }
-          for env, more in ENVS.items():
-              for name, sizes in SIZES.items():
-                  ends = collections.Counter()
-                  for _ in range(4):
-                      command = [sys.executable, "-c", HEAD + FILL.replace("SIZES", sizes)]
-                      ran = subprocess.run(command, capture_output=True, text=True, env=os.environ | more)
-                      code = ran.returncode
-                      end = "exit 0" if code == 0 else signal.Signals(-code).name if code < 0 else "error"
-                      said = (ran.stderr.strip().splitlines() or [""])[-1][-80:]
-                      ends[f"{end}, {ran.stdout.count(chr(10))} of 1 steps {said}".strip()] += 1
-                  print(f"--- {env} | {name}: {dict(ends)}", flush=True)
+      - name: Install Tesseract with English and Hindi data (macOS)
+        env:
+          HINDI: https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/hin.traineddata
+        run: brew install --quiet tesseract && curl -sSfL -o "$(brew --prefix)/share/tessdata/hin.traineddata" "$HINDI"
+      - run: pip install -e ".[test,serve]" numpy
+      - run: python -m pytest -n 4 --dist worksteal -m "not timing" -q --tb=short -rfEs
