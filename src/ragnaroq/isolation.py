@@ -266,12 +266,38 @@ def _read_page(whole, number: int, config: Config, crosscheck: bool) -> PageRead
     return PageRead(page=page, image=image, hidden=hidden)
 
 
+_STACK = 8 * 2**20  # bytes: as much as Linux and macOS let the stack of a process take, unless they are told otherwise
+
+
+def _take_stack() -> None:
+    """Have the stack of this worker take now all the address space that it may need, before a limit counts that.
+    Linux gives a stack more as it goes deeper, and ends the process where the limit leaves nothing to give: there is
+    no error to catch. Python 3.14 goes thousands of calls deep to free objects that hold one another in a row. This
+    takes no memory but the page that is touched. macOS gives a stack all its space from the start."""
+    if sys.platform != "linux":
+        return
+    with suppress(Exception):
+        import ctypes
+        import resource
+
+        with open("/proc/self/maps") as maps:
+            [stack] = [line.split()[0] for line in maps if line.endswith("[stack]\n")]
+        low, high = (int(end, 16) for end in stack.split("-"))
+        most, _ = resource.getrlimit(resource.RLIMIT_STACK)
+        most = _STACK if most == resource.RLIM_INFINITY else min(most, _STACK)
+        deepest = high - most + 2**16
+        if deepest < low:
+            with open("/dev/zero", "rb", buffering=0) as zeros:  # the system writes there: an error where it cannot
+                ctypes.CDLL(None).read(zeros.fileno(), ctypes.c_void_p(deepest), ctypes.c_size_t(1))
+
+
 def _limit_memory(megabytes: int) -> None:
     """Let this worker have no more address space than this. macOS refuses a limit below what a process has from the
     start: 32 GB on an Intel processor and some 400 GB on one of Apple's own, nearly all of it only reserved. There it
     may have this much beside that. A lower limit of the user's own stays."""
     if not megabytes:
         return
+    _take_stack()
     limit = megabytes * 1024 * 1024
     try:
         import resource

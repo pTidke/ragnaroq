@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.7 — 30 December 2026
+## 0.7.7 — 31 December 2026
 
 For a folder with damaged files, and for a Mac. A file that no reader can open now says what is wrong with it, where a run gave the name of a Python error, and some that failed are read. On macOS the memory limit of a page or a file now holds, where nothing held a reader before. What is read, judged and cut from a sound file is the same as in 0.7.6. The first run on a folder of 0.7.6 reads no file again and lists nothing. That goes for the files that had failed, too: Changed says how to have them read.
 
@@ -25,6 +25,7 @@ Each of the first five gave `file.failed` with the name of a Python error in a r
 - **A JSON number with a huge exponent,** such as `1e99999999999999999999`, is written as it stands in the file.
 - **A Word, Excel or PowerPoint file that is cut short** is called damaged or cut short. It was called "not a format RAGnaroq reads".
 - **A file that is no PDF and whose reader the system killed** (`reader.killed`) is no longer lost: raising `--page-memory-mb` reads it again, as it already did for a PDF.
+- **On Linux, a page or file that used up its memory could be called a crash** (`page.crashed`, `file.crashed`), and Python 3.14 made that likely. A reader whose memory is full can still need more stack, and Linux ends a process that cannot have it. The worker now takes the 8 MB of address space for its stack before the limit is set, so the reason given is the limit: `budget.page-memory` or `file.memory`.
 - **On macOS, a PDF whose reader the system ended for want of memory** is `reader.killed` and tried once more. It was `pdf.unreadable`, which is never tried again.
 
 ### Measured

@@ -520,6 +520,8 @@ def test_the_changelog_of_0_7_7_says_what_it_added_changed_and_fixed():
         "`json.half-character`",
         "`1e99999999999999999999`",
         "damaged or cut short",
+        # a reader that needs more stack when its memory is full
+        "The worker now takes the 8 MB of address space for its stack before the limit is set",
         # and a reader that the system ended, on every system
         "`reader.killed`",
         "raising `--page-memory-mb` reads it again",
@@ -2733,7 +2735,7 @@ def test_the_changelog_known_limits_of_0_4_2_name_the_guards_and_the_stamp():
 def test_the_changelog_opens_with_0_7_7_and_keeps_the_entries_before_it():
     headings = re.findall(r"^## (.*)$", CHANGELOG, re.M)
     assert headings[:15] == [
-        f"{VERSION} — 30 December 2026",
+        f"{VERSION} — 31 December 2026",
         f"{DECIDED} — 29 December 2026",
         f"{ONCE} — 28 December 2026",
         f"{MOVES} — 28 December 2026",
