@@ -554,6 +554,13 @@ def test_a_header_that_ocr_misread_is_found():
     assert [words for _, words, _ in left_out(document)] == list(headers)
 
 
+def test_a_digit_that_ocr_read_in_a_word_is_no_number_that_changes():
+    headers = (RIGHT, "The Harbour Ru1es 2026", RIGHT, RIGHT)
+    document = scanned(*[[(30, header), *text(n)] for n, header in enumerate(headers, 1)])
+    mark(document, Config())
+    assert [words for _, words, _ in left_out(document)] == list(headers)
+
+
 @pytest.mark.parametrize(
     "headers",
     [
