@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=80"]
+requires = ["setuptools>=84.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -42,10 +42,10 @@ classifiers = [
   "Topic :: Text Processing :: Indexing",
 ]
 dependencies = [
-  "pdfplumber>=0.11,<0.12",
-  "pypdf>=6,<7",
+  "pdfplumber>=0.11.9,<0.12",
+  "pypdf>=7.2,<8",
   "pydantic>=2.9,<3",
-  "Pillow>=11",
+  "Pillow>=13",
   "defusedxml>=0.7,<1",
 ]
 
@@ -58,30 +58,30 @@ Roadmap = "https://github.com/pTidke/ragnaroq/blob/main/docs/roadmap.md"
 
 [project.optional-dependencies]
 easyocr = ["easyocr>=1.7,<2", "numpy"]
-vlm = ["torch>=2.15", "transformers>=5.24,<6"]
-describe = ["torch>=2.15", "transformers>=5.24,<6"]
-semantic = ["torch>=2.15", "transformers>=5.24,<6"]
-embed = ["torch>=2.15", "transformers>=5.24,<6", "numpy>=2"]
+vlm = ["torch>=2.15", "transformers>=5.25,<6"]
+describe = ["torch>=2.15", "transformers>=5.25,<6"]
+semantic = ["torch>=2.15", "transformers>=5.25,<6"]
+embed = ["torch>=2.15", "transformers>=5.25,<6", "numpy>=2"]
 formats = [
   "python-docx>=1.1,<2",
   "openpyxl>=3.1,<4",
   "python-pptx>=1.0,<2",
   "markdown-it-py>=3,<5",
-  "lxml>=5,<7",
+  "lxml>=6.1,<7",
 ]
 serve = ["mcp>=2.3,<3"]
 test = [
-  "pytest>=8",
+  "pytest>=9.0.3",
   "pytest-xdist>=3.2",
   "pytest-cov>=7",
-  "reportlab>=4",
+  "reportlab>=4.5",
   "ruff>=0.6",
   "python-docx>=1.1,<2",
-  "openpyxl>=3.1,<4",
+  "openpyxl>=3.1.5,<4",
   "python-pptx>=1.0,<2",
   "markdown-it-py>=3,<5",
-  "lxml>=5,<7",
-  "setuptools>=80",
+  "lxml>=6.1,<7",
+  "setuptools>=84.1",
 ]
 
 [project.scripts]

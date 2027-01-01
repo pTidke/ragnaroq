@@ -113,7 +113,7 @@ def test_the_candidates_are_pinned_by_revision_and_checksum():
 
 def test_the_embed_extra_is_torch_transformers_and_numpy():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
-    assert project["optional-dependencies"]["embed"] == ["torch>=2.15", "transformers>=5.24,<6", "numpy>=2"]
+    assert project["optional-dependencies"]["embed"] == ["torch>=2.15", "transformers>=5.25,<6", "numpy>=2"]
     assert not any(d.startswith(("torch", "transformers", "numpy")) for d in project["dependencies"])
     assert "ragnaroq[embed]" in NEEDS
 

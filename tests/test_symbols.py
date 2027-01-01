@@ -34,14 +34,12 @@ def test_the_table_of_symbol_is_the_one_that_unicode_and_adobe_publish():
         else:
             differ[code] = (one, other, ours)
     # For five codes the table of Unicode gives two characters: 20, 44, 57, 6D and A4. The copy in pypdf holds
-    # the later of each two. Ours is the plain blank, the slash of a fraction, and the Greek letter each time:
-    # mu and not the micro sign, delta and not the sign of an increment, which both copies have, and omega,
-    # which the ohm sign is in a line's text anyway.
+    # the later of each two, and from version 7 on the plain blank and the slash of a fraction, as ours does. Ours
+    # is the Greek letter each time: mu and not the micro sign, delta and not the sign of an increment, which both copies
+    # have, and omega, which the ohm sign is in a line's text anyway.
     assert differ == {
-        0x20: ("\u00a0", " ", " "),
         0x44: ("\u2206", "\u2206", "\u0394"),
         0x6D: ("\u03bc", "\u00b5", "\u03bc"),
-        0xA4: ("\u2215", "\u2044", "\u2044"),
     }
     assert symbols.SYMBOL[0x57] == "\u03a9" == unicodedata.normalize("NFC", unicode_table[0x57])
     assert len(symbols.SYMBOL) == 160 and all(len(char) == 1 for char in symbols.SYMBOL.values())

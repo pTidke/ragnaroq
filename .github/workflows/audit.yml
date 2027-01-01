@@ -1,0 +1,25 @@
+# The known security faults of the libraries. New ones are found while nothing changes here, so this asks every week,
+# and on a pull request that changes which versions are allowed. What to do when it fails: docs/development.md.
+name: Audit
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - .github/workflows/audit.yml
+      - .github/scripts/audit.py
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit uv
+      - run: python .github/scripts/audit.py

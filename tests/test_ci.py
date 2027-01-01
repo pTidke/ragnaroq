@@ -1,8 +1,9 @@
 """What lets CI be quick: tests that measure time say so and run alone, the rest run on several workers, and a
 merge whose files a pull request has just passed with is not tested again. And what CI measures: how much of the
-code the tests run."""
+code the tests run, and the known security faults of the libraries."""
 
 import ast
+import importlib.util
 import os
 import re
 import subprocess
@@ -86,6 +87,65 @@ def test_ci_measures_how_much_of_the_code_the_tests_run_and_fails_below_a_limit(
     assert "pytest-cov>=7" in project["project"]["optional-dependencies"]["test"]
     for page in ("docs/development.md", "docs/architecture.md", "CLAUDE.md"):
         assert f"{limit}%" in (root / page).read_text(encoding="utf8"), page
+
+
+@pytest.fixture(scope="module")
+def audit():
+    spec = importlib.util.spec_from_file_location("audit", SCRIPT.with_name("audit.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _report(*faults, **library):
+    """A report of pip-audit on one library."""
+    return {"dependencies": [{"name": "paper", "version": "1.0", "vulns": list(faults)} | library], "fixes": []}
+
+
+def _fault(name, *fix_versions, aliases=()):
+    return {"id": name, "fix_versions": list(fix_versions), "aliases": list(aliases), "description": "..."}
+
+
+def test_the_audit_fails_for_a_fault_that_a_newer_version_does_not_have(audit):
+    wrong, accepted = audit.judge(_report(_fault("CVE-1", "1.1", "2.0")))
+    assert wrong == ["paper 1.0: CVE-1, mended in 1.1, 2.0"] and accepted == []
+    assert audit.judge(_report()) == ([], [])
+
+
+def test_the_audit_fails_for_a_fault_without_a_mended_version_until_someone_has_looked_at_it(audit, monkeypatch):
+    monkeypatch.setattr(audit, "ACCEPTED", {})
+    fault = _fault("CVE-1", aliases=["GHSA-1"])
+    assert audit.judge(_report(fault)) == (["paper 1.0: CVE-1, not mended yet: see whether it reaches RAGnaroq"], [])
+    for name in ("CVE-1", "GHSA-1"):  # a list of faults may give either name first
+        monkeypatch.setattr(audit, "ACCEPTED", {name: "in a part that is not called"})
+        assert audit.judge(_report(fault)) == ([], ["paper 1.0: CVE-1, in a part that is not called"])
+
+
+def test_the_audit_fails_for_an_accepted_fault_once_there_is_a_version_without_it(audit, monkeypatch):
+    monkeypatch.setattr(audit, "ACCEPTED", {"CVE-1": "in a part that is not called"})
+    assert audit.judge(_report(_fault("CVE-1", "1.1"))) == (["paper 1.0: CVE-1, mended in 1.1"], [])
+
+
+def test_the_audit_names_a_fault_once_that_two_lists_have(audit):
+    wrong, _ = audit.judge(_report(_fault("CVE-1", "1.1"), _fault("CVE-1", "1.1"), _fault("CVE-2", "1.1")))
+    assert wrong == ["paper 1.0: CVE-1, mended in 1.1", "paper 1.0: CVE-2, mended in 1.1"]
+
+
+def test_the_audit_fails_for_a_library_that_was_not_looked_up(audit):
+    report = {"dependencies": [{"name": "paper", "skip_reason": "not on PyPI"}], "fixes": []}
+    assert audit.judge(report) == (["paper was not looked up: not on PyPI"], [])
+
+
+def test_ci_audits_the_libraries_every_week_and_when_their_versions_change(audit):
+    root = TESTS.parent
+    workflow = (root / ".github" / "workflows" / "audit.yml").read_text(encoding="utf8")
+    assert re.search(r'^  schedule:\n    - cron: "\d+ \d+ \* \* [0-6]"$', workflow, re.M)
+    assert "  workflow_dispatch:\n" in workflow and "- pyproject.toml\n" in workflow
+    assert "run: python .github/scripts/audit.py\n" in workflow and "permissions:\n  contents: read\n" in workflow
+    whole = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf8"))
+    assert whole["project"]["requires-python"] == f">={audit.PYTHON}"
+    # What builds the package is in no extra but `test`, so the audit sees it there.
+    assert set(whole["build-system"]["requires"]) <= set(whole["project"]["optional-dependencies"]["test"])
 
 
 @pytest.fixture

@@ -79,12 +79,12 @@ def test_the_pins_name_a_revision_and_every_file_by_its_checksum():
 
 def test_the_extra_is_exactly_torch_and_transformers_and_the_core_is_unchanged():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
-    assert project["optional-dependencies"]["semantic"] == ["torch>=2.15", "transformers>=5.24,<6"]
+    assert project["optional-dependencies"]["semantic"] == ["torch>=2.15", "transformers>=5.25,<6"]
     assert project["dependencies"] == [
-        "pdfplumber>=0.11,<0.12",
-        "pypdf>=6,<7",
+        "pdfplumber>=0.11.9,<0.12",
+        "pypdf>=7.2,<8",
         "pydantic>=2.9,<3",
-        "Pillow>=11",
+        "Pillow>=13",
         "defusedxml>=0.7,<1",
     ]
 
