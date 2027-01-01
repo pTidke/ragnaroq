@@ -1,6 +1,6 @@
 # Status
 
-Version 0.7.6: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
+Version 0.7.7: small, tested, end to end, and measured. It was called `pdfanchor` until version 0.0.4. It grew out of a private extraction lab built for Indian tax documents, which still holds far more experience than this code does. [porting-from-the-lab.md](porting-from-the-lab.md) lists what moves across and in what order.
 
 The goal is wider than PDFs: point ragnaroq at a folder of any files and get a checked, described and indexed knowledge layer, served to any model through MCP. [roadmap.md](roadmap.md) sets out the stages, the principles and the milestones. [chunking.md](chunking.md) explains how the chunking strategy for each document is chosen from its metadata. 0.4 does that by rule. 0.4.1 adds the issuer and the parties, read by a small local model and backed by rules; the other fields that need a model, and a model's second opinion on the plan, come later. 0.6.0 searches the folder and serves it over MCP on your machine ([serving.md](serving.md)); the review UI, 0.5 on the roadmap, is still to come.
 
@@ -38,7 +38,7 @@ The goal is wider than PDFs: point ragnaroq at a folder of any files and get a c
 | Decision policy: accepted / flagged / blocked, with rule ids | Working; measured on synthetic scans, not yet on real paper |
 | Markdown and chunk exporters | Working |
 | EasyOCR as a second reader on scanned pages | Working, tested with the real models in CI; English only |
-| Process isolation and resource limits per page | Working: a worker process per document, with a time, memory and character limit per page. What a time limit left unread is tried once more by the next run (0.6.2) |
+| Process isolation and resource limits per page | Working: a worker process per document, with a time, memory and character limit per page. What a time limit left unread is tried once more by the next run (0.6.2). The memory limit holds on Linux, and on macOS since 0.7.7 |
 | Low-resolution scans read at a higher resolution | Working: under 150 dpi, read at 300 |
 | A third reader for lines the two readers dispute | Working, optional (`--third-reader`, `ragnaroq[vlm]`); scanned lines only; about 2.5 seconds a disputed line on a CPU with native bfloat16; float32 CPUs are about 2.5 times slower |
 | Pinned, hash-checked OCR weights | Partly: the third reader's files are pinned to a revision and checked by SHA-256; EasyOCR checks its own MD5 sums and is not pinned yet |

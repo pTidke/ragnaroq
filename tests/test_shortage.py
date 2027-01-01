@@ -1044,6 +1044,50 @@ def test_a_reader_that_filled_all_its_memory_with_a_page_can_still_say_so(monkey
     assert "Traceback" not in capsys.readouterr().err
 
 
+DEEP_WHEN_FULL = """
+deep = ()
+for _ in range(30_000):
+    deep = (deep,)
+
+def goes_deep():
+    try:
+        fills()
+    except MemoryError:
+        hash(deep)  # takes a few MB of the stack, and no other memory
+        raise
+
+def goes_deep_and_lets_go(*args, **named):
+    try:
+        goes_deep()
+    except MemoryError:
+        pass
+    i.gc.collect()  # not before the error is gone, which holds what filled the memory
+    raise MemoryError
+
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no limit of memory")
+def test_a_reader_with_no_memory_left_can_still_use_its_stack(monkeypatch, capsys):
+    """Linux counts the stack in the limit and lets it grow as it is used. Where it cannot, the system ends the
+    process, with no error that could be caught. Python 3.14 goes deep to free what is nested."""
+    one = "real = i.read_one; i.read_one = lambda pdf, n, *a: goes_deep() if n == 1 else real(pdf, n, *a); "
+    monkeypatch.setattr(isolation, "_BOOTSTRAP", SERVE + FILLS_ITS_MEMORY + DEEP_WHEN_FULL + one + "i._serve()")
+    document = convert(bars(3), engines=[], config=replace(ONE, page_memory_mb=256))
+    why = "Reading the page needed more than 256 MB; it was stopped."
+    [(page, rule, said)] = failures(document)
+    assert page == 1 and ((rule, said) == ("budget.page-memory", why) or ended_by_macos(rule, said))
+    # and so can the one that reads the other files
+    file = "from ragnaroq import readers; readers.read_bytes = goes_deep_and_lets_go; "
+    code = SERVE + FILLS_ITS_MEMORY + DEEP_WHEN_FULL + file + "i._serve(i._answer_files)"
+    monkeypatch.setattr(isolation, "_FILES_BOOTSTRAP", code)
+    with isolation.FileReader(replace(ONE, page_memory_mb=256)) as reader:
+        with pytest.raises(isolation.BudgetExceeded) as raised:
+            reader.read(b"# Order", "order.md")
+    assert raised.value.rule == "file.memory" or ended_by_macos(raised.value.rule, raised.value.message)
+    assert "Traceback" not in capsys.readouterr().err
+
+
 NO_ROOM_FOR_THE_ANSWER = """
 real, i.pickle.dumps = i.pickle.dumps, lambda message, **named: answers(message, **named)
 
