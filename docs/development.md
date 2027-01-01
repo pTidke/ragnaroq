@@ -47,6 +47,19 @@ python -m pytest -n 4 --dist worksteal -m "not timing" --cov
 
 What runs only in a worker counts as not run. A worker process is always killed when it is done, before it could save what it ran, and measuring there takes of the memory that the tests of `--page-memory-mb` fill. So `isolation.py` and `forms.py` show about 80% when more is tested: with the workers, measured once, 96.8% of the statements run. Of the rest, a fifth is in the stages that need a real model. A new module without a test can be too small to move the total, so look at its own line too.
 
+### Known security faults of the libraries
+
+Every Monday, and on a pull request that changes `pyproject.toml`, CI looks up the known security faults of every library that RAGnaroq may be installed with, the extras included: once with the lowest versions that `pyproject.toml` allows, once with the newest. The same here, without touching your environment:
+
+```bash
+pip install pip-audit uv
+python .github/scripts/audit.py
+```
+
+When it fails, raise the lowest version to one that is mended. Where there is none yet, see whether the fault reaches RAGnaroq. If it does not, add it to `ACCEPTED` in that script, with the reason: it then passes until there is a mended version, and fails again. The reading key of a file holds the versions of the libraries that read its format. So where a higher lowest version of one of them makes an upgrade install a newer one, the files of that format are read again, once, and the release has to say so.
+
+GitHub stops a weekly job after 60 days without a commit, and says so by email. It is started again on the page Actions, under Audit.
+
 ### Damaged files
 
 `tests/test_fuzz_readers.py` damages a file of every format in 200 ways: other bytes, a missing end, a value that is out of all bounds, a part of a Word file in the place of another. Whatever the bytes, `read_bytes` gives a document that can be saved, or raises `ReaderRefused` with a rule and a reason (for a PDF, a `ConversionError`). The damage is made from a number, so every machine reads the same files, and a failure names the file and the number that give it again.

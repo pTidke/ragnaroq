@@ -493,7 +493,7 @@ A held-out set that has been opened, by a person, a script or a search, is devel
 
 ### Graph J: checks and release
 
-**Trigger:** a pull request, a push to `main`, or a published GitHub release. **Code:** `.github/workflows/checks.yml` and `release.yml`.
+**Trigger:** a pull request, a push to `main`, a published GitHub release, or Monday morning. **Code:** `.github/workflows/checks.yml`, `release.yml` and `audit.yml`.
 
 ```
  pull request, or push to main                         a GitHub release is published
@@ -515,6 +515,8 @@ A held-out set that has been opened, by a person, a script or a search, is devel
 ```
 
 On a push to `main`, a first job, `already`, asks whether the commit is the merge of a pull request whose last run passed on the same files (`.github/scripts/already-tested.sh`). If so, the three jobs are skipped. A direct push, a squash, or a merge of a branch that did not hold all of `main` is tested in full.
+
+Every Monday, and on a pull request that changes `pyproject.toml`, the workflow `audit.yml` looks up the known security faults of the libraries, in the lowest and the newest versions that `pyproject.toml` allows ([Development](development.md#known-security-faults-of-the-libraries)).
 
 ## Definitions
 
