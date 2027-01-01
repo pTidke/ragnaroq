@@ -33,6 +33,7 @@ python -m pytest tests/test_folder.py -k timeout  # the tests of a file that mat
 ```
 
 - Faster, as CI does it, in about 11 minutes on 4 CPUs: `python -m pytest -n 4 --dist worksteal -m "not timing"`, then `python -m pytest -m timing`.
+- CI fails when the tests run less than 94% of the code, on Ubuntu with Python 3.14. `--cov` after the first of those two commands measures it. What runs only in a worker process counts as not run.
 - Tests whose program or model files are missing are skipped, not failed. OCR needs Tesseract with English and Hindi data. EasyOCR runs with `RAGNAROQ_EASYOCR_MODELS=~/easyocr-models python -m pytest -k easyocr`.
 - A few tests measure time and carry `@pytest.mark.timing`; `tests/test_ci.py` fails when one does not. When one fails on a busy machine, run it again alone before looking for a cause.
 - After changing `model.py`, run `ragnaroq schema > schemas/document.schema.json`. After changing `semantic/model.py`, run `ragnaroq schema --metadata > schemas/metadata.schema.json`.

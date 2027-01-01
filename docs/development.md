@@ -37,6 +37,16 @@ python -m pytest -n 4 --dist worksteal -m "not timing"
 python -m pytest -m timing
 ```
 
+### How much of the code the tests run
+
+CI measures it on Ubuntu with Python 3.14, and fails below 94%, statements and branches counted together. In January 2027 it was 95.1%: 95.8% of the statements and 92.9% of the branches. This measures the same, and lists the lines that no test ran:
+
+```bash
+python -m pytest -n 4 --dist worksteal -m "not timing" --cov
+```
+
+What runs only in a worker counts as not run. A worker process is always killed when it is done, before it could save what it ran, and measuring there takes of the memory that the tests of `--page-memory-mb` fill. So `isolation.py` and `forms.py` show about 80% when more is tested: with the workers, measured once, 96.8% of the statements run. Of the rest, a fifth is in the stages that need a real model. A new module without a test can be too small to move the total, so look at its own line too.
+
 ### Damaged files
 
 `tests/test_fuzz_readers.py` damages a file of every format in 200 ways: other bytes, a missing end, a value that is out of all bounds, a part of a Word file in the place of another. Whatever the bytes, `read_bytes` gives a document that can be saved, or raises `ReaderRefused` with a rule and a reason (for a PDF, a `ConversionError`). The damage is made from a number, so every machine reads the same files, and a failure names the file and the number that give it again.

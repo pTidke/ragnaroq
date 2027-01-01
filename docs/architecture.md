@@ -504,7 +504,8 @@ A held-out set that has been opened, by a person, a script or a search, is devel
    install Tesseract with English and Hindi                     ▼
    pip install -e ".[test,serve]" numpy                 the same install, ruff and tests as jobs test and timing,
    ruff check .                                         on Ubuntu with Python 3.12
-   every test but the timing ones, on 4 workers                 ▼
+   every test but the timing ones, on 4 workers                 │
+   (Ubuntu, 3.14: and fails below 94% coverage)                 ▼
  job timing  (Ubuntu, Python 3.12)                      python -m build, twine check dist/*
    the tests that measure time, one after another               │
  job easyocr  (Ubuntu, Python 3.12)                             │

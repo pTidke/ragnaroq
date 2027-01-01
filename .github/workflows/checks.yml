@@ -39,7 +39,9 @@ jobs:
         include:
           - { system: ubuntu-latest, python: "3.12" }
           - { system: ubuntu-latest, python: "3.13" }
-          - { system: ubuntu-latest, python: "3.14" }
+          # Here CI also measures how much of the code the tests run, and fails below the limit. From 3.14 on
+          # Python can count that without slowing what it counts.
+          - { system: ubuntu-latest, python: "3.14", coverage: "--cov --cov-fail-under=94" }
           - { system: macos-latest, python: "3.12" }
           - { system: macos-latest, python: "3.14" }
     runs-on: ${{ matrix.system }}
@@ -63,7 +65,7 @@ jobs:
       # numpy, for the vector index's tests with a stand-in embedding model.
       - run: pip install -e ".[test,serve]" numpy
       - run: ruff check .
-      - run: python -m pytest -q -n 4 --dist worksteal -m "not timing"
+      - run: python -m pytest -q -n 4 --dist worksteal -m "not timing" ${{ matrix.coverage }}
   # The tests that measure time, one after another on a machine of their own: beside others they fail by chance.
   timing:
     needs: already

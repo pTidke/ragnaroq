@@ -1,9 +1,12 @@
 """What lets CI be quick: tests that measure time say so and run alone, the rest run on several workers, and a
-merge whose files a pull request has just passed with is not tested again."""
+merge whose files a pull request has just passed with is not tested again. And what CI measures: how much of the
+code the tests run."""
 
 import ast
 import os
+import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -65,6 +68,24 @@ def test_what_counts_as_measuring_time():
         "test_a"
     ]
     assert untold("def test_a():\n    run(deadline=time.monotonic() - 1)\n") == []
+
+
+def test_ci_measures_how_much_of_the_code_the_tests_run_and_fails_below_a_limit():
+    """In one job, with the newest Python, which can count what runs without slowing it. The others run the code as
+    it is used. The docs name the same limit."""
+    root = TESTS.parent
+    workflow = (root / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf8"))
+    versions = re.findall(r"Python :: 3\.(\d+)", "\n".join(project["project"]["classifiers"]))
+    newest = f"3.{max(map(int, versions))}"
+    measured = re.findall(r'- \{ system: (.+), python: "(.+)", coverage: "--cov --cov-fail-under=(\d+)" \}', workflow)
+    [(system, python, limit)] = measured
+    assert (system, python) == ("ubuntu-latest", newest) and workflow.count("--cov ") == 1
+    assert '- run: python -m pytest -q -n 4 --dist worksteal -m "not timing" ${{ matrix.coverage }}\n' in workflow
+    assert project["tool"]["coverage"]["run"] == {"source_pkgs": ["ragnaroq"], "branch": True}
+    assert "pytest-cov>=7" in project["project"]["optional-dependencies"]["test"]
+    for page in ("docs/development.md", "docs/architecture.md", "CLAUDE.md"):
+        assert f"{limit}%" in (root / page).read_text(encoding="utf8"), page
 
 
 @pytest.fixture

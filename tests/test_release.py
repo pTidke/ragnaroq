@@ -1574,7 +1574,7 @@ def test_ci_tests_every_system_and_every_python_that_the_package_names():
     """A classifier says that a system or a version is supported, and only a run on it shows that."""
     workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf8")
     test_job = workflow.split("\n  test:\n")[1].split("\n  timing:\n")[0]
-    tested = re.findall(r'- \{ system: (\w+)-latest, python: "([\d.]+)" \}', test_job)
+    tested = re.findall(r'- \{ system: (\w+)-latest, python: "([\d.]+)"(?:, coverage: "[^"]+")? \}', test_job)
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf8"))["project"]
     named = project["classifiers"]
     pythons = [version for one in named if (version := one.partition("Python :: ")[2]) and "." in version]
@@ -1620,7 +1620,9 @@ def test_a_release_runs_every_command_of_the_ci_test_jobs():
     ]
     # between them, the two jobs run every test
     several = 'python -m pytest -q -n 4 --dist worksteal -m "not timing"'
-    on_linux = [command for command in _commands(test) if not command.startswith("brew ")]
+    # one of them also measures how much of the code the tests run, which says nothing of what is released
+    told = [command.removesuffix(" ${{ matrix.coverage }}") for command in _commands(test)]
+    on_linux = [command for command in told if not command.startswith("brew ")]
     assert on_linux == [*install, "ruff check .", several]
     assert _commands(timing) == [*install, "python -m pytest -q -m timing"]
     for command in {*on_linux, *_commands(timing)}:
